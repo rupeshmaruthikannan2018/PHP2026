@@ -17,6 +17,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from .attach import open_driver
+from .audit import AuditLog
 from .confirm import Confirmer
 from .drivers.base import Driver, DriverError
 from .drivers.extension import ExtensionDriver
@@ -235,13 +236,13 @@ class Sidecar:
         confirmer = Confirmer(f"http://127.0.0.1:{self.port}/api/confirm", self._confirm_key, CONFIRM_SECONDS + 10)
         downloads = self.folder / "downloads"
         driver: Driver | None = None
-        run: Run | None = None
+        task_id = f"task_{secrets.token_hex(4)}"  # for a run that never starts
         try:
             if m.get("browser") == "tab":
                 driver = ExtensionDriver(downloads, panel.call, str(m.get("agent", "browser"))[:60], int(m["tab"]), m.get("firewall") is True)
                 await driver.attach(m["url"])
             else:
-                driver = await open_driver(m["browser"], m["url"], downloads, confirmer, lambda t: emit({"type": "note", "text": t}), self.headless)
+                driver = await open_driver(m["browser"], m["url"], downloads, confirmer, lambda t: emit({"type": "note", "text": t}), self.headless, log=AuditLog(self.folder / "audit" / "attach.jsonl", "attach"))
             assert self.planner is not None
             run = Run(
                 request=m["request"], portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
@@ -249,12 +250,11 @@ class Sidecar:
             )
             await run.run()
         except DriverError as e:
-            emit({"type": "report", "report": {"status": "not_done", "summary": f"The browser could not be used: {e}."}})
+            emit({"type": "report", "report": {"task_id": task_id, "status": "not_done", "summary": f"The browser could not be used: {e}."}})
         except asyncio.CancelledError:
-            text = "You stopped the run."
-            emit({"type": "report", "report": {"status": "not_done", "summary": run._uncertain(text) if run else text}})
+            emit({"type": "report", "report": {"task_id": task_id, "status": "not_done", "summary": "You stopped the run before it began."}})
         except Exception as e:
-            emit({"type": "report", "report": {"status": "not_done", "summary": f"The run could not start ({type(e).__name__})."}})
+            emit({"type": "report", "report": {"task_id": task_id, "status": "not_done", "summary": f"The run could not start ({type(e).__name__})."}})
         finally:
             if driver is not None:
                 await driver.close()

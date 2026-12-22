@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
+from .audit import AuditLog
 from .confirm import Confirmer
 from .drivers.base import Driver, DriverError
 from .drivers.negotiate import Choice, available, create
@@ -21,7 +22,7 @@ async def approve_switch(confirmer: Confirmer, old: Choice, new: Choice, why: st
     )
 
 
-async def open_driver(key: str, portal_url: str, downloads: Path, confirmer: Confirmer, note: Callable[[str], None], headless: bool = False, choices: list[Choice] | None = None) -> Driver:
+async def open_driver(key: str, portal_url: str, downloads: Path, confirmer: Confirmer, note: Callable[[str], None], headless: bool = False, choices: list[Choice] | None = None, log: AuditLog | None = None) -> Driver:
     choices = available() if choices is None else choices
     current = next((c for c in choices if c.key == key), None)
     if current is None:
@@ -40,6 +41,12 @@ async def open_driver(key: str, portal_url: str, downloads: Path, confirmer: Con
         if not rest:
             raise DriverError(why)
         new = rest.pop(0)
-        if not await approve_switch(confirmer, current, new, why):
+        approved = await approve_switch(confirmer, current, new, why)
+        if log:
+            log.write(
+                "protocol-switch", "READ_ONLY", "switched" if approved else "refused", policy_decision="confirm", reasons=[why],
+                confirmation_status="approved" if approved else "denied", old=current.protocol, new=new.protocol,
+            )
+        if not approved:
             raise DriverError(f"{current.label} could not be used ({why}), and no other browser was approved")
         current = new

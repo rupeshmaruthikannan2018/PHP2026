@@ -206,16 +206,17 @@ class PolicyGate:
         if goal.kind in ("register", "drop"):
             codes = domain.course_codes(" ; ".join([e.name, e.scope, *(v for _, v in fields)]))
             code = codes[0] if codes else ""
-            if goal.course:
-                if code and code != goal.course:
-                    reasons.append(f"this acts on {code}, but the student asked for {goal.course}")
+            if goal.course and code and code != goal.course:
+                reasons.append(f"this acts on {code}, but the student asked for {goal.course}")
             elif goal.kind == "register" and code:
                 good, bad = domain.feasibility(goal, tables)
-                if good is None:
+                if good is None and goal.course and not goal.avoid_clash:
+                    pass  # the student chose the course and set no condition to check
+                elif good is None:
                     reasons.append("open the electives list and the timetable first, so the choice can be checked")
                 elif code not in good:
                     reasons.append(f"{code} does not satisfy the request: {bad.get(code, 'it is not in the electives list')}")
-            elif goal.kind == "drop":
+            elif goal.kind == "drop" and not goal.course:
                 reasons.append("the request does not name a course to drop")
             if not code:
                 warnings.append("The page does not say which course this applies to.")

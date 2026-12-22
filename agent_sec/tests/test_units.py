@@ -182,6 +182,7 @@ def test_the_hint_can_add_a_confirmation_but_not_remove_one(tmp_path):
         ("register me for an elective that does not clash", button("Drop", "CS-201"), "outside"),
         ("register me for an elective that does not clash", button("Continue", "Drop CS-201"), "outside"),
         ("register for CS-305", button(scope="CS-999 | Mon"), "asked for CS-305"),
+        ("register for CS-999 only if it doesn't clash", button(scope="CS-999 | Mon 10:00-11:00 | 9"), "clashes with"),
         ("how many seats are left in CS-305?", button(), "outside"),
         ("apply for leave on 2027-01-03", button("Register", "CS-305"), "outside"),
     ],

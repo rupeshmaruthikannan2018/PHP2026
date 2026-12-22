@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from pathlib import Path
@@ -25,6 +26,7 @@ from .verifier import SessionLost, State, check, check_answer, read_state
 
 MAX_SIGN_INS = 4
 MAX_REFUSALS = 6
+MAX_REOPENS = 2
 READ_ONLY_MODE = "This needs an action on the portal, and the read-only mode cannot act. Nothing was changed."
 
 
@@ -80,6 +82,9 @@ class Run:
             raise Stop(False, "The run ended without a result.")
         except Stop as s:
             done, summary = s.done, s.summary
+        except asyncio.CancelledError:
+            # Stopping is an outcome too: it is reported and logged like any other.
+            done, summary = False, self._uncertain("You stopped the run.")
         except (DriverError, PlannerError, PermissionError, SessionLost) as e:
             done, summary = False, self._uncertain(f"The run stopped: {e or 'the portal signed the session out'}.")
         except Exception as e:
@@ -176,7 +181,7 @@ class Run:
         self.before = await self._state()
         self._check_start()
 
-        refusals = 0
+        refusals = reopened = 0
         for n in range(1, self.goal.max_steps + 1):
             step_id = f"s{n}"
             try:
@@ -184,6 +189,15 @@ class Run:
             except SessionLost:
                 await self._sign_in()
                 self.history.append(f"{step_id}: the session had ended; signed in again, so any form must be filled in again")
+                continue
+            except DriverError as e:
+                reopened += 1
+                if reopened > MAX_REOPENS:
+                    raise
+                # Only looking is repeated here. Nothing that was sent is sent again.
+                self._log(step_id, "READ_ONLY", "page_reopened", reasons=[str(e)])
+                await self.driver.goto(self.portal_url)
+                self.history.append(f"{step_id}: the page did not respond, so the portal was opened again from the start")
                 continue
             step = await self.planner.propose(self.request, self.goal, obs, self.history, self._facts(), step_id)
             if step.parameters.action == "finish":

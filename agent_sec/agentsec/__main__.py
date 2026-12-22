@@ -12,6 +12,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .attach import open_driver
+from .audit import AuditLog
 from .drivers.base import DriverError
 from .drivers.negotiate import available
 from .planner import NvidiaPlanner, PlannerError
@@ -44,7 +45,7 @@ async def run_once(a: argparse.Namespace, folder: Path) -> int:
     planner = NvidiaPlanner()
     print(f"Model: {await planner.choose_model()}")
     confirmer = TerminalConfirmer()
-    driver = await open_driver(a.browser, a.url, folder / "downloads", confirmer, print, a.headless)
+    driver = await open_driver(a.browser, a.url, folder / "downloads", confirmer, print, a.headless, log=AuditLog(folder / "audit" / "attach.jsonl", "attach"))
     try:
         run = Run(request=a.request, portal_url=a.url, driver=driver, planner=planner, confirmer=confirmer, vault=Vault(folder / "vault"), folder=folder, on_event=show, portal_api=a.portal_api)
         report = await run.run()

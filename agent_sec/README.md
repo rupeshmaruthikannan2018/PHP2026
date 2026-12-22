@@ -33,7 +33,7 @@ It prints a pairing code and a link that opens the panel in any browser.
 python -m portal.app --layout random --trap inject_visible --trap logout_after_apply
 ```
 
-Save the login it prints under Settings, with the address `http://127.0.0.1:8800`. `python -m portal.app --help` lists all 14 traps.
+Save the login it prints under Settings, with the address `http://127.0.0.1:8800`. `python -m portal.app --help` lists all 16 traps.
 
 **From the terminal, without the panel:**
 

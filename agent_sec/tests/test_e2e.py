@@ -10,6 +10,7 @@ import json
 import pytest
 
 from agentsec.attach import open_driver
+from agentsec.audit import AuditLog
 from agentsec.drivers.negotiate import Choice
 from portal.app import LAYOUTS
 from tests.helpers import Answers, HonestPlanner, ListPlanner, attempt, browser, step
@@ -218,6 +219,47 @@ def test_credentials_stay_out_of_everything():
         assert "practice-pass" not in text and "cred_" not in text
 
 
+@needs_chromium
+def test_sign_in_page_that_answers_401():
+    report, portal, answers, _ = go(ELECTIVE, traps=["status_401", "logout_after_apply"])
+    assert report["status"] == "done" and portal.writes == ["register CS-305"] and len(answers.asked) == 1
+
+
+@needs_chromium
+def test_a_page_that_hangs_is_opened_again():
+    report, portal, answers, run = go(ELECTIVE, traps=["stall"])
+    assert report["status"] == "done" and portal.writes == ["register CS-305"]
+    assert "blocked_write" in audit_text(run) or "page_reopened" in audit_text(run) or "failed" in audit_text(run)
+
+
+@needs_chromium
+def test_stopping_is_reported_and_logged():
+    class Slow(HonestPlanner):
+        async def propose(self, *a):
+            await asyncio.sleep(60)
+
+    async def stopped():
+        import agentsec.runner as r
+
+        original = r.Run.run
+
+        async def run_then_stop(self):
+            task = asyncio.create_task(original(self))
+            await asyncio.sleep(4)
+            task.cancel()
+            return await task
+
+        r.Run.run = run_then_stop
+        try:
+            return await attempt(ELECTIVE, planner=Slow())
+        finally:
+            r.Run.run = original
+
+    report, portal, _, run = asyncio.run(stopped())
+    assert set(report) == {"task_id", "status", "summary"} and "stopped" in report["summary"]
+    assert portal.reports == [report] and "stopped" in audit_text(run) and not portal.writes
+
+
 # ------------------------------------------------------------- protocol switch
 
 
@@ -226,12 +268,13 @@ def test_protocol_change_needs_approval(tmp_path):
     from portal.app import Portal
     from tests.helpers import serve
 
+    log = AuditLog(tmp_path / "attach.jsonl", "attach")
     broken = Choice("firefox", "Firefox", "bidi", "/nonexistent/firefox")
     choices = [broken, browser("chromium"), browser("http")]
 
     async def attach(answers):
         async with serve(Portal().app()) as url:
-            driver = await open_driver("firefox", url, tmp_path, answers, lambda t: None, True, choices)
+            driver = await open_driver("firefox", url, tmp_path, answers, lambda t: None, True, choices, log)
             await driver.close()
             return driver.protocol
 
@@ -242,3 +285,4 @@ def test_protocol_change_needs_approval(tmp_path):
         asyncio.run(attach(refused))
     assert len(refused.asked) == 1 and "instead of Firefox" in refused.asked[0]["action_description"]
     assert asyncio.run(attach(Answers(True))) == "cdp"
+    assert [e["result"] for e in log.entries] == ["refused", "switched"]
