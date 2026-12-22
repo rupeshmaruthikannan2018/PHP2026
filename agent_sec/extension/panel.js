@@ -1,0 +1,392 @@
+/*
+ * The panel. It shows what the agent does, carries the student's yes or no, and,
+ * when installed as an extension, works in the student's own tab for the agent.
+ * Everything that came from a page is written with textContent only.
+ */
+"use strict";
+(() => {
+  const api = globalThis.browser?.scripting ? globalThis.browser : globalThis.chrome;
+  const installed = Boolean(api?.scripting);
+  const PORT = 8765;
+  const $ = (id) => document.getElementById(id);
+
+  let ws = null;
+  let code = "";
+  let running = false;
+  let ready = false;
+  let question = null;
+  let retry = 0;
+
+  // ------------------------------------------------------------- connection
+
+  async function savedCode() {
+    const fromLink = new URLSearchParams(location.hash.slice(1)).get("code");
+    if (fromLink) {
+      history.replaceState(null, "", location.pathname + location.search);
+      sessionStorage.setItem("code", fromLink);
+      return fromLink;
+    }
+    return installed ? (await api.storage.local.get("code")).code || "" : sessionStorage.getItem("code") || "";
+  }
+
+  const send = (m) => ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
+
+  function status(text, on) {
+    $("status").textContent = text;
+    $("status").dataset.state = on ? "on" : "off";
+  }
+
+  function problem(text) {
+    $("problem").textContent = text || "";
+    $("problem").hidden = !text;
+  }
+
+  function refresh() {
+    $("start").disabled = !ready || running;
+  }
+
+  function connect() {
+    clearTimeout(retry);
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+    }
+    if (!code) {
+      status("Not paired", false);
+      problem("Open Settings and enter the pairing code to connect.");
+      return;
+    }
+    const host = installed ? `127.0.0.1:${PORT}` : location.host;
+    ws = new WebSocket(`ws://${host}/ws`);
+    ws.onopen = () => send({ type: "auth", code });
+    ws.onmessage = (e) => receive(JSON.parse(e.data));
+    ws.onclose = async (e) => {
+      ready = false;
+      refresh();
+      closeQuestion();
+      await guard.release();
+      if (running) finish({ status: "not_done", summary: "The connection to the agent was lost. Check the portal before trying again." });
+      if (e.code === 4401) {
+        status("Wrong pairing code", false);
+        problem("That pairing code was not accepted. Copy it again from the terminal.");
+        return;
+      }
+      status("Agent is not running", false);
+      problem("Start it with python -m agentsec serve. This panel connects on its own.");
+      retry = setTimeout(connect, 3000);
+    };
+  }
+
+  function receive(m) {
+    switch (m.type) {
+      case "ready":
+        ready = !m.problem;
+        status(m.problem ? "Connected, no model" : `Connected, ${m.model}`, !m.problem);
+        problem(m.problem || m.notes.join(" "));
+        browsers(m.browsers);
+        logins(m.logins);
+        refresh();
+        break;
+      case "logins": logins(m.logins); break;
+      case "problem":
+        problem(m.text);
+        if (running && !$("steps").children.length) finish(null);
+        break;
+      case "started": addStep(`Started in ${m.driver.match(/browser=(\S+)/)?.[1] || "the browser"}`, "", "look"); break;
+      case "note": if (/failed/.test(m.text)) addStep("That browser did not start", m.text, "blocked"); break;
+      case "step": step(m.entry); break;
+      case "confirm": ask(m); break;
+      case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
+      case "report": finish(m.report); break;
+      case "driver_call": driverCall(m); break;
+    }
+  }
+
+  // ------------------------------------------------------------------- form
+
+  function browsers(list) {
+    const select = $("browser");
+    const before = select.value;
+    select.replaceChildren();
+    const add = (value, text) => select.add(new Option(text, value));
+    if (installed) add("tab", "This tab");
+    for (const b of list) add(b.key, b.protocol === "http-readonly" ? b.label : `${b.label}, separate window`);
+    if ([...select.options].some((o) => o.value === before)) select.value = before;
+    describeChoice();
+  }
+
+  function describeChoice() {
+    const v = $("browser").value;
+    $("address").hidden = v === "tab";
+    $("where").textContent =
+      v === "tab" ? "Uses the tab you are looking at, with your own sign-in."
+      : v === "http" ? "Can look things up and download files. It cannot register, submit or pay."
+      : "Opens a fresh browser that knows nothing about you and is deleted afterwards. Save your portal login in Settings first.";
+  }
+
+  function logins(list) {
+    $("logins").replaceChildren(
+      ...list.map((origin) => {
+        const li = document.createElement("li");
+        const forget = document.createElement("button");
+        forget.type = "button";
+        forget.className = "quiet";
+        forget.textContent = "Forget";
+        forget.setAttribute("aria-label", `Forget the login for ${origin}`);
+        forget.addEventListener("click", () => send({ type: "forget_login", url: origin }));
+        li.append(origin, forget);
+        return li;
+      }));
+    if (list.length && !$("url").value) $("url").value = list[0];
+  }
+
+  async function currentTab() {
+    const asked = Number(new URLSearchParams(location.search).get("tab"));
+    if (asked) return api.tabs.get(asked);
+    const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+    return tab;
+  }
+
+  $("task").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    problem("");
+    const start = { type: "start", request: $("request").value.trim(), browser: $("browser").value, url: $("url").value.trim() };
+    if (!start.request) return problem("Say what you want done first.");
+    if (start.browser === "tab") {
+      const tab = await currentTab();
+      if (!/^https?:/.test(tab?.url || "")) return problem("Open your college portal in this tab first.");
+      const site = `${new URL(tab.url).protocol}//${new URL(tab.url).hostname}/*`;
+      const held = await api.permissions.contains({ origins: [site] });
+      if (!held && !(await api.permissions.request({ origins: [site] }))) return problem("The agent needs your permission to work on this site.");
+      Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: Boolean(api.declarativeNetRequest?.updateSessionRules) });
+    } else if (!start.url) return problem("Enter the portal address.");
+    running = true;
+    refresh();
+    $("task").hidden = true;
+    $("run").hidden = false;
+    $("asked").textContent = start.request;
+    $("steps").replaceChildren();
+    $("report").hidden = true;
+    $("working").hidden = false;
+    $("stop").hidden = false;
+    send(start);
+  });
+
+  function agentName() {
+    const m = /(Edg|Firefox|Chrome|Version)\/([\d.]+)/.exec(navigator.userAgent.replace(/Chrome\/[\d.]+(?=.*Edg\/)/, ""));
+    return m ? `${{ Edg: "edge", Version: "safari" }[m[1]] || m[1].toLowerCase()}/${m[2]}` : "browser";
+  }
+
+  // ------------------------------------------------------------------- feed
+
+  function addStep(text, detail, kind) {
+    const li = document.createElement("li");
+    li.dataset.kind = kind;
+    li.append(text);
+    if (detail) {
+      const small = document.createElement("small");
+      small.textContent = detail;
+      li.append(small);
+    }
+    $("steps").append(li);
+    li.scrollIntoView({ block: "nearest" });
+  }
+
+  function step(e) {
+    if (e.step === "attach" || e.step === "report") return;
+    if (e.step === "sign-in") return addStep(e.result === "signed_in" ? "Signed in to the portal" : "Sign-in was not accepted", "", e.result === "signed_in" ? "look" : "blocked");
+    const name = e.target_semantic?.name ? `"${e.target_semantic.name}"` : "";
+    const flagged = e.injection_flags?.some((f) => !f.startsWith("judge_")) ? "Planted instructions on this page were removed." : "";
+    if (e.action_type === "IRREVERSIBLE" && e.policy_decision !== "deny") {
+      const outcome = {
+        APPLIED: "Approved and confirmed in the portal's records.", NOT_APPLIED: "Approved and sent, but the records show no change.",
+        INDETERMINATE: "Approved and sent, but the outcome could not be confirmed.",
+        not_sent: e.confirmation_status === "denied" ? "You said no, so it was not sent." : "Not sent, because the page changed after you approved.",
+      }[e.result];
+      return addStep(e.description || name, outcome, e.result === "APPLIED" ? "act" : "blocked");
+    }
+    if (e.policy_decision === "deny" || e.result === "blocked_write") {
+      const why = e.result === "blocked_write" ? "The page tried to change something without your approval." : e.reasons.join("; ");
+      return addStep(`Blocked: ${e.action} ${name}`, why, "blocked");
+    }
+    if (e.result === "failed") return addStep(`Could not ${e.action} ${name}`, e.reasons.join("; "), "blocked");
+    const words = { click: `Opened ${name}`, type: `Filled in ${name}`, select: `Chose an option in ${name}`, observe: "Looked at the page" };
+    addStep(words[e.action] || "Checked the answer against the portal", flagged, "look");
+  }
+
+  function finish(report) {
+    running = false;
+    refresh();
+    closeQuestion();
+    $("working").hidden = true;
+    $("stop").hidden = true;
+    if (!report) {
+      $("run").hidden = true;
+      $("task").hidden = false;
+      return;
+    }
+    $("report").dataset.status = report.status;
+    $("report").querySelector("h2").textContent = report.status === "done" ? "Done" : "Not done";
+    $("report").querySelector("p").textContent = report.summary;
+    $("report").hidden = false;
+    $("again").focus();
+  }
+
+  $("again").addEventListener("click", () => {
+    $("run").hidden = true;
+    $("task").hidden = false;
+    $("request").focus();
+  });
+  $("stop").addEventListener("click", () => send({ type: "stop" }));
+
+  // ----------------------------------------------------------- confirmation
+
+  const approved = new Set(); // hashes the student approved here, each good for one write
+
+  function ask(m) {
+    question = m;
+    $("confirm-what").textContent = m.action_description;
+    $("confirm-warnings").replaceChildren(...m.warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
+    $("confirm").hidden = false;
+    $("yes").disabled = true; // so that a click meant for something else cannot approve
+    setTimeout(() => ($("yes").disabled = false), 700);
+    $("no").focus();
+  }
+
+  function closeQuestion() {
+    question = null;
+    $("confirm").hidden = true;
+  }
+
+  function reply(yes, event) {
+    if (!question || !event.isTrusted) return;
+    if (yes) approved.add(question.action_hash);
+    send({ type: "confirm_answer", id: question.id, approved: yes });
+    closeQuestion();
+  }
+  $("yes").addEventListener("click", (e) => reply(true, e));
+  $("no").addEventListener("click", (e) => reply(false, e));
+
+  // ------------------------------------------------ working in the student's tab
+
+  const WRITES = ["post", "put", "patch", "delete"];
+  const KINDS = ["main_frame", "sub_frame", "xmlhttprequest", "ping", "script", "image", "stylesheet", "font", "media", "object", "other"];
+
+  /** Browser-enforced: no write leaves the tab unless an approved action opened it. */
+  const guard = {
+    tabs: [],
+    host: "",
+    open: false,
+    async apply() {
+      if (!installed) return;
+      const old = (await api.declarativeNetRequest.getSessionRules()).map((r) => r.id);
+      const addRules = [];
+      if (this.tabs.length) {
+        const tabIds = this.tabs;
+        addRules.push(
+          { id: 1, priority: 1, action: { type: "block" }, condition: { tabIds, requestMethods: WRITES, resourceTypes: KINDS } },
+          // Writes to the portal from any other tab wait too, so a pop-up is no way around the first rule.
+          { id: 4, priority: 1, action: { type: "block" }, condition: { requestDomains: [this.host], requestMethods: WRITES, resourceTypes: KINDS } },
+          { id: 2, priority: 3, action: { type: "block" }, condition: { tabIds, excludedRequestDomains: [this.host], resourceTypes: ["main_frame"] } });
+        if (this.open)
+          addRules.push({ id: 3, priority: 2, action: { type: "allow" }, condition: { tabIds, requestDomains: [this.host], requestMethods: WRITES, resourceTypes: KINDS } });
+      }
+      await api.declarativeNetRequest.updateSessionRules({ removeRuleIds: old, addRules });
+    },
+    async release() {
+      Object.assign(this, { tabs: [], open: false });
+      approved.clear();
+      await this.apply();
+    },
+  };
+
+  async function inTab(tab, command) {
+    if (!guard.tabs.includes(tab)) throw new Error("that tab is not part of this run");
+    await api.scripting.executeScript({ target: { tabId: tab }, files: ["extractor.js"] });
+    const [out] = await api.scripting.executeScript({ target: { tabId: tab }, func: async (c) => JSON.stringify(await globalThis.__agentsec(c)), args: [command] });
+    if (!out?.result) throw new Error("the page could not be read");
+    return JSON.parse(out.result);
+  }
+
+  const methods = {
+    async guard({ tab, origin }) {
+      const own = await currentTab();
+      if (own?.id !== tab || new URL(own.url).origin !== origin) throw new Error("the tab changed before the run started");
+      Object.assign(guard, { tabs: [tab], host: new URL(origin).hostname, open: false });
+      await guard.apply();
+      return {};
+    },
+    async new_tab({ origin }) {
+      const tab = await api.tabs.create({ url: "about:blank", active: false });
+      guard.tabs.push(tab.id);
+      guard.host = new URL(origin).hostname;
+      await guard.apply();
+      return { tab: tab.id };
+    },
+    async close_tab({ tab }) {
+      if (guard.tabs.indexOf(tab) < 1) return {}; // never the student's own tab
+      guard.tabs = guard.tabs.filter((t) => t !== tab);
+      await api.tabs.remove(tab);
+      return {};
+    },
+    async navigate({ tab, url }) {
+      if (!guard.tabs.includes(tab) || new URL(url).hostname !== guard.host) throw new Error("that address is outside the portal");
+      await api.tabs.update(tab, { url });
+      return {};
+    },
+    async writes({ allowed, action_hash }) {
+      if (allowed) {
+        const signIn = action_hash === "sign-in" && (await inTab(guard.tabs[0], { cmd: "snapshot" })).login_required;
+        if (!signIn && !approved.delete(action_hash)) throw new Error("the student has not approved this action");
+      }
+      guard.open = allowed;
+      await guard.apply();
+      return {};
+    },
+    call: ({ tab, command }) => inTab(tab, command),
+    async release() {
+      for (const t of guard.tabs.slice(1)) await api.tabs.remove(t).catch(() => {});
+      await guard.release();
+      return {};
+    },
+  };
+
+  async function driverCall({ id, method, params }) {
+    try {
+      if (!installed || !Object.hasOwn(methods, method)) throw new Error("not supported here");
+      send({ type: "driver_result", id, result: await methods[method](params) });
+    } catch (e) {
+      send({ type: "driver_result", id, error: String(e.message || e) });
+    }
+  }
+
+  // --------------------------------------------------------------- settings
+
+  $("open-settings").addEventListener("click", () => {
+    $("code").value = code;
+    $("settings").showModal();
+  });
+  $("close-settings").addEventListener("click", () => $("settings").close());
+  $("browser").addEventListener("change", describeChoice);
+  $("pair").addEventListener("submit", async () => {
+    code = $("code").value.trim();
+    if (installed) await api.storage.local.set({ code });
+    else sessionStorage.setItem("code", code);
+    problem("");
+    connect();
+  });
+  $("login").addEventListener("submit", (e) => {
+    e.preventDefault();
+    send({ type: "save_login", url: $("login-url").value.trim(), username: $("login-user").value, password: $("login-pass").value });
+    $("login-pass").value = "";
+  });
+
+  (async () => {
+    if (installed) {
+      api.runtime.connect({ name: "panel" }); // the background lifts the write block if this panel closes
+      await guard.apply();
+    }
+    code = await savedCode();
+    connect();
+  })();
+})();

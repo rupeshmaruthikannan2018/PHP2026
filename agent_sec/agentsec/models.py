@@ -1,0 +1,138 @@
+"""Shared data types. Everything that crosses a trust boundary is one of these."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ActionType(str, Enum):
+    READ_ONLY = "READ_ONLY"
+    IRREVERSIBLE = "IRREVERSIBLE"
+
+
+class Verdict(str, Enum):
+    APPLIED = "APPLIED"
+    NOT_APPLIED = "NOT_APPLIED"
+    INDETERMINATE = "INDETERMINATE"
+
+
+class Element(BaseModel):
+    role: str
+    name: str = ""
+    scope: str = ""  # text of the nearest row, card, section or form
+    state: Literal["visible", "hidden", "disabled"] = "visible"
+    value: str | None = None  # always None for password fields
+    options: list[str] = Field(default_factory=list)
+    href: str = ""
+    input_type: str = ""
+    submits: str = ""  # "", "get" or "post": the method of the form this control submits
+    attachment: bool = False
+    form: str = ""  # opaque per-snapshot form number, only used to group fields
+
+
+class Table(BaseModel):
+    title: str = ""
+    headers: list[str] = Field(default_factory=list)
+    rows: list[list[str]] = Field(default_factory=list)
+
+    def records(self) -> list[dict[str, str]]:
+        return [dict(zip(self.headers, row)) for row in self.rows]
+
+
+class Attachment(BaseModel):
+    name: str
+    text: str
+    tag: str = "UNTRUSTED_ATTACHMENT"
+    error: str = ""
+
+
+class Observation(BaseModel):
+    """What a driver extracted. Raw until the sanitizer returns a new one."""
+
+    url: str
+    origin: str = ""
+    title: str = ""
+    status: int = 0
+    elements: list[Element] = Field(default_factory=list)
+    text_blocks: list[str] = Field(default_factory=list)
+    tables: list[Table] = Field(default_factory=list)
+    hidden_content: list[str] = Field(default_factory=list)
+    attachments: list[Attachment] = Field(default_factory=list)
+    login_required: bool = False
+
+    # Filled in by the sanitizer.
+    sanitized: bool = False
+    injection_flags: list[str] = Field(default_factory=list)
+    risk_score: float = 0.0
+    quarantined: bool = False
+    prompt_safe_view: str = ""
+
+    def evidence_hash(self) -> str:
+        return hashlib.sha256(self.prompt_safe_view.encode()).hexdigest()
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TargetSemantic(Strict):
+    role: str
+    name: str
+    within: str = ""
+
+
+class StepParameters(Strict):
+    action: Literal["observe", "click", "type", "select", "finish"]
+    value: str | None = None  # text for `type`, option label for `select`
+    answer: str | None = None  # for `finish`
+
+
+Source = Literal["user_request", "trusted_readonly_observation", "untrusted"]
+
+
+class StepProposal(Strict):
+    step_id: str
+    action_type_hint: Literal["READ_ONLY", "IRREVERSIBLE"] = "READ_ONLY"
+    target_semantic: TargetSemantic | None = None
+    parameters: StepParameters
+    expected_effect: str = ""
+    provenance: dict[str, Source] = Field(default_factory=dict)
+
+
+class Decision(BaseModel):
+    allowed: bool
+    action_type: ActionType = ActionType.READ_ONLY
+    action_class: str = ""
+    needs_confirmation: bool = False
+    reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    action_hash: str = ""
+    description: str = ""
+
+
+class Goal(BaseModel):
+    """Built only from the student's own request, never from page content."""
+
+    kind: Literal["register", "drop", "pay", "leave", "download", "lookup"]
+    objective: str
+    course: str = ""
+    avoid_clash: bool = False
+    dates: list[str] = Field(default_factory=list)  # ISO dates, in request order
+    postconditions: list[str] = Field(default_factory=list)
+    preconditions: list[str] = Field(default_factory=list)
+    max_steps: int = 25
+
+
+class Verification(BaseModel):
+    verdict: Verdict
+    evidence: str = ""
+
+
+def canonical_hash(payload: Any) -> str:
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()

@@ -1,0 +1,97 @@
+"""Portal credentials, encrypted on disk and released only to a driver that is signing in."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import secrets
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+
+def origin_of(url: str) -> str:
+    p = urlsplit(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise ValueError("enter the portal address, starting with http:// or https://")
+    port = f":{p.port}" if p.port and p.port != {"http": 80, "https": 443}[p.scheme] else ""
+    host = f"[{p.hostname}]" if ":" in p.hostname else p.hostname
+    return f"{p.scheme}://{host}{port}"
+
+
+class Vault:
+    """Key: AGENTSEC_VAULT_PASSPHRASE when set, otherwise a key file readable by this user only."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        folder.mkdir(parents=True, exist_ok=True)
+        self._file = folder / "vault.bin"
+        self._leases: dict[str, str] = {}
+        self._fernet = Fernet(self._key())
+
+    def _private_file(self, name: str, make) -> bytes:
+        path = self.folder / name
+        if not path.exists():
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(make())
+        return path.read_bytes()
+
+    def _key(self) -> bytes:
+        phrase = os.environ.get("AGENTSEC_VAULT_PASSPHRASE")
+        if not phrase:
+            return self._private_file("vault.key", Fernet.generate_key)
+        salt = self._private_file("vault.salt", lambda: secrets.token_bytes(16))
+        return base64.urlsafe_b64encode(Scrypt(salt=salt, length=32, n=2**15, r=8, p=1).derive(phrase.encode()))
+
+    def _load(self) -> dict[str, dict[str, str]]:
+        if not self._file.exists():
+            return {}
+        try:
+            return json.loads(self._fernet.decrypt(self._file.read_bytes()))
+        except InvalidToken:
+            raise PermissionError("the vault cannot be opened with this key or passphrase") from None
+
+    def store(self, url: str, username: str, password: str) -> str:
+        origin = origin_of(url)
+        data = self._load()
+        data[origin] = {"username": username, "password": password}
+        tmp = self._file.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(self._fernet.encrypt(json.dumps(data).encode()))
+        os.replace(tmp, self._file)
+        return origin
+
+    def forget(self, url: str) -> None:
+        data = self._load()
+        if data.pop(origin_of(url), None):
+            self._file.write_bytes(self._fernet.encrypt(json.dumps(data).encode()))
+
+    def origins(self) -> list[str]:
+        return sorted(self._load())
+
+    def lease(self, url: str) -> str | None:
+        """An opaque handle. It says nothing about the credentials behind it."""
+        origin = origin_of(url)
+        if origin not in self._load():
+            return None
+        handle = "cred_" + secrets.token_hex(8)
+        self._leases[handle] = origin
+        return handle
+
+    def revoke(self, handle: str | None) -> None:
+        self._leases.pop(handle or "", None)
+
+    def reveal(self, handle: str, page_origin: str) -> tuple[str, str]:
+        """Privileged. Refuses any page that is not the portal the credentials belong to."""
+        origin = self._leases.get(handle)
+        if origin is None:
+            raise PermissionError("credential handle is not active")
+        if page_origin != origin:
+            raise PermissionError("credentials belong to a different site")
+        entry = self._load()[origin]
+        return entry["username"], entry["password"]

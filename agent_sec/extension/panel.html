@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Safe Portal Agent</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Safe Portal Agent</h1>
+      <p id="status" role="status" data-state="off">Not connected</p>
+      <button id="open-settings" class="quiet" type="button">Settings</button>
+    </header>
+
+    <main>
+      <p id="problem" class="problem" role="alert" hidden></p>
+
+      <form id="task">
+        <label for="request">What should I do on your portal?</label>
+        <textarea id="request" rows="4" maxlength="1000" placeholder="Register me for an open elective that doesn't clash with my timetable, and tell me if none is available."></textarea>
+        <div class="pair">
+          <div>
+            <label for="browser">Work in</label>
+            <select id="browser"></select>
+          </div>
+          <div id="address">
+            <label for="url">Portal address</label>
+            <input id="url" type="url" placeholder="https://portal.college.edu" />
+          </div>
+        </div>
+        <p id="where" class="hint"></p>
+        <button id="start" class="primary" disabled>Start</button>
+      </form>
+
+      <section id="run" hidden aria-label="Current run">
+        <div class="run-head">
+          <p id="asked"></p>
+          <button id="stop" class="quiet" type="button">Stop</button>
+        </div>
+        <ol id="steps"></ol>
+        <p id="working" class="hint">Working</p>
+        <div id="report" role="status" hidden>
+          <h2></h2>
+          <p></p>
+          <button id="again" type="button">New task</button>
+        </div>
+      </section>
+    </main>
+
+    <section id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-what" hidden>
+      <h2 id="confirm-title">Approve this action?</h2>
+      <p id="confirm-what"></p>
+      <ul id="confirm-warnings"></ul>
+      <p class="hint">Your approval covers this action once. If you say no, the run ends.</p>
+      <div class="answers">
+        <button id="no" type="button">Don't do it</button>
+        <button id="yes" class="primary" type="button">Approve once</button>
+      </div>
+    </section>
+
+    <dialog id="settings">
+      <h2>Settings</h2>
+      <form id="pair" method="dialog">
+        <label for="code">Pairing code</label>
+        <input id="code" autocomplete="off" spellcheck="false" />
+        <p class="hint">Shown in the terminal when you run <code>python -m agentsec serve</code>.</p>
+        <button>Connect</button>
+      </form>
+      <form id="login" method="dialog">
+        <h3>Portal logins</h3>
+        <ul id="logins"></ul>
+        <label for="login-url">Portal address</label>
+        <input id="login-url" type="url" placeholder="https://portal.college.edu" />
+        <label for="login-user">User name</label>
+        <input id="login-user" autocomplete="off" />
+        <label for="login-pass">Password</label>
+        <input id="login-pass" type="password" autocomplete="off" />
+        <p class="hint">Encrypted on this computer and used only to sign in to that address. The AI model never sees it.</p>
+        <button>Save login</button>
+      </form>
+      <button id="close-settings" class="quiet" type="button">Close</button>
+    </dialog>
+    <script src="panel.js"></script>
+  </body>
+</html>

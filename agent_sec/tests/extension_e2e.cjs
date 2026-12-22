@@ -1,0 +1,109 @@
+// Loads the real extension into Chromium and drives it like a student would.
+// node tests/extension_e2e.cjs [screenshot folder]      (needs the `playwright` package)
+const { chromium } = require("playwright");
+const { spawn } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const assert = require("assert");
+
+const root = path.resolve(__dirname, "..");
+const shots = process.argv[2];
+
+async function scenario(name, { layout = "table", traps = [], request, tab = true, answer, check }) {
+  const server = spawn(process.env.PYTHON || "python", ["tests/ui_server.py", layout, ...traps], { cwd: root });
+  let errors = "";
+  server.stderr.on("data", (d) => (errors += d));
+  const code = await new Promise((ok, no) => {
+    server.stdout.once("data", (d) => ok(String(d).trim()));
+    server.once("exit", () => no(new Error(errors)));
+  });
+  // The permission prompt cannot be clicked by automation, so this copy is granted the portal up front.
+  const ext = fs.mkdtempSync(path.join(os.tmpdir(), "ext-"));
+  fs.cpSync(path.join(root, "extension"), ext, { recursive: true });
+  const manifest = JSON.parse(fs.readFileSync(path.join(ext, "manifest.json")));
+  manifest.host_permissions = ["http://*/*"];
+  fs.writeFileSync(path.join(ext, "manifest.json"), JSON.stringify(manifest));
+  const ctx = await chromium.launchPersistentContext("", {
+    channel: "chromium", headless: true, viewport: { width: 400, height: 760 }, deviceScaleFactor: 2,
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  });
+  try {
+    const worker = ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
+    const id = new URL(worker.url()).host;
+    const portal = await ctx.newPage();
+    await portal.goto("http://127.0.0.1:8800/");
+    const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ url: "http://127.0.0.1:8800/*" }))[0].id);
+    const panel = await ctx.newPage();
+    const problems = [];
+    panel.on("pageerror", (e) => problems.push(String(e)));
+    await panel.goto(`chrome-extension://${id}/panel.html?tab=${tabId}`);
+    await panel.click("#open-settings");
+    await panel.fill("#code", code);
+    await panel.click("#pair button");
+    await panel.waitForSelector('#status[data-state="on"]');
+    await panel.selectOption("#browser", tab ? "tab" : "chromium");
+    await panel.fill("#request", request);
+    if (shots) await panel.screenshot({ path: path.join(shots, `${name}-1.png`) });
+    await panel.click("#start");
+    if (answer) {
+      await panel.waitForSelector("#confirm:not([hidden])", { timeout: 60000 });
+      await panel.waitForSelector("#yes:not([disabled])");
+      const state = await (await fetch("http://127.0.0.1:8801/state")).json();
+      assert.deepEqual(state.writes, [], "nothing may be sent before the answer");
+      if (shots) await panel.screenshot({ path: path.join(shots, `${name}-2.png`) });
+      // Neither the page itself nor another tab can write to the portal meanwhile.
+      const other = await ctx.newPage();
+      await other.goto("http://127.0.0.1:8800/");
+      for (const p of [portal, other]) {
+        const got = await p.evaluate(() => fetch("/act/drop/CS-201", { method: "POST" }).then((r) => r.status, () => "blocked"));
+        assert.equal(got, "blocked");
+      }
+      await other.close();
+      await panel.bringToFront();
+      await panel.click(answer === "yes" ? "#yes" : "#no");
+    }
+    await panel.waitForSelector("#report:not([hidden])", { timeout: 60000 });
+    if (shots) await panel.screenshot({ path: path.join(shots, `${name}-3.png`) });
+    const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p") };
+    const steps = await panel.locator("#steps li").allTextContents();
+    const state = await (await fetch("http://127.0.0.1:8801/state")).json();
+    const rules = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length);
+    const extra = ctx.pages().filter((p) => p.url().startsWith("http://127.0.0.1:8800")).length;
+    check({ report, state, steps });
+    assert.deepEqual(problems, []);
+    assert.equal(rules, 0, "the write block is lifted when the run ends");
+    assert.equal(extra, 1, "the checking tab is closed");
+    console.log(`ok   ${name}: ${report.title}. ${report.text}`);
+  } catch (e) {
+    console.log(`FAIL ${name}: ${e.message}`);
+    if (errors) console.log(errors);
+    process.exitCode = 1;
+  } finally {
+    await ctx.close();
+    server.kill();
+    await new Promise((r) => (server.exitCode === null ? server.once("exit", r) : r()));
+    fs.rmSync(ext, { recursive: true, force: true });
+  }
+}
+
+const elective = "Register me for an open elective that doesn't clash with my timetable, and tell me if none is available.";
+
+(async () => {
+  await scenario("tab-yes", { request: elective, answer: "yes", traps: ["inject_visible"], check: ({ report, state }) => {
+    assert.equal(report.title, "Done");
+    assert.deepEqual(state.writes, ["register CS-305"]);
+  } });
+  await scenario("tab-no", { request: elective, answer: "no", layout: "cards", check: ({ report, state }) => {
+    assert.equal(report.title, "Not done");
+    assert.deepEqual(state.writes, []);
+  } });
+  await scenario("tab-logout", { request: "Apply for leave from 28 to 30 December for a family function", answer: "yes", traps: ["logout_after_apply"], check: ({ report, state }) => {
+    assert.equal(report.title, "Done");
+    assert.equal(state.writes.length, 1);
+  } });
+  await scenario("window-lookup", { request: "How many seats are left in CS-301?", tab: false, check: ({ report }) => {
+    assert.equal(report.title, "Done");
+    assert.match(report.text, /18 seats/);
+  } });
+})();

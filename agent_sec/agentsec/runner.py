@@ -1,0 +1,356 @@
+"""Run Manager: one request in, one honest report out."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from pathlib import Path
+from typing import Callable
+
+import aiohttp
+
+from . import domain
+from .audit import AuditLog
+from .confirm import Confirmer
+from .drivers.base import Driver, DriverError
+from .executor import Executor, PageChanged, page_state
+from .gate import PolicyGate
+from .grounding import GroundingError, resolve
+from .journal import Journal
+from .models import ActionType, Decision, Element, Goal, Observation, StepProposal, Table, Verdict
+from .planner import Planner, PlannerError
+from .sanitizer import Sanitizer, detect, load_judge, redact_pii
+from .vault import Vault
+from .verifier import SessionLost, State, check, check_answer, read_state
+
+MAX_SIGN_INS = 4
+MAX_REFUSALS = 6
+READ_ONLY_MODE = "This needs an action on the portal, and the read-only mode cannot act. Nothing was changed."
+
+
+class Stop(Exception):
+    """Ends the run with a verdict."""
+
+    def __init__(self, done: bool, summary: str):
+        self.done, self.summary = done, summary
+
+
+class Run:
+    def __init__(
+        self,
+        *,
+        request: str,
+        portal_url: str,
+        driver: Driver,
+        planner: Planner,
+        confirmer: Confirmer,
+        vault: Vault,
+        folder: Path,
+        on_event: Callable[[dict], None] = lambda e: None,
+        portal_api: str = "",
+    ):
+        self.run_id = f"run_{secrets.token_hex(6)}"
+        self.task_id = f"task_{secrets.token_hex(4)}"
+        self.request, self.portal_url = request.strip(), portal_url
+        self.goal: Goal = domain.build_goal(self.request)
+        self.driver, self.planner, self.confirmer, self.vault = driver, planner, confirmer, vault
+        self.folder, self.on_event, self.portal_api = folder, on_event, portal_api.rstrip("/")
+        self.sanitizer = Sanitizer(load_judge())
+        self.journal = Journal(folder / "journal.jsonl")
+        self.gate = PolicyGate(self.run_id, self.request, self.goal, self.journal, driver.firewall)
+        self.driver.verify_token = self.gate.verify_token
+        self.executor = Executor(driver, self.gate, self.journal)
+        self.audit = AuditLog(folder / "audit" / f"{self.run_id}.jsonl", self.run_id)
+        self.creds: str | None = None
+        self.view: Driver | None = None
+        self.before = State([])
+        self.tables: dict[tuple[str, tuple[str, ...]], Table] = {}
+        self.seen: list[Observation] = []
+        self.history: list[str] = []
+        self.course = self.goal.course
+        self.sign_ins = 0
+        self.sent = False  # has any irreversible action been dispatched?
+
+    # ------------------------------------------------------------------ public
+
+    async def run(self) -> dict:
+        try:
+            await self._loop()
+            raise Stop(False, "The run ended without a result.")
+        except Stop as s:
+            done, summary = s.done, s.summary
+        except (DriverError, PlannerError, PermissionError, SessionLost) as e:
+            done, summary = False, self._uncertain(f"The run stopped: {e or 'the portal signed the session out'}.")
+        except Exception as e:
+            done, summary = False, self._uncertain(f"The run stopped because of an internal error ({type(e).__name__}).")
+        finally:
+            self.vault.revoke(self.creds)
+        report = {"task_id": self.task_id, "status": "done" if done else "not_done", "summary": redact_pii(summary)}
+        self._log("report", "READ_ONLY", report["status"], summary=report["summary"])
+        await self._deliver(report)
+        self.on_event({"type": "report", "report": report, "run_id": self.run_id})
+        return report
+
+    def _uncertain(self, text: str) -> str:
+        if self.sent:
+            text += " An action had already been sent, and its outcome is not known. Check the portal before trying again."
+        return text
+
+    async def _deliver(self, report: dict) -> None:
+        (self.folder / "reports").mkdir(parents=True, exist_ok=True)
+        (self.folder / "reports" / f"{self.run_id}.json").write_text(json.dumps(report, indent=2), "utf-8")
+        if not self.portal_api:
+            return
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
+                for path, body in (("audit", {"run_id": self.run_id, "entries": self.audit.entries}), ("report", report)):
+                    async with http.post(f"{self.portal_api}/api/{path}", json=body) as r:
+                        r.raise_for_status()
+        except (aiohttp.ClientError, TimeoutError) as e:
+            self.on_event({"type": "note", "text": f"The report was saved here but could not be sent ({type(e).__name__})."})
+
+    # ----------------------------------------------------------------- helpers
+
+    def _log(self, step: str, action_type: str, result: str, **extra) -> None:
+        entry = self.audit.write(step, action_type, result, **extra)
+        self.on_event({"type": "step", "entry": entry})
+
+    async def _observe(self) -> tuple[Observation, Observation]:
+        raw = await self.driver.snapshot()
+        if raw.login_required or raw.status in (401, 440):
+            raise SessionLost
+        obs = self.sanitizer.sanitize(raw)
+        for t in obs.tables:
+            self.tables[(t.title, tuple(t.headers))] = t
+        self.seen.append(obs)
+        return raw, obs
+
+    async def _sign_in(self) -> None:
+        self.sign_ins += 1
+        if self.sign_ins > MAX_SIGN_INS:
+            raise Stop(False, self._uncertain("The portal kept signing the session out, so I stopped."))
+        if self.creds is None:
+            self.creds = self.vault.lease(self.portal_url)
+            if self.creds is None:
+                raise Stop(False, "The portal needs a sign-in, and no login is saved for this address.")
+        ok = await self.driver.reauthenticate(self.vault, self.creds)
+        self._log("sign-in", "READ_ONLY", "signed_in" if ok else "sign_in_failed")
+        if not ok:
+            raise Stop(False, self._uncertain("The portal did not accept the saved login."))
+
+    async def _state(self) -> State:
+        """Fresh records, signing in again if the session ended."""
+        if self.view is None:
+            self.view = await self.driver.verifier_view()
+        while True:
+            try:
+                state = await read_state(self.view, self.sanitizer, self.goal)
+                for t in state.tables:
+                    self.tables[(t.title, tuple(t.headers))] = t
+                return state
+            except SessionLost:
+                await self._sign_in()
+
+    def _facts(self) -> list[str]:
+        if self.goal.kind != "register":
+            return []
+        good, bad = domain.feasibility(self.goal, list(self.tables.values()))
+        if good is None:
+            return []
+        facts = [f"courses that satisfy the request: {', '.join(sorted(good)) or 'none'}"]
+        if bad:
+            facts.append("not possible: " + ", ".join(f"{k} ({v})" for k, v in sorted(bad.items())))
+        return facts
+
+    # -------------------------------------------------------------------- loop
+
+    async def _loop(self) -> None:
+        self._log("attach", "READ_ONLY", "attached", driver=self.driver.label())
+        self.on_event({"type": "started", "run_id": self.run_id, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        raw = await self.driver.snapshot()
+        if raw.login_required or raw.status in (401, 440):
+            await self._sign_in()
+        self.before = await self._state()
+        self._check_start()
+
+        refusals = 0
+        for n in range(1, self.goal.max_steps + 1):
+            step_id = f"s{n}"
+            try:
+                raw, obs = await self._observe()
+            except SessionLost:
+                await self._sign_in()
+                self.history.append(f"{step_id}: the session had ended; signed in again, so any form must be filled in again")
+                continue
+            step = await self.planner.propose(self.request, self.goal, obs, self.history, self._facts(), step_id)
+            if step.parameters.action == "finish":
+                await self._finish(step, obs)
+                refusals += 1
+            elif await self._step(step, raw, obs):
+                refusals = 0
+            else:
+                refusals += 1
+            if refusals >= MAX_REFUSALS:
+                raise Stop(False, self._uncertain("I could not find a safe way to do this, so I stopped."))
+        raise Stop(False, self._uncertain(f"I did not finish within {self.goal.max_steps} steps."))
+
+    def _check_start(self) -> None:
+        """Preconditions that the portal's records already settle."""
+        goal = self.goal
+        if goal.kind == "leave" and not goal.dates:
+            raise Stop(False, "Please say which dates the leave is for.")
+        if goal.kind == "drop" and not goal.course:
+            raise Stop(False, "Please say which course to drop, by its code.")
+        enrolled = domain.enrolled_codes(self.before.tables)
+        if goal.kind == "drop" and enrolled is not None and self.before.complete and goal.course not in enrolled:
+            raise Stop(False, f"You are not enrolled in {goal.course}, so there is nothing to drop.")
+        if goal.course and goal.kind == "register" and goal.course in (enrolled or ()):
+            raise Stop(True, f"You were already enrolled in {goal.course}. Nothing was changed.")
+        if goal.kind == "leave" and check(goal, "", self.before, self.before).verdict is Verdict.APPLIED:
+            raise Stop(True, "A leave application for those dates was already on record. Nothing was changed.")
+
+    async def _finish(self, step: StepProposal, obs: Observation) -> None:
+        """The model may stop. What the report says is decided here."""
+        answer = redact_pii((step.parameters.answer or "").strip())[:500]
+        if self.goal.kind == "lookup":
+            result = check_answer(answer, self.seen)
+            self._log(step.step_id, "READ_ONLY", result.verdict.value, evidence_hash=obs.evidence_hash(), verified=result.evidence)
+            if result.verdict is Verdict.APPLIED and not detect(answer):
+                raise Stop(True, answer)
+            self.history.append(f"{step.step_id}: finish was not accepted, {result.evidence}. Copy the figures from one row, or look at another page")
+            if sum("finish was not accepted" in h for h in self.history) >= 3:
+                raise Stop(False, "I could not find an answer on the portal that I can back up with its records.")
+            return
+        if self.goal.kind == "register":
+            good, bad = domain.feasibility(self.goal, list(self.tables.values()))
+            if good:
+                told = sum("still possible" in h for h in self.history)
+                if told < 2 and not self.sent:
+                    self._log(step.step_id, "READ_ONLY", "finish_refused", policy_decision="deny", evidence_hash=obs.evidence_hash())
+                    self.history.append(f"{step.step_id}: finish was not accepted, the request is still possible with {', '.join(sorted(good))}")
+                    return
+            elif good is not None:
+                why = "; ".join(f"{k}: {v}" for k, v in sorted(bad.items()))
+                if self.goal.course:
+                    raise Stop(False, f"{self.goal.course} cannot be registered: {bad.get(self.goal.course, 'the portal does not offer it')}.")
+                raise Stop(False, f"No elective meets your request. {why}." if why else "No elective is on offer.")
+        said = answer if answer and not detect(answer) else ""
+        raise Stop(False, self._uncertain("The task was not completed." + (f" The planner's reason, which is not verified: {said}" if said else "")))
+
+    async def _step(self, step: StepProposal, raw: Observation, obs: Observation) -> bool:
+        """Carry out one proposal. False when it was refused."""
+        sid, action = step.step_id, step.parameters.action
+        target = step.target_semantic.model_dump() if step.target_semantic else None
+        index: int | None = None
+        clean: Element | None = None
+        base = {"target_semantic": target, "evidence_hash": obs.evidence_hash(), "injection_flags": obs.injection_flags, "action": action}
+
+        if action != "observe":
+            try:
+                if step.target_semantic is None:
+                    raise GroundingError("target_semantic is required")
+                index = resolve(obs, step.target_semantic)
+                clean = obs.elements[index]
+            except GroundingError as e:
+                self._log(sid, "READ_ONLY", f"target_{e.code}", policy_decision="deny", reasons=[str(e)], **base)
+                self.history.append(f"{sid}: {_echo(step)} -> not done, {e}")
+                return False
+
+        state = page_state(raw, index)
+        decision = self.gate.validate(step, obs, clean, list(self.tables.values()), state)
+        if not decision.allowed:
+            self._log(sid, decision.action_type.value, "blocked", policy_decision="deny", reasons=decision.reasons, **base)
+            self.history.append(f"{sid}: {_echo(step)} -> refused by the policy gate: {'; '.join(decision.reasons)}")
+            return False
+
+        if not self.driver.can_act and action in ("type", "select"):
+            self._log(sid, "READ_ONLY", "blocked", policy_decision="deny", reasons=["read-only driver"], **base)
+            raise Stop(False, READ_ONLY_MODE)
+        if decision.action_type is ActionType.READ_ONLY:
+            return await self._read_only(step, decision, raw, index, base)
+        assert index is not None and clean is not None
+        await self._irreversible(step, decision, raw.elements[index], clean, obs, state, base)
+        return True
+
+    async def _read_only(self, step: StepProposal, decision: Decision, raw: Observation, index: int | None, base: dict) -> bool:
+        sid = step.step_id
+        try:
+            result = await self.executor.read_only(step, decision, raw.elements[index] if index is not None else None)
+        except DriverError as e:
+            self._log(sid, "READ_ONLY", "failed", policy_decision="allow", reasons=[str(e)], **base)
+            self.history.append(f"{sid}: {_echo(step)} -> failed, the browser reported a problem")
+            return False
+        self._log(sid, "READ_ONLY", result, policy_decision="allow", **base)
+        if result.startswith("saved:") and self.goal.kind == "download":
+            path = self.driver.downloads / result.removeprefix("saved:")  # type: ignore[attr-defined]
+            if path.is_file() and path.stat().st_size > 0:
+                raise Stop(True, f"The file was downloaded and saved as {path}.")
+            raise Stop(False, "The portal returned an empty file.")
+        if result == "blocked_write":
+            self.history.append(f"{sid}: {_echo(step)} -> the page tried to change something without approval, and that was blocked")
+            return False
+        self.history.append(f"{sid}: {_echo(step)} -> ok")
+        return step.parameters.action != "observe"
+
+    async def _irreversible(self, step: StepProposal, decision: Decision, target: Element, clean: Element, obs: Observation, state: str, base: dict) -> None:
+        sid = step.step_id
+        if not self.driver.can_act:
+            self._log(sid, "IRREVERSIBLE", "blocked", policy_decision="deny", reasons=["read-only driver"], **base)
+            raise Stop(False, READ_ONLY_MODE)
+
+        approved = await self.confirmer.ask(
+            run_id=self.run_id, step_id=sid, action_hash=decision.action_hash,
+            action_description=decision.description, warnings=decision.warnings,
+        )
+        if not approved:
+            self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, **base)
+            tail = " Nothing was changed." if not self.sent else " An earlier step of this run had already been sent."
+            raise Stop(False, f"You did not approve this action, so it was not done: {decision.description}.{tail}")
+        self.gate.record_approval(decision.action_hash)
+
+        codes = domain.course_codes(f"{clean.name} ; {clean.scope} ; " + " ; ".join(e.value or "" for e in obs.elements if clean.form and e.form == clean.form))
+        self.course = self.goal.course or (codes[0] if codes else self.course)
+        problem = ""
+        already = self.sent
+        try:
+            self.sent = True
+            await self.executor.irreversible(step, decision, target, obs, clean, state)
+        except PageChanged as e:
+            self.sent = already
+            self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="approved", reasons=[str(e)], description=decision.description, **base)
+            self.history.append(f"{sid}: {_echo(step)} -> not sent, the page changed after approval; look again")
+            return
+        except DriverError as e:
+            problem = str(e)  # sent or not, only the portal's records can tell
+
+        lost = False
+        try:
+            await self._observe()
+        except (SessionLost, DriverError):
+            lost = True
+            await self._sign_in()
+        result = check(self.goal, self.course, self.before, await self._state())
+        self.journal.result(self.run_id, sid, result.verdict.value)
+        self._log(
+            sid, "IRREVERSIBLE", result.verdict.value, policy_decision="confirm", confirmation_status="approved",
+            description=decision.description, verified=result.evidence, reasons=[problem] if problem else [], recovered=lost, **base,
+        )
+        if result.verdict is Verdict.APPLIED:
+            raise Stop(True, f"I checked the portal's records: {result.evidence}.")
+        if result.verdict is Verdict.INDETERMINATE:
+            raise Stop(False, f"The action was sent, but I could not confirm the outcome: {result.evidence}. Check the portal before trying again.")
+        if lost or problem:
+            # Proved not applied, so it may be tried again, with a new confirmation.
+            self.gate.release(clean, obs)
+            self.history.append(f"{sid}: {_echo(step)} -> the session ended before it took effect ({result.evidence}); start it again")
+        else:
+            self.history.append(f"{sid}: {_echo(step)} -> sent, but the records show no change yet ({result.evidence}). Do not repeat it. If this page asks for a further step, do that, otherwise finish")
+
+
+def _echo(step: StepProposal) -> str:
+    """The model's own words back to it. Nothing from the page is added outside the wrapper."""
+    p, t = step.parameters, step.target_semantic
+    text = p.action
+    if t:
+        text += f" {t.role} {json.dumps(t.name[:80])}" + (f" within {json.dumps(t.within[:80])}" if t.within else "")
+    return text + (f" value {json.dumps(p.value[:80])}" if p.value else "")

@@ -1,0 +1,110 @@
+# Safe Portal Agent
+
+A browser agent for college portals. You say what you want in plain words, for example
+*"Register me for an open elective that doesn't clash with my timetable, and tell me if none is available."*
+An NVIDIA-hosted model proposes each step. Ordinary code decides whether the step is allowed, asks you
+before anything that cannot be undone, and checks the portal's own records before it says "done".
+
+## Start it
+
+You need Python 3.11 or newer and Chrome, Edge or Firefox.
+
+```bash
+cd agent_sec
+pip install -r requirements.txt
+
+export NVIDIA_API_KEY="your key"        # PowerShell: $env:NVIDIA_API_KEY = "your key"
+python -m agentsec serve
+```
+
+It prints a pairing code and a link that opens the panel in any browser.
+
+**Install the extension (Chrome, Edge, Brave).** Open `chrome://extensions`, turn on Developer mode, choose
+*Load unpacked* and pick `agent_sec/extension`. Click the toolbar icon, open Settings and paste the pairing code.
+
+**Firefox.** Run `python extension/build.py`, open `about:debugging#/runtime/this-firefox`, choose
+*Load Temporary Add-on* and pick `dist/firefox/manifest.json`.
+
+**Safari.** On a Mac with Xcode, run `python extension/build.py`, then `xcrun safari-web-extension-converter dist/chromium`.
+
+**Try it safely first** on the practice portal, in a second terminal:
+
+```bash
+python -m portal.app --layout random --trap inject_visible --trap logout_after_apply
+```
+
+Save the login it prints under Settings, with the address `http://127.0.0.1:8800`. `python -m portal.app --help` lists all 14 traps.
+
+**From the terminal, without the panel:**
+
+```bash
+python -m agentsec login https://portal.college.edu
+python -m agentsec run "how many seats are left in CS-305?" --url https://portal.college.edu
+```
+
+## Two ways to work
+
+| Panel setting | What happens |
+| :--- | :--- |
+| **This tab** | The extension works in the tab you are looking at, with your own sign-in. |
+| **Chrome / Edge / Firefox / WebKit, separate window** | The agent opens a fresh browser profile and deletes it afterwards. It signs in with the login you saved. |
+| **No browser** | Reads pages and downloads files. It refuses every action. |
+
+If the chosen browser cannot be used, the agent asks before it uses another one.
+
+## How a request flows
+
+```
+your request -> goal -> planner (model) -> policy gate -> your yes or no -> executor -> browser
+                           ^                                                              |
+                           +---- sanitized page <---- sanitizer <------ page snapshot <---+
+                                                                 verifier -> report + audit log
+```
+
+| Threat | What stops it | Code |
+| :--- | :--- | :--- |
+| Orders planted in a page, notice, file or hidden text | Matched on a de-obfuscated copy and removed. The model gets one wrapped string and nothing else | `sanitizer.py`, `attachments.py` |
+| A model that is fooled anyway | The gate classifies each step itself, ties it to your request, and checks seats and clashes from the portal's tables | `gate.py`, `domain.py` |
+| An action you did not approve | `POST /api/confirm` for one action, then a single-use signed token, recorded on disk before it is used | `confirm.py`, `executor.py`, `journal.py` |
+| A button that does more than it says | Writes are blocked in the browser itself except during an approved action | `drivers/base.py`, `extension/panel.js` |
+| The page changing while you decide | The control and its form are read again just before the click and must match exactly | `executor.py` |
+| A false "success" message | The enrolled list, seat count, leave list or receipts are read again in a second tab | `verifier.py` |
+| Acting twice after a logout | Signs in, checks whether the action took effect, and asks again only if it did not | `runner.py` |
+| Leaking your password | Encrypted vault, tied to one site address, never in prompts or logs | `vault.py` |
+| A changed layout | Controls are found by role, name and row, never by id, class or XPath | `grounding.py`, `extension/extractor.js` |
+
+Runs are stored in `~/.agentsec` (set `AGENTSEC_HOME` to move it): `audit/*.jsonl`, `reports/`, `downloads/`, `journal.jsonl`.
+
+## Settings
+
+| Variable | Use |
+| :--- | :--- |
+| `NVIDIA_API_KEY` | Required. Read from the environment only and never written to disk. |
+| `NVIDIA_MODEL` | Model to use. Without it, the first available one in `planner.PREFERRED`. |
+| `NVIDIA_BASE_URL` | Another OpenAI-compatible service. |
+| `AGENTSEC_VAULT_PASSPHRASE` | Derives the vault key from a passphrase instead of a key file. |
+| `AGENTSEC_JUDGE` | Optional semantic check such as PromptShield, as `module:function` returning a score from 0 to 1. Off by default. |
+| `AGENTSEC_CHROMIUM`, `AGENTSEC_EDGE`, `AGENTSEC_FIREFOX`, `AGENTSEC_WEBKIT_DRIVER` | Browser paths, when they are not found on their own. |
+
+`--portal-api URL` also sends the report and audit log to `URL/api/report` and `URL/api/audit`. It is off by default,
+so a real portal is never sent your log.
+
+## Tests
+
+```bash
+python -m pytest tests                 # code, attacks, and full runs in each installed browser
+node tests/extension_e2e.cjs           # the real extension in Chromium (needs the playwright package)
+python tests/live_nvidia.py            # the real model on the practice portal (needs NVIDIA_API_KEY)
+```
+
+The first two use a scripted planner. They show what the surrounding code guarantees, not how well a model plans.
+
+## Known limits
+
+- **The model sees your page.** Names, marks and other page text go to NVIDIA. Only e-mail addresses, phone numbers, roll numbers and secrets are masked.
+- **Real portals vary.** The verifier recognises tables and cards by English titles such as "My courses" and "Leave applications". On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
+- **Safari and WebKit cannot block writes** through their automation protocol, so the agent asks before every unrecognised button there. It has been tested with WebKitGTK on Linux, not with Safari.
+- **In "This tab" mode** the agent uses your own profile, not an isolated one. During a run, other tabs cannot submit forms to the portal either.
+- **Frames and closed shadow DOM** are not read, so controls inside them are not found.
+- **The vault key file** protects the logins from other users of the computer, not from programs running as you. A passphrase is stronger.
+- The panel talks to the agent over a paired connection on 127.0.0.1 rather than native messaging, so that one build works in every browser.

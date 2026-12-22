@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Safe Portal Agent",
+  "version": "1.0.0",
+  "description": "Does college portal tasks for you, and asks before anything that cannot be undone.",
+  "icons": { "128": "icons/icon128.png" },
+  "action": { "default_title": "Open Safe Portal Agent" },
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "panel.html" },
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "storage", "tabs", "scripting", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"]
+}
