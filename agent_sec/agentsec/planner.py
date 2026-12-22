@@ -18,10 +18,10 @@ from .sanitizer import planner_input
 BASE_URL = "https://integrate.api.nvidia.com/v1"
 # First one that the account can use wins. NVIDIA_MODEL overrides the list.
 PREFERRED = [
-    "nvidia/nemotron-3-super-120b-a12b",
     "nvidia/nemotron-3-ultra-550b-a55b",
-    "moonshotai/kimi-k2.6",
-    "meta/llama-3.3-70b-instruct",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "moonshotai/kimi-k3.1-pro",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
 ]
 
 SYSTEM = """You plan one step at a time for a browser agent that helps a student use a college portal.

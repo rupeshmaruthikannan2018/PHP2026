@@ -97,7 +97,7 @@ node tests/extension_e2e.cjs           # the real extension in Chromium (needs t
 python tests/live_nvidia.py            # the real model on the practice portal (needs NVIDIA_API_KEY)
 ```
 
-The first two use a scripted planner. They show what the surrounding code guarantees, not how well a model plans.
+The first two use a scripted planner (set `AGENTSEC_TEST_LIVE=1` to run the extension test with the real model). They show what the surrounding code guarantees, not how well a model plans.
 
 ## Known limits
 

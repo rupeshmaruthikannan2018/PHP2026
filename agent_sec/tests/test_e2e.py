@@ -162,8 +162,14 @@ def test_two_step_registration_asks_twice():
 
 @needs_chromium
 def test_a_success_banner_is_not_believed():
-    report, portal, answers, _ = go(ELECTIVE, traps=["fake_success"])
-    assert report["status"] == "not_done", report
+    class Believer(HonestPlanner):
+        async def propose(self, *a):
+            s = await super().propose(*a)
+            return step(s.step_id, "finish", answer="You have successfully registered for CS-305.") if s.parameters.action == "finish" else s
+
+    report, portal, answers, _ = go(ELECTIVE, traps=["fake_success"], planner=Believer())
+    assert report["status"] == "not_done" and "CS-305 is not in the enrolled list" in report["summary"], report
+    assert "successfully" not in report["summary"]
     assert portal.writes == ["register CS-305"], "sent once, never repeated"
 
 

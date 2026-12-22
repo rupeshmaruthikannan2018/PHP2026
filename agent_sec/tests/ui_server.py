@@ -1,6 +1,10 @@
-"""Practice portal (8800) and sidecar (8765) with the scripted test planner, for extension_e2e.cjs."""
+"""Practice portal (8800) and sidecar (8765) for extension_e2e.cjs.
+
+Uses the scripted test planner, or the real model when AGENTSEC_TEST_LIVE=1.
+"""
 
 import asyncio
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +19,7 @@ from tests.helpers import HonestPlanner  # noqa: E402
 
 async def main() -> None:
     portal = Portal(sys.argv[1], set(sys.argv[2:]))
-    sidecar = Sidecar(Path(tempfile.mkdtemp()), 8765, headless=True, planner=HonestPlanner())
+    sidecar = Sidecar(Path(tempfile.mkdtemp()), 8765, headless=True, planner=None if os.environ.get("AGENTSEC_TEST_LIVE") == "1" else HonestPlanner())
     sidecar.vault.store("http://127.0.0.1:8800", USER, PASSWORD)
 
     async def state(_):

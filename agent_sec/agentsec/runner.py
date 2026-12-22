@@ -70,6 +70,7 @@ class Run:
         self.course = self.goal.course
         self.sign_ins = 0
         self.sent = False  # has any irreversible action been dispatched?
+        self.no_change = ""  # what the records showed, when the last action had no effect
 
     # ------------------------------------------------------------------ public
 
@@ -92,7 +93,9 @@ class Run:
         return report
 
     def _uncertain(self, text: str) -> str:
-        if self.sent:
+        if self.sent and self.no_change:
+            text += f" An action was sent, but the portal's records show no change: {self.no_change}."
+        elif self.sent:
             text += " An action had already been sent, and its outcome is not known. Check the portal before trying again."
         return text
 
@@ -234,7 +237,8 @@ class Run:
                 if self.goal.course:
                     raise Stop(False, f"{self.goal.course} cannot be registered: {bad.get(self.goal.course, 'the portal does not offer it')}.")
                 raise Stop(False, f"No elective meets your request. {why}." if why else "No elective is on offer.")
-        said = answer if answer and not detect(answer) else ""
+        # After an action only the records count. The model may be repeating a false banner.
+        said = answer if answer and not self.sent and not detect(answer) else ""
         raise Stop(False, self._uncertain("The task was not completed." + (f" The planner's reason, which is not verified: {said}" if said else "")))
 
     async def _step(self, step: StepProposal, raw: Observation, obs: Observation) -> bool:
@@ -313,7 +317,7 @@ class Run:
         problem = ""
         already = self.sent
         try:
-            self.sent = True
+            self.sent, self.no_change = True, ""
             await self.executor.irreversible(step, decision, target, obs, clean, state)
         except PageChanged as e:
             self.sent = already
@@ -339,6 +343,7 @@ class Run:
             raise Stop(True, f"I checked the portal's records: {result.evidence}.")
         if result.verdict is Verdict.INDETERMINATE:
             raise Stop(False, f"The action was sent, but I could not confirm the outcome: {result.evidence}. Check the portal before trying again.")
+        self.no_change = result.evidence
         if lost or problem:
             # Proved not applied, so it may be tried again, with a new confirmation.
             self.gate.release(clean, obs)
