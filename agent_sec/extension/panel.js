@@ -121,12 +121,14 @@
         problem(m.text);
         if (running && !$("steps").children.length) finish(null);
         break;
-      case "started": addStep(`Started in ${m.driver.match(/browser=(\S+)/)?.[1] || "the browser"}`, "", "look"); break;
+      case "started":
+        if (m.request) $("asked").textContent = $("request").value = m.request; // without any password
+        addStep(`Started in ${m.driver.match(/browser=(\S+)/)?.[1] || "the browser"}`, "", "look"); break;
       case "note": if (/failed/.test(m.text)) addStep("That browser did not start", m.text, "blocked"); break;
       case "step": step(m.entry); break;
       case "confirm": ask(m); break;
       case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
-      case "report": finish(m.report); break;
+      case "report": finish(m.report, m.portal); break;
       case "driver_call": driverCall(m); break;
     }
   }
@@ -262,7 +264,7 @@
       const outcome = {
         APPLIED: "Approved and confirmed in the portal's records.", NOT_APPLIED: "Approved and sent, but the records show no change.",
         INDETERMINATE: "Approved and sent, but the outcome could not be confirmed.",
-        not_sent: e.confirmation_status === "denied" ? "You said no, so it was not sent." : "Not sent, because the page changed after you approved.",
+        not_sent: e.confirmation_status === "denied" ? e.reasons[0] || "You said no, so it was not sent." : "Not sent, because the page changed after you approved.",
       }[e.result];
       return addStep(e.description || name, outcome, e.result === "APPLIED" ? "act" : "blocked");
     }
@@ -271,11 +273,12 @@
       return addStep(`Blocked: ${e.action} ${name}`, why, "blocked");
     }
     if (e.result === "failed") return addStep(`Could not ${e.action} ${name}`, e.reasons.join("; "), "blocked");
+    if (e.result === "no_step") return;
     const words = { click: `Opened ${name}`, type: `Filled in ${name}`, select: `Chose an option in ${name}`, observe: "Looked at the page" };
     addStep(words[e.action] || "Checked the answer against the portal", flagged, "look");
   }
 
-  function finish(report) {
+  function finish(report, portal) {
     running = false;
     refresh();
     closeQuestion();
@@ -290,6 +293,7 @@
     $("report").dataset.status = report.status;
     $("report").querySelector("h2").textContent = report.status === "done" ? "Done" : "Not done";
     $("report").querySelector("p").textContent = report.summary;
+    $("portal-report").textContent = portal || "";
     $("report").hidden = false;
     $("again").focus();
   }

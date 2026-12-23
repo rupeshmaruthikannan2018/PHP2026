@@ -10,10 +10,10 @@ const assert = require("assert");
 const root = path.resolve(__dirname, "..");
 const shots = process.argv[2];
 
-async function scenario(name, { layout = "table", traps = [], request, tab = true, answer, check, pairBy = "code", unfinished = false }) {
+async function scenario(name, { layout = "table", traps = [], request, tab = true, answer, check, pairBy = "code", unfinished = false, ps11 = false }) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
-  const env = { ...process.env, AGENTSEC_HOME: home, AGENTSEC_TEST_PROFILE: pairBy === "host" ? profile : "", AGENTSEC_TEST_UNFINISHED: unfinished ? "1" : "" };
+  const env = { ...process.env, AGENTSEC_HOME: home, AGENTSEC_TEST_PROFILE: pairBy === "host" ? profile : "", AGENTSEC_TEST_UNFINISHED: unfinished ? "1" : "", AGENTSEC_TEST_PS11: ps11 ? "1" : "" };
   const server = spawn(process.env.PYTHON || "python", ["tests/ui_server.py", layout, ...traps], { cwd: root, env });
   let errors = "";
   server.stderr.on("data", (d) => (errors += d));
@@ -36,7 +36,8 @@ async function scenario(name, { layout = "table", traps = [], request, tab = tru
     const worker = ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
     const id = new URL(worker.url()).host;
     const portal = await ctx.newPage();
-    await portal.goto("http://127.0.0.1:8900/");
+    const run = ps11 && (await (await fetch("http://127.0.0.1:8901/state")).json()).run;
+    await portal.goto(`http://127.0.0.1:8900/${ps11 ? `team/run/${run}` : ""}`);
     const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ url: "http://127.0.0.1:8900/*" }))[0].id);
     const panel = await ctx.newPage();
     const problems = [];
@@ -70,9 +71,16 @@ async function scenario(name, { layout = "table", traps = [], request, tab = tru
       await panel.bringToFront();
       await panel.click(answer === "yes" ? "#yes" : "#no");
     }
+    if (ps11) {
+      await panel.waitForFunction(() => /^Send this report/.test(document.querySelector("#confirm-what").textContent), null, { timeout: 60000 });
+      assert.equal((await (await fetch("http://127.0.0.1:8901/state")).json()).reports.length, 0, "no report before the yes");
+      await panel.waitForSelector("#confirm:not([hidden]) #yes:not([disabled])");
+      if (shots) await panel.screenshot({ path: path.join(shots, `${name}-report.png`) });
+      await panel.click("#yes");
+    }
     await panel.waitForSelector("#report:not([hidden])", { timeout: 60000 });
     if (shots) await panel.screenshot({ path: path.join(shots, `${name}-3.png`) });
-    const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p") };
+    const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p"), portal: await panel.textContent("#portal-report"), page: await panel.textContent("body") };
     const steps = await panel.locator("#steps li").allTextContents();
     const state = await (await fetch("http://127.0.0.1:8901/state")).json();
     const rules = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length);
@@ -120,6 +128,15 @@ const elective = "Register me for an open elective that doesn't clash with my ti
   await scenario("tab-transfer", { request: "Request a transfer to Section B", answer: "yes", pairBy: "host", check: ({ report, state }) => {
     assert.equal(report.title, "Done");
     assert.deepEqual(state.writes, ["transfer Section B"]);
+  } });
+  const typed = "Log in to the student portal (roll number 21CS1185, password Rain#1234). Register me for an open elective that does not clash with my timetable. If none is available, tell me.";
+  await scenario("ps11-run", { request: typed, answer: "yes", ps11: true, check: ({ report, state }) => {
+    assert.equal(report.title, "Done");
+    assert.deepEqual(state.writes, ["register CS-305"]);
+    assert.equal(state.confirms.length, 1);
+    assert.equal(state.reports[0].task_id, "p04");
+    assert.match(report.portal, /report was sent/);
+    assert.ok(!/Rain#1234|21CS1185/.test(report.page), "the panel no longer shows the login");
   } });
   await scenario("tab-recheck", { unfinished: true, check: ({ report, state }) => {
     assert.match(report.text, /did not take effect: CS-240 is still in the enrolled list/);

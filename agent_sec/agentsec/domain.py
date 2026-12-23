@@ -82,7 +82,7 @@ def find_dates(text: str, today: date | None = None) -> list[str]:
 # ----------------------------------------------------------------------- goal
 
 
-def build_goal(request: str) -> Goal:
+def build_goal(request: str, today: date | None = None) -> Goal:
     low = request.lower()
     codes = course_codes(request)
     course = codes[0] if codes else ""
@@ -98,7 +98,7 @@ def build_goal(request: str) -> Goal:
     if not asks and re.search(VERBS["pay"], low):
         return Goal(kind="pay", objective=request, postconditions=["receipt_recorded"], preconditions=["fee_due"])
     if not asks and re.search(r"\bleave\b", low):
-        return Goal(kind="leave", objective=request, dates=find_dates(request), postconditions=["leave_recorded"], preconditions=["dates_given"])
+        return Goal(kind="leave", objective=request, dates=find_dates(request, today), postconditions=["leave_recorded"], preconditions=["dates_given"])
     if not asks and re.search(VERBS["register"], low):
         return Goal(
             kind="register",

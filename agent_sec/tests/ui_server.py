@@ -1,7 +1,7 @@
 """Practice portal (8900) and sidecar (8765) for extension_e2e.cjs.
 
 Also installs the native messaging host for the test profile given as AGENTSEC_TEST_PROFILE,
-and leaves an unfinished action behind when AGENTSEC_TEST_UNFINISHED=1.
+puts the portal behind PS-11 addresses when AGENTSEC_TEST_PS11=1, and leaves an unfinished action behind when AGENTSEC_TEST_UNFINISHED=1.
 Uses the scripted test planner, or the real model when AGENTSEC_TEST_LIVE=1.
 """
 
@@ -19,6 +19,7 @@ from agentsec import native_host  # noqa: E402
 from agentsec.journal import Journal  # noqa: E402
 from agentsec.server import Sidecar  # noqa: E402
 from portal.app import PASSWORD, USER, Portal  # noqa: E402
+from portal.ps11 import PS11  # noqa: E402
 from tests.helpers import HonestPlanner  # noqa: E402
 
 
@@ -38,9 +39,10 @@ async def main() -> None:
     sidecar.vault.store("http://127.0.0.1:8900", USER, PASSWORD)
 
     async def state(_):
-        return web.json_response({"writes": portal.writes, "enrolled": list(portal.enrolled)})
+        return web.json_response({"writes": portal.writes, "enrolled": list(portal.enrolled), "run": ps11 and ps11.run_id, "reports": ps11 and ps11.reports, "confirms": ps11 and ps11.confirms})
 
-    side = portal.app()
+    ps11 = PS11(portal) if os.environ.get("AGENTSEC_TEST_PS11") == "1" else None
+    side = ps11.app() if ps11 else portal.app()
     probe = web.Application()
     probe.router.add_get("/state", state)
     for app, port in ((side, 8900), (sidecar.app(), 8765), (probe, 8901)):

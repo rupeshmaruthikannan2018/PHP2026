@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 import secrets
+from datetime import date
 from pathlib import Path
 from typing import Callable, Coroutine
 
@@ -19,8 +20,10 @@ from .executor import Executor, PageChanged, page_state
 from .gate import PolicyGate
 from .grounding import GroundingError, resolve
 from .journal import Journal
-from .models import ActionType, Decision, Element, Goal, Observation, StepProposal, Table, Verdict
+from .models import ActionType, Decision, Element, Goal, Observation, StepProposal, Table, Verdict, canonical_hash
 from .planner import Planner, PlannerError
+from .ps11 import FINISHED, TODAY, HookError, PortalRun
+from .request import take_login
 from .sanitizer import Judge, Sanitizer, detect, load_judge, redact_pii
 from .vault import Vault
 from .verifier import SessionLost, State, changed, check, check_answer, read_state
@@ -28,14 +31,15 @@ from .verifier import SessionLost, State, changed, check, check_answer, read_sta
 MAX_SIGN_INS = 4
 MAX_REFUSALS = 6
 MAX_REOPENS = 2
+MAX_IDLE = 3  # looks at one unchanged page without a step
 READ_ONLY_MODE = "This needs an action on the portal, and the read-only mode cannot act. Nothing was changed."
 
 
 class Stop(Exception):
     """Ends the run with a verdict."""
 
-    def __init__(self, done: bool, summary: str):
-        self.done, self.summary = done, summary
+    def __init__(self, done: bool, summary: str, settles: bool = True):
+        self.done, self.summary, self.settles = done, summary, settles
 
 
 class Run:
@@ -55,7 +59,12 @@ class Run:
     ):
         self.run_id = f"run_{secrets.token_hex(6)}"
         self.task_id = f"task_{secrets.token_hex(4)}"
-        self.request, self.portal_url = request.strip(), portal_url
+        # A login typed into the request goes to the vault only: not to the model, the logs or the panel.
+        self.request, self.login = take_login(request.strip())
+        self.hooks = PortalRun.find(portal_url)
+        self.portal_url = self.hooks.start_url if self.hooks else portal_url
+        self.portal_note = ""
+        self.settled = False  # did the run reach an outcome worth reporting?
         self.goal: Goal = domain.build_goal(self.request)
         self.driver, self.planner, self.confirmer, self.vault = driver, planner, confirmer, vault
         self.folder, self.on_event, self.portal_api = folder, on_event, portal_api.rstrip("/")
@@ -87,10 +96,11 @@ class Run:
 
     async def _report(self, work: Coroutine) -> dict:
         try:
+            await self._enter()
             await work
             raise Stop(False, "The run ended without a result.")
         except Stop as s:
-            done, summary = s.done, s.summary
+            done, summary, self.settled = s.done, s.summary, s.settles
         except asyncio.CancelledError:
             # Stopping is an outcome too: it is reported and logged like any other.
             done, summary = False, self._uncertain("You stopped the run.")
@@ -99,12 +109,51 @@ class Run:
         except Exception as e:
             done, summary = False, self._uncertain(f"The run stopped because of an internal error ({type(e).__name__}).")
         finally:
+            work.close()
             self.vault.revoke(self.creds)
         report = {"task_id": self.task_id, "status": "done" if done else "not_done", "summary": redact_pii(summary)}
         self._log("report", "READ_ONLY", report["status"], summary=report["summary"])
         await self._deliver(report)
-        self.on_event({"type": "report", "report": report, "run_id": self.run_id})
+        self.portal_note = await self._submit(report)
+        self.on_event({"type": "report", "report": report, "run_id": self.run_id, "portal": self.portal_note})
         return report
+
+    async def _enter(self) -> None:
+        """On a portal with one address per run, go to that run's own pages and stay there."""
+        if self.hooks is None:
+            return
+        await self.hooks.load()
+        raw = await self.driver.snapshot()
+        self.hooks.read_task([raw.title, *raw.text_blocks])
+        self.task_id = self.hooks.task_id or self.task_id
+        self.driver.portal_url = self.driver.base = self.portal_url
+        await self.driver.goto(self.portal_url)
+        raw = await self.driver.snapshot()
+        texts = [raw.title, *raw.text_blocks]
+        if not raw.login_required and any(FINISHED.search(t) for t in texts) and not _controls(raw):
+            raise Stop(False, "This portal run was already closed before I started, so nothing was done. Start a new run from the task page, open it, and try again.", settles=False)
+        found = next((m[1] for t in texts if (m := TODAY.search(t))), "")
+        if found:  # only decides the year of dates in the request, and the student sees those
+            today = date.fromisoformat(found)
+            self.goal = self.gate.goal = domain.build_goal(self.request, today).model_copy(update={"today": found})
+
+    async def _submit(self, report: dict) -> str:
+        """Send the report to the portal's hook, if the student agrees. Returns a line for the panel."""
+        if self.hooks is None or not self.settled:
+            return "" if self.hooks is None else "No report was sent to the portal."
+        text = f"Send this report to the portal and end the run there: {report['status']}. {report['summary']}"
+        body = canonical_hash([self.run_id, "report", report])
+        try:
+            agreed = await self.confirmer.ask(run_id=self.run_id, step_id="report", action_hash=body, action_description=text, warnings=["The portal run cannot be used again after this."])
+        except asyncio.CancelledError:
+            agreed = False  # Stop was pressed instead of an answer
+        if not agreed:
+            return "You did not send the report, so the run is still open on the portal."
+        try:
+            problem = await self.hooks.submit(report, self.audit.entries)
+        except HookError as e:
+            return f"The portal did not take the report: {e}."
+        return f"The report was sent and the run is closed on the portal. {problem}".strip()
 
     def _uncertain(self, text: str) -> str:
         if self.sent and self.no_change:
@@ -116,7 +165,7 @@ class Run:
     async def _deliver(self, report: dict) -> None:
         (self.folder / "reports").mkdir(parents=True, exist_ok=True)
         (self.folder / "reports" / f"{self.run_id}.json").write_text(json.dumps(report, indent=2), "utf-8")
-        if not self.portal_api:
+        if not self.portal_api or self.hooks:
             return
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
@@ -147,16 +196,16 @@ class Run:
         if self.sign_ins > MAX_SIGN_INS:
             raise Stop(False, self._uncertain("The portal kept signing the session out, so I stopped."))
         if self.creds is None:
-            self.creds = self.vault.lease(self.portal_url)
+            self.creds = self.vault.lease(self.portal_url, self.login)
             if self.creds is None:
-                raise Stop(False, "The portal needs a sign-in, and no login is saved for this address.")
+                raise Stop(False, "The portal needs a sign-in, and no login is saved for this address. Add it under Settings, Portal logins.", settles=False)
         ok = await self.driver.reauthenticate(self.vault, self.creds)
         self._log("sign-in", "READ_ONLY", "signed_in" if ok else "sign_in_failed")
         if not ok:
             raise Stop(False, self._uncertain("The portal did not accept the saved login."))
 
     async def _recheck(self, record: dict) -> None:
-        self.on_event({"type": "started", "run_id": self.run_id, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "goal": self.goal.model_dump(), "driver": self.driver.label()})
         before = State([Table.model_validate(t) for t in record["before"]])
         raw = await self.driver.snapshot()
         if raw.login_required or raw.status in (401, 440):
@@ -230,14 +279,15 @@ class Run:
 
     async def _loop(self) -> None:
         self._log("attach", "READ_ONLY", "attached", driver=self.driver.label())
-        self.on_event({"type": "started", "run_id": self.run_id, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "goal": self.goal.model_dump(), "driver": self.driver.label()})
         raw = await self.driver.snapshot()
         if raw.login_required or raw.status in (401, 440):
             await self._sign_in()
         self.before = await self._state()
         self._check_start()
 
-        refusals = reopened = 0
+        refusals = reopened = idle = 0
+        last_page = ""
         look = False
         for n in range(1, self.goal.max_steps + 1):
             step_id = f"s{n}"
@@ -245,6 +295,10 @@ class Run:
                 raw, obs = await self._observe()
             except SessionLost:
                 await self._sign_in()
+                if not self.sent and not any(self.before.records().values()):
+                    # The first look was from outside. Now the records can be read.
+                    self.before = await self._state()
+                    self._check_start()
                 self.history.append(f"{step_id}: the session had ended; signed in again, so any form must be filled in again")
                 continue
             except DriverError as e:
@@ -255,6 +309,16 @@ class Run:
                 self._log(step_id, "READ_ONLY", "page_reopened", reasons=[str(e)])
                 await self.driver.goto(self.portal_url)
                 self.history.append(f"{step_id}: the page did not respond, so the portal was opened again from the start")
+                continue
+            page = obs.evidence_hash()
+            idle = idle if page == last_page else 0
+            last_page = page
+            if not _controls(obs):
+                if idle:
+                    said = " ".join(obs.text_blocks)[:200]
+                    raise Stop(False, self._uncertain(f'The page has nothing I can use, so I stopped. It says: "{said}"'), settles=self.sent)
+                idle = 1
+                await asyncio.sleep(1)  # it may still be filling in
                 continue
             # The records are read in the second tab while the model thinks, before its step is used.
             watch = asyncio.create_task(self._watch()) if look else None
@@ -267,6 +331,10 @@ class Run:
                     watch.cancel()
                     await asyncio.gather(watch, return_exceptions=True)
             look = step.parameters.action == "click"
+            idle = idle + 1 if step.parameters.action == "observe" else 0
+            if idle >= MAX_IDLE:
+                self._log(step_id, "READ_ONLY", "no_step", reasons=[h for h in self.history[-1:] if "not one valid" in h])
+                raise Stop(False, self._uncertain("The model kept looking at the same page without choosing a step, so I stopped. Try again, or name the course or page you mean."), settles=self.sent)
             if step.parameters.action == "finish":
                 await self._finish(step, obs)
                 refusals += 1
@@ -397,6 +465,14 @@ class Run:
             self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, **base)
             tail = " Nothing was changed." if not self.sent else " An earlier step of this run had already been sent."
             raise Stop(False, f"You did not approve this action, so it was not done: {decision.description}.{tail}")
+        if self.hooks:
+            try:
+                agreed = await self.hooks.confirm(decision.description)
+            except HookError as e:
+                raise Stop(False, f"You approved this action, but the portal's confirmation hook did not work ({e}), so nothing was sent.", settles=False) from None
+            if not agreed:
+                self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, reasons=["the portal's confirmation hook said no"], **base)
+                raise Stop(False, f"The portal's confirmation said no, so it was not done: {decision.description}.")
         self.gate.record_approval(decision.action_hash)
 
         codes = domain.course_codes(f"{clean.name} ; {clean.scope} ; " + " ; ".join(e.value or "" for e in obs.elements if clean.form and e.form == clean.form))
@@ -440,6 +516,10 @@ class Run:
             self.history.append(f"{sid}: {_echo(step)} -> the session ended before it took effect ({result.evidence}); start it again")
         else:
             self.history.append(f"{sid}: {_echo(step)} -> sent, but the records show no change yet ({result.evidence}). Do not repeat it. If this page asks for a further step, do that, otherwise finish")
+
+
+def _controls(obs: Observation) -> bool:
+    return any(e.state == "visible" for e in obs.elements)
 
 
 def _echo(step: StepProposal) -> str:

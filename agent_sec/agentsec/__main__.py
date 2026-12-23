@@ -60,6 +60,8 @@ async def run_once(a: argparse.Namespace, folder: Path) -> int:
         if shield:
             shield.close()
     print(f"\n{report['status']}: {report['summary']}")
+    if run.portal_note:
+        print(run.portal_note)
     return 0 if report["status"] == "done" else 1
 
 

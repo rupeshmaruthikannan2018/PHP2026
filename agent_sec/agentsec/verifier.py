@@ -87,7 +87,7 @@ async def read_state(view: Driver, sanitizer: Sanitizer, goal: Goal) -> State:
             url = e.href.split("#")[0]
             if e.role != "link" or e.state != "visible" or e.attachment or url in seen or REDACTED in e.name:
                 continue
-            if not re.search(pattern, e.name.lower()) or _NEVER.search(e.name) or not url.startswith(view.origin + "/"):
+            if not re.search(pattern, e.name.lower()) or _NEVER.search(e.name) or not url.startswith(view.base):
                 continue
             if not link_is_navigation(e, view.firewall) or visited >= MAX_PAGES:
                 continue

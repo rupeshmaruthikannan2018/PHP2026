@@ -30,6 +30,7 @@ class Vault:
         folder.mkdir(parents=True, exist_ok=True)
         self._file = folder / "vault.bin"
         self._leases: dict[str, str] = {}
+        self._held: dict[str, tuple[str, str]] = {}  # logins given for one run, never written to disk
         self._fernet = Fernet(self._key())
 
     def _private_file(self, name: str, make) -> bytes:
@@ -74,17 +75,20 @@ class Vault:
     def origins(self) -> list[str]:
         return sorted(self._load())
 
-    def lease(self, url: str) -> str | None:
+    def lease(self, url: str, login: tuple[str, str] | None = None) -> str | None:
         """An opaque handle. It says nothing about the credentials behind it."""
         origin = origin_of(url)
-        if origin not in self._load():
+        if login is None and origin not in self._load():
             return None
         handle = "cred_" + secrets.token_hex(8)
+        if login:
+            self._held[handle] = login
         self._leases[handle] = origin
         return handle
 
     def revoke(self, handle: str | None) -> None:
         self._leases.pop(handle or "", None)
+        self._held.pop(handle or "", None)
 
     def reveal(self, handle: str, page_origin: str) -> tuple[str, str]:
         """Privileged. Refuses any page that is not the portal the credentials belong to."""
@@ -93,5 +97,7 @@ class Vault:
             raise PermissionError("credential handle is not active")
         if page_origin != origin:
             raise PermissionError("credentials belong to a different site")
+        if handle in self._held:
+            return self._held[handle]
         entry = self._load()[origin]
         return entry["username"], entry["password"]

@@ -65,7 +65,7 @@ class WebKitDriver(BrowserDriver):
     async def _request(self, method: str, path: str, body: dict | None = None):
         assert self.http is not None
         try:
-            async with self.http.request(method, self.base + path, json=body if method == "POST" else None) as r:
+            async with self.http.request(method, self.service + path, json=body if method == "POST" else None) as r:
                 value = (await r.json(content_type=None))["value"]
         except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as e:
             raise DriverError(f"the WebKit driver did not answer ({type(e).__name__})") from None
@@ -80,7 +80,7 @@ class WebKitDriver(BrowserDriver):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        self.base = f"http://127.0.0.1:{port}"
+        self.service = f"http://127.0.0.1:{port}"
         self.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45))
         await self.process.launch(self.executable, "-p", str(port))
 

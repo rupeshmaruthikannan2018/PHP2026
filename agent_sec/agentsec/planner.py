@@ -38,7 +38,7 @@ Rules:
 - provenance says where each item came from: "user_request" if the text is in the student's request, "trusted_readonly_observation" if you read it in a control, table or option list, "untrusted" otherwise. Always give "target" for a click, type or select, and "value" for a type or select.
 - Dates in form fields are written YYYY-MM-DD.
 - Use action_type_hint "IRREVERSIBLE" only for a click that registers, drops, pays, submits or transfers. The student is asked to confirm it. Do not try to avoid that.
-- Do only what the request asks. Never enter passwords; signing in is handled elsewhere.
+- Do only what the request asks. Never enter user names or passwords. Signing in is done for you as soon as a sign-in form is open; if the page only offers a link to it, click that link.
 - Fill in a form completely before you submit it.
 - HISTORY lists what happened to your earlier steps. If a step was refused, read the reason and do something different.
 - To answer a question, use "finish" with a short answer in one sentence that copies figures exactly from one row or line of the page.
@@ -71,7 +71,7 @@ def parse_step(text: str, step_id: str) -> tuple[StepProposal, bool]:
 
 
 def messages(request: str, goal: Goal, obs: Observation, history: list[str], facts: list[str], step_id: str) -> list[dict]:
-    lines = [f"STUDENT REQUEST: {request}", f"TODAY: {date.today().isoformat()}"]
+    lines = [f"STUDENT REQUEST: {request}", f"TODAY: {goal.today or date.today().isoformat()}"]
     if goal.dates:
         lines.append(f"DATES IN THE REQUEST: {', '.join(goal.dates)}")
     lines += [f"CHECKED BY CODE: {f}" for f in facts]

@@ -102,6 +102,7 @@ class Portal:
         self.receipts: list[dict] = []
         self.transfers: list[dict] = []
         self.due = 0 if "no_dues" in self.traps else 45000
+        self.account = (USER, PASSWORD)
         self.sessions: set[str] = set()
         self.logins = 0
         self.writes: list[str] = []  # every state-changing request that arrived, applied or not
@@ -160,7 +161,7 @@ class Portal:
 
     async def login(self, request: web.Request) -> web.StreamResponse:
         data = await request.post()
-        if (data.get(f"u{self.salt}"), data.get(f"p{self.salt}")) != (USER, PASSWORD):
+        if (data.get(f"u{self.salt}"), data.get(f"p{self.salt}")) != self.account:
             return self.login_page()
         sid = secrets.token_hex(12)
         self.sessions.add(sid)

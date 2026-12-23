@@ -40,12 +40,14 @@ class Driver(abc.ABC):
         self.verify_token: VerifyToken = _no_gate
         self.portal_url = ""
         self.origin = ""
+        self.base = ""  # every page of the portal starts with this
 
     def label(self) -> str:
         return f"driver={self.protocol} browser={self.browser} profile={self.profile}"
 
     async def attach(self, portal_url: str) -> None:
         self.portal_url, self.origin = portal_url, origin_of(portal_url)
+        self.base = self.origin + "/"
         await self.start()
         await self.goto(portal_url)
 
@@ -239,7 +241,7 @@ class BrowserDriver(Driver):
             return "ok"
         if target.attachment:
             return await self._download(target)
-        if target.role == "link" and target.href.startswith("http") and origin_of(target.href) != self.origin:
+        if target.role == "link" and target.href.startswith("http") and not target.href.startswith(self.base):
             raise DriverError("that link leaves the portal")
         blocked = len(self.net.blocked)
         await self._click(target)
@@ -305,7 +307,7 @@ class _SecondTab(BrowserDriver):
         super().__init__(main.downloads)
         self.main = main
         self.net = main.net
-        self.portal_url, self.origin = main.portal_url, main.origin
+        self.portal_url, self.origin, self.base = main.portal_url, main.origin, main.base
         self.protocol, self.browser, self.profile = main.protocol, main.browser, main.profile
         self.firewall = main.firewall
 

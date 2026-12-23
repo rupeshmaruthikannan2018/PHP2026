@@ -285,7 +285,7 @@ class HTTPReadOnlyDriver(Driver):
 
     async def verifier_view(self) -> "HTTPReadOnlyDriver":
         view = HTTPReadOnlyDriver(self.downloads, shared=self)
-        view.portal_url, view.origin = self.portal_url, self.origin
+        view.portal_url, view.origin, view.base = self.portal_url, self.origin, self.base
         return view
 
     async def close(self) -> None:

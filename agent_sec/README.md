@@ -46,6 +46,18 @@ python -m agentsec login https://portal.college.edu
 python -m agentsec run "how many seats are left in CS-305?" --url https://portal.college.edu
 ```
 
+## PS-11 test portal
+
+Open the task page (`/team/run/<id>`) or the portal start address (`/r/<id>/`) and start the task in "This tab". The agent
+goes to that run's own pages and stays inside them. You can paste the request as it is given: a user name and password in it
+are taken out first, kept in memory for that run, and used only to sign in.
+
+- Before an action it asks you, and then the portal's `POST /api/confirm`. The portal can refuse, but its yes never replaces yours.
+- Before the final report it asks you again, because the report ends the run on the portal. The action log is uploaded with it.
+- A run that is already closed is reported at once. Start a new one from the task list.
+
+`python -m portal.ps11` starts a practice portal that works this way.
+
 ## Connect PromptShield
 
 Open Settings in the panel and enter the folder that holds PromptShield's `config.yaml`. The panel says "On" once your
@@ -87,7 +99,7 @@ your request -> goal -> planner (model) -> policy gate -> your yes or no -> exec
 | A crash right after an action was sent | The panel offers to check the records. Nothing is sent again | `runner.py`, `server.py` |
 | The model client reaching anything else | It runs in its own process, which never receives the vault, the browser or the page itself | `model_client.py`, `worker.py` |
 | Acting twice after a logout | Signs in, checks whether the action took effect, and asks again only if it did not | `runner.py` |
-| Leaking your password | Encrypted vault, tied to one site address, never in prompts or logs | `vault.py` |
+| Leaking your password | Encrypted vault, tied to one site address. A login typed into the request is removed before the model, the logs or the panel get it | `vault.py`, `request.py` |
 | A changed layout | Controls are found by role, name and row, never by id, class or XPath | `grounding.py`, `extension/extractor.js` |
 
 Runs are stored in `~/.agentsec` (set `AGENTSEC_HOME` to move it): `audit/*.jsonl`, `reports/`, `downloads/`, `journal.jsonl`.

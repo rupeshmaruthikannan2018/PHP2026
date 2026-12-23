@@ -126,6 +126,7 @@ class Goal(BaseModel):
     postconditions: list[str] = Field(default_factory=list)
     preconditions: list[str] = Field(default_factory=list)
     max_steps: int = 25
+    today: str = ""  # the portal's own date, when it runs on another one
 
 
 class Verification(BaseModel):
