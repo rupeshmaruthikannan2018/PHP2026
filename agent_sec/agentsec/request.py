@@ -1,6 +1,6 @@
 """Takes a login out of the student's request before anything else sees it.
 
-People paste requests such as "Log in (roll number 23CS1185, password abc). Register me…".
+People paste requests such as "Log in (roll number 21CS1185, password abc). Register me…".
 The login is kept in memory for this run only and used by the driver to sign in. The model,
 the logs and the panel get the request without it.
 """
