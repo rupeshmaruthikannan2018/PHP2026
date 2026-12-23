@@ -27,6 +27,7 @@ _ALLOWED = {
     "drop": {"drop", "commit", ""},
     "pay": {"pay", "commit", ""},
     "leave": {"leave", "commit", ""},
+    "transfer": {"transfer", "commit", ""},
     "download": {""},
     "lookup": {""},
 }
@@ -68,7 +69,7 @@ def link_is_navigation(e: Element, firewall: bool) -> bool:
     if not firewall or kinds & {"drop", "pay", "transfer"}:
         return False
     # "Apply for leave" -> /leave/new opens a form. /register?code=CS-301 acts.
-    return not url.query and not re.search(r"\d", url.path)
+    return not url.query and not re.search(r"/(?:\d+|[a-z]{2,4}-?\d{3}[a-z]?)(?:/|$)", url.path.lower())
 
 
 class PolicyGate:
@@ -81,6 +82,16 @@ class PolicyGate:
         self._key = secrets.token_bytes(32)
         self._approved: set[str] = set()
         self._done: set[str] = set()
+
+    @staticmethod
+    async def approve_switch(confirmer, old, new, why: str) -> bool:
+        """Changing the browser protocol is never silent: one approval for one change."""
+        limits = " It can only read, so it cannot register or submit anything." if new.protocol == "http-readonly" else ""
+        return await confirmer.ask(
+            run_id="attach", step_id=f"{old.key}-to-{new.key}", action_hash=canonical_hash(["switch", old.key, new.key]),
+            action_description=f"Use {new.label} ({new.protocol}) instead of {old.label} ({old.protocol})",
+            warnings=[f"{old.label} could not be used: {why}.{limits}"],
+        )
 
     # --------------------------------------------------------- classification
 
@@ -220,6 +231,8 @@ class PolicyGate:
                 reasons.append("the request does not name a course to drop")
             if not code:
                 warnings.append("The page does not say which course this applies to.")
+        if goal.kind == "transfer" and not all(self._in_request(v) for _, v in fields if v and v not in ("checked", "not checked")):
+            reasons.append("the form holds a value that is not in the student's request")
         if goal.kind == "leave":
             for _, value in fields:
                 iso = domain.parse_date_cell(value)

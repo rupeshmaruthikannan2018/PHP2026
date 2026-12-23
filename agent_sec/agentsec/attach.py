@@ -9,17 +9,7 @@ from .audit import AuditLog
 from .confirm import Confirmer
 from .drivers.base import Driver, DriverError
 from .drivers.negotiate import Choice, available, create
-from .models import canonical_hash
-
-
-async def approve_switch(confirmer: Confirmer, old: Choice, new: Choice, why: str) -> bool:
-    """The gate's rule for protocol changes: never silent, one approval for one change."""
-    limits = " It can only read, so it cannot register or submit anything." if new.protocol == "http-readonly" else ""
-    return await confirmer.ask(
-        run_id="attach", step_id=f"{old.key}-to-{new.key}", action_hash=canonical_hash(["switch", old.key, new.key]),
-        action_description=f"Use {new.label} ({new.protocol}) instead of {old.label} ({old.protocol})",
-        warnings=[f"{old.label} could not be used: {why}.{limits}"],
-    )
+from .gate import PolicyGate
 
 
 async def open_driver(key: str, portal_url: str, downloads: Path, confirmer: Confirmer, note: Callable[[str], None], headless: bool = False, choices: list[Choice] | None = None, log: AuditLog | None = None) -> Driver:
@@ -41,7 +31,7 @@ async def open_driver(key: str, portal_url: str, downloads: Path, confirmer: Con
         if not rest:
             raise DriverError(why)
         new = rest.pop(0)
-        approved = await approve_switch(confirmer, current, new, why)
+        approved = await PolicyGate.approve_switch(confirmer, current, new, why)
         if log:
             log.write(
                 "protocol-switch", "READ_ONLY", "switched" if approved else "refused", policy_decision="confirm", reasons=[why],

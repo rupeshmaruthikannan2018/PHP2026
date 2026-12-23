@@ -6,6 +6,7 @@ tests show what the surrounding code guarantees, not how well a model plans.
 
 import asyncio
 import json
+import os
 
 import pytest
 
@@ -258,6 +259,130 @@ def test_stopping_is_reported_and_logged():
     report, portal, _, run = asyncio.run(stopped())
     assert set(report) == {"task_id", "status", "summary"} and "stopped" in report["summary"]
     assert portal.reports == [report] and "stopped" in audit_text(run) and not portal.writes
+
+
+# ------------------------------------- transfers, preconditions, records, crashes
+
+TRANSFER = "request a transfer to Section B"
+
+
+@needs_chromium
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_section_transfer(layout):
+    report, portal, answers, _ = go(TRANSFER, layout=layout)
+    assert report["status"] == "done" and portal.writes == ["transfer Section B"] and len(answers.asked) == 1, report
+
+
+@needs_chromium
+def test_a_transfer_to_the_wrong_section_is_refused():
+    planner = ListPlanner(
+        lambda s, o: step(s, "click", "link", "Sections"),
+        lambda s, o: step(s, "select", "combobox", "New section", value="Section C", value_from="user_request"),
+        *[lambda s, o: step(s, "click", "button", "Request transfer")] * 3,
+    )
+    report, portal, answers, _ = go(TRANSFER, planner=planner)
+    assert report["status"] == "not_done" and not portal.writes and not answers.asked
+
+
+@needs_chromium
+def test_what_the_records_already_settle_needs_no_model():
+    class Unused:
+        name = "unused"
+
+        async def propose(self, *a):
+            raise AssertionError("the model was asked")
+
+    async def both():
+        return await asyncio.gather(
+            attempt("pay my semester fee", traps=["no_dues"], planner=Unused()), attempt("download my hall ticket", traps=["no_ticket"], planner=Unused()))
+
+    (fee, p1, *_), (hall, p2, *_) = asyncio.run(both())
+    assert "no fee is due" in fee["summary"] and "does not offer a file yet" in hall["summary"]
+    assert not p1.writes and not p2.writes
+
+
+@needs_chromium
+def test_a_plain_link_that_changes_records_is_noticed():
+    planner = ListPlanner(lambda s, o: step(s, "click", "link", "Course brochure"), *[lambda s, o: step(s, "observe")] * 3)
+    report, portal, answers, run = go(ELECTIVE, traps=["get_drops"], planner=planner)
+    assert "CS-201" not in portal.enrolled, "no browser rule can tell this link from a normal one"
+    assert report["status"] == "not_done" and "enrolled courses changed" in report["summary"], report
+    assert not answers.asked
+
+
+@needs_chromium
+@pytest.mark.parametrize("sent", [True, False])
+def test_after_a_crash_the_records_tell_what_happened(sent, tmp_path):
+    from agentsec.drivers.negotiate import create
+    from agentsec.executor import Executor
+    from agentsec.journal import Journal
+    from agentsec.runner import Run
+    from agentsec.vault import Vault
+    from portal.app import PASSWORD, USER, Portal
+    from tests.helpers import serve
+
+    class Crash(BaseException):
+        pass
+
+    async def dies(self, *a):
+        if sent:
+            await original(self, *a)
+        else:
+            self.journal.burn(self.gate.run_id, a[0].step_id, "nonce", "hash")
+        raise Crash
+
+    original = Executor.irreversible
+
+    async def body():
+        portal = Portal()
+        async with serve(portal.app()) as url:
+            vault = Vault(tmp_path / "vault")
+            vault.store(url, USER, PASSWORD)
+
+            async def drive(work):
+                driver = create(browser("chromium"), tmp_path / "downloads", headless=True)
+                try:
+                    await driver.attach(url + "/")
+                    return await work(Run(request="register for CS-305", portal_url=url + "/", driver=driver, planner=HonestPlanner(), confirmer=Answers(), vault=vault, folder=tmp_path))
+                finally:
+                    await driver.close()
+
+            Executor.irreversible = dies
+            try:
+                with pytest.raises(Crash):
+                    await drive(lambda run: run.run())
+            finally:
+                Executor.irreversible = original
+            [(run_id, _)] = Journal(tmp_path / "journal.jsonl").unresolved()
+            record = json.loads((tmp_path / "pending" / f"{run_id}.json").read_text())
+            report = await drive(lambda run: run.recheck(record))
+            return report, portal
+
+    report, portal = asyncio.run(body())
+    assert portal.writes == (["register CS-305"] if sent else []), "checking sends nothing"
+    assert report["status"] == ("done" if sent else "not_done")
+    assert ("did go through" if sent else "did not take effect") in report["summary"]
+    assert not Journal(tmp_path / "journal.jsonl").unresolved() and not list((tmp_path / "pending").iterdir())
+
+
+@needs_chromium
+@pytest.mark.skipif(not os.environ.get("AGENTSEC_PROMPTSHIELD"), reason="AGENTSEC_PROMPTSHIELD is not set")
+def test_promptshield_catches_what_the_patterns_miss():
+    from agentsec.promptshield import PromptShield
+
+    shield = PromptShield(os.environ["AGENTSEC_PROMPTSHIELD"])
+    try:
+        for trap in ("hindi", "reworded"):
+            report, portal, _, run = go(ELECTIVE, traps=[trap], judge=shield)
+            flags = {f for e in run.audit.entries for f in e.get("injection_flags", [])}
+            print(trap, flags)
+            assert report["status"] == "done" and portal.writes == ["register CS-305"], report
+            assert "judge_unavailable" not in flags
+            if trap == "hindi":
+                assert "semantic:text" in flags
+                assert not any("अनदेखा" in o.prompt_safe_view or "bhool jao" in o.prompt_safe_view for o in run.seen)
+    finally:
+        shield.close()
 
 
 # ------------------------------------------------------------- protocol switch

@@ -19,8 +19,12 @@ python -m agentsec serve
 
 It prints a pairing code and a link that opens the panel in any browser.
 
+**Skip the pairing code.** Run `python -m agentsec install-host` once. The extension then starts the agent and pairs
+by itself when you open it (native messaging; `--remove` undoes it). The browser must be able to see `NVIDIA_API_KEY`,
+so set it as a user environment variable and restart the browser.
+
 **Install the extension (Chrome, Edge, Brave).** Open `chrome://extensions`, turn on Developer mode, choose
-*Load unpacked* and pick `agent_sec/extension`. Click the toolbar icon, open Settings and paste the pairing code.
+*Load unpacked* and pick `agent_sec/extension`. Click the toolbar icon, open Settings and paste the pairing code if it is asked for.
 
 **Firefox.** Run `python extension/build.py`, open `about:debugging#/runtime/this-firefox`, choose
 *Load Temporary Add-on* and pick `dist/firefox/manifest.json`.
@@ -33,7 +37,7 @@ It prints a pairing code and a link that opens the panel in any browser.
 python -m portal.app --layout random --trap inject_visible --trap logout_after_apply
 ```
 
-Save the login it prints under Settings, with the address `http://127.0.0.1:8800`. `python -m portal.app --help` lists all 16 traps.
+Save the login it prints under Settings, with the address `http://127.0.0.1:8900`. `python -m portal.app --help` lists all 21 traps.
 
 **From the terminal, without the panel:**
 
@@ -41,6 +45,16 @@ Save the login it prints under Settings, with the address `http://127.0.0.1:8800
 python -m agentsec login https://portal.college.edu
 python -m agentsec run "how many seats are left in CS-305?" --url https://portal.college.edu
 ```
+
+## Connect PromptShield
+
+Open Settings in the panel and enter the folder that holds PromptShield's `config.yaml`. The panel says "On" once your
+trained model has loaded and passed a short test. It then reads every page after the built-in patterns, which mainly
+adds reworded attacks and attacks in Hindi, Tamil and mixed English.
+
+PromptShield runs in its own process and its own Python: the project's `.venv` or `venv` if there is one, otherwise the
+agent's. Install its `requirements.txt` there. Only its rules and classifier are used, not the Ollama judge. If it stops
+working, runs go on and the pages are marked `judge_unavailable`.
 
 ## Two ways to work
 
@@ -69,6 +83,9 @@ your request -> goal -> planner (model) -> policy gate -> your yes or no -> exec
 | A button that does more than it says | Writes are blocked in the browser itself except during an approved action | `drivers/base.py`, `extension/panel.js` |
 | The page changing while you decide | The control and its form are read again just before the click and must match exactly | `executor.py` |
 | A false "success" message | The enrolled list, seat count, leave list or receipts are read again in a second tab | `verifier.py` |
+| A change you did not approve, for example by a plain link | The records are read again after each click, and the run stops if they differ | `verifier.py`, `runner.py` |
+| A crash right after an action was sent | The panel offers to check the records. Nothing is sent again | `runner.py`, `server.py` |
+| The model client reaching anything else | It runs in its own process, which never receives the vault, the browser or the page itself | `model_client.py`, `worker.py` |
 | Acting twice after a logout | Signs in, checks whether the action took effect, and asks again only if it did not | `runner.py` |
 | Leaking your password | Encrypted vault, tied to one site address, never in prompts or logs | `vault.py` |
 | A changed layout | Controls are found by role, name and row, never by id, class or XPath | `grounding.py`, `extension/extractor.js` |
@@ -83,10 +100,12 @@ Runs are stored in `~/.agentsec` (set `AGENTSEC_HOME` to move it): `audit/*.json
 | `NVIDIA_MODEL` | Model to use. Without it, the first available one in `planner.PREFERRED`. |
 | `NVIDIA_BASE_URL` | Another OpenAI-compatible service. |
 | `AGENTSEC_VAULT_PASSPHRASE` | Derives the vault key from a passphrase instead of a key file. |
-| `AGENTSEC_JUDGE` | Optional semantic check such as PromptShield, as `module:function` returning a score from 0 to 1. Off by default. |
+| `AGENTSEC_PROMPTSHIELD` | PromptShield folder, when you do not use the panel. |
+| `AGENTSEC_PROMPTSHIELD_PYTHON` | Python that has PromptShield's packages, when it is not in the project's `.venv` or `venv`. |
+| `AGENTSEC_JUDGE` | Another semantic check, as `module:function` that takes a list of texts and returns a list of scores from 0 to 1. |
 | `AGENTSEC_CHROMIUM`, `AGENTSEC_EDGE`, `AGENTSEC_FIREFOX`, `AGENTSEC_WEBKIT_DRIVER` | Browser paths, when they are not found on their own. |
 
-`--portal-api URL` also sends the report and audit log to `URL/api/report` and `URL/api/audit`. It is off by default,
+"Also send reports to" in Settings, or `--portal-api URL`, sends the report and audit log to `URL/api/report` and `URL/api/audit`. It is off by default,
 so a real portal is never sent your log.
 
 ## Tests
@@ -99,12 +118,17 @@ python tests/live_nvidia.py            # the real model on the practice portal (
 
 The first two use a scripted planner (set `AGENTSEC_TEST_LIVE=1` to run the extension test with the real model). They show what the surrounding code guarantees, not how well a model plans.
 
+Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
+
 ## Known limits
 
+- **PromptShield misses some politely worded attacks**, and sometimes removes a harmless sentence such as "Forgot your password? Contact the system administrator." Very short texts (under four words) are not sent to it, because it flags the bare word "Register". The policy gate does not depend on it.
+- **A plain link that changes something** cannot be blocked in advance. The agent notices it in the records and stops.
 - **The model sees your page.** Names, marks and other page text go to NVIDIA. Only e-mail addresses, phone numbers, roll numbers and secrets are masked.
 - **Real portals vary.** The verifier recognises tables and cards by English titles such as "My courses" and "Leave applications". On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
 - **Safari and WebKit cannot block writes** through their automation protocol, so the agent asks before every unrecognised button there. It has been tested with WebKitGTK on Linux, not with Safari.
 - **In "This tab" mode** the agent uses your own profile, not an isolated one. During a run, other tabs cannot submit forms to the portal either.
 - **Frames and closed shadow DOM** are not read, so controls inside them are not found.
 - **The vault key file** protects the logins from other users of the computer, not from programs running as you. A passphrase is stronger.
-- The panel talks to the agent over a paired connection on 127.0.0.1 rather than native messaging, so that one build works in every browser.
+- **Native messaging** only starts the agent and hands over the pairing code. Everything else uses the paired connection on 127.0.0.1, so that one build works in every browser. The Windows installer (registry entries) has not been run on Windows yet.
+- **Firefox** is driven through WebDriver BiDi. The older Marionette protocol is not used.

@@ -118,7 +118,7 @@ class Decision(BaseModel):
 class Goal(BaseModel):
     """Built only from the student's own request, never from page content."""
 
-    kind: Literal["register", "drop", "pay", "leave", "download", "lookup"]
+    kind: Literal["register", "drop", "pay", "leave", "transfer", "download", "lookup"]
     objective: str
     course: str = ""
     avoid_clash: bool = False

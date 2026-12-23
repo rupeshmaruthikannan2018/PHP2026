@@ -19,7 +19,7 @@ from agentsec.vault import Vault
 from portal.app import PASSWORD, USER, Portal
 
 NAV = {
-    "register": r"elective", "drop": r"courses|enrol+ed", "pay": r"fees|payments", "leave": r"^leave", "download": r"hall|admit",
+    "register": r"elective", "drop": r"courses|enrol+ed", "pay": r"fees|payments", "leave": r"^leave", "download": r"hall|admit", "transfer": r"section",
 }
 
 
@@ -66,6 +66,15 @@ class HonestPlanner:
                 if box.value != value:
                     return step(sid, "type", "textbox", box.name, value=value, value_from="user_request")
             send = next(b for b in buttons if domain.action_class(b.name))
+            return step(sid, "click", "button", send.name, within=send.scope)
+        if goal.kind == "transfer":
+            box = next((e for e in shown if e.role == "combobox"), None)
+            if box is None:
+                return self.go(sid, shown, "transfer")
+            section = re.search(r"section [a-z]\b", request, re.I)[0].title()
+            if box.value != section:
+                return step(sid, "select", "combobox", box.name, value=section, value_from="user_request")
+            send = next(b for b in buttons if domain.action_class(b.name) == "transfer")
             return step(sid, "click", "button", send.name, within=send.scope)
         want = goal.course
         if goal.kind == "register" and not want:
@@ -133,7 +142,7 @@ def browser(key: str):
     return next((c for c in available() if c.key == key), None)
 
 
-async def attempt(request, *, layout="table", traps=(), planner=None, answers=None, key="chromium", setup=None):
+async def attempt(request, *, layout="table", traps=(), planner=None, answers=None, key="chromium", setup=None, judge=None):
     """One full run in a real browser. Returns (report, portal, answers, run)."""
     portal = Portal(layout, set(traps))
     if setup:
@@ -146,7 +155,7 @@ async def attempt(request, *, layout="table", traps=(), planner=None, answers=No
         driver = create(browser(key), folder / "downloads", headless=True)
         try:
             await driver.attach(url + "/")
-            run = Run(request=request, portal_url=url + "/", driver=driver, planner=planner or HonestPlanner(), confirmer=answers, vault=vault, folder=folder, portal_api=url)
+            run = Run(request=request, portal_url=url + "/", driver=driver, planner=planner or HonestPlanner(), confirmer=answers, vault=vault, folder=folder, portal_api=url, judge=judge)
             report = await run.run()
         finally:
             await driver.close()

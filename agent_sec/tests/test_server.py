@@ -55,14 +55,15 @@ def test_confirmation_needs_an_explicit_yes_from_the_right_panel(tmp_path):
         async def panel():
             ws = await http.ws_connect(url + "/ws")
             await ws.send_json({"type": "auth", "code": sidecar.code})
-            assert (await ws.receive_json())["type"] == "ready"
+            assert [(await ws.receive_json())["type"] for _ in range(2)] == ["ready", "unfinished"]
             return ws
 
         owner, other = await panel(), await panel()
 
         async def asked(reply):
             task = asyncio.create_task(confirmer.ask(**question))
-            shown = await owner.receive_json()
+            while (shown := await owner.receive_json())["type"] == "unfinished":
+                pass
             assert shown["type"] == "confirm" and shown["action_description"] == "Press Register"
             await reply(shown["id"])
             return await task
@@ -84,17 +85,3 @@ def test_confirmation_needs_an_explicit_yes_from_the_right_panel(tmp_path):
         assert not await asked(lambda i: owner.close())  # closing the panel is a no
 
     asyncio.run(_with_sidecar(tmp_path, body))
-
-
-def test_an_unfinished_action_is_reported_after_a_crash(tmp_path):
-    from agentsec.journal import Journal
-
-    Journal(tmp_path / "journal.jsonl").burn("run_1", "s1", "n", "h")
-
-    async def body(sidecar, http, url):
-        ws = await http.ws_connect(url + "/ws")
-        await ws.send_json({"type": "auth", "code": sidecar.code})
-        assert "outcome is unknown" in (await ws.receive_json())["notes"][0]
-
-    asyncio.run(_with_sidecar(tmp_path, body))
-    assert Journal(tmp_path / "journal.jsonl").unresolved() == []

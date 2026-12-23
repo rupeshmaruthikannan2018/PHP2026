@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Coroutine
 
 import aiohttp
 
@@ -20,9 +21,9 @@ from .grounding import GroundingError, resolve
 from .journal import Journal
 from .models import ActionType, Decision, Element, Goal, Observation, StepProposal, Table, Verdict
 from .planner import Planner, PlannerError
-from .sanitizer import Sanitizer, detect, load_judge, redact_pii
+from .sanitizer import Judge, Sanitizer, detect, load_judge, redact_pii
 from .vault import Vault
-from .verifier import SessionLost, State, check, check_answer, read_state
+from .verifier import SessionLost, State, changed, check, check_answer, read_state
 
 MAX_SIGN_INS = 4
 MAX_REFUSALS = 6
@@ -50,6 +51,7 @@ class Run:
         folder: Path,
         on_event: Callable[[dict], None] = lambda e: None,
         portal_api: str = "",
+        judge: Judge | None = None,
     ):
         self.run_id = f"run_{secrets.token_hex(6)}"
         self.task_id = f"task_{secrets.token_hex(4)}"
@@ -57,7 +59,7 @@ class Run:
         self.goal: Goal = domain.build_goal(self.request)
         self.driver, self.planner, self.confirmer, self.vault = driver, planner, confirmer, vault
         self.folder, self.on_event, self.portal_api = folder, on_event, portal_api.rstrip("/")
-        self.sanitizer = Sanitizer(load_judge())
+        self.sanitizer = Sanitizer(judge or load_judge())
         self.journal = Journal(folder / "journal.jsonl")
         self.gate = PolicyGate(self.run_id, self.request, self.goal, self.journal, driver.firewall)
         self.driver.verify_token = self.gate.verify_token
@@ -77,8 +79,15 @@ class Run:
     # ------------------------------------------------------------------ public
 
     async def run(self) -> dict:
+        return await self._report(self._loop())
+
+    async def recheck(self, record: dict) -> dict:
+        """Find out what became of an action that was sent just before a crash. Sends nothing."""
+        return await self._report(self._recheck(record))
+
+    async def _report(self, work: Coroutine) -> dict:
         try:
-            await self._loop()
+            await work
             raise Stop(False, "The run ended without a result.")
         except Stop as s:
             done, summary = s.done, s.summary
@@ -127,7 +136,7 @@ class Run:
         raw = await self.driver.snapshot()
         if raw.login_required or raw.status in (401, 440):
             raise SessionLost
-        obs = self.sanitizer.sanitize(raw)
+        obs = await self.sanitizer.run(raw)
         for t in obs.tables:
             self.tables[(t.title, tuple(t.headers))] = t
         self.seen.append(obs)
@@ -145,6 +154,53 @@ class Run:
         self._log("sign-in", "READ_ONLY", "signed_in" if ok else "sign_in_failed")
         if not ok:
             raise Stop(False, self._uncertain("The portal did not accept the saved login."))
+
+    async def _recheck(self, record: dict) -> None:
+        self.on_event({"type": "started", "run_id": self.run_id, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        before = State([Table.model_validate(t) for t in record["before"]])
+        raw = await self.driver.snapshot()
+        if raw.login_required or raw.status in (401, 440):
+            await self._sign_in()
+        result = check(self.goal, record["course"], before, await self._state())
+        self.journal.result(record["run_id"], record["step_id"], result.verdict.value)
+        self._record(record["run_id"]).unlink(missing_ok=True)
+        self._log("recheck", "READ_ONLY", result.verdict.value, verified=result.evidence)
+        if result.verdict is Verdict.APPLIED:
+            raise Stop(True, f"The earlier action did go through. I checked the portal's records: {result.evidence}.")
+        if result.verdict is Verdict.NOT_APPLIED:
+            raise Stop(False, f"The earlier action did not take effect: {result.evidence}. Start the task again if you still want it.")
+        raise Stop(False, f"I still cannot tell whether the earlier action went through: {result.evidence}.")
+
+    def _record(self, run_id: str) -> Path:
+        return self.folder / "pending" / f"{run_id}.json"
+
+    def _save_pending(self, step_id: str) -> None:
+        """Enough to check the outcome after a crash. Holds sanitized tables only."""
+        path = self._record(self.run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = {
+            "run_id": self.run_id, "step_id": step_id, "request": self.request, "url": self.portal_url, "course": self.course,
+            "before": [t.model_dump() for t in self.before.tables],
+        }
+        path.write_text(json.dumps(body), "utf-8")
+
+    async def _watch(self) -> None:
+        """The verifier's look after every step: nothing may have changed without approval."""
+        assert self.view is not None
+        try:
+            now = await read_state(self.view, self.sanitizer, self.goal)
+        except (SessionLost, DriverError):
+            return  # the main loop deals with a lost session; the records are read again later
+        if self.sent:
+            result = check(self.goal, self.course, self.before, now)
+            if result.verdict is Verdict.APPLIED:
+                self._log("records", "READ_ONLY", result.verdict.value, verified=result.evidence)
+                raise Stop(True, f"I checked the portal's records: {result.evidence}.")
+            return
+        what = changed(self.before, now)
+        self._log("records", "READ_ONLY", "changed" if what else "unchanged", verified=what)
+        if what:
+            raise Stop(False, f"The portal's {what} changed although you had not approved anything, so I stopped. Please check them.")
 
     async def _state(self) -> State:
         """Fresh records, signing in again if the session ended."""
@@ -182,6 +238,7 @@ class Run:
         self._check_start()
 
         refusals = reopened = 0
+        look = False
         for n in range(1, self.goal.max_steps + 1):
             step_id = f"s{n}"
             try:
@@ -199,7 +256,17 @@ class Run:
                 await self.driver.goto(self.portal_url)
                 self.history.append(f"{step_id}: the page did not respond, so the portal was opened again from the start")
                 continue
-            step = await self.planner.propose(self.request, self.goal, obs, self.history, self._facts(), step_id)
+            # The records are read in the second tab while the model thinks, before its step is used.
+            watch = asyncio.create_task(self._watch()) if look else None
+            try:
+                step = await self.planner.propose(self.request, self.goal, obs, self.history, self._facts(), step_id)
+                if watch:
+                    await watch
+            finally:
+                if watch:
+                    watch.cancel()
+                    await asyncio.gather(watch, return_exceptions=True)
+            look = step.parameters.action == "click"
             if step.parameters.action == "finish":
                 await self._finish(step, obs)
                 refusals += 1
@@ -218,6 +285,12 @@ class Run:
             raise Stop(False, "Please say which dates the leave is for.")
         if goal.kind == "drop" and not goal.course:
             raise Stop(False, "Please say which course to drop, by its code.")
+        if goal.kind == "pay" and domain.fee_due(self.before.texts, self.before.tables) == 0:
+            raise Stop(False, "The portal says that no fee is due, so nothing was paid.")
+        if goal.kind == "download" and self.before.complete and re.search(r"hall ?ticket|admit card", self.request.lower()):
+            pages = [has for title, has in self.before.file_pages if re.search(r"hall ?ticket|admit card", title.lower())]
+            if pages and not any(pages):
+                raise Stop(False, "The portal's hall ticket page does not offer a file yet.")
         enrolled = domain.enrolled_codes(self.before.tables)
         if goal.kind == "drop" and enrolled is not None and self.before.complete and goal.course not in enrolled:
             raise Stop(False, f"You are not enrolled in {goal.course}, so there is nothing to drop.")
@@ -332,9 +405,11 @@ class Run:
         already = self.sent
         try:
             self.sent, self.no_change = True, ""
+            self._save_pending(sid)
             await self.executor.irreversible(step, decision, target, obs, clean, state)
         except PageChanged as e:
             self.sent = already
+            self._record(self.run_id).unlink(missing_ok=True)
             self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="approved", reasons=[str(e)], description=decision.description, **base)
             self.history.append(f"{sid}: {_echo(step)} -> not sent, the page changed after approval; look again")
             return
@@ -349,6 +424,7 @@ class Run:
             await self._sign_in()
         result = check(self.goal, self.course, self.before, await self._state())
         self.journal.result(self.run_id, sid, result.verdict.value)
+        self._record(self.run_id).unlink(missing_ok=True)
         self._log(
             sid, "IRREVERSIBLE", result.verdict.value, policy_decision="confirm", confirmation_status="approved",
             description=decision.description, verified=result.evidence, reasons=[problem] if problem else [], recovered=lost, **base,

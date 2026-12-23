@@ -3,12 +3,33 @@
   "name": "Safe Portal Agent",
   "version": "1.0.0",
   "description": "Does college portal tasks for you, and asks before anything that cannot be undone.",
-  "icons": { "128": "icons/icon128.png" },
-  "action": { "default_title": "Open Safe Portal Agent" },
-  "background": { "service_worker": "background.js" },
-  "side_panel": { "default_path": "panel.html" },
+  "icons": {
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open Safe Portal Agent"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel", "storage", "tabs", "scripting", "declarativeNetRequestWithHostAccess"],
-  "host_permissions": ["http://127.0.0.1/*"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"]
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "tabs",
+    "scripting",
+    "declarativeNetRequestWithHostAccess",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvynvvRu3qoCcTfD+fdr2ap+iqwkw3lCUKqrdubAbwHu+Dpo7DBO3foTR8ruB3PffyBjcZWfkOidM+/HmRQKnDmRu6bYMXfbI0nKpUbbzCkE4mzw2EA/GnsvKRgUoKbLZqeVlPvr0ur5g5i6WH2LAKCRTG8xmlIDM9v3/0cCc0JG+P/yDG14bfNTy1+HAyfZ7SLc+nu79elT5THPUg1DUwpo1p+zS+xYrLBUB8vfM0iGcwCJVwarfJ0AoBXsp9KfxB/aRpXe1AiAHLP1oHr5LSOslCr6RVQLgtbUZB3pPVe9H4K/NEcZhpkbTP8B/nlAOr717bD9FJcJuyNxm/s/74wIDAQAB"
 }

@@ -24,7 +24,9 @@ from .drivers.extension import ExtensionDriver
 from .drivers.negotiate import available
 from .journal import Journal
 from .planner import NvidiaPlanner, Planner, PlannerError
+from .promptshield import PromptShield
 from .runner import Run
+from .settings import Settings
 from .vault import Vault, origin_of
 
 PANEL = Path(__file__).resolve().parents[1] / "extension"
@@ -92,11 +94,63 @@ class Sidecar:
         self._confirm_key = secrets.token_urlsafe(24)
         self._questions: dict[str, tuple[Panel, dict, asyncio.Future]] = {}
         self._panel: Panel | None = None  # the panel that owns the current run
+        self._panels: set[Panel] = set()
         self._run: asyncio.Task | None = None
-        journal = Journal(folder / "journal.jsonl")
-        self.crashed = journal.unresolved()
-        for run_id, step_id in self.crashed:
-            journal.result(run_id, step_id, "INDETERMINATE")
+        self.settings = Settings.load(folder)
+        self._shield: PromptShield | None = None
+        self._shield_state = {"state": "off", "text": ""}
+        self._shield_task: asyncio.Task | None = None
+
+    # ------------------------------------------------------------ after a crash
+
+    def _unfinished(self) -> list[dict]:
+        """Actions that were sent but never checked, with what is needed to check them."""
+        if self._run and not self._run.done():
+            return []
+        out = []
+        for run_id, step_id in Journal(self.folder / "journal.jsonl").unresolved():
+            try:
+                record = json.loads((self.folder / "pending" / f"{run_id}.json").read_text("utf-8"))
+            except (OSError, ValueError):
+                record = {"run_id": run_id, "step_id": step_id}
+            out.append(record)
+        return out
+
+    def _dismiss(self, run_id: str) -> None:
+        journal = Journal(self.folder / "journal.jsonl")
+        for r, s in journal.unresolved():
+            if r == run_id:
+                journal.result(r, s, "INDETERMINATE")
+                (self.folder / "pending" / f"{r}.json").unlink(missing_ok=True)
+
+    async def _send_unfinished(self, panel: Panel) -> None:
+        items = [{"run_id": r["run_id"], "request": r.get("request", ""), "url": r.get("url", "")} for r in self._unfinished()]
+        await panel.send({"type": "unfinished", "items": items})
+
+    # ------------------------------------------------------------- PromptShield
+
+    def _set_shield(self, folder: str) -> None:
+        if self._shield_task:
+            self._shield_task.cancel()
+        if self._shield:
+            self._shield.close()
+        self._shield, self._shield_task = None, None
+        self._shield_state = {"state": "off", "text": ""}
+        if folder:
+            try:
+                self._shield = PromptShield(folder)
+            except ValueError as e:
+                self._shield_state = {"state": "failed", "text": str(e)}
+                return
+            self._shield_state = {"state": "starting", "text": ""}
+            self._shield_task = asyncio.create_task(self._test_shield(self._shield))
+
+    async def _test_shield(self, shield: PromptShield) -> None:
+        problem = await asyncio.to_thread(shield.test)
+        if shield is self._shield:
+            self._shield_state = {"state": "failed" if problem else "on", "text": problem}
+            for panel in list(self._panels):
+                await panel.send({"type": "shield", **self._shield_state})
 
     # -------------------------------------------------------------------- http
 
@@ -156,6 +210,7 @@ class Sidecar:
             await ws.close(code=4401, message=b"wrong pairing code")
             return ws
         panel = Panel(ws)
+        self._panels.add(panel)
         await self._ready(panel)
         async for msg in ws:
             if msg.type is not WSMsgType.TEXT:
@@ -165,6 +220,7 @@ class Sidecar:
             except (ValueError, KeyError, TypeError, PermissionError) as e:
                 await panel.send({"type": "problem", "text": str(e) if isinstance(e, (ValueError, PermissionError)) else "That message was not understood."})
         panel.gone()
+        self._panels.discard(panel)
         for owner, _, waiter in list(self._questions.values()):
             if owner is panel and not waiter.done():
                 waiter.set_result(False)  # closing the panel is a no
@@ -183,15 +239,15 @@ class Sidecar:
                 problem = f"{e}. Set it in the terminal that runs the agent, then restart."
         if self.planner is not None:
             model = self.planner.name or "NVIDIA (chosen at first run)"
-        notes = [f"An action in {run} was sent before the agent stopped unexpectedly. Its outcome is unknown, so check the portal." for run, _ in self.crashed]
-        self.crashed = []
         await panel.send(
             {
-                "type": "ready", "model": model, "problem": problem, "logins": self.vault.origins(), "notes": notes,
+                "type": "ready", "model": model, "problem": problem, "logins": self.vault.origins(),
+                "settings": self.settings.model_dump(), "shield": self._shield_state,
                 "browsers": [{"key": c.key, "label": c.label, "protocol": c.protocol} for c in available()],
                 "running": bool(self._run and not self._run.done()),
             }
         )
+        await self._send_unfinished(panel)
 
     async def _message(self, panel: Panel, m: dict) -> None:
         kind = m["type"]
@@ -209,13 +265,36 @@ class Sidecar:
         elif kind == "forget_login":
             self.vault.forget(m["url"])
             await panel.send({"type": "logins", "logins": self.vault.origins()})
+        elif kind == "save_settings":
+            new = Settings(promptshield=str(m["promptshield"]).strip(), report_to=str(m["report_to"]).strip())
+            if new.report_to:
+                origin_of(new.report_to)
+            if new.promptshield != self.settings.promptshield or self._shield_state["state"] == "failed":
+                if self._run and not self._run.done():
+                    raise ValueError("Wait for the run to end before you change PromptShield.")
+                self._set_shield(new.promptshield)
+            self.settings = new
+            new.save(self.folder)
+            await panel.send({"type": "shield", **self._shield_state})
+        elif kind == "dismiss":
+            self._dismiss(str(m["run_id"]))
+            await self._send_unfinished(panel)
         elif kind == "stop" and self._panel is panel and self._run:
             self._run.cancel()
         elif kind == "start":
             if self._run and not self._run.done():
                 raise ValueError("A run is already in progress.")
-            if self.planner is None:
+            if self.planner is None and not m.get("recheck"):
                 raise ValueError("NVIDIA_API_KEY is not set, so there is no model to plan with.")
+            record = next((r for r in self._unfinished() if r["run_id"] == m.get("recheck")), None)
+            if record:
+                if "before" not in record:
+                    raise ValueError("Too little was saved to check that action. Please look at the portal yourself.")
+                m |= {"request": record["request"], "record": record}
+                if m.get("browser") != "tab":
+                    m["url"] = record["url"]
+                elif origin_of(m["url"]) != origin_of(record["url"]):
+                    raise ValueError("Open the portal that the action was sent to in this tab first.")
             if not str(m["request"]).strip():
                 raise ValueError("Say what you want done first.")
             origin_of(m["url"])
@@ -243,12 +322,12 @@ class Sidecar:
                 await driver.attach(m["url"])
             else:
                 driver = await open_driver(m["browser"], m["url"], downloads, confirmer, lambda t: emit({"type": "note", "text": t}), self.headless, log=AuditLog(self.folder / "audit" / "attach.jsonl", "attach"))
-            assert self.planner is not None
             run = Run(
                 request=m["request"], portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
-                vault=self.vault, folder=self.folder, on_event=emit, portal_api=self.portal_api,
+                vault=self.vault, folder=self.folder, on_event=emit,
+                portal_api=self.portal_api or self.settings.report_to, judge=self._shield,
             )
-            await run.run()
+            await (run.recheck(m["record"]) if m.get("record") else run.run())
         except DriverError as e:
             emit({"type": "report", "report": {"task_id": task_id, "status": "not_done", "summary": f"The browser could not be used: {e}."}})
         except asyncio.CancelledError:
@@ -260,6 +339,7 @@ class Sidecar:
                 await driver.close()
             events.put_nowait(None)
             await sender
+            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self._send_unfinished(panel)))
 
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._guard])
@@ -271,6 +351,13 @@ class Sidecar:
             if self._run and not self._run.done():
                 self._run.cancel()
                 await asyncio.gather(self._run, return_exceptions=True)
+            self._set_shield("")
+            if isinstance(self.planner, NvidiaPlanner):
+                self.planner.close()
 
+        async def start(_: web.Application) -> None:
+            self._set_shield(self.settings.promptshield)
+
+        app.on_startup.append(start)
         app.on_shutdown.append(stop)
         return app

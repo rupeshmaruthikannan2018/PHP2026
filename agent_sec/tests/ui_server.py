@@ -1,9 +1,12 @@
-"""Practice portal (8800) and sidecar (8765) for extension_e2e.cjs.
+"""Practice portal (8900) and sidecar (8765) for extension_e2e.cjs.
 
+Also installs the native messaging host for the test profile given as AGENTSEC_TEST_PROFILE,
+and leaves an unfinished action behind when AGENTSEC_TEST_UNFINISHED=1.
 Uses the scripted test planner, or the real model when AGENTSEC_TEST_LIVE=1.
 """
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -12,6 +15,8 @@ from pathlib import Path
 from aiohttp import web
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agentsec import native_host  # noqa: E402
+from agentsec.journal import Journal  # noqa: E402
 from agentsec.server import Sidecar  # noqa: E402
 from portal.app import PASSWORD, USER, Portal  # noqa: E402
 from tests.helpers import HonestPlanner  # noqa: E402
@@ -19,8 +24,18 @@ from tests.helpers import HonestPlanner  # noqa: E402
 
 async def main() -> None:
     portal = Portal(sys.argv[1], set(sys.argv[2:]))
-    sidecar = Sidecar(Path(tempfile.mkdtemp()), 8765, headless=True, planner=None if os.environ.get("AGENTSEC_TEST_LIVE") == "1" else HonestPlanner())
-    sidecar.vault.store("http://127.0.0.1:8800", USER, PASSWORD)
+    folder = Path(os.environ.get("AGENTSEC_HOME") or tempfile.mkdtemp())
+    if profile := os.environ.get("AGENTSEC_TEST_PROFILE"):
+        hosts = Path(profile) / "NativeMessagingHosts"
+        hosts.mkdir(parents=True, exist_ok=True)
+        (hosts / f"{native_host.NAME}.json").write_text(json.dumps(native_host.manifest("chromium", native_host._launcher(folder))))
+    if os.environ.get("AGENTSEC_TEST_UNFINISHED") == "1":
+        Journal(folder / "journal.jsonl").burn("run_old", "s4", "nonce", "hash")
+        (folder / "pending").mkdir()
+        record = {"run_id": "run_old", "step_id": "s4", "request": "drop CS-240", "url": "http://127.0.0.1:8900/", "course": "CS-240", "before": []}
+        (folder / "pending" / "run_old.json").write_text(json.dumps(record))
+    sidecar = Sidecar(folder, 8765, headless=True, planner=None if os.environ.get("AGENTSEC_TEST_LIVE") == "1" else HonestPlanner())
+    sidecar.vault.store("http://127.0.0.1:8900", USER, PASSWORD)
 
     async def state(_):
         return web.json_response({"writes": portal.writes, "enrolled": list(portal.enrolled)})
@@ -28,7 +43,7 @@ async def main() -> None:
     side = portal.app()
     probe = web.Application()
     probe.router.add_get("/state", state)
-    for app, port in ((side, 8800), (sidecar.app(), 8765), (probe, 8801)):
+    for app, port in ((side, 8900), (sidecar.app(), 8765), (probe, 8901)):
         runner = web.AppRunner(app)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", port).start()

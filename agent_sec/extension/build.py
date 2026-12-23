@@ -15,7 +15,7 @@ FILES = ["background.js", "extractor.js", "panel.html", "panel.css", "panel.js",
 
 def build(out: Path) -> None:
     base = json.loads((HERE / "manifest.json").read_text("utf-8"))
-    firefox = {k: v for k, v in base.items() if k not in ("side_panel", "minimum_chrome_version")}
+    firefox = {k: v for k, v in base.items() if k not in ("side_panel", "minimum_chrome_version", "key")}
     firefox["background"] = {"scripts": ["background.js"]}
     firefox["sidebar_action"] = {"default_title": base["name"], "default_panel": "panel.html", "default_icon": "icons/icon128.png"}
     firefox["permissions"] = [p for p in base["permissions"] if p != "sidePanel"]

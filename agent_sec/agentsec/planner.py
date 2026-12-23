@@ -5,24 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import queue
 import re
+import sys
 from datetime import date
+from pathlib import Path
 from typing import Protocol
 
-import aiohttp
 from pydantic import ValidationError
 
 from .models import Goal, Observation, StepParameters, StepProposal
 from .sanitizer import planner_input
-
-BASE_URL = "https://integrate.api.nvidia.com/v1"
-# First one that the account can use wins. NVIDIA_MODEL overrides the list.
-PREFERRED = [
-    "nvidia/nemotron-3-ultra-550b-a55b",
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "moonshotai/kimi-k3.1-pro",
-    "nvidia/nemotron-3.5-lightning-30b-a3b",
-]
+from .worker import Worker, WorkerError
 
 SYSTEM = """You plan one step at a time for a browser agent that helps a student use a college portal.
 
@@ -88,52 +82,40 @@ def messages(request: str, goal: Goal, obs: Observation, history: list[str], fac
 
 
 class NvidiaPlanner:
-    """Any OpenAI-compatible chat endpoint works; the default is NVIDIA's."""
+    """Builds the prompt here and leaves the network call to the separate model process."""
 
-    def __init__(self, api_key: str | None = None, model: str | None = None, base_url: str | None = None):
-        self._key = api_key or os.environ.get("NVIDIA_API_KEY", "")
-        self.name = model or os.environ.get("NVIDIA_MODEL", "")
-        self._base = (base_url or os.environ.get("NVIDIA_BASE_URL") or BASE_URL).rstrip("/")
-        if not self._key:
+    def __init__(self, model: str | None = None):
+        if not os.environ.get("NVIDIA_API_KEY"):
             raise PlannerError("NVIDIA_API_KEY is not set")
+        self.name = model or os.environ.get("NVIDIA_MODEL", "")
+        self._workers: queue.SimpleQueue[Worker] = queue.SimpleQueue()
 
-    async def _request(self, method: str, path: str, body: dict | None = None) -> dict:
-        headers = {"Authorization": f"Bearer {self._key}", "Accept": "application/json"}
-        problem = ""
-        for attempt in range(4):
-            if attempt:
-                await asyncio.sleep(2**attempt)
-            try:
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120), trust_env=True) as http:
-                    async with http.request(method, self._base + path, json=body, headers=headers) as r:
-                        if r.status == 200:
-                            return await r.json()
-                        problem = f"HTTP {r.status}"
-                        if r.status not in (408, 429, 500, 502, 503, 504):
-                            break
-            except (aiohttp.ClientError, TimeoutError) as e:
-                problem = type(e).__name__
-        # Status only: prompts, replies and the key never reach a log.
-        raise PlannerError(f"the model service failed ({problem})")
+    async def _ask(self, message: dict) -> dict:
+        try:
+            worker = self._workers.get_nowait()
+        except queue.Empty:
+            root = str(Path(__file__).resolve().parents[1])
+            worker = Worker([sys.executable, "-m", "agentsec.model_client"], env=("NVIDIA_API_KEY", "NVIDIA_BASE_URL"), cwd=root)
+        try:
+            return await asyncio.to_thread(worker.request, message, 420)
+        except WorkerError as e:
+            raise PlannerError(str(e)) from None
+        finally:
+            self._workers.put(worker)
 
     async def choose_model(self) -> str:
         if not self.name:
-            ids = {m["id"] for m in (await self._request("GET", "/models")).get("data", [])}
-            self.name = next((m for m in PREFERRED if m in ids), "")
-            if not self.name:
-                raise PlannerError("none of the known models is available; set NVIDIA_MODEL")
+            self.name = (await self._ask({"do": "model"}))["model"]
         return self.name
 
     async def propose(self, request, goal, obs, history, facts, step_id) -> StepProposal:
-        await self.choose_model()
         chat = messages(request, goal, obs, history, facts, step_id)
-        body = {"model": self.name, "messages": chat, "temperature": 0, "max_tokens": 4096}
-        reply = await self._request("POST", "/chat/completions", body)
-        try:
-            text = reply["choices"][0]["message"].get("content") or ""
-        except (KeyError, IndexError, TypeError, AttributeError):
-            text = ""
-        step, valid = parse_step(text, step_id)
+        reply = await self._ask({"do": "chat", "model": await self.choose_model(), "messages": chat})
+        step, valid = parse_step(reply["text"], step_id)
         if not valid:
             history.append(f"{step_id}: the reply was not one valid JSON step, so the page was only looked at again")
         return step
+
+    def close(self) -> None:
+        while not self._workers.empty():
+            self._workers.get_nowait().close()

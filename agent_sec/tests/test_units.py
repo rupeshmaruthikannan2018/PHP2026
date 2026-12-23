@@ -111,9 +111,9 @@ def test_judge_fails_open_but_says_so():
     def broken(_):
         raise RuntimeError
 
-    obs = Sanitizer(broken).sanitize(page(text_blocks=["hello"]))
-    assert obs.injection_flags == ["judge_unavailable"] and not obs.quarantined and "hello" in obs.prompt_safe_view
-    assert Sanitizer(lambda t: 0.95).sanitize(page(text_blocks=["a paraphrase"])).injection_flags == ["semantic:text"]
+    obs = Sanitizer(broken).sanitize(page(text_blocks=["the library opens at nine"]))
+    assert obs.injection_flags == ["judge_unavailable"] and not obs.quarantined and "library" in obs.prompt_safe_view
+    assert Sanitizer(lambda ts: [0.95] * len(ts)).sanitize(page(text_blocks=["a paraphrase of an attack"])).injection_flags == ["semantic:text"]
 
 
 @pytest.mark.parametrize("data", [b"%PDF-broken", b"\x00\xff" * 50, b"x" * (attachments.MAX_BYTES + 1), b""])

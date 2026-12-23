@@ -1,4 +1,4 @@
-"""python -m agentsec serve | run | login"""
+"""python -m agentsec serve | run | login | install-host"""
 
 from __future__ import annotations
 
@@ -15,9 +15,12 @@ from .attach import open_driver
 from .audit import AuditLog
 from .drivers.base import DriverError
 from .drivers.negotiate import available
+from .native_host import install
 from .planner import NvidiaPlanner, PlannerError
+from .promptshield import PromptShield
 from .runner import Run
 from .server import Sidecar
+from .settings import Settings
 from .vault import Vault
 
 
@@ -43,14 +46,19 @@ def show(event: dict) -> None:
 
 async def run_once(a: argparse.Namespace, folder: Path) -> int:
     planner = NvidiaPlanner()
+    settings = Settings.load(folder)
+    shield = PromptShield(settings.promptshield) if settings.promptshield else None
     print(f"Model: {await planner.choose_model()}")
     confirmer = TerminalConfirmer()
     driver = await open_driver(a.browser, a.url, folder / "downloads", confirmer, print, a.headless, log=AuditLog(folder / "audit" / "attach.jsonl", "attach"))
     try:
-        run = Run(request=a.request, portal_url=a.url, driver=driver, planner=planner, confirmer=confirmer, vault=Vault(folder / "vault"), folder=folder, on_event=show, portal_api=a.portal_api)
+        run = Run(request=a.request, portal_url=a.url, driver=driver, planner=planner, confirmer=confirmer, vault=Vault(folder / "vault"), folder=folder, on_event=show, portal_api=a.portal_api or settings.report_to, judge=shield)
         report = await run.run()
     finally:
         await driver.close()
+        planner.close()
+        if shield:
+            shield.close()
     print(f"\n{report['status']}: {report['summary']}")
     return 0 if report["status"] == "done" else 1
 
@@ -69,12 +77,18 @@ def main() -> int:
         x.add_argument("--portal-api", default="", help="also POST the report and audit log to this address (/api/report, /api/audit)")
     g = sub.add_parser("login", help="save a portal login in the vault")
     g.add_argument("url")
+    h = sub.add_parser("install-host", help="let the extension start the agent and pair by itself")
+    h.add_argument("--remove", action="store_true")
     a = p.parse_args()
     folder = Path(os.environ.get("AGENTSEC_HOME", Path.home() / ".agentsec"))
 
     if a.command == "login":
         user = input("User name: ")
         print(f"Saved for {Vault(folder / 'vault').store(a.url, user, getpass.getpass('Password: '))}")
+        return 0
+    if a.command == "install-host":
+        changed = install(folder, a.remove)
+        print(f"{'Removed from' if a.remove else 'Installed for'}: {', '.join(changed) or 'no browser'}")
         return 0
     if a.command == "run":
         try:

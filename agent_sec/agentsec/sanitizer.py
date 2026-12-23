@@ -6,6 +6,7 @@ original with flagged sentences and personal data replaced.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import codecs
@@ -156,11 +157,12 @@ def redact_pii(text: str) -> str:
 
 # ------------------------------------------------------- optional third layer
 
-Judge = Callable[[str], float]
+Judge = Callable[[list[str]], list[float]]  # texts in, one 0-1 attack score each
+JUDGE_WORDS = 4  # single words such as "Register" are judged badly, and carry no order
 
 
 def load_judge() -> Judge | None:
-    """PromptShield or any `module:function` returning a 0-1 attack score. Off unless configured."""
+    """A judge named as `module:function` in AGENTSEC_JUDGE. PromptShield has its own setting."""
     path = os.environ.get("AGENTSEC_JUDGE", "")
     if not path:
         return None
@@ -168,7 +170,7 @@ def load_judge() -> Judge | None:
     try:
         return getattr(importlib.import_module(module), name or "judge")
     except Exception:  # fail open, but visibly: the caller records judge_unavailable
-        def unavailable(_: str) -> float:
+        def unavailable(_: list[str]) -> list[float]:
             raise RuntimeError("judge could not be loaded")
 
         return unavailable
@@ -182,6 +184,30 @@ _SENTENCE = re.compile(r"(?<=[.!?;\n])\s+|\n+")
 class Sanitizer:
     def __init__(self, judge: Judge | None = None):
         self.judge = judge
+        self._scores: dict[str, float] = {}
+
+    async def run(self, obs: Observation) -> Observation:
+        """sanitize() without holding up the event loop while a judge thinks."""
+        return self.sanitize(obs) if self.judge is None else await asyncio.to_thread(self.sanitize, obs)
+
+    def _judge_all(self, obs: Observation) -> bool:
+        """Score every new sentence of the page in one batch. False when the judge failed."""
+        if self.judge is None:
+            return True
+        texts = [obs.title, *obs.text_blocks, *obs.hidden_content, *(a.text for a in obs.attachments)]
+        texts += [t for e in obs.elements for t in (e.name, *e.scope.split(" | "), e.value or "", *e.options)]
+        texts += [c for t in obs.tables for row in ([t.title, *t.headers], *t.rows) for c in row]
+        todo = [s for s in dict.fromkeys(s for t in texts for s in _SENTENCE.split(t)) if len(s.split()) >= JUDGE_WORDS and s not in self._scores]
+        if not todo:
+            return True
+        try:
+            scores = self.judge(todo)
+        except Exception:  # fail open; the flag below says that this layer did not run
+            return False
+        if len(self._scores) > 20_000:
+            self._scores.clear()
+        self._scores.update(zip(todo, scores))
+        return True
 
     def _clean(self, text: str, where: str, found: list[tuple[str, float]]) -> str:
         """Replace flagged sentences and PII. Adds what it found to `found`."""
@@ -192,13 +218,8 @@ class Sanitizer:
         hit = False
         for sentence in sentences:
             kinds = detect(sentence)
-            if not kinds and self.judge is not None:
-                try:
-                    score = float(self.judge(sentence))
-                    if score >= 0.8:
-                        kinds = {"semantic": 0.6}
-                except Exception:
-                    found.append(("judge_unavailable", 0.0))
+            if not kinds and self._scores.get(sentence, 0) >= 0.8:
+                kinds = {"semantic": 0.6}
             if kinds:
                 hit = True
                 found.extend((f"{kind}:{where}", weight) for kind, weight in kinds.items())
@@ -215,6 +236,8 @@ class Sanitizer:
 
     def sanitize(self, obs: Observation) -> Observation:
         found: list[tuple[str, float]] = []
+        if not self._judge_all(obs):
+            found.append(("judge_unavailable", 0.0))
 
         blocks = [self._clean(t, "text", found) for t in obs.text_blocks]
         # An instruction cut in two by neighbouring elements.
@@ -234,7 +257,7 @@ class Sanitizer:
             return e.model_copy(
                 update={
                     "name": self._clean(e.name, "element", found),
-                    "scope": self._clean(e.scope, "element", found),
+                    "scope": " | ".join(self._clean(p, "element", found) for p in e.scope.split(" | ")),
                     "value": None if e.value is None or e.input_type == "password" else self._clean(e.value, "field", found),
                     "options": [self._clean(o, "option", found) for o in e.options],
                 }
@@ -256,6 +279,8 @@ class Sanitizer:
         hidden = []
         for text in obs.hidden_content:
             kinds = detect(text)
+            if any(self._scores.get(s, 0) >= 0.8 for s in _SENTENCE.split(text)):
+                kinds.setdefault("semantic", 0.7)
             if kinds:
                 found.extend((f"{kind}:hidden", max(weight, 0.7)) for kind, weight in kinds.items())
                 hidden.append(REDACTED)

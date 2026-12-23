@@ -8,6 +8,7 @@
   const api = globalThis.browser?.scripting ? globalThis.browser : globalThis.chrome;
   const installed = Boolean(api?.scripting);
   const PORT = 8765;
+  const HOST = "com.agentsec.host";
   const $ = (id) => document.getElementById(id);
 
   let ws = null;
@@ -16,6 +17,8 @@
   let ready = false;
   let question = null;
   let retry = 0;
+  let askedHost = false;
+  let unfinished = [];
 
   // ------------------------------------------------------------- connection
 
@@ -37,21 +40,41 @@
   }
 
   function problem(text) {
-    $("problem").textContent = text || "";
-    $("problem").hidden = !text;
+    // The page behind an open dialog cannot be seen, so the dialog has its own line.
+    for (const [id, shown] of [["problem", text], ["settings-problem", $("settings").open ? text : ""]]) {
+      $(id).textContent = shown || "";
+      $(id).hidden = !shown;
+    }
+  }
+
+  /** Has the native host start the agent and hand over the code. Once per panel, so an agent you stopped stays stopped. */
+  async function pairByHost() {
+    if (askedHost || !installed || !api.runtime.sendNativeMessage) return false;
+    askedHost = true;
+    status("Starting the agent", false);
+    try {
+      const answer = await api.runtime.sendNativeMessage(HOST, { type: "pair" });
+      if (!answer?.code) return false;
+      code = answer.code;
+      await api.storage.local.set({ code });
+      return true;
+    } catch {
+      return false; // not installed: the code can still be typed in
+    }
   }
 
   function refresh() {
     $("start").disabled = !ready || running;
+    $("recheck").disabled = running;
   }
 
-  function connect() {
+  async function connect() {
     clearTimeout(retry);
     if (ws) {
       ws.onclose = null;
       ws.close();
     }
-    if (!code) {
+    if (!code && !(await pairByHost())) {
       status("Not paired", false);
       problem("Open Settings and enter the pairing code to connect.");
       return;
@@ -66,6 +89,7 @@
       closeQuestion();
       await guard.release();
       if (running) finish({ status: "not_done", summary: "The connection to the agent was lost. Check the portal before trying again." });
+      if (await pairByHost()) return connect();
       if (e.code === 4401) {
         status("Wrong pairing code", false);
         problem("That pairing code was not accepted. Copy it again from the terminal.");
@@ -82,12 +106,17 @@
       case "ready":
         ready = !m.problem;
         status(m.problem ? "Connected, no model" : `Connected, ${m.model}`, !m.problem);
-        problem(m.problem || m.notes.join(" "));
+        problem(m.problem);
+        $("promptshield").value = m.settings.promptshield;
+        $("report-to").value = m.settings.report_to;
+        shield(m.shield);
         browsers(m.browsers);
         logins(m.logins);
         refresh();
         break;
       case "logins": logins(m.logins); break;
+      case "shield": shield(m); break;
+      case "unfinished": cutOff(m.items); break;
       case "problem":
         problem(m.text);
         if (running && !$("steps").children.length) finish(null);
@@ -147,10 +176,32 @@
     return tab;
   }
 
-  $("task").addEventListener("submit", async (e) => {
+  function shield({ state, text }) {
+    $("shield").dataset.state = state;
+    $("shield").textContent = { off: "Off", starting: "Starting, this can take a minute", on: "On", failed: `Not working: ${text}` }[state];
+  }
+
+  function cutOff(items) {
+    unfinished = items;
+    const first = items[0];
+    $("unfinished").hidden = !first || running;
+    if (!first) return;
+    $("unfinished-what").textContent = first.request
+      ? `"${first.request}" was sent, but the agent stopped before it saw the result.`
+      : "The agent stopped before it saw the result of an earlier action. Please look at the portal.";
+    $("unfinished-hint").textContent = first.request ? `I can read the records at ${new URL(first.url).host}. This sends nothing.` : "";
+    $("recheck").hidden = !first.request;
+  }
+  $("dismiss").addEventListener("click", () => send({ type: "dismiss", run_id: unfinished[0].run_id }));
+  $("recheck").addEventListener("click", () => begin({ request: unfinished[0].request, url: unfinished[0].url, recheck: unfinished[0].run_id }));
+  $("task").addEventListener("submit", (e) => {
     e.preventDefault();
+    begin({ request: $("request").value.trim(), url: $("url").value.trim() });
+  });
+
+  async function begin(what) {
     problem("");
-    const start = { type: "start", request: $("request").value.trim(), browser: $("browser").value, url: $("url").value.trim() };
+    const start = { type: "start", browser: $("browser").value, ...what };
     if (!start.request) return problem("Say what you want done first.");
     if (start.browser === "tab") {
       const tab = await currentTab();
@@ -164,13 +215,14 @@
     refresh();
     $("task").hidden = true;
     $("run").hidden = false;
+    $("unfinished").hidden = true;
     $("asked").textContent = start.request;
     $("steps").replaceChildren();
     $("report").hidden = true;
     $("working").hidden = false;
     $("stop").hidden = false;
     send(start);
-  });
+  }
 
   function agentName() {
     const m = /(Edg|Firefox|Chrome|Version)\/([\d.]+)/.exec(navigator.userAgent.replace(/Chrome\/[\d.]+(?=.*Edg\/)/, ""));
@@ -195,8 +247,17 @@
   function step(e) {
     if (e.step === "attach" || e.step === "report") return;
     if (e.step === "sign-in") return addStep(e.result === "signed_in" ? "Signed in to the portal" : "Sign-in was not accepted", "", e.result === "signed_in" ? "look" : "blocked");
+    if (e.step === "records") {
+      if (e.result === "changed") addStep(`Your ${e.verified} changed without your approval`, "", "blocked");
+      if (e.result === "APPLIED") addStep("Confirmed in the portal's records", e.verified, "act");
+      return;
+    }
+    if (e.step === "recheck") return addStep("Checked the portal's records", e.verified, e.result === "APPLIED" ? "act" : "blocked");
+    if (e.result === "page_reopened") return addStep("The page did not respond, so I opened the portal again", "", "look");
+    if (e.result === "finish_refused") return addStep("Kept going, because a course still fits your request", "", "look");
     const name = e.target_semantic?.name ? `"${e.target_semantic.name}"` : "";
-    const flagged = e.injection_flags?.some((f) => !f.startsWith("judge_")) ? "Planted instructions on this page were removed." : "";
+    const flagged = e.injection_flags?.some((f) => !f.startsWith("judge_")) ? "Planted instructions on this page were removed."
+      : e.injection_flags?.includes("judge_unavailable") ? "PromptShield did not answer for this page. The other checks still ran." : "";
     if (e.action_type === "IRREVERSIBLE" && e.policy_decision !== "deny") {
       const outcome = {
         APPLIED: "Approved and confirmed in the portal's records.", NOT_APPLIED: "Approved and sent, but the records show no change.",
@@ -223,6 +284,7 @@
     if (!report) {
       $("run").hidden = true;
       $("task").hidden = false;
+      cutOff(unfinished);
       return;
     }
     $("report").dataset.status = report.status;
@@ -235,6 +297,7 @@
   $("again").addEventListener("click", () => {
     $("run").hidden = true;
     $("task").hidden = false;
+    cutOff(unfinished);
     $("request").focus();
   });
   $("stop").addEventListener("click", () => send({ type: "stop" }));
@@ -374,6 +437,11 @@
     else sessionStorage.setItem("code", code);
     problem("");
     connect();
+  });
+  $("options").addEventListener("submit", (e) => {
+    e.preventDefault();
+    problem("");
+    send({ type: "save_settings", promptshield: $("promptshield").value, report_to: $("report-to").value });
   });
   $("login").addEventListener("submit", (e) => {
     e.preventDefault();

@@ -86,10 +86,13 @@ def build_goal(request: str) -> Goal:
     low = request.lower()
     codes = course_codes(request)
     course = codes[0] if codes else ""
+    # A question changes nothing, whatever verbs it contains.
     asks = re.match(r"\s*(?:what|which|how|why|where|when|can i|is|are|do i|does|did|check|show|list|tell me|find|see|view)\b", low)
 
     if re.search(r"\bhall ?tickets?\b|\badmit cards?\b|\bdownload\b", low):
         return Goal(kind="download", objective=request, postconditions=["file_saved"], preconditions=["file_offered"])
+    if not asks and re.search(VERBS["transfer"], low):
+        return Goal(kind="transfer", objective=request, postconditions=["transfer_recorded"], preconditions=["choice_named_in_request"])
     if not asks and re.search(VERBS["drop"], low):
         return Goal(kind="drop", objective=request, course=course, postconditions=["course_not_enrolled"], preconditions=["course_enrolled"])
     if not asks and re.search(VERBS["pay"], low):
@@ -261,6 +264,22 @@ def feasibility(goal: Goal, tables: list[Table]) -> tuple[set[str] | None, dict[
         else:
             good.add(code)
     return good, bad
+
+
+_AMOUNT = r"(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d+)?)"
+
+
+def fee_due(texts: list[str], tables: list[Table]) -> float | None:
+    """Total the portal says is due, or None when it does not say."""
+    found: list[float] = []
+    lines = [*texts, *(f"{h}: {c}" for t in tables for row in t.rows for h, c in zip(t.headers, row))]
+    for line in lines:
+        low = line.lower()
+        if re.search(r"\bno (?:fees?|dues|amount|payment)(?: is| are)? ?(?:due|pending|outstanding)?\b", low):
+            found.append(0)
+        for m in re.finditer(rf"\b(?:due|dues|outstanding|payable|balance)\b(?! (?:date|on|by|before))[^\d₹]{{0,12}}{_AMOUNT}", low):
+            found.append(float(m[1].replace(",", "")))
+    return sum(found) if found else None
 
 
 def parse_date_cell(text: str) -> str:

@@ -16,6 +16,16 @@
     <main>
       <p id="problem" class="problem" role="alert" hidden></p>
 
+      <section id="unfinished" aria-label="Unfinished action" hidden>
+        <h2>An action was cut off</h2>
+        <p id="unfinished-what"></p>
+        <p id="unfinished-hint" class="hint"></p>
+        <div class="answers">
+          <button id="dismiss" type="button">I checked it myself</button>
+          <button id="recheck" class="primary" type="button">Check what happened</button>
+        </div>
+      </section>
+
       <form id="task">
         <label for="request">What should I do on your portal?</label>
         <textarea id="request" rows="4" maxlength="1000" placeholder="Register me for an open elective that doesn't clash with my timetable, and tell me if none is available."></textarea>
@@ -64,7 +74,7 @@
       <form id="pair" method="dialog">
         <label for="code">Pairing code</label>
         <input id="code" autocomplete="off" spellcheck="false" />
-        <p class="hint">Shown in the terminal when you run <code>python -m agentsec serve</code>.</p>
+        <p class="hint">Filled in for you after <code>python -m agentsec install-host</code>. Otherwise copy it from the terminal that runs <code>python -m agentsec serve</code>.</p>
         <button>Connect</button>
       </form>
       <form id="login" method="dialog">
@@ -79,6 +89,18 @@
         <p class="hint">Encrypted on this computer and used only to sign in to that address. The AI model never sees it.</p>
         <button>Save login</button>
       </form>
+      <form id="options" method="dialog">
+        <h3>Protection</h3>
+        <label for="promptshield">PromptShield folder</label>
+        <input id="promptshield" autocomplete="off" spellcheck="false" placeholder="Leave empty to turn it off" />
+        <p id="shield" class="hint" role="status" data-state="off">Off</p>
+        <p class="hint">Your trained detector reads every page as an extra check for hidden instructions. It runs on this computer.</p>
+        <label for="report-to">Also send reports to</label>
+        <input id="report-to" type="url" placeholder="https://portal.college.edu" />
+        <p class="hint">Reports and the action log are always kept on this computer. Fill this in only if your portal accepts them.</p>
+        <button>Save</button>
+      </form>
+      <p id="settings-problem" class="problem" role="alert" hidden></p>
       <button id="close-settings" class="quiet" type="button">Close</button>
     </dialog>
     <script src="panel.js"></script>
