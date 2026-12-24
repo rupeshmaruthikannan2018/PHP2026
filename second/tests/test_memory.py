@@ -138,6 +138,16 @@ def test_rollback_undoes_writes_but_not_erasure(m):
     assert m.verify().ok
 
 
+def test_rollback_never_stops_halfway_through_a_change(m):
+    m.remember("a", "The spending limit is 5.", origin="user")
+    m.remember("a", "The spending limit is 7.", origin="user")
+    for seq in range(m.ledger.head()["seq"] + 1):
+        m.rollback("a", seq)
+        current = [i for i in m.items("a", status="active", kind="fact") if i.attribute == "spending limit"]
+        assert len(current) == (seq > 0), seq
+        assert m.verify().ok
+
+
 def test_hostile_queries_and_bad_input(m):
     m.remember("a", "The plan is ready.", origin="user")
     for q in ('"', "AND OR NOT", "plan*", "a:b NEAR(", "'; DROP TABLE items;--", "\x00", "   ", "🙂"):

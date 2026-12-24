@@ -95,9 +95,9 @@ class Ledger:
         row = self.db.execute("SELECT seq, hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
         return {"seq": row[0], "hash": row[1]} if row else {"seq": 0, "hash": GENESIS}
 
-    def events(self, space: str | None = None, upto: int | None = None) -> Iterator[Event]:
-        sql = "SELECT * FROM events WHERE 1"
-        args: list[Any] = []
+    def events(self, space: str | None = None, upto: int | None = None, after: int = 0) -> Iterator[Event]:
+        sql = "SELECT * FROM events WHERE seq>?"
+        args: list[Any] = [after]
         if space is not None:
             sql += " AND space=?"
             args.append(space)

@@ -193,6 +193,7 @@ class Memory:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._depth = 0
+        self._emitted = 0  # events written so far by the change that is under way
         self.db = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
         self.db.execute("PRAGMA secure_delete=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -220,6 +221,7 @@ class Memory:
                 return
             self.db.execute("BEGIN IMMEDIATE")
             self._depth = 1
+            self._emitted = 0
             try:
                 yield
             except BaseException:
@@ -252,7 +254,10 @@ class Memory:
         return self.ledger.mac("space", space)[:32]
 
     def _emit(self, type_: str, space: str, body: dict[str, Any]) -> Event:
+        if self._emitted:
+            body = {**body, "continues": True}  # part of the same change as the event before it
         event = self.ledger.append(type_, self._tag(space), body, self.clock())
+        self._emitted += 1
         self._apply(event)
         return event
 
@@ -1021,11 +1026,19 @@ class Memory:
     # ---- rolling back ------------------------------------------------------------------------
 
     def rollback(self, space: str, to_seq: int) -> dict[str, int]:
-        """Return a space to how it stood after event ``to_seq``. Erased memories stay erased."""
+        """Return a space to how it stood after event ``to_seq``. Erased memories stay erased.
+
+        One change can take several events. A number in the middle of one means the end of that change, because half
+        of it could leave two current values for one fact.
+        """
         with self._tx():
             head = self.ledger.head()["seq"]
             if not 0 <= to_seq <= head:
                 raise ValueError(f"the event number must be between 0 and {head}")
+            for e in self.ledger.events(after=to_seq):
+                if not e.body.get("continues"):
+                    break
+                to_seq = e.seq
             before = self._replay(self._tag(space), to_seq)
             current = self._replay(self._tag(space), head)
             undone = restored = 0
