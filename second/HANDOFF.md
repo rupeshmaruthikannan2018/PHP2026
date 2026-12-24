@@ -20,7 +20,7 @@ second-memory serve        # prints a link; the first start fetches an 80 MB mod
 **Test it**
 
 ```sh
-pytest && ruff check . && mypy second_memory      # 123 tests; the one for the real model is skipped unless you add:
+pytest && ruff check . && mypy second_memory      # 124 tests; the one for the real model is skipped unless you add:
 SECOND_TEST_MODEL=~/.second_memory/model pytest
 ```
 

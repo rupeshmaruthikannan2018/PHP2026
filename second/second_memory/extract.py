@@ -73,7 +73,8 @@ _VERBS = {"lives in": "home", "moved to": "home", "works at": "employer", "works
 _SAME = {
     "phone number": "phone", "mobile": "phone", "mobile number": "phone", "cell number": "phone",
     "email address": "email", "e-mail": "email", "home address": "address", "city": "home",
-    "company": "employer", "wi-fi password": "wifi password", "title": "job", "role": "job",
+    "company": "employer", "work": "employer", "workplace": "employer",
+    "wi-fi password": "wifi password", "title": "job", "role": "job",
     "job title": "job", "location": "home", "home city": "home",
 }
 _CUT = re.compile(

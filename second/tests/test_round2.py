@@ -94,6 +94,16 @@ def test_plan_without_a_usable_model_reply_uses_the_words(m):
         assert [x.sentence for x in p.matches] == ["My savings are 40 lakh rupees."] and not p.used_model
 
 
+def test_a_fact_can_be_named_as_the_page_names_it(m):
+    m.remember("a", "I live in Pune. I like tea.", origin="user", at="2025-01-05")
+    m.remember("a", "I moved to Chennai.", origin="user", at="2025-06-01")
+    m.remember("a", "I work at Zoho as a tester.", origin="user")
+    assert {x.sentence for x in plan(m, "a", "Forget my home").matches} == {"I live in Pune.", "I moved to Chennai."}
+    p = plan(m, "a", "Please delete my work.")
+    assert [x.sentence for x in p.matches] == ["I work at Zoho as a tester."]
+    assert m.cut("a", p.cuts()).verified and "employer" not in m.profile("a")["user"]
+
+
 def test_a_whole_kind_takes_the_assistants_echo_too(m):
     m.remember("a", "I am allergic to shellfish. I like chess.", origin="user")
     m.remember("a", "Noted your shellfish allergy, so no prawns.\nAllergy seasons differ by city.", origin="agent")

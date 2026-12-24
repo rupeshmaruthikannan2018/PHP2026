@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .extract import attribute_name
 from .memory import Item, Memory
 from .text import content_tokens, normalise, sentences, stem
 from .timeparse import MONTHS
@@ -164,6 +165,11 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             if any(re.search(rf"\b(?:{m}|{m[:3]})\b\.?,? (?:of )?{y}\b|\b{y}-{MONTHS[m]:02d}\b", low) for m, y in months):
                 out.matches.append(Match(item.id, sentence, out.scope, item.text))
         return out
+    if named := _named_fact(memory, space, request):
+        out.scope = "says this fact about you, now or earlier"
+        out.matches = [Match(i.id, s, out.scope, i.text) for i, s in pool if (i.id, normalise(s)) in named]
+        if out.matches:
+            return out
     group = _group(request)
     topic = _any_topic(request) if memory.mind else None
     if memory.mind and (topic or group):
@@ -191,6 +197,17 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             near = chosen
     out.matches = [Match(i.id, s, out.scope, i.text) for i, s in near]
     return out
+
+
+def _named_fact(memory: Memory, space: str, request: str) -> set[tuple[str, str]]:
+    """The sentences behind a fact that is asked for by its name alone, such as "forget my home"."""
+    m = re.fullmatch(r"(?:please )?(?:forget|erase|delete|remove) (?:about )?my (?P<name>[\w -]{2,40}?)(?: please)?",
+                     normalise(request).strip(" .!"), re.I)
+    if not m:
+        return set()
+    name = attribute_name(m["name"])
+    facts = memory.items(space, kind="fact", limit=10**9)
+    return {(parent, normalise(f.text)) for f in facts if f.entity == "user" and f.attribute == name for parent in f.parents}
 
 
 _KIND = r"(?:info\w*|details?|data|stuff|matters?|life|things|history|records?|side|facts?|notes?|memor\w+)"
