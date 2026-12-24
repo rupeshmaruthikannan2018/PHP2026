@@ -1,0 +1,232 @@
+"""Command line. ``faultline --help`` lists what it does."""
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import importers, lessons as lessons_mod
+from .diagnose import EXPLAIN, Settings, diagnose, model_helper
+from .model import ModelError, OpenAIModel
+from .replay import record
+from .store import Store
+
+
+def load_object(spec: str):
+    module, _, name = spec.partition(":")
+    if not name:
+        raise SystemExit(f"write {spec!r} as module:name")
+    sys.path.insert(0, os.getcwd())
+    try:
+        return getattr(importlib.import_module(module), name)
+    except (ImportError, AttributeError) as err:
+        raise SystemExit(f"cannot load {spec}: {err}") from None
+
+
+def make_model(args):
+    """--model is either a model name on --url, or module:object for your own callable."""
+    if not args.model:
+        raise SystemExit("choose a model with --model")
+    if args.url:
+        return OpenAIModel(args.url, args.model, args.key_env, args.temperature)
+    model = load_object(args.model)
+    return model() if isinstance(model, type) else model
+
+
+def make_helper(args):
+    if not args.helper:
+        return None
+    return model_helper(OpenAIModel(args.helper_url or args.url, args.helper, args.key_env, 0.2))
+
+
+def load_tasks(args) -> list:
+    if Path(args.tasks).exists():
+        return [json.loads(line) for line in Path(args.tasks).read_text().splitlines() if line.strip()][:args.count]
+    make = load_object(args.tasks)
+    return [make(i) for i in range(args.start, args.start + args.count)]
+
+
+def cmd_record(args) -> int:
+    harness, model, store = load_object(args.harness), make_model(args), Store(args.db)
+    tasks = load_tasks(args)
+    with ThreadPoolExecutor(args.workers) as pool:
+        runs = list(pool.map(lambda pair: record(harness, pair[1], model, seed=args.seed + pair[0]), enumerate(tasks)))
+    store.add(*runs)
+    print(f"{sum(r.passed for r in runs)} of {len(runs)} runs passed")
+    for run in runs:
+        if not run.passed:
+            print(f"  {run.id}  {run.reason}")
+    return 0
+
+
+def cmd_diagnose(args) -> int:
+    harness, model, store = load_object(args.harness), make_model(args), Store(args.db)
+    settings = Settings(samples=args.samples, confirm=args.confirm, max_replays=args.max_replays, workers=args.workers)
+    ids = args.runs or [r["id"] for r in store.list(verdict="none", limit=args.count)]
+    for run_id in ids:
+        run = store.get(run_id)
+        if run is None:
+            raise SystemExit(f"no run {run_id}")
+        if run.passed:
+            print(f"{run_id}  passed, nothing to diagnose")
+            continue
+        result = diagnose(harness, run, model, settings, make_helper(args))
+        store.save_diagnosis(result)
+        if result.confirmed and args.save:
+            store.save_lesson(lessons_mod.make_lesson(run, result.proof))
+        print(f"{run_id}  {EXPLAIN[result.verdict]} ({result.replays} replays)")
+        if result.detail:
+            print(f"    {result.detail}")
+        if result.proof:
+            p = result.proof
+            print(f"    fixed: {p.fixed_passes}/{p.fixed_runs} succeed, unchanged: {p.kept_passes}/{p.kept_runs}")
+    return 0
+
+
+def cmd_guess(args) -> int:
+    """For runs that cannot be replayed: a model reads the run and names a step."""
+    from .judge import guess
+    model, store = make_model(args), Store(args.db)
+    for run_id in args.runs:
+        run = store.get(run_id)
+        if run is None:
+            raise SystemExit(f"no run {run_id}")
+        step, why = guess(run, model)
+        where = "no step named" if step is None else f"step {step + 1}: {why}"
+        print(f"{run_id}  {where}  (a guess from reading, not a proof)")
+    return 0
+
+
+def cmd_test(args) -> int:
+    harness, model = load_object(args.harness), make_model(args)
+    files = sorted(Path(args.folder).glob("*.json"))
+    if not files:
+        raise SystemExit(f"no tests in {args.folder}")
+    failed = 0
+    for path in files:
+        result = lessons_mod.run_lesson(json.loads(path.read_text()), harness, model, args.samples, args.workers)
+        good = result["passes"] / result["samples"] >= args.need
+        failed += not good
+        print(f"{'ok  ' if good else 'FAIL'} {path.stem}  {result['passes']}/{result['samples']} succeed, "
+              f"old mistake repeated {result['repeated_mistake']} times")
+    print(f"{len(files) - failed} of {len(files)} tests passed")
+    return 1 if failed else 0
+
+
+def cmd_export(args) -> int:
+    lessons = Store(args.db).lessons()
+    if args.tests:
+        paths = lessons_mod.write_tests(lessons, args.tests)
+        print(f"wrote {len(paths)} tests to {args.tests}")
+        return 0
+    text = lessons_mod.to_jsonl(lessons_mod.training_rows(lessons, args.format))
+    if args.out:
+        Path(args.out).write_text(text)
+        print(f"wrote {len(lessons)} examples to {args.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def cmd_import(args) -> int:
+    store = Store(args.db)
+    for name in args.files:
+        runs = importers.load(Path(name).read_text())
+        store.add(*runs)
+        print(f"{name}: {len(runs)} runs")
+    return 0
+
+
+def cmd_ui(args) -> int:
+    from .server import serve
+    harness = load_object(args.harness) if args.harness else None
+    model = make_model(args) if args.model else None
+    serve(Store(args.db), harness, model, make_helper(args), args.port, args.workers)
+    return 0
+
+
+def cmd_report(args) -> int:
+    from .server import static_page
+    Path(args.out).write_text(static_page(Store(args.db), args.count))
+    print(f"wrote {args.out}")
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog="faultline", description="Find the decision that broke an AI agent run, and prove it.")
+    commands = top.add_subparsers(dest="command", required=True)
+
+    def add(name, run, help_text, model=False):
+        p = commands.add_parser(name, help=help_text)
+        p.set_defaults(run=run)
+        p.add_argument("--db", default="faultline.db", help="where runs are stored")
+        if model:
+            if name != "guess":
+                p.add_argument("--harness", required=name != "ui", help="module:object describing your agent")
+            p.add_argument("--model", required=name != "ui", help="model name, or module:object for your own")
+            p.add_argument("--url", help="OpenAI-compatible address, for example http://127.0.0.1:8080/v1")
+            p.add_argument("--key-env", help="environment variable that holds the API key")
+            p.add_argument("--temperature", type=float, default=0.7)
+            p.add_argument("--workers", type=int, default=8)
+        return p
+
+    def add_helper(p):
+        p.add_argument("--helper", help="stronger model asked for a better decision when the agent finds none")
+        p.add_argument("--helper-url")
+
+    p = add("record", cmd_record, "run the agent on tasks and save every run", model=True)
+    p.add_argument("--tasks", required=True, help="JSON Lines file, or module:function called with a number")
+    p.add_argument("--count", type=int, default=20)
+    p.add_argument("--start", type=int, default=0)
+    p.add_argument("--seed", type=int, default=0)
+
+    p = add("diagnose", cmd_diagnose, "find and prove the breaking step of failed runs", model=True)
+    p.add_argument("runs", nargs="*", help="run ids; without any, every failed run not diagnosed yet")
+    p.add_argument("--count", type=int, default=100)
+    p.add_argument("--samples", type=int, default=Settings.samples)
+    p.add_argument("--confirm", type=int, default=Settings.confirm)
+    p.add_argument("--max-replays", type=int, default=Settings.max_replays)
+    p.add_argument("--save", action="store_true", help="save proven failures as tests and training examples")
+    add_helper(p)
+
+    p = add("guess", cmd_guess, "let a model name the step of a run that cannot be replayed", model=True)
+    p.add_argument("runs", nargs="+")
+
+    p = add("test", cmd_test, "check that old failures stay fixed", model=True)
+    p.add_argument("folder")
+    p.add_argument("--samples", type=int, default=10)
+    p.add_argument("--need", type=float, default=0.8, help="share of attempts that must succeed")
+
+    p = add("export", cmd_export, "write training examples or test files")
+    p.add_argument("--format", choices=lessons_mod.FORMATS, default="dpo")
+    p.add_argument("--out")
+    p.add_argument("--tests", metavar="FOLDER", help="write regression tests here instead")
+
+    p = add("import", cmd_import, "read runs saved by other tools")
+    p.add_argument("files", nargs="+")
+
+    p = add("ui", cmd_ui, "open the local web page", model=True)
+    p.add_argument("--port", type=int, default=8321)
+    add_helper(p)
+
+    p = add("report", cmd_report, "save the page with its data as one HTML file")
+    p.add_argument("out")
+    p.add_argument("--count", type=int, default=200)
+    return top
+
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        return args.run(args)
+    except ModelError as err:
+        print(f"The model could not be reached: {err}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

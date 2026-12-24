@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faultline</title>
+<style>
+:root{
+  --paper:#f4f5f2; --panel:#ffffff; --ink:#1c2321; --soft:#5b6662; --line:#d9ddd6;
+  --break:#c2410c; --break-wash:#fbe9df; --mend:#0f766e; --mend-wash:#dff1ee; --focus:#1d4ed8;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#141917; --panel:#1b211f; --ink:#e6ebe7; --soft:#9aa7a1; --line:#303a36;
+  --break:#fb8a52; --break-wash:#3a2318; --mend:#4cc0b2; --mend-wash:#15332f; --focus:#8ab4ff;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:7px 13px;min-height:38px}
+button:hover:not(:disabled){border-color:var(--soft)}
+button:disabled{opacity:.55;cursor:default}
+button.main{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;padding:16px 22px;border-bottom:1px solid var(--line)}
+header h1{font-size:19px;margin:0;letter-spacing:-.01em}
+nav{display:flex;gap:4px}
+nav button{border:0;background:none;color:var(--soft);padding:6px 10px}
+nav button[aria-current=page]{color:var(--ink);box-shadow:inset 0 -2px var(--ink);border-radius:0}
+#counts{color:var(--soft);margin-left:auto;font-size:14px}
+.split{display:grid;grid-template-columns:minmax(270px,350px) 1fr;min-height:calc(100vh - 71px)}
+.list{border-right:1px solid var(--line);max-height:calc(100vh - 71px);overflow:auto;position:sticky;top:0}
+.tools{padding:12px 16px;border-bottom:1px solid var(--line)}
+.tools select{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:12px 16px 12px 13px;border-left:3px solid transparent}
+.item[aria-current=true]{background:var(--panel);border-left-color:var(--ink)}
+.item b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500}
+.item small{color:var(--soft);font-size:13px}
+.item small .bad{color:var(--break)} .item small .good{color:var(--mend)}
+main{padding:24px clamp(16px,4vw,48px) 80px;min-width:0}
+main>*{max-width:900px}
+h2{font-size:23px;line-height:1.28;margin:0 0 6px;letter-spacing:-.015em;text-wrap:balance}
+h3{font-size:16px;margin:30px 0 8px}
+p{margin:0 0 10px;max-width:68ch}
+.muted{color:var(--soft)}
+code,.mono{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+.finding{border-top:3px solid var(--line);background:var(--panel);padding:16px 18px;margin:18px 0}
+.finding.confirmed{border-color:var(--break)}
+.swap{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:12px 0}
+.swap dt{color:var(--soft)} .swap dd{margin:0}
+.arms{display:grid;gap:10px;max-width:440px;margin:14px 0 10px}
+.arm{display:grid;grid-template-columns:1fr auto;gap:3px 12px}.arm .bar{grid-column:1/-1}
+.bar{height:10px;background:var(--line);border-radius:2px;overflow:hidden}.bar i{display:block;height:100%;background:var(--soft)}
+.bar.mend i{background:var(--mend)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.back{display:none}
+/* the run: one row per decision, with the chance of recovery running down the side */
+.run{list-style:none;margin:0;padding:0}
+.step{display:grid;grid-template-columns:116px 1fr;column-gap:18px}
+.gauge{position:relative;border-right:1px solid var(--line)}
+.gauge i{position:absolute;right:0;top:0;bottom:0;background:var(--mend);opacity:.28}
+.gauge span{position:absolute;top:12px;right:8px;font-variant-numeric:tabular-nums;font-size:13px}
+.step.lost .gauge i{background:var(--break)}
+.body{padding:12px 12px 16px;border-bottom:1px solid var(--line);min-width:0}
+.step.broke .body{background:var(--break-wash)}
+.step.broke .n{color:var(--break);font-weight:600}
+.n{font-size:13px;color:var(--soft)}
+.told{color:var(--soft);white-space:pre-wrap;margin:0 0 8px;overflow-wrap:anywhere}
+.does{font-family:var(--mono);font-size:13.5px;overflow-wrap:anywhere}
+.got{margin:6px 0 0;padding-left:12px;border-left:2px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.got.error{border-color:var(--break)}
+details summary{cursor:pointer;color:var(--soft);padding:4px 0}
+.edit{display:grid;gap:8px;margin-top:10px;max-width:560px}
+.edit input,.edit textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-family:var(--mono);font-size:13px}
+.note{padding:10px 14px;background:var(--mend-wash);margin:12px 0}.note.bad{background:var(--break-wash)}
+.lesson{border-top:1px solid var(--line);padding:14px 0}
+.end{padding:12px 0 0 134px}
+@media (max-width:760px){
+  .split{grid-template-columns:1fr}.list{position:static;border:0;max-height:none}
+  .split.open .list{display:none}.split:not(.open) main{display:none}
+  .back{display:inline-block;margin-bottom:14px}
+  #counts{margin:0;width:100%}
+  .step{grid-template-columns:58px 1fr;column-gap:10px}.end{padding-left:68px}
+  header{padding:12px 16px}
+}
+@media (prefers-reduced-motion:no-preference){.bar i,.gauge i{transition:width .3s}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Faultline</h1>
+  <nav aria-label="Sections">
+    <button data-tab="runs" aria-current="page">Runs</button>
+    <button data-tab="lessons">Tests and training</button>
+  </nav>
+  <span id="counts"></span>
+</header>
+<div id="view"></div>
+<script>
+const DATA = /*DATA*/null;
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") n.className = v; else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "style") n.style.cssText = v; else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
+  }
+  n.append(...kids.flat().filter(k => k != null && k !== false));
+  return n;
+};
+const many = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
+const counts = s => `${many(s.runs, "run")}, ${s.status.failed || 0} failed, ${many(s.verdicts.confirmed || 0, "cause")} proven`;
+const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
+const state = {tab: "runs", filter: "failed", run: null, summary: null, more: true, rows: []};
+const FILTERS = [["failed", "Failed runs"], ["v:none", "Not looked at yet"], ["v:confirmed", "Cause proven"],
+  ["v:no_single_step", "No single cause"], ["v:beyond_agent", "Beyond the agent"], ["passed", "Passed runs"], ["", "All runs"]];
+
+async function get(path) {
+  if (DATA) {
+    const url = new URL(path, "http://x"), q = url.searchParams, parts = url.pathname.split("/").filter(Boolean);
+    if (parts[1] === "summary") return {...DATA.summary, explain: DATA.explain, can_replay: false};
+    if (parts[1] === "lessons") return DATA.lessons;
+    if (parts[2]) return DATA.details[parts[2]];
+    const v = q.get("verdict"), s = q.get("status"), at = +q.get("offset") || 0;
+    return DATA.runs.filter(r => (!s || r.status === s) &&
+      (!v || (v === "none" ? !r.verdict && r.status === "failed" : r.verdict === v))).slice(at, at + 50);
+  }
+  const r = await fetch(path), body = await r.json();
+  if (!r.ok) throw Error(body.error); return body;
+}
+async function post(path, body = {}) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const out = await r.json(); if (!r.ok) throw Error(out.error); return out;
+}
+async function job(path, body) {
+  let j = await post(path, body);
+  while (j.state === "waiting" || j.state === "running") {
+    await new Promise(r => setTimeout(r, 900)); j = await get("/api/jobs/" + j.id);
+  }
+  if (j.state === "failed") throw Error(j.error); return j.result;
+}
+const say = (text, bad) => el("div", {class: "note" + (bad ? " bad" : ""), role: "status"}, text);
+
+async function start() {
+  state.summary = await get("/api/summary");
+  $("#counts").textContent = counts(state.summary);
+  state.tab === "runs" ? showRuns() : showLessons();
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  state.tab = b.dataset.tab;
+  document.querySelectorAll("nav button").forEach(o => o.toggleAttribute("aria-current", false));
+  b.setAttribute("aria-current", "page"); start();
+});
+
+async function load(reset) {
+  if (reset) state.rows = [];
+  const f = state.filter, q = new URLSearchParams({offset: state.rows.length});
+  if (f.startsWith("v:")) q.set("verdict", f.slice(2)); else if (f) q.set("status", f);
+  const page = await get("/api/runs?" + q); state.rows.push(...page); state.more = page.length === 50;
+}
+async function showRuns() {
+  await load(true);
+  const list = el("div", {class: "list"}), main = el("main");
+  const split = el("div", {class: "split" + (state.run ? " open" : "")}, list, main);
+  $("#view").replaceChildren(split); drawList(list);
+  const wide = matchMedia("(min-width:761px)").matches;
+  if (state.run || (wide && state.rows[0])) openRun(state.run || state.rows[0].id, !state.run);
+  else if (!state.rows.length) main.append(el("h2", {}, "No runs here"), el("p", {class: "muted"}, "Record some with ", el("code", {}, "faultline record"), ", or choose another filter."));
+}
+function drawList(list) {
+  const pick = el("select", {"aria-label": "Which runs to show", onchange: async e => {
+    state.filter = e.target.value; state.run = null; showRuns();
+  }}, FILTERS.map(([v, t]) => el("option", {value: v, selected: v === state.filter}, t)));
+  list.replaceChildren(el("div", {class: "tools"}, pick), ...state.rows.map(r =>
+    el("button", {class: "item", "data-id": r.id, "aria-current": String(r.id === state.run), onclick: () => openRun(r.id)},
+      el("b", {}, r.title), el("small", {}, status(r)))));
+  if (state.more) list.append(el("button", {class: "item", onclick: async () => {await load(); drawList(list);}}, "Show more"));
+}
+function status(r) {
+  if (r.status === "passed") return el("span", {class: "good"}, `Passed in ${many(r.steps, "step")}`);
+  if (r.verdict === "confirmed") return el("span", {class: "bad"}, `Broke at step ${r.broken_step + 1} of ${r.steps}`);
+  return {no_single_step: "Failed, no single cause", beyond_agent: "Failed, beyond the agent", not_replayable: "Failed, cannot be replayed",
+    unstable: "Failed, unstable check", out_of_budget: "Failed, search ran out"}[r.verdict] || "Failed, not looked at yet";
+}
+async function openRun(id, quiet) {
+  state.run = quiet ? null : id;
+  document.querySelectorAll(".item").forEach(i => i.setAttribute("aria-current", String(i.dataset.id === id)));
+  if (!quiet) $(".split").classList.add("open");
+  const r = await get("/api/runs/" + id), main = $("main"), d = r.diagnosis, live = state.summary.can_replay;
+  const task = r.steps[0]?.added.filter(m => m.role === "user").at(-1)?.content || "Run " + r.id;
+  const good = d?.proofs.findIndex(p => p.confirmed) ?? -1, proof = d?.proofs[good];
+  main.replaceChildren(
+    el("button", {class: "back", onclick: () => {state.run = null; $(".split").classList.remove("open"); scrollTo(0, 0);}}, "All runs"),
+    el("h2", {}, task),
+    el("p", {class: "muted"}, r.status === "passed" ? "Passed: " : "Failed: ", r.reason));
+  if (!quiet) scrollTo(0, 0);
+  if (r.status !== "passed") {
+    const box = el("section", {class: "finding " + (d?.verdict || ""), "aria-label": "Finding"}), msg = el("div");
+    if (!d) box.append(el("p", {}, live ? "Replay this run from each step to find the decision that broke it." :
+      "Nobody has looked for the cause yet. Start the page with --harness and --model to replay runs."));
+    else {
+      box.append(el("b", {}, state.summary.explain[d.verdict]));
+      if (proof) box.append(...evidence(r, proof));
+      else box.append(el("p", {class: "muted"}, d.detail || `${d.replays} replays were tried.`));
+    }
+    const row = el("div", {class: "row"});
+    if (live) row.append(el("button", {class: d ? "" : "main", onclick: e => act(e.target, msg, "Replaying…",
+      () => job(`/api/runs/${id}/diagnose`), () => openRun(id))}, d ? "Look again" : "Find the failing step"));
+    if (proof && !DATA) row.append(r.saved.includes(proof.step)
+      ? el("button", {onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/forget`, {step: proof.step}), () => openRun(id))}, "Remove from tests and training")
+      : el("button", {class: "main", onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/save`, {proof: good}), () => openRun(id))}, "Save as test and training example"));
+    box.append(row, msg); main.append(box);
+  }
+  main.append(el("h3", {}, "What the agent did"));
+  if (d?.curve.length) main.append(el("p", {class: "muted"}, "The bar shows how often the agent succeeds when it restarts from just before that step."));
+  main.append(timeline(r, d, live));
+}
+function evidence(r, p) {
+  const arm = (label, a, n, cls) => el("div", {class: "arm"}, el("span", {}, label), el("span", {class: "count"}, `${a} of ${n} succeed`), el("div", {class: "bar " + cls}, el("i", {style: `width:${100 * a / n}%`})));
+  const who = {agent: "The agent found this itself in another attempt.", helper: "A helper model suggested this.", person: "A person suggested this."}[p.found_by];
+  return [el("dl", {class: "swap"},
+      el("dt", {}, `Step ${p.step + 1} was`), el("dd", {class: "mono"}, r.steps[p.step].does),
+      el("dt", {}, "Should be"), el("dd", {class: "mono"}, p.does)),
+    el("div", {class: "arms"}, arm("With the change", p.fixed_passes, p.fixed_runs, "mend"), arm("Without it", p.kept_passes, p.kept_runs, "")),
+    el("p", {class: "muted"}, `${who} Everything else in the two groups is the same.`)];
+}
+function timeline(r, d, live) {
+  const at = Object.fromEntries((d?.curve || []).map(c => [c.step, c])), broke = d?.verdict === "confirmed" ? d.step : null;
+  const rows = r.steps.map((s, i) => {
+    const c = at[i], gauge = el("div", {class: "gauge"});
+    if (c) gauge.append(el("i", {style: `width:${100 * c.passes / c.runs}%`}), el("span", {title: `${c.passes} of ${c.runs} restarts succeeded`}, pct(c.passes, c.runs)));
+    const body = el("div", {class: "body"},
+      el("div", {class: "n"}, `Step ${i + 1}` + (i === broke ? ", where it broke" : "")),
+      s.added.filter(m => m.role !== "system" && i > 0).map(m => el("p", {class: "told"}, m.content)),
+      el("div", {class: "does"}, s.does),
+      s.results.map(x => el("div", {class: "got" + (x.error ? " error" : "")}, x.result)));
+    if (live && d && r.status !== "passed") body.append(editor(r, i, s));
+    return el("li", {class: "step" + (i === broke ? " broke" : "") + (broke !== null && i > broke ? " lost" : "")}, gauge, body);
+  });
+  const rules = r.steps[0]?.added.find(m => m.role === "system");
+  return el("div", {}, rules && el("details", {}, el("summary", {}, "Instructions the agent was given"), el("p", {class: "told"}, rules.content)),
+    el("ol", {class: "run"}, rows), el("p", {class: "end muted"}, r.status === "passed" ? "The run passed." : "The run failed: " + r.reason));
+}
+function editor(r, i, s) {
+  const call = s.calls[0]?.function, msg = el("div");
+  const tool = el("input", {value: call?.name || "", "aria-label": "Tool"}), args = el("textarea", {rows: 2, "aria-label": "Arguments as JSON"});
+  args.value = call?.arguments || "{}";
+  return el("details", {}, el("summary", {}, "Try a different decision here"),
+    el("div", {class: "edit"}, el("label", {}, "Tool", tool), el("label", {}, "Arguments", args),
+      el("div", {}, el("button", {onclick: e => {
+        let a; try { a = JSON.parse(args.value); } catch { return msg.replaceChildren(say("The arguments are not valid JSON.", true)); }
+        act(e.target, msg, "Replaying with and without your change…", () => job(`/api/runs/${r.id}/try`, {step: i, tool: tool.value, arguments: a}), out => {
+          if (out.confirmed) return openRun(r.id);
+          msg.replaceChildren(say(`Not proven: ${out.fixed[0]} of ${out.fixed[1]} succeed with your change, ${out.kept[0]} of ${out.kept[1]} without it.`, true));
+        });
+      }}, "Test this decision")), msg));
+}
+async function act(button, msg, waiting, work, then) {
+  button.disabled = true; if (waiting) msg.replaceChildren(say(waiting));
+  try { const out = await work(); msg.replaceChildren(); await then(out); refreshRow(); }
+  catch (err) { msg.replaceChildren(say(err.message, true)); }
+  button.disabled = false;
+}
+async function refreshRow() {
+  state.summary = await get("/api/summary");
+  $("#counts").textContent = counts(state.summary);
+  if ($(".list")) { const n = state.rows.length; state.rows = []; while (state.rows.length < n) { const was = state.rows.length; await load(); if (state.rows.length === was) break; } drawList($(".list")); }
+}
+async function showLessons() {
+  const rows = await get("/api/lessons"), main = el("main"), msg = el("div"), marks = {};
+  $("#view").replaceChildren(main);
+  main.append(el("h2", {}, rows.length ? many(rows.length, "proven failure") + " to learn from" : "Nothing saved yet"),
+    el("p", {class: "muted"}, "Only causes that replay confirmed can be saved here. Each one is a test that puts the agent back in front of the decision it got wrong, and a training example with the better decision beside the bad one."));
+  if (!rows.length) return;
+  const save = fmt => el("button", {onclick: () => {
+    if (!DATA) return location.assign("/api/export?format=" + fmt);
+    const a = el("a", {href: URL.createObjectURL(new Blob([DATA.exports[fmt]])), download: `faultline-${fmt}.jsonl`}); a.click();
+  }}, {dpo: "Download pairs (DPO)", sft: "Download examples (SFT)", "openai-dpo": "Download for OpenAI"}[fmt]);
+  main.append(el("div", {class: "row"}, state.summary.can_replay && el("button", {class: "main", onclick: e =>
+    act(e.target, msg, "Running every test 10 times…", () => job("/api/lessons/test"), out => {
+      out.forEach(o => marks[o.run_id + o.step].textContent = `Now ${o.passes} of ${o.samples} succeed. The old mistake came back ${many(o.repeated_mistake, "time")}.`);
+      const ok = out.filter(o => o.passes / o.samples >= .8).length;
+      msg.replaceChildren(say(`${ok} of ${out.length} tests pass.`, ok < out.length));
+    })}, "Run all tests"), save("dpo"), save("sft"), save("openai-dpo")), msg,
+    ...rows.map(l => el("article", {class: "lesson"},
+      el("dl", {class: "swap"}, el("dt", {}, `Step ${l.step + 1} was`), el("dd", {class: "mono"}, l.bad), el("dt", {}, "Should be"), el("dd", {class: "mono"}, l.good)),
+      el("p", {class: "muted"}, `${l.evidence.fixed[0]} of ${l.evidence.fixed[1]} succeed with the change, ${l.evidence.kept[0]} of ${l.evidence.kept[1]} without it. The run failed because ${l.reason}.`),
+      marks[l.run_id + l.step] = el("p", {}))));
+}
+start().catch(err => $("#view").replaceChildren(el("main", {}, say(err.message, true))));
+</script>
+</body>
+</html>
