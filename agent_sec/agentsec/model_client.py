@@ -47,14 +47,17 @@ async def send(method: str, path: str, body: dict | None, timeout: float) -> tup
 
 async def request(method: str, path: str, body: dict | None = None, timeout: float = 90, attempts: int = 4) -> dict:
     problem = ""
-    for attempt in range(attempts):
-        if attempt:
-            # A 429 means too many requests in the last minute, so a quick retry only fails again.
-            await asyncio.sleep(10 * attempt if problem == "HTTP 429" else 2**attempt)
+    failed = busy = 0
+    while failed < attempts and busy < (4 if attempts > 1 else 1):
+        if busy and problem == "HTTP 429":
+            await asyncio.sleep(10 * busy)  # the limit counts requests per minute, so a quick retry only fails again
+        elif failed:
+            await asyncio.sleep(2**failed)
         try:
             status, reply = await send(method, path, body, timeout)
         except (OSError, ValueError) as e:  # TimeoutError is an OSError
             problem = type(e).__name__
+            failed += 1
             continue
         if status == 200:
             return reply
@@ -63,6 +66,10 @@ async def request(method: str, path: str, body: dict | None = None, timeout: flo
             raise KeyRefused("the service did not accept the NVIDIA key")
         if status not in (408, 429, 500, 502, 503, 504):
             break
+        if status == 429:
+            busy += 1
+        else:
+            failed += 1
     # Status only: prompts, replies and the key never reach a log.
     raise ModelError(f"the model service failed ({problem})")
 
@@ -129,8 +136,13 @@ async def answer(message: dict) -> dict:
         if not message.get("may_switch"):
             raise
         # A model can stop answering in the middle of a task; the next one on the list carries on.
-        name = await choose(skip=message["model"])
-        return {**await chat(message, name), "model": name}
+        try:
+            name = await choose(skip=message["model"])
+            return {**await chat(message, name), "model": name}
+        except KeyRefused:
+            raise
+        except ModelError:  # both had a bad moment, which is no reason to end the task
+            return await chat(message, message["model"])
 
 
 async def chat(message: dict, model: str) -> dict:

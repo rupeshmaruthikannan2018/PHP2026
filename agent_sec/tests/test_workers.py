@@ -227,3 +227,39 @@ def test_the_next_model_carries_on_when_one_stops_answering(monkeypatch):
     with pytest.raises(mc.ModelError):  # a model that the user named is never swapped for another
         asyncio.run(mc.answer(ask))
     assert asked == [mc.PREFERRED[0]]
+
+
+def test_a_busy_service_does_not_end_the_task(monkeypatch):
+    from agentsec import model_client as m
+
+    good, waits, asked = {"choices": [{"message": {"content": "{}"}}]}, [], []
+    main, backup = m.PREFERRED[1], m.PREFERRED[3]
+
+    async def pause(seconds):
+        waits.append(seconds)
+
+    def service(statuses):
+        async def send(method, path, body, timeout):
+            if method == "GET":
+                return 200, {"data": [{"id": main}, {"id": backup}]}
+            asked.append(body["model"])
+            left = statuses[body["model"]]
+            status = left.pop(0) if left else 200
+            if status == 0:
+                raise TimeoutError
+            return status, good if status == 200 else {}
+
+        return send
+
+    monkeypatch.setattr(m.asyncio, "sleep", pause)
+    request = {"do": "chat", "model": main, "messages": [], "may_switch": True}
+    monkeypatch.setattr(m, "send", service({main: [429, 429, 429], backup: []}))
+    assert asyncio.run(m.answer(request)) == {"text": "{}"}
+    assert waits == [10, 20, 30] and set(asked) == {main}
+    asked.clear()
+    monkeypatch.setattr(m, "send", service({main: [0, 0], backup: [200, 0, 0]}))
+    assert asyncio.run(m.answer(request)) == {"text": "{}"}, "it goes back to the first model"
+    assert asked == [main, main, backup, backup, backup, main]
+    monkeypatch.setattr(m, "send", service({main: [0] * 9, backup: [0] * 9}))
+    with pytest.raises(m.ModelError):
+        asyncio.run(m.answer(request))

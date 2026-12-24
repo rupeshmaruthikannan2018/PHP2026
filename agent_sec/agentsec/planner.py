@@ -151,7 +151,7 @@ class NvidiaPlanner:
             root = str(Path(__file__).resolve().parents[1])
             worker = Worker([sys.executable, "-m", "agentsec.model_client"], env=("NVIDIA_API_KEY", "NVIDIA_BASE_URL"), cwd=root)
         try:
-            return await asyncio.to_thread(worker.request, message, 420)
+            return await asyncio.to_thread(worker.request, message, 900)
         except WorkerError as e:
             raise PlannerError(str(e)) from None
         finally:

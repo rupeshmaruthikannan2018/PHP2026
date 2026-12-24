@@ -171,7 +171,7 @@ const pot = () => [
     test(r);
   };
   const wrote = (...paths) => done((r) => assert.deepEqual(r.wrote.filter((w) => w !== "/login").map((w) => w.replace(/\d+/g, "N")), paths));
-  await scenario("list", { request: "List all the products with their prices", check: done((r) => (assert.match(r.report.text, /Steel Kettle[^]*Desk Lamp/), assert.deepEqual(r.wrote, []))) });
+  await scenario("list", { request: "List all the products with their prices", check: done((r) => (assert.equal(r.report.text.match(/₹/g).length, 12, "both pages of the list"), assert.deepEqual(r.wrote, []))) });
   await scenario("order", { request: "Add the Red Mug to my cart and place the order to 12 Lake Road, Chennai", check: wrote("/cart/add/N", "/checkout") });
   await scenario("edit", { request: "Change the price of Old Bicycle to 1999", check: done((r) => assert.equal(r.wrote.length, 1)) });
   await scenario("delete", { request: "Delete the Wooden Chair from my items", check: done((r) => assert.equal(r.wrote.length, 1)) });
