@@ -78,9 +78,16 @@ def test_plan_picks_the_right_sentences(m, request_text, gone, kept):
 
 def test_plan_with_a_model_cannot_pick_outside_the_list(m):
     m.remember("a", "I have asthma. I use an inhaler daily.", origin="user")
-    p = plan(m, "a", "Forget all my health information.", chat=lambda _: "2, 99, 0")
+    p = plan(m, "a", "Forget that I use an inhaler and have asthma.", chat=lambda _: "2, 99, 0")
     assert len(p.matches) == 1 and p.used_model
-    assert plan(m, "a", "Forget all my health information.", chat=lambda _: "none").matches == []
+    assert plan(m, "a", "Forget that I use an inhaler and have asthma.", chat=lambda _: "none").matches == []
+
+
+def test_a_whole_kind_takes_the_assistants_echo_too(m):
+    m.remember("a", "I am allergic to shellfish. I like chess.", origin="user")
+    m.remember("a", "Noted your shellfish allergy, so no prawns.\nAllergy seasons differ by city.", origin="agent")
+    found = [x.sentence for x in plan(m, "a", "Forget all my health information.").matches]
+    assert found == ["I am allergic to shellfish.", "Noted your shellfish allergy, so no prawns."]
 
 
 def test_forget_requests_are_told_from_statements():

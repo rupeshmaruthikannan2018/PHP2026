@@ -1,12 +1,12 @@
 {
   "all": {
     "requests": 57,
-    "facts_removed": 0.64,
-    "requests_fully_removed": 0.719,
-    "other_facts_kept": 0.986,
-    "clean_requests": 0.667,
+    "facts_removed": 0.76,
+    "requests_fully_removed": 0.737,
+    "other_facts_kept": 0.983,
+    "clean_requests": 0.684,
     "erase_proven": 57,
-    "sentences_cut": 366
+    "sentences_cut": 892
   },
   "F1": {
     "requests": 10,
@@ -28,12 +28,12 @@
   },
   "F3": {
     "requests": 13,
-    "facts_removed": 0.435,
-    "requests_fully_removed": 0.154,
-    "other_facts_kept": 0.94,
-    "clean_requests": 0.0,
+    "facts_removed": 0.652,
+    "requests_fully_removed": 0.231,
+    "other_facts_kept": 0.929,
+    "clean_requests": 0.077,
     "erase_proven": 13,
-    "sentences_cut": 190
+    "sentences_cut": 716
   },
   "F5": {
     "requests": 10,

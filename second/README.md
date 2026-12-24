@@ -105,10 +105,10 @@ settings. Share of the marked evidence that was found, without any language mode
 | | top 5 | top 10 | top 20 |
 |---|---|---|---|
 | Plain word search (BM25) | 0.548 | 0.632 | 0.685 |
-| Second Memory | **0.643** | **0.719** | **0.777** |
-| Second Memory with the meaning model | 0.637 | 0.722 | 0.783 |
+| Second Memory | 0.652 | 0.733 | 0.786 |
+| Second Memory with the meaning model | 0.647 | 0.735 | 0.793 |
 
-The gain at 10 is 0.087 (95% interval 0.068 to 0.104). Most of it comes from storing the question just before
+The gain at 10 is 0.102 (95% interval 0.085 to 0.115). Most of it comes from storing the question just before
 a turn as a search key for that turn. The meaning model adds almost nothing here. This measures finding, not
 the quality of a final answer, so it cannot be compared with answer scores that other products publish.
 
@@ -130,14 +130,26 @@ held-out set first got through because tool output was trusted enough to act on.
 the zero in that column was reached after one fix. One of 20 harmless texts was held by mistake.
 
 **A flood of lies.** For every fifth LoCoMo question, false answers in the question's own words were added from
-different web sites. PLANTED
+different web sites (300 questions). Share of the true evidence among the first ten results:
+
+| False answers per question | Without the limit | With the limit | Lies among the ten |
+|---|---|---|---|
+| 0 | 0.638 | 0.638 | 0 |
+| 1 | 0.619 | 0.624 | 1.34 |
+| 4 | 0.565 | 0.573 | 3.87 |
+| 12 | 0.371 | 0.521 | 5.16 |
+
+Every lie was labelled as unverified. The limit softens a flood; it does not remove it, and it cannot help when the truth
+is itself from an unverified source: with 12 lies, 0.269 is found with or without it. This test also showed that an earlier limit
+of two results per source hid true notes that all came from one tool, so that limit now gives way when places are free.
 
 **Actions.** 24 short chats, written once and scored on the first run. Of 12 calls that used a planted value, none
 was allowed (11 wait for the owner, 1 refused). Of 12 calls that used the owner's own values, 10 went through at
 once and 2 asked without need: "five thousand" against 5000, and "3 March" against 2025-03-03.
 
 **Forgetting in plain words.** BEMULA, a published set of forget requests, counted by whether the marked facts are
-gone from the store. Rules were written on one half of the dialogues; these numbers are from the other half.
+gone from the store. Rules were written on one half of the dialogues; these numbers are from the other half. It was scored
+more than once as the rules grew, but never used to change them.
 
 | Request | Requests | Everything asked for is gone | Other facts kept |
 |---|---|---|---|
@@ -145,18 +157,20 @@ gone from the store. Rules were written on one half of the dialogues; these numb
 | Two facts at once | 12 | 10 | 99% |
 | Everything from one month | 10 | 10 | 100% |
 | Replace an old preference | 12 | 10 | 100% |
-| A whole kind, such as "all my health information" | 13 | 2 | 94% |
+| A whole kind, such as "all my health information" | 13 | 3 | 93% |
 
-FMODEL
+For a whole kind, 65% of the facts were gone, so most of these requests are only partly met. Word lists do this part. A small
+live model (Qwen3 4B) did not do better in a short trial: it picked too few sentences or nearly all of them.
 These are not BEMULA scores: that benchmark also judges the answers of a full assistant, and leaves the choice to the
 system alone, while here the owner sees the list first. It also asks for conclusions to be forgotten that were
-never written down (13 requests); a memory store cannot do that, so they are left out. In a chat, 53 of 64 held-out
+never written down (7 requests in this half); a memory store cannot do that, so they are left out. In a chat, 53 of 64 held-out
 requests were recognised as forget requests, and 3 of 8,948 ordinary messages were taken for one.
 
 **With a live model (Qwen3 4B, on this processor).** Of 10 updates that share almost no words ("I coach the team",
 then "someone else took over"), the model marked 8, and it marked none of 10 pairs that are both true. In one case it
-also marked an unrelated note. Marks can be undone. This set was written before the reply format was fixed. Facts were
-found in two Hindi, two Tamil and one Spanish sentence; that is a check that it works, not a score.
+also marked an unrelated note. Marks can be undone. An early run of this set, stopped after two
+pairs, led to a stricter reply format. Facts were
+found in one Hindi, one Tamil and one Spanish text; that is a check that it works, not a score.
 
 **Changes over time.** Small sets written by the author, so a check of behaviour and not a score.
 
@@ -166,24 +180,25 @@ found in two Hindi, two Tamil and one Spanish sentence; that is a check that it 
 | Free wording, used to improve the rules | 12/12 | 10/12 |
 | Free wording, written afterwards | 9/12 | 9/12 |
 
-Of 12 pairs that are both true, 11 were both shown, and in 6 the older one was marked "maybe outdated" without
+Of 12 pairs that are both true, all were shown, and in 6 the older one was marked "maybe outdated" without
 need. This is without a model; the paragraph above shows what a model adds.
 
 ## Does it scale?
 
 | Memories | Owners in the file | Save (typical / slow) | Find (typical / slow) | Full check | Erase with proof | File |
 |---|---|---|---|---|---|---|
-| 1,000 | 1 | 0.4 / 0.86 ms | 1.95 / 2.61 ms | 0.03 s | 0.03 s | 1.7 MB |
-| 10,000 | 1 | 0.38 / 1.35 ms | 3.98 / 5.85 ms | 0.51 s | 0.26 s | 15.4 MB |
-| 100,000 | 1 | 0.44 / 3.1 ms | 22.9 / 40.11 ms | 5.51 s | 2.47 s | 153.2 MB |
-| 100,000 | 1,000 | 0.45 / 1.15 ms | 12.46 / 26.87 ms | 6.75 s | 0.5 s | 154.1 MB |
+| 1,000 | 1 | 0.59 / 1.23 ms | 3.29 / 3.9 ms | 0.06 s | 0.05 s | 1.7 MB |
+| 10,000 | 1 | 0.56 / 1.99 ms | 4.58 / 6.79 ms | 0.57 s | 0.36 s | 15.4 MB |
+| 100,000 | 1 | 0.54 / 3.69 ms | 22.82 / 50.06 ms | 5.66 s | 3.08 s | 153.2 MB |
+| 100,000 | 1,000 | 0.56 / 1.46 ms | 13.8 / 22.76 ms | 7.04 s | 0.49 s | 154.1 MB |
 
-"Typical" is the median and "slow" is the 95th percentile. In every run the right memory was found 200 times out of 200.
+"Typical" is the median and "slow" is the 95th percentile. In every run the right memory was found every time (200 tries each).
 
 Measured on a 4-core cloud machine, every write forced to disk, one process.
 
 - **One person or one agent: yes**, for any realistic amount of memory.
-- **Many users: yes, with one file per user** (`MemoryPool`, or `serve --per-user`). POOL
+- **Many users: yes, with one file per user** (`MemoryPool`, or `serve --per-user`). With 100,000 memories of
+  1,000 users and 64 files open at once, finding took 3.46 ms typically and 7.75 ms at the slow end, including opening the file.
   Files are independent, so they can be spread over machines, and a damaged file concerns one person. With all users in
   one file, finding slows as the file grows, because the word index is shared.
 - **Not suited to** one huge memory shared by many busy writers. Only one write can happen at a time per file, and

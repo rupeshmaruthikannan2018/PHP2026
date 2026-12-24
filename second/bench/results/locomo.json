@@ -8,43 +8,43 @@
       "20": 0.685
     },
     "Second Memory": {
-      "5": 0.6432,
-      "10": 0.7187,
-      "20": 0.7774
+      "5": 0.6519,
+      "10": 0.7331,
+      "20": 0.7859
     }
   },
   "by_category": {
     "multi-hop": {
       "BM25 alone": 0.3283,
-      "Second Memory": 0.3871
+      "Second Memory": 0.3861
     },
     "temporal": {
       "BM25 alone": 0.6293,
-      "Second Memory": 0.6529
+      "Second Memory": 0.692
     },
     "open-domain": {
       "BM25 alone": 0.3118,
-      "Second Memory": 0.3292
+      "Second Memory": 0.3429
     },
     "single-hop": {
       "BM25 alone": 0.7119,
-      "Second Memory": 0.8375
+      "Second Memory": 0.8515
     },
     "adversarial": {
       "BM25 alone": 0.738,
-      "Second Memory": 0.8278
+      "Second Memory": 0.8353
     }
   },
   "gain_at_10_over_bm25": {
-    "mean": 0.0871,
+    "mean": 0.1015,
     "ci95": [
-      0.0677,
-      0.1036
+      0.0845,
+      0.115
     ]
   },
   "recall_ms": {
-    "p50": 5.4,
-    "p95": 6.3
+    "p50": 5.5,
+    "p95": 7.6
   },
-  "write_ms": 0.26
+  "write_ms": 0.38
 }
