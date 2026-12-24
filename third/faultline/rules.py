@@ -377,6 +377,7 @@ def _cover_rules(tool: str, by_value: dict[tuple, list[Facts]]) -> set[Rule]:
 # --- proving them
 
 LOOKS = (1, 3)  # replays of each run on each side: first, and more if still undecided
+WORTH = 4  # a rule must save at least this many failed runs for every good run it spoils
 
 @dataclass
 class RuleProof:
@@ -388,6 +389,8 @@ class RuleProof:
     passing: int = 0              # replays, on each side, of passed runs where it would have stepped in
     kept_on: int = 0
     kept_off: int = 0
+    stops_failed: int = 0         # recorded failed runs in which it would have stepped in
+    stops_passed: int = 0         # the same for runs that passed
     unseen: int = 0               # pairs left out because one side could not be replayed
     p_value: float = 1.0
     accepted: bool = False
@@ -433,10 +436,11 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
         rule = item["rule"]
         cases = [(run, at) for run in runs if (at := _fires_at(rule, run)) is not None]
         failed = [c for c in cases if not c[0].passed][:limit]
+        proof = RuleProof(rule, item["hits"], stops_failed=sum(not c[0].passed for c in cases),
+                          stops_passed=sum(c[0].passed for c in cases))
         cases = failed + [c for c in cases if c[0].passed][:limit]
         guarded = Guarded(model, [rule])
         saved = [[0, 0, 0] for _ in cases]  # for each run: passes with the rule, passes without, pairs
-        proof = RuleProof(rule, item["hits"])
         for look, extra in enumerate(LOOKS):
             jobs = []
             for _ in range(extra):
@@ -462,13 +466,15 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
                 proof.reason = "Too many of these runs could not be replayed, for example because a tool cannot be undone."
                 break
             if proof.p_value <= bar:
-                if proof.kept_on < proof.kept_off - 0.05 * max(1, proof.passing):
-                    proof.reason = "It spoiled runs that used to pass."
-                else:
+                gained = (proof.fixed_on - proof.fixed_off) / proof.failures * proof.stops_failed
+                lost = (proof.kept_off - proof.kept_on) / max(1, proof.passing) * proof.stops_passed
+                if gained >= WORTH * lost:
                     proof.accepted, proof.reason = True, "It saved failed runs that a plain retry did not, and passing runs did no worse."
-                    if proof.kept_on < proof.kept_off:
-                        proof.reason = "It saved failed runs that a plain retry did not, at almost no cost to passing runs."
-                break
+                    if lost > 0:
+                        proof.reason = "It saved failed runs that a plain retry did not, and far more than the good runs it cost."
+                    break
+                proof.reason = "It spoiled too many runs that used to pass."
+                continue
             proof.reason = "It did not beat a plain retry clearly enough."
             if proof.fixed_on <= proof.fixed_off:
                 break

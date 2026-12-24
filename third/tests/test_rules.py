@@ -1,5 +1,6 @@
 import json
 import random
+from types import SimpleNamespace
 
 import pytest
 
@@ -180,3 +181,37 @@ def test_the_shops_own_policy_is_worked_out_from_good_runs():
     kinds = {r["rule"].kind: r["rule"] for r in suggest(lessons, runs)}
     assert set(kinds["share_when"].detail[3:]) == {0.5, 1.0} and "opened" in kinds["share_when"].detail[2]
     assert kinds["covers"].detail[:3] == ("outcome", "done", "all")
+
+
+@pytest.mark.parametrize("spoiled,accepted", [(1, True), (8, False)])
+def test_a_rule_must_save_far_more_than_it_spoils(monkeypatch, spoiled, accepted):
+    """One good run lost among many saved is worth it. Eight are not."""
+    runs = [record(harness, make_task(i), Expert(make_task(i))) for i in range(20 + spoiled)]
+    for run in runs[:20]:
+        run.status = "failed"
+    monkeypatch.setattr("faultline.rules._fires_at", lambda rule, run: 0)
+    # Ten of the failed runs are saved by the rule and none by a retry; good runs only pass without it.
+    monkeypatch.setattr("faultline.rules.replay", lambda _, run, model, at, seed: SimpleNamespace(
+        passed=(run in runs[:10]) if isinstance(model, Guarded) else run.passed))
+    proof, = prove(harness, None, [{"rule": Rule("no_repeat", "get_order"), "hits": 5}], runs)
+    assert (proof.accepted, proof.stops_failed, proof.stops_passed) == (accepted, 20, spoiled)
+    assert proof.fixed_off == 0 and (accepted or "spoiled" in proof.reason)
+
+
+def test_a_promising_rule_gets_more_replays(monkeypatch):
+    """Four wins in the first look prove nothing yet; the same runs keep winning in the second."""
+    runs = [record(harness, make_task(i), Expert(make_task(i))) for i in range(30)]
+    for run in runs:
+        run.status = "failed"
+    tries = {run.id: 0 for run in runs}
+
+    def luck(_, run, model, at, seed):
+        if not isinstance(model, Guarded):
+            return SimpleNamespace(passed=False)
+        tries[run.id] += 1
+        return SimpleNamespace(passed=tries[run.id] > 1 or run in runs[:4])
+
+    monkeypatch.setattr("faultline.rules._fires_at", lambda rule, run: 0)
+    monkeypatch.setattr("faultline.rules.replay", luck)
+    proof, = prove(harness, None, [{"rule": Rule("no_repeat", "get_order"), "hits": 5}], runs, workers=1)
+    assert proof.accepted and proof.failures == 120
