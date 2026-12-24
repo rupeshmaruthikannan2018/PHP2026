@@ -10,7 +10,7 @@ from pathlib import Path
 from .auditor import Auditor
 from .consent import TRAINING_PURPOSE, ConsentManager
 from .contract import sign_contract
-from .coordinator import Coordinator, Offline
+from .coordinator import Coordinator, Offline, TrainingError
 from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
 from .notice import TEXT, build_notice
@@ -284,6 +284,14 @@ class Run:
         self.manager.revoke(consent_ids)
         return self.coordinator.react()
 
+    def withdraw_and_say(self, consent_ids):
+        """Withdraw and put the outcome in words. An offline provider does not undo it."""
+        try:
+            self.withdraw(consent_ids)
+        except TrainingError as error:
+            return f"Withdrawn, but {error}."
+        return "Withdrawn. The record is out of use."
+
     def request(self, kind, consent_id, text="", changes=None):
         """Handle a rights request. What can be done by the system is done at once."""
         consent = self.manager.artefact(consent_id)
@@ -298,8 +306,7 @@ class Run:
             text = "Changed: " + ", ".join(sorted(changes or {}))
             answer = "Corrected. New training uses the corrected record."
         elif kind == "erasure":
-            self.withdraw([consent_id])
-            answer = "Withdrawn. The record is out of use."
+            answer = self.withdraw_and_say([consent_id])
         days = self.coordinator.contract["rights"]["answerWithinDays"]
         return self.desk.open(kind, consent_id, text, days, answer)
 

@@ -118,3 +118,40 @@ def test_breach_duties(client):
     assert call("/api/duty", {"run": "health", "id": made["id"], "duty": "certin"})[0] == 200
     run.test_clock.now += 80 * 3600
     assert set(call("/api/duties?run=health")[1]["breaches"][0]["late"]) == {"people", "board", "boardFull"}
+
+
+def test_full_breach_report_can_be_completed(client):
+    call, run = client
+    facts = dict.fromkeys(["nature", "extent", "place", "consequences", "measures", "advice"], "words")
+    made = call("/api/breach", {"run": "health", "provider": "hospital-a", "facts": facts})[1]
+    assert call("/api/state?run=health")[1]["openDuties"] == 4
+    later = {"cause": "Door left open", "who": "Unknown", "prevention": "New lock", "nature": "changed"}
+    assert call("/api/breach-facts", {"run": "health", "id": made["id"], "facts": later})[0] == 200
+    call("/api/duty", {"run": "health", "id": made["id"], "duty": "people"})
+    b = call("/api/duties?run=health")[1]["breaches"][0]
+    assert "to be completed" not in b["letters"]["boardFull"] and b["facts"]["nature"] == "words"
+    call("/api/duty", {"run": "health", "id": made["id"], "duty": "boardFull"})
+    assert call("/api/breach-facts", {"run": "health", "id": made["id"], "facts": later})[0] == 409
+
+
+def test_withdrawal_counts_even_if_a_provider_is_offline(client):
+    from consenttrace.coordinator import Offline
+    call, run = client
+    _, _, consent_id = someone_trained(run)
+    gone = run.providers[2]
+
+    def away(*args):
+        raise Offline("hospital-c did not answer")
+
+    for name in ("erase_ended", "tainted", "summary"):
+        setattr(gone, name, away)
+    code, said = call("/api/request", {"run": "health", "kind": "erasure", "id": consent_id})
+    assert code == 200 and "offline" in said["answer"] and run.manager.revoked_at(consent_id)
+    state = call("/api/state?run=health")[1]
+    assert not state["known"] and not any(s["inUse"] for s in state["shards"])
+
+
+def test_consent_form_is_in_the_persons_language(client):
+    call, _ = client
+    words = call("/api/state?run=health")[1]["languages"]
+    assert {len(v) for v in words.values()} == {5} and len({v["yes"] for v in words.values()}) == 3

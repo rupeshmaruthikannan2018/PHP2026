@@ -13,6 +13,8 @@ KINDS = ("access", "correction", "erasure", "grievance", "nomination")
 class RightsError(Exception):
     pass
 
+LATER = ("cause", "who", "prevention")
+
 
 class RightsDesk:
     def __init__(self, store, clock):
@@ -72,6 +74,14 @@ class RightsDesk:
         self.store.put("breach", breach["id"], breach)
         return breach
 
+    def complete(self, breach_id, facts):
+        """Add what was learned later. The full report asks for it within 72 hours."""
+        breach = self.store.get("breach", breach_id)
+        if breach is None or breach["duties"]["boardFull"]["doneAt"]:
+            raise RightsError("there is no such open report")
+        breach["facts"].update({k: str(facts.get(k, ""))[:2000] for k in LATER})
+        self.store.put("breach", breach_id, breach)
+
     def breaches(self):
         now, out = self.clock(), []
         for b in self.store.all("breach").values():
@@ -90,6 +100,7 @@ class RightsDesk:
 def letters(b):
     f = b["facts"]
     blank = "[to be completed]"
+    told = f"All {len(b['affected'])}" if b["duties"]["people"]["doneAt"] else blank
     return {
         "people": f"There was a data breach at {b['provider']} that involves your data.\n\n"
                   f"What happened: {f['nature']}\nHow much: {f['extent']}\n"
@@ -106,4 +117,4 @@ def letters(b):
                      f"Events and reasons: {f.get('cause') or blank}\n"
                      f"Measures taken: {f['measures']}\nWho caused it: {f.get('who') or blank}\n"
                      f"Steps to prevent a repeat: {f.get('prevention') or blank}\n"
-                     f"People told: {blank}"}
+                     f"People told: {told}"}

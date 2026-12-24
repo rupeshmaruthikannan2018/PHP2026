@@ -74,8 +74,8 @@ provider is unreachable, the whole model pauses, because nobody can say which pa
 
 ## Legal duties it covers
 
-The Rules tab shows each rule, what the program does, and what is left to you. It downloads as a
-report with a draft impact assessment. The Duties tab handles requests and breaches: it finds who is
+The dashboard has four pages: Overview, People, Duties and Proof. Under Proof, Rules shows each rule, what the program does, and what is left to you. It downloads as a
+report with a draft impact assessment. Duties handles requests and breaches: it finds who is
 affected, drafts the notices and tracks the 6-hour, 72-hour and 90-day deadlines. It sends nothing.
 
 Two choices to know about:

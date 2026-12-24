@@ -19,7 +19,7 @@ def rows(run):
         ["DPDP Act s.5, Rules r.3", "A clear, itemised notice on its own, with ways to withdraw, use rights and complain",
          MET, "Shown before consent, in English, Hindi and Tamil. The exact text is kept and its hash is inside each consent. Have the wording reviewed, and add other languages your users need."],
         ["DPDP Act s.6(1), 6(4), 6(6)", "Specific consent, as easy to withdraw as to give",
-         MET, f"{counts['given']} consents given, {counts['refused']} refusals recorded, {counts['withdrawn']} withdrawn. Checked again for every batch. Withdrawal takes one press and stops use at once."],
+         MET, f"{counts['given']} consents given, {counts['refused']} refusals recorded, {counts['withdrawn']} withdrawn. Checked again for every batch. Withdrawal takes two presses, fewer than giving consent, and stops use at once."],
         ["DPDP Act s.6(10)", "Be able to prove notice and consent",
          MET, "The audit file holds the signed consents and notices. Anyone can check it offline."],
         ["DPDP Act s.6(9), Rules r.4 and First Schedule", "A registered consent manager, seven years of records, no access to the data",

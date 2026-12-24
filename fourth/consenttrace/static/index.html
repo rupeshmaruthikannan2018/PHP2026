@@ -5,117 +5,160 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ConsentTrace</title>
 <style>
+/* Teal means a consent is live, indigo means rebuilt, coral means it needs attention.
+   The three fills were checked for the common kinds of colour blindness in both themes. */
 :root {
   color-scheme: light dark;
-  --bg: #f6f6f4; --surface: #ffffff; --ink: #191919; --muted: #5f5f5f; --line: #dcdcd8;
-  --blue: #257de0; --blue-ink: #1757ac; --good: #00721a; --bad: #c22f30; --bad-fill: #ec4647;
-  --idle: #c9c9c4; --tint: #eef4fc; --bad-tint: #fdeeee; --good-tint: #ebf6ed; --btn: #1b64be;
+  --bg: #f1f6f5; --surface: #ffffff; --ink: #0f2422; --muted: #526765; --line: #d9e4e2;
+  --live: #009688; --again: #3f62c9; --gone: #e4572e; --idle: #bccbc8;
+  --brand: #00746a; --brand-ink: #006b61; --brand-tint: #dff2ef;
+  --gone-ink: #b23a14; --gone-tint: #fdebe5; --hero: #005a52; --hero-bad: #a83612;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111111; --surface: #191919; --ink: #efefef; --muted: #a6a6a6; --line: #333333;
-    --blue: #338ced; --blue-ink: #84b9f3; --good: #4fc763; --bad: #f08a8a; --bad-fill: #eb6263;
-    --idle: #4a4a4a; --tint: #172436; --bad-tint: #331a1a; --good-tint: #15291a; --btn: #1b64be;
+    --bg: #0c1514; --surface: #14201f; --ink: #e6f0ee; --muted: #9cb1ae; --line: #293a38;
+    --live: #10a894; --again: #6b84e8; --gone: #f0683f; --idle: #43534f;
+    --brand: #087d72; --brand-ink: #56d3c2; --brand-tint: #13332f;
+    --gone-ink: #ff9c7d; --gone-tint: #371b12; --hero: #064f48; --hero-bad: #8a2d10;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.5 system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
-main, header > div { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
-header { background: var(--surface); border-bottom: 1px solid var(--line); }
-header > div { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding-block: 12px; }
-h1 { font-size: 17px; margin: 0; }
-h2 { font-size: 16px; margin: 0 0 4px; }
-h3 { font-size: 14px; margin: 16px 0 4px; }
-p { margin: 0 0 12px; max-width: 70ch; }
-.muted { color: var(--muted); }
-.small { font-size: 13px; }
-nav { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
-nav button { background: none; border: 0; color: var(--muted); padding: 8px 12px; border-radius: 6px; }
-nav button[aria-current=page] { background: var(--tint); color: var(--blue-ink); font-weight: 600; }
-button, select, input { font: inherit; color: inherit; }
-select, input { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-width: 0; }
-.act { background: var(--btn); color: #fff; border: 1px solid var(--btn); border-radius: 6px; padding: 8px 14px; cursor: pointer; }
-.plain { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; cursor: pointer; }
-nav button { cursor: pointer; }
-button:disabled { opacity: .55; cursor: default; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  font: 16px/1.5 system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+main, .bar-top { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
+main { padding-bottom: 48px; transition: opacity .15s; }
+main.busy { opacity: .55; }
+header { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+.bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; min-height: 60px; }
+h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 9px; }
+h1 svg { width: 24px; height: 24px; }
+h2 { font-size: 18px; margin: 0 0 4px; line-height: 1.35; }
+h3 { font-size: 15px; margin: 22px 0 6px; }
+p { margin: 0 0 12px; max-width: 68ch; }
+.muted { color: var(--muted); } .small { font-size: 14px; }
+nav { display: flex; margin-left: auto; align-self: stretch; }
+nav a { display: flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); text-decoration: none;
+  border-bottom: 3px solid transparent; border-top: 3px solid transparent; }
+nav a[aria-current=page] { color: var(--brand-ink); font-weight: 600; border-bottom-color: var(--brand-ink); }
+nav b { background: var(--gone-tint); color: var(--gone-ink); font-size: 12px; line-height: 20px; min-width: 20px; padding: 0 5px;
+  border-radius: 10px; text-align: center; }
+button, select, input, textarea { font: inherit; color: var(--ink); }
+select, input:not([type=checkbox]), textarea { background: var(--surface); border: 1px solid var(--idle); border-radius: 8px;
+  padding: 9px 11px; min-width: 0; }
+textarea { min-height: 84px; width: 100%; display: block; }
+input[type=checkbox] { width: 19px; height: 19px; accent-color: var(--brand); margin: 2px 0 0; flex: none; }
+button { cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+.act, .plain, .danger { border-radius: 8px; padding: 9px 16px; border: 1px solid var(--idle); background: var(--surface); }
+.act { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+.danger { background: var(--gone-ink); border-color: var(--gone-ink); color: var(--surface); font-weight: 600; }
+:focus-visible { outline: 3px solid var(--again); outline-offset: 2px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; margin: 18px 0; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.status { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; justify-content: space-between; }
-.status.ok { background: var(--good-tint); }
-.status.bad { background: var(--bad-tint); }
-.status strong { font-size: 19px; display: block; line-height: 1.3; }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px; margin: 20px 0; }
-.stats b { display: block; font-size: 25px; font-weight: 600; line-height: 1.25; }
-.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 0 16px; align-items: start; }
-.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 18px 28px; margin-top: 14px; }
-.cells { display: grid; grid-template-columns: repeat(20, 1fr); gap: 2px; margin-top: 6px; }
-.cells button { border: 0; padding: 0; aspect-ratio: 1; border-radius: 3px; background: var(--blue); cursor: pointer; min-width: 0; }
-.cells .again { background: var(--blue-ink); }
-.cells .bad { background: var(--bad-fill) linear-gradient(45deg, transparent 42%, #fff 42% 58%, transparent 58%); }
-.cells [aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; }
-.legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-.bar { display: grid; grid-template-columns: 150px 1fr 56px; gap: 10px; align-items: center; margin: 7px 0; }
-.bar i { display: block; height: 12px; border-radius: 0 4px 4px 0; background: var(--blue); min-width: 2px; }
+.apart { justify-content: space-between; }
+.hero { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; justify-content: space-between;
+  background: var(--hero); color: #fff; border: 0; }
+.hero.bad { background: var(--hero-bad); }
+.hero h2 { font-size: 25px; } .hero p { margin: 0; color: #ffffffe0; } .hero > div { flex: 1 1 340px; }
+.hero button { background: #fff; color: #0f2422; border: 0; border-radius: 8px; padding: 12px 20px; font-weight: 600; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); margin: 18px 0 8px; padding: 0; list-style: none; }
+.steps li { position: relative; padding: 24px 18px 0 0; }
+.steps li::before { content: ""; position: absolute; top: 5px; left: 0; right: 0; height: 2px; background: var(--line); }
+.steps li:last-child::before { right: auto; width: 0; }
+.steps li::after { content: ""; position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: 6px; background: var(--live); }
+.steps b { display: block; font-size: 24px; line-height: 1.25; font-weight: 650; }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 20px 32px; margin-top: 16px; }
+.cells { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin-top: 7px; }
+.cells button { border: 0; padding: 0; aspect-ratio: 1; border-radius: 4px; background: var(--live); min-width: 0; }
+.cells .again { background: var(--again); }
+.cells .gone { background: var(--gone) linear-gradient(45deg, transparent 42%, #fff 42% 58%, transparent 58%); }
+.cells [aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 16px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }
+.three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 18px; margin: 18px 0; }
+.three section { margin: 0; }
+.big { font-size: 30px; font-weight: 650; line-height: 1.2; margin: 2px 0 6px; }
+.meter { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin: 10px 0; }
+.meter i { display: block; height: 100%; background: var(--live); border-radius: 5px; }
+.bar { display: grid; grid-template-columns: minmax(100px, 170px) 1fr 56px; gap: 12px; align-items: center; margin: 8px 0; }
+.bar i { display: block; height: 12px; border-radius: 0 4px 4px 0; background: var(--live); min-width: 2px; }
 .bar i.no { background: var(--idle); }
 .bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.meter { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin: 6px 0 4px; }
-.meter i { display: block; height: 100%; background: var(--blue); }
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.three .bar { grid-template-columns: 104px 1fr 44px; }
+details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+summary { cursor: pointer; color: var(--brand-ink); font-weight: 600; }
+details[open] > summary { margin-bottom: 10px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 0; }
+.tabs a { padding: 8px 16px; border-radius: 20px; color: var(--muted); text-decoration: none; border: 1px solid transparent; }
+.tabs a[aria-current=page] { background: var(--brand-tint); color: var(--brand-ink); font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
 th { text-align: left; color: var(--muted); font-weight: 500; }
-th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th, td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
 .scroll { overflow-x: auto; }
-code { font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
-.link { background: none; border: 0; padding: 0; color: var(--blue-ink); text-decoration: underline; cursor: pointer; text-align: left; }
-.ok-t { color: var(--good); font-weight: 600; }
-.bad-t { color: var(--bad); font-weight: 600; }
-.pair { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; margin: 10px 0; }
+code { font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; } .keep { white-space: nowrap; }
+a { color: var(--brand-ink); }
+.ok-t { color: var(--brand-ink); font-weight: 600; } .bad-t { color: var(--gone-ink); font-weight: 600; }
+.pair { display: grid; grid-template-columns: 210px 1fr; gap: 9px 16px; margin: 12px 0; }
 .pair dt { color: var(--muted); } .pair dd { margin: 0; overflow-wrap: anywhere; }
-.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px 18px; margin: 12px 0; }
-.form label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); align-content: start; }
-.form input, .form select, textarea { color: var(--ink); width: 100%; }
-textarea { font: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-height: 76px; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px 20px; margin: 16px 0; }
+.form label { display: grid; gap: 5px; font-size: 14px; color: var(--muted); align-content: start; }
+.form input, .form select { width: 100%; }
 .wide { grid-column: 1 / -1; }
-.tick { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; }
-.tick input { margin-top: 5px; }
-.notice { border-left: 3px solid var(--blue); padding-left: 16px; margin: 14px 0; }
-.notice h3 { margin-top: 0; font-size: 16px; }
-pre { white-space: pre-wrap; font: inherit; font-size: 14px; background: var(--bg); padding: 12px; border-radius: 6px; margin: 8px 0; }
-#error { background: var(--bad-tint); }
-@media (max-width: 560px) {
-  main, header > div { padding-inline: 14px; }
-  nav { margin-left: -8px; width: 100%; } nav button { padding: 8px 9px; }
-  section { padding: 15px 14px; }
-  .bar { grid-template-columns: 112px 1fr 46px; }
-  .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 8px; }
+.tick { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; }
+.notice { background: var(--brand-tint); border-radius: 10px; padding: 18px 20px 8px; margin: 18px 0; }
+.notice h3 { margin-top: 0; font-size: 19px; }
+.ask { background: var(--gone-tint); border-radius: 10px; padding: 16px 18px; margin: 14px 0; }
+pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--bg); padding: 14px; border-radius: 8px; margin: 8px 0; }
+.rule { border-top: 1px solid var(--line); padding: 14px 0; }
+.tag { font-size: 13px; font-weight: 600; border-radius: 12px; padding: 2px 11px; background: var(--brand-tint); color: var(--brand-ink); white-space: nowrap; }
+.tag.part { background: var(--bg); color: var(--muted); } .tag.gone { background: var(--gone-tint); color: var(--gone-ink); }
+#message { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 3; width: max-content; max-width: min(620px, calc(100vw - 28px));
+  margin: 0; padding: 13px 20px; background: var(--ink); color: var(--bg); border: 0; box-shadow: 0 6px 24px #0004; }
+#message.bad { background: var(--hero-bad); color: #fff; }
+@media (max-width: 640px) {
+  main, .bar-top { padding-inline: 14px; }
+  .bar-top { padding-top: 10px; justify-content: space-between; }
+  .bar-top { column-gap: 10px; } .bar-top select { max-width: 50vw; padding: 6px; font-size: 14px; }
+  .find { flex: 1 1 100% !important; max-width: none !important; } table { font-size: 14px; } td, th { padding-right: 10px; }
+  nav { width: 100%; margin: 4px 0 0; justify-content: space-between; } nav a { padding: 7px 6px; }
+  section { padding: 18px 16px; }
+  .hero h2 { font-size: 21px; } .hero button { width: 100%; }
+  .steps { grid-template-columns: 1fr; gap: 14px; }
+  .steps li { padding: 0 0 0 26px; } .steps li::after { top: 8px; }
+  .steps li::before { top: 14px; bottom: -22px; left: 5px; right: auto; width: 2px; height: auto; }
+  .cells { grid-template-columns: repeat(15, 1fr); }
+  .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 10px; }
+  .bar { grid-template-columns: 116px 1fr 46px; }
 }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
 </style>
 </head>
 <body>
-<header><div>
-  <h1>ConsentTrace</h1>
+<header><div class="bar-top">
+  <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="7" fill="#00746a"/><path d="M6.5 12.4l3.6 3.6 7.4-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>ConsentTrace</h1>
   <select id="run" aria-label="Project"></select>
-  <nav id="nav">
-    <button data-tab="overview">Overview</button><button data-tab="consents">Consents</button>
-    <button data-tab="join">Take part</button><button data-tab="duties">Duties</button>
-    <button data-tab="evidence">Evidence</button><button data-tab="rules">Rules</button>
-  </nav>
+  <nav id="nav" aria-label="Pages"></nav>
 </div></header>
-<main>
-  <section id="error" hidden role="alert"></section>
-  <div id="view" aria-live="polite"><p class="muted" style="margin-top:24px">Loading…</p></div>
+<main id="main">
+  <section id="message" hidden role="alert"></section>
+  <div id="view"><p class="muted" style="margin-top:24px">Loading…</p></div>
 </main>
 <script>
 "use strict";
-const token = location.hash.slice(1) || sessionStorage.getItem("token") || "";
-sessionStorage.setItem("token", token);
-history.replaceState(null, "", location.pathname);
-const view = document.getElementById("view"), runBox = document.getElementById("run");
-let S = null, run = "health", tab = "overview", picked = null, person = null, found = null,
-    lang = "en", at = "", notice = null, joined = "", duties = null, rules = null, query = "", onlyGone = false, report = null, drills = null, note = "";
+// The link printed at start carries the access token. After that the address holds only the page.
+if (location.hash && !location.hash.startsWith("#/")) {
+  sessionStorage.setItem("token", location.hash.slice(1));
+  history.replaceState(null, "", location.pathname + "#/overview");
+}
+const token = sessionStorage.getItem("token") || "";
+const $ = id => document.getElementById(id), view = $("view"), runBox = $("run");
+const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof" };
+let S = null, run = sessionStorage.getItem("run") || "", page = "overview", sub = "", held = {};
+const fresh = () => ({ picked: null, person: null, found: null, notice: null, duties: null, rules: null, report: null,
+  drills: null, query: "", onlyGone: false, lang: "en", at: "", sure: false, open: new Set() });
+held = fresh();
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -125,392 +168,389 @@ function h(tag, attrs, ...kids) {
     else if (v === true) el.setAttribute(k, "");
     else if (v !== false && v != null) el.setAttribute(k, v);
   }
-  el.append(...kids.flat(9).filter(k => k != null && k !== false).map(k => k.nodeType ? k : String(k)));
+  el.append(...kids.flat(9).filter(k => k != null && k !== false && k !== "").map(k => k.nodeType ? k : String(k)));
   return el;
 }
 const n = v => v.toLocaleString("en-IN");
-const when = t => new Date(t * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "medium" });
+const when = t => new Date(t * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 const day = t => new Date(t * 1000).toLocaleDateString("en-IN", { dateStyle: "medium" });
 const short = s => s.slice(0, 12);
 const plural = (c, one, many) => `${n(c)} ${c === 1 ? one : many || one + "s"}`;
+const upper = s => s[0].toUpperCase() + s.slice(1);
+const muted = (...t) => h("p", { class: "muted" }, ...t);
+const link = (to, ...kids) => h("a", { href: "#/" + to }, ...kids);
+const button = (kind, text, busyText, work) => h("button", { class: kind, onclick: e => busy(e.target, busyText, work) }, text);
+const table = (heads, rows) => h("div", { class: "scroll" }, h("table", {},
+  heads && h("tr", {}, heads.map(t => h("th", {}, t))), rows.map(r => h("tr", {}, r.map(c => c instanceof HTMLTableCellElement ? c : h("td", {}, c))))));
+// A fold stays as the person left it when the page is drawn again.
+const fold = (key, title, ...kids) => h("details", { open: held.open.has(key),
+  ontoggle: e => held.open[e.target.open ? "add" : "delete"](key) }, h("summary", {}, title), ...kids);
 
 async function api(path, params, body) {
-  const url = path + "?" + new URLSearchParams({ run, ...params });
-  const res = await fetch(url, { headers: { "X-Token": token }, method: body ? "POST" : "GET",
-    body: body && JSON.stringify(body) });
+  const res = await fetch(path + "?" + new URLSearchParams({ run, ...params }), {
+    headers: { "X-Token": token }, method: body ? "POST" : "GET", body: body && JSON.stringify(body) });
   if (path === "/api/export" && res.ok) return res.blob();
   const out = await res.json();
-  if (!res.ok) throw new Error(out.error);
+  if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
   return out;
 }
-async function busy(button, label, work) {
-  const box = document.getElementById("error"), before = button && button.textContent;
-  box.hidden = true;
-  if (button) { button.disabled = true; button.textContent = label; }
-  try { await work(); } catch (e) {
-    box.textContent = `That did not work: ${e.message}`; box.hidden = false;
-  }
-  if (button) { button.disabled = false; button.textContent = before; }
+function say(text, bad) {
+  const box = $("message");
+  box.textContent = text; box.hidden = !text; box.className = bad ? "bad" : "";
+  clearTimeout(say.timer);
+  if (text && !bad) say.timer = setTimeout(() => { box.hidden = true; }, 7000);
 }
-async function load() { S = await api("/api/state"); draw(); }
+async function busy(el, label, work) {
+  const before = el && el.textContent;
+  say(""); $("main").classList.add("busy");
+  if (el) { el.disabled = true; el.textContent = label; }
+  try { await work(); } catch (e) {
+    say(e instanceof TypeError ? "ConsentTrace is not answering. Is its window still open?" : `That did not work: ${e.message}`, true);
+  }
+  if (el) { el.disabled = false; el.textContent = before; }
+  $("main").classList.remove("busy");
+}
+const reload = async () => { S = await api("/api/state"); };
+const changed = () => { held.report = held.drills = held.picked = held.rules = null; };
 
 // ---- Overview
-function statusCard() {
-  const away = S.parties.filter(p => !p.online);
-  if (!S.known) return h("section", { class: "status bad" },
-    h("div", {}, h("strong", {}, "No model is in use"),
-      `${away.map(p => p.name).join(" and ")} is offline, so the consents behind the model cannot be confirmed.`), startAgain(away));
-  const waiting = S.shards.filter(s => s.cells.some(c => c.bad)), used = S.shards.filter(s => s.inUse);
-  const total = S.shards.length, due = S.rebuildBy ? ` Rebuild by ${day(S.rebuildBy)}.` : "";
-  if (waiting.length) return h("section", { class: "status bad" },
-    h("div", {}, h("strong", {}, `Withdrawn consent found in ${plural(waiting.length, "model part")}`),
-      used.length ? `${waiting.length > 1 ? "The records and those parts are" : "The record and that part are"} out of use. The other ${used.length} of ${total} still answer.${due}`
-                  : "The records are out of use. No model is in use until it is rebuilt."),
-    h("button", { class: "act", onclick: e => busy(e.target, "Rebuilding…", async () => {
-      const r = await api("/api/rebuild", {}, {});
-      const parts = Object.keys(r.rebuilt).length;
-      note = (parts ? `${plural(parts, "part")} rebuilt with fresh noise. ` : "") +
-        (r.retired.length ? `${plural(r.retired.length, "part")} dropped, because the privacy budget could not pay for a rebuild.` : "");
-      picked = null; report = null; await load();
-    }) }, "Rebuild without them"));
-  const missing = total - used.length;
-  return h("section", { class: "status " + (used.length ? "ok" : "bad") },
-    h("div", {}, h("strong", {}, used.length ? "Every batch in use traces to a live consent" : "No model is in use"),
-      note || (missing ? `${missing} of ${total} parts were dropped when the privacy budget ran out.`
-                       : `Checked against revocation list ${S.list.seq}, signed ${when(S.list.at)}.`)),
-    h("button", { class: "plain", onclick: e => busy(e.target, "Withdrawing…", async () => {
-      note = ""; report = null; await api("/api/try", {}, {}); await load();
-    }) }, "Try it: someone in a batch withdraws"));
+const startButton = () => S.separate && button("act", "Start again", "Starting…", async () => {
+  await api("/api/restart", {}, {}); await reload(); draw(); });
+function hero() {
+  const card = (bad, title, text, action) => h("section", { class: "hero" + (bad ? " bad" : "") },
+    h("div", {}, h("h2", {}, title), h("p", {}, text)), action);
+  const away = S.parties.filter(p => !p.online).map(p => p.name).join(" and ");
+  if (!S.known) return card(true, "The model is paused", `${away} is offline, so nobody can confirm which consents are still live.`, startButton());
+  const parts = S.shards.filter(s => !s.retired), off = parts.filter(s => !s.inUse), dropped = S.shards.length - parts.length;
+  if (off.length) {
+    const some = off.length < parts.length;
+    return card(true, S.shards.some(s => s.cells.some(c => c.bad)) ? "Someone withdrew their consent" : "Part of the model is paused",
+      `${plural(off.length, "part")} of the model ${off.length > 1 ? "are" : "is"} paused. ` +
+      (some ? "The rest still works." : "No model is in use.") + (S.rebuildBy ? ` Rebuild by ${day(S.rebuildBy)}.` : ""),
+      button("", "Rebuild without them", "Rebuilding…", async () => {
+        const r = await api("/api/rebuild", {}, {}), done = Object.keys(r.rebuilt).length;
+        changed(); await reload(); draw();
+        say(`${done ? plural(done, "part") + " rebuilt with fresh noise. " : ""}${r.retired.length ? plural(r.retired.length, "part") + " dropped, because the privacy limit was reached." : ""}` || "The model is back in use.");
+      }));
+  }
+  if (!parts.length) return card(true, "No model is in use", "Every part was dropped when the privacy limit was reached.");
+  return card(false, "Every batch has live consent", dropped ? `${dropped} of ${S.shards.length} parts were dropped when the privacy limit was reached.` :
+    `Checked against the withdrawal list signed ${when(S.list.at)}.`,
+    button("", "Try a withdrawal", "Withdrawing…", async () => { const r = await api("/api/try", {}, {}); changed(); await reload(); draw(); say(r.said); }));
 }
-function startAgain(away) {
-  return S.separate && away.length > 0 && h("button", { class: "act", onclick: e => busy(e.target, "Starting…", async () => {
-    for (const p of away) await api("/api/restart", {}, { party: p.name });
-    await load();
-  }) }, "Start again");
+function journey() {
+  const refusedWords = { "no consent": "No consent", purpose: "Consent for another purpose", fields: "Consent misses a field",
+    expired: "Consent expired", revoked: "Already withdrawn", quarantined: "Note looked unsafe", "no label": "No outcome known",
+    "bad signature": "Bad signature", child: "Under 18", guardian: "Parent not verified", use: "Use not allowed", parties: "Consent for others" };
+  const maskedWords = { UPI: "UPI ID", PINCODE: "PIN code", PAN: "PAN", ABHA: "ABHA number", IFSC: "IFSC code" };
+  const sort = o => Object.entries(o).sort((a, b) => b[1] - a[1]), i = S.intake;
+  const refused = sort(i.refused), masked = sort(i.masked), total = list => list.reduce((a, [, v]) => a + v, 0);
+  const steps = S.shards.reduce((a, s) => a + s.cells.length, 0);
+  const step = (big, title, text) => h("li", {}, h("b", {}, big), title, h("div", { class: "muted small" }, text));
+  return h("section", {}, h("h2", {}, "How records become a model"),
+    h("ol", { class: "steps" },
+      step(n(i.admitted), "records with consent", `${n(total(refused))} others were refused`),
+      step(n(total(masked)), "names and IDs masked", "then the notes were deleted"),
+      step(n(steps), "training steps", "inside each organisation"),
+      step(S.audited == null ? "–" : n(S.audited), "steps redone by the auditor", S.audited == null ? "the auditor is offline" : S.audited === steps ? "all gave the same result" : "the rest wait for the next release")),
+    fold("why", "What was refused and masked", h("h3", {}, "Refused, and not stored"), refused.map(([k, v]) => bar(refusedWords[k] || upper(k), v, total(refused), "no")),
+      h("h3", {}, "Masked in notes"), masked.map(([k, v]) => bar(maskedWords[k] || upper(k.toLowerCase().replaceAll("_", " ")), v, masked[0][1]))));
 }
-function partyList() {
-  const away = S.parties.filter(p => !p.online);
-  return h("section", {}, h("div", { class: "row", style: "justify-content:space-between" },
-    h("h2", {}, "Who is connected"), startAgain(away)),
-    h("p", { class: "muted" }, S.separate ? "Each one runs as its own program with its own keys and storage. If one stops, training goes on with the rest." :
-      "All of them run inside one program in this mode."),
-    h("div", { class: "row", style: "gap:8px 22px" }, S.parties.map(p =>
-      h("span", { class: p.online ? "" : "bad-t" }, p.online ? h("span", { class: "ok-t" }, "✓ ") : "✕ ", p.name, p.online ? "" : " is offline"))));
-}
-function stats() {
-  const people = S.shards.flatMap(s => s.cells).reduce((a, c) => a + c.people, 0);
-  const batches = S.shards.reduce((a, s) => a + s.cells.length, 0);
-  const stat = (big, text) => h("div", {}, h("b", {}, big), h("span", { class: "muted" }, text));
-  return h("div", { class: "stats" },
-    stat(n(batches), "training steps behind the model"),
-    stat(n(people), "uses of a record, each tied to a consent"),
-    stat(n(S.consents.inUse), `records in use, ${n(S.consents.withdrawn)} withdrawn since`),
-    stat(S.release && S.release.auc != null ? S.release.auc.toFixed(3) : "–", "AUC on held-out people at the last release"));
-}
+const bar = (label, v, top, cls, text) => h("div", { class: "bar" }, h("span", {}, label),
+  h("span", {}, h("i", { class: cls, style: `width:${100 * v / top}%` })), h("span", {}, text || n(v)));
 function batchMap() {
-  const part = s => h("div", {},
-    h("div", { class: "row", style: "justify-content:space-between" },
-      h("b", {}, `Part ${s.shard}`),
-      h("span", { class: "small " + (s.inUse ? "muted" : "bad-t") },
-        s.retired ? "Dropped" : s.inUse ? "In use" : "Out of use")),
-    h("div", { class: "cells" }, s.cells.map(c => h("button", {
-      class: c.bad ? "bad" : c.gen ? "again" : "",
-      title: `Step ${c.round}: ${plural(c.people, "person", "people")}${c.bad ? ", includes a withdrawn consent" : c.gen ? ", rebuilt" : ""}`,
-      "aria-label": `Part ${s.shard} step ${c.round}${c.bad ? ", includes a withdrawn consent" : ""}`,
-      "aria-pressed": String(!!picked && picked.shard === s.shard && picked.round === c.round),
-      onclick: () => busy(null, "", async () => {
-        picked = await api("/api/batch", { shard: s.shard, round: c.round }); draw();
-        document.getElementById("batch").scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }) }))));
-  const key = (color, text) => h("span", {}, h("i", { style: `background:${color}` }), text);
-  return h("section", {},
-    h("h2", {}, "Every training step behind the model"),
-    h("p", { class: "muted" }, "The model is the average of its parts. Each person is in one part only, so a withdrawal never touches the others. Select a step to see whose consent it used."),
+  const p = held.picked;
+  const part = s => h("div", {}, h("div", { class: "row apart" }, h("b", {}, `Part ${s.shard + 1}`),
+      h("span", { class: "small " + (s.inUse ? "muted" : "bad-t") }, s.retired ? "Dropped" : s.inUse ? "In use" : "Paused")),
+    h("div", { class: "cells" }, s.cells.map(c => {
+      const what = `Part ${s.shard + 1}, step ${c.round}: ${plural(c.people, "person", "people")}${c.bad ? ", one has withdrawn" : c.gen ? ", rebuilt" : ""}`;
+      return h("button", { class: c.bad ? "gone" : c.gen ? "again" : "", title: what, "aria-label": what,
+        "aria-pressed": String(!!p && p.shard === s.shard && p.round === c.round),
+        onclick: () => busy(null, "", async () => {
+          held.picked = await api("/api/batch", { shard: s.shard, round: c.round }); draw();
+          $("batch").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }) });
+    })));
+  const key = (color, text) => h("span", {}, h("i", { style: `background:var(--${color})` }), text);
+  return h("section", {}, h("h2", {}, "Every training step"),
+    muted("Each square is one step. Select one to see whose consent it used. Each person is in one part only, so a withdrawal leaves the other parts alone."),
     h("div", { class: "parts" }, S.shards.map(part)),
-    h("div", { class: "legend small" }, key("var(--blue)", "Consents live"),
-      key("var(--blue-ink)", "Rebuilt after a withdrawal"), key("var(--bad-fill)", "Includes a withdrawn consent")));
+    h("div", { class: "legend small" }, key("live", "Consent live"), key("again", "Rebuilt"), key("gone", "Someone withdrew")), p && batchDetail(p));
 }
-function batchDetail() {
-  if (!picked) return null;
-  const b = picked, all = b.parts.flatMap(p => p.people);
-  all.sort((x, y) => y.withdrawn - x.withdrawn);
-  const ok = b.parts.every(p => p.confirmed);
-  return h("section", { id: "batch" },
-    h("h2", {}, `Part ${b.shard}, step ${b.round}`),
-    h("p", { class: ok ? "ok-t" : "muted" }, ok ? "✓ The independent auditor redid this step and got the same result" : "The auditor has not checked this step yet. It must before the next release."),
-    h("dl", { class: "pair small" },
-      h("dt", {}, "Ran"), h("dd", {}, `${when(b.at)}, log entry ${b.index}`),
-      h("dt", {}, "Weights before"), h("dd", {}, h("code", {}, b.weightsIn)),
-      h("dt", {}, "Weights after"), h("dd", {}, h("code", {}, b.weightsOut))),
-    h("div", { class: "scroll" }, h("table", {},
-      h("tr", {}, ["Provider", "People", "Batch fingerprint", "Revocation list used"].map(t => h("th", {}, t))),
-      b.parts.map(p => h("tr", {}, h("td", {}, p.receipt.provider), h("td", {}, p.people.length),
-        h("td", {}, h("code", {}, p.receipt.batchRoot)), h("td", {}, p.receipt.headSeq))))),
-    h("h3", {}, `Consents used (${all.length})`),
-    h("div", { class: "scroll", style: "max-height:320px;overflow-y:auto" }, consentTable(all)));
+function batchDetail(b) {
+  const all = b.parts.flatMap(p => p.people).sort((x, y) => y.withdrawn - x.withdrawn), ok = b.parts.every(p => p.confirmed);
+  return h("div", { id: "batch", style: "margin-top:26px" }, h("h2", {}, `Part ${b.shard + 1}, step ${b.round}`),
+    h("p", { class: ok ? "ok-t" : "muted" }, ok ? "✓ The auditor redid this step and got the same result" : "The auditor has not checked this step yet. It will before the next release."),
+    muted(`${plural(all.length, "person", "people")} from ${b.parts.map(p => p.receipt.provider).join(", ")}. Ran ${when(b.at)}.`),
+    h("div", { style: "max-height:340px;overflow-y:auto" }, consentTable(all)),
+    fold("proof", "Technical proof", h("dl", { class: "pair small" },
+      h("dt", {}, "Log entry"), h("dd", {}, b.index), h("dt", {}, "Model before"), h("dd", {}, h("code", {}, b.weightsIn)),
+      h("dt", {}, "Model after"), h("dd", {}, h("code", {}, b.weightsOut)),
+      b.parts.map(p => [h("dt", {}, `Batch at ${p.receipt.provider}`), h("dd", {}, h("code", {}, p.receipt.batchRoot), ` with withdrawal list ${p.receipt.headSeq}`)]))));
 }
 function consentTable(items) {
-  return h("table", {}, h("tr", {}, ["Consent", "Provider", "Status", "Valid until"].map(t => h("th", {}, t))),
-    items.map(c => h("tr", {},
-      h("td", {}, h("button", { class: "link", onclick: () => openPerson(c.consentId) }, h("code", {}, short(c.consentId)))),
-      h("td", {}, c.provider),
-      h("td", { class: c.withdrawn ? "bad-t" : "" }, c.withdrawn ? "✕ Withdrawn" : "Live"),
-      h("td", {}, day(c.expiresAt)))));
+  return table(["Consent", "Held by", "Status"], items.map(c => [link(`people/${c.consentId}`, h("code", { class: "keep" }, short(c.consentId))), h("span", { class: "keep" }, c.provider),
+    h("td", { class: c.withdrawn ? "bad-t" : "" }, c.withdrawn ? "✕ Withdrawn" : `Live until ${day(c.expiresAt)}`)]));
 }
-function intake() {
-  const words = { "no consent": "No consent", purpose: "Other purpose", fields: "Fields not covered",
-    expired: "Expired", revoked: "Withdrawn before", quarantined: "Note held back", "no label": "No outcome",
-    "bad signature": "Bad signature", guardian: "No guardian", use: "Use not allowed", parties: "Other parties" };
-  const max = S.intake.received;
-  const bar = (label, v, no, top) => h("div", { class: "bar", title: `${label}: ${n(v)} of ${n(max)}` },
-    h("span", {}, label), h("span", {}, h("i", { class: no ? "no" : "", style: `width:${100 * v / top}%` })), h("span", {}, n(v)));
-  const refused = Object.entries(S.intake.refused).sort((a, b) => b[1] - a[1]);
-  const masked = Object.entries(S.intake.masked).sort((a, b) => b[1] - a[1]);
-  const kind = k => ({ UPI: "UPI ID", PINCODE: "PIN code" })[k] || k[0] + k.slice(1).toLowerCase().replaceAll("_", " ");
-  return h("div", { class: "two" },
-    h("section", {}, h("h2", {}, "Who was let in"),
-      h("p", { class: "muted" }, `${n(max)} records offered. Refused records are not stored.`),
-      bar("Admitted", S.intake.admitted, false, max), refused.map(([k, v]) => bar(words[k] || k, v, true, max))),
-    h("section", {}, h("h2", {}, "What was masked in notes"),
-      h("p", { class: "muted" }, "Masking runs first. Only the fields in the contract are then kept, encrypted. The note itself is discarded."),
-      masked.map(([k, v]) => bar(kind(k), v, false, masked[0][1]))));
+function groupName(key) {
+  const [name, value] = key.split(": "), f = S.contract.features.find(x => x.name === name) || {};
+  const i = (f.values || []).indexOf(value);
+  return i >= 0 && f.shown ? f.shown[i] : `${f.meaning || name} ${value}`;
 }
-function budget() {
-  const p = S.contract.privacy;
-  return h("section", {}, h("h2", {}, "Privacy budget"),
-    h("div", { class: "row", style: "justify-content:space-between" },
-      h("span", {}, `Epsilon ${S.epsilon.toFixed(2)} of ${p.epsilonCap} for people who use the model`),
-      h("span", { class: "muted small" }, `delta ${p.delta}`)),
-    h("div", { class: "meter", role: "meter", "aria-valuenow": S.epsilon.toFixed(2), "aria-valuemin": 0,
-      "aria-valuemax": p.epsilonCap, "aria-label": "Privacy budget used" },
-      h("i", { style: `width:${Math.min(100, 100 * S.epsilon / p.epsilonCap)}%` })),
-    h("p", { class: "muted", style: "margin-top:10px" },
-      `Each rebuild spends more. When the budget cannot pay, the part is dropped instead. An auditor who reads these batch lists learns more than a model user: for them epsilon is ${S.auditorEpsilon.toFixed(2)}. So give the full evidence only to auditors.`));
+function quality() {
+  const p = S.contract.privacy, r = S.release, groups = Object.entries(r.groups), used = Math.min(100, 100 * S.epsilon / p.epsilonCap);
+  return h("div", { class: "three" },
+    h("section", {}, h("h2", {}, "Accuracy"), h("div", { class: "big" }, r.auc == null ? "–" : `${Math.round(100 * r.auc)}%`),
+      muted("Shown two people, one with the outcome and one without, the model gives the right one a higher risk this often. Guessing gets 50%."),
+      h("p", { class: "small muted" }, S.synthetic ? "Synthetic data is also ready to use." : "Synthetic data is withdrawn until the rebuild.")),
+    h("section", {}, h("h2", {}, "Privacy limit"), h("div", { class: "big" }, `${Math.round(used)}% used`),
+      h("div", { class: "meter", role: "meter", "aria-valuenow": Math.round(used), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Privacy limit used" }, h("i", { style: `width:${used}%` })),
+      muted("Noise hides each person. Every rebuild uses more of the limit. At 100%, parts are dropped instead."),
+      fold("eps", "Exact numbers", h("p", { class: "small" }, `Epsilon ${S.epsilon.toFixed(2)} of ${p.epsilonCap}, delta ${p.delta}. For an auditor who also sees who was in each batch, epsilon is ${S.auditorEpsilon.toFixed(2)}. Give the full evidence only to auditors.`))),
+    h("section", {}, h("h2", {}, "Fairness"), h("div", { class: "big " + (r.fair ? "" : "bad-t") }, r.fair ? "✓ Similar" : "Needs a look"),
+      muted(r.fair ? "Accuracy is similar across the groups measured." : `Accuracy differs by more than ${Math.round(100 * S.contract.fairness.maxGap)} points between groups.`),
+      groups.map(([k, v]) => bar(groupName(k), v, 1, "", `${Math.round(100 * v)}%`))));
 }
-function fairness() {
-  const groups = Object.entries(S.release.groups);
-  if (!groups.length) return null;
-  return h("section", {}, h("h2", {}, "Is it fair?"),
-    h("p", { class: S.release.fair ? "ok-t" : "bad-t" }, S.release.fair ? "✓ No group is scored much worse than another" : "✕ The gap between groups is wider than the contract allows"),
-    h("p", { class: "muted" }, `AUC on held-out people at the last release. The contract allows a gap of ${S.contract.fairness.maxGap} within a feature.`),
-    groups.map(([k, v]) => h("div", { class: "bar", title: `${k}: ${v}` }, h("span", {}, k), h("span", {}, h("i", { style: `width:${100 * v}%` })), h("span", {}, v.toFixed(3)))));
+function programs() {
+  const all = [...S.parties, ...S.services], away = all.some(p => !p.online);
+  return h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Who is connected"), away && startButton()),
+    muted(S.separate ? "Each runs as its own program with its own keys. If one provider stops, training goes on with the others." : "All of them run inside one program in this mode."),
+    h("div", { class: "row", style: "gap:8px 24px" }, all.map(p => h("span", { class: p.online ? "" : "bad-t" },
+      p.online ? h("span", { class: "ok-t" }, "✓ ") : "✕ ", p.name, !p.online && " is offline"))));
 }
-function history_() {
-  return h("section", {}, h("h2", {}, "Recent events"),
-    h("div", { class: "scroll" }, h("table", {}, S.log.map(e => h("tr", {}, h("td", { class: "muted" }, e.index),
-      h("td", {}, e.about[0].toUpperCase() + e.about.slice(1)), h("td", { class: "muted" }, when(e.at)))))));
-}
+const overview = () => [hero(), journey(), batchMap(), quality(), programs(),
+  h("p", { class: "small muted" }, `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
 
-// ---- Consents
+// ---- People
 async function search() {
-  found = await api("/api/consents", { q: query.trim().toLowerCase(), only: onlyGone ? "withdrawn" : "" });
+  held.found = await api("/api/consents", { q: held.query.trim().toLowerCase(), only: held.onlyGone ? "withdrawn" : "" });
 }
-function openPerson(id) {
-  busy(null, "", async () => { person = await api("/api/person", { id }); await search(); tab = "consents"; draw(); scrollTo(0, 0); });
-}
-function consents() {
-  const box = h("input", { id: "q", placeholder: "Consent ID starts with…", value: query, "aria-label": "Find a consent", style: "flex:1;max-width:340px" });
-  const go = () => busy(null, "", async () => { query = box.value; await search(); draw(); });
+const tabs = items => h("div", { class: "tabs" }, items.map(([to, name]) =>
+  h("a", { href: "#/" + to, "aria-current": to === (sub ? `${page}/${sub}` : page) && "page" }, name)));
+const peopleTabs = () => tabs([["people", "Find a person"], ["people/join", "Give consent"]]);
+function people() {
+  const box = h("input", { type: "search", class: "find", placeholder: "Consent ID", value: held.query, "aria-label": "Consent ID", style: "flex:1;max-width:320px" });
+  const go = () => busy(null, "", async () => { held.query = box.value; await search(); draw(); });
   box.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
-  return [person && personCard(), h("section", {}, h("h2", {}, "Consents"),
-    h("div", { class: "row", style: "margin:10px 0" }, box, h("button", { class: "plain", onclick: go }, "Find"),
-      h("label", { class: "row", style: "gap:6px" }, h("input", { type: "checkbox", checked: onlyGone,
-        onchange: e => busy(null, "", async () => { onlyGone = e.target.checked; query = box.value; await search(); draw(); }) }), "Withdrawn only")),
-    found && (found.total ? h("div", { class: "scroll" }, consentTable(found.items)) : h("p", { class: "muted" }, "No consent matches.")),
-    found && found.total > found.items.length && h("p", { class: "muted small", style: "margin-top:10px" },
-      `Showing ${found.items.length} of ${n(found.total)}. Type more of the ID to narrow it down.`))];
+  const f = held.found;
+  return [peopleTabs(), h("section", {}, h("h2", {}, "Find a person"),
+    muted("People are listed by consent ID. Their names are not stored."),
+    h("div", { class: "row", style: "margin:14px 0" }, box, h("button", { class: "act", onclick: go }, "Find"),
+      h("label", { class: "row" }, h("input", { type: "checkbox", checked: held.onlyGone,
+        onchange: e => { held.onlyGone = e.target.checked; go(); } }), "Withdrawn only")),
+    f.total ? consentTable(f.items) : muted("No consent matches."),
+    f.total > f.items.length && h("p", { class: "muted small", style: "margin-top:12px" }, `Showing ${f.items.length} of ${n(f.total)}. Type more of the ID to narrow it down.`))];
 }
-function personCard() {
-  const r = person.receipt, c = r.consent, live = r.uses.filter(u => u.inCurrentModel).length;
-  const gone = r.revokedAt != null, own = person.access, where = own.custody;
-  const refresh = async () => { S = await api("/api/state"); person = await api("/api/person", { id: c.consentId }); await search(); draw(); };
-  const ask = (kind, extra) => async () => { note = ""; report = null; picked = null; await api("/api/request", {}, { kind, id: c.consentId, ...extra() }); await refresh(); };
-  const words = h("textarea", { "aria-label": "Your message", placeholder: "Write your grievance, or the name and contact of the person who may act for you" });
-  const send = kind => e => busy(e.target, "Sending…", ask(kind, () => ({ text: words.value })));
-  return [h("section", {}, h("div", { class: "row", style: "justify-content:space-between" },
-      h("h2", {}, `Consent ${short(c.consentId)}`),
-      h("div", { class: "row" },
-        h("button", { class: "plain", onclick: () => save(new Blob([JSON.stringify(r)]), "my-receipt.json") }, "Download receipt"),
-        !gone && h("button", { class: "act", onclick: e => busy(e.target, "Withdrawing…", ask("erasure", () => ({}))) }, "Withdraw consent"))),
-    h("p", { class: gone ? "bad-t" : "" }, gone ? `✕ Withdrawn ${when(r.revokedAt)}` : `Live until ${day(c.permission.expiresAt)}`),
-    h("dl", { class: "pair" },
-      h("dt", {}, "Purpose"), h("dd", {}, S.contract.purpose.text),
-      h("dt", {}, "Notice shown"), h("dd", {}, `${r.notice.title} (${S.languages[r.notice.language]})`),
-      h("dt", {}, "Shared by"), h("dd", {}, c.dataProvider),
-      h("dt", {}, "Record"), h("dd", {}, where.state === "in use" ? "In use, encrypted at the provider" :
-        where.state === "sealed" ? `Out of use. A sealed copy is kept until ${day(where.until)} because the law requires it.` : "Erased"),
-      own.record && [h("dt", {}, "What it says"), h("dd", {}, Object.entries(own.record).map(([k, v]) => `${k} ${v ?? "not given"}`).join(", "))],
-      own.sharedWith.map(x => [h("dt", {}, x.who), h("dd", {}, x.what)]),
-      h("dt", {}, "Training batches"), h("dd", {}, r.uses.length ? `${r.uses.length} in all, ${live} behind the current model or synthetic data` : "Not used in a batch yet")),
-    gone && live > 0 && h("p", {}, "The part that used this record is out of use. Open the overview to rebuild it without this person."),
-    h("p", { class: person.check.ok ? "ok-t" : "bad-t" }, person.check.ok ? "✓ This person's receipt checks out" :
-      live && gone ? "Not finished: the old training steps are still on file until the rebuild" : "✕ " + person.check.checks.flatMap(x => x.problems)[0])),
-  h("section", {}, h("h2", {}, "This person's rights"),
-    own.record && correction(ask), h("h3", {}, "Raise a grievance or name someone to act for you"), words,
-    h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "plain", onclick: send("grievance") }, "Send grievance"),
-      h("button", { class: "plain", onclick: send("nomination") }, "Name this person")),
-    own.requests.length > 0 && requestTable(own.requests))];
+function shown(f, v) {
+  if (v == null) return "Not given";
+  if (f.shown) return f.shown[f.values.indexOf(v)];
+  return f.values || f.min == null ? (v ? "Yes" : "No") : n(v);
+}
+const fields = () => [...S.contract.features, S.contract.label];
+function personPage() {
+  const { receipt: r, access: own, check } = held.person, c = r.consent, gone = r.revokedAt != null, where = own.custody;
+  const live = r.uses.filter(u => u.inCurrentModel).length;
+  const ask = (kind, extra, done) => async () => {
+    const r = await api("/api/request", {}, { kind, id: c.consentId, ...extra() }); changed(); held.found = null;
+    await show(); say(done || r.answer);
+  };
+  const box = h("textarea", { "aria-label": "Your message", placeholder: "Your complaint, or the name and contact of someone who may act for you" });
+  const state = gone ? "Withdrawn" : where.state === "in use" ? "Live" : "Ended";
+  return [h("p", { style: "margin:22px 0 0" }, link("people", "← All people")),
+    h("section", {}, h("div", { class: "row apart" }, h("div", {}, h("h2", {}, `Consent ${short(c.consentId)}`),
+        h("p", { class: "muted", style: "margin:0" }, gone ? `Withdrawn ${when(r.revokedAt)}` : `Until ${day(c.permission.expiresAt)}`)),
+      h("span", { class: "tag" + (state === "Live" ? "" : " gone") }, state)),
+    !gone && (held.sure ? h("div", { class: "ask" }, h("b", {}, "Withdraw this consent?"),
+        h("p", {}, live ? "The record leaves training now, and the model part that used it pauses until it is rebuilt." : "The record leaves training now."),
+        h("div", { class: "row" }, button("danger", "Yes, withdraw", "Withdrawing…", ask("erasure", () => ({}))),
+          h("button", { class: "plain", onclick: () => { held.sure = false; draw(); } }, "Keep it"))) :
+      h("p", { style: "margin-top:14px" }, h("button", { class: "danger", onclick: () => { held.sure = true; draw(); } }, "Withdraw consent"))),
+    gone && live > 0 && h("div", { class: "ask" }, "The model part that used this record is paused. ", link("overview", "Rebuild it without this person"), "."),
+    h("h3", {}, "How the data was used"),
+    h("dl", { class: "pair" }, h("dt", {}, "Purpose"), h("dd", {}, S.contract.purpose.text),
+      h("dt", {}, "Training steps"), h("dd", {}, r.uses.length ? `${r.uses.length}, of which ${live} are behind today's model or synthetic data` : "None yet"),
+      h("dt", {}, "Record now"), h("dd", {}, where.state === "in use" ? `Encrypted at ${c.dataProvider}` :
+        where.state === "sealed" ? `Sealed until ${day(where.until)} because the law requires it, then deleted` : "Deleted"),
+      own.sharedWith.map(x => [h("dt", {}, `Seen by ${x.who}`), h("dd", {}, x.what)]),
+      h("dt", {}, "Notice shown"), h("dd", { lang: r.notice.language }, r.notice.title)),
+    h("p", { class: check.ok ? "ok-t" : live && gone ? "muted" : "bad-t" }, check.ok ? "✓ This person's receipt checks out" :
+      live && gone ? "The receipt will check out after the rebuild" : "✕ " + check.checks.flatMap(x => x.problems)[0]),
+    button("plain", "Download receipt", "Preparing…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json"))),
+  own.record && h("section", {}, h("h2", {}, "The record"),
+    h("dl", { class: "pair" }, fields().map(f => [h("dt", {}, f.meaning || f.name), h("dd", {}, shown(f, own.record[f.name]))])),
+    fold("fix", "Correct a mistake", correction(ask))),
+  h("section", {}, h("h2", {}, "Raise a grievance"), muted(`You get an answer within ${S.contract.rights.answerWithinDays} days. You can also name someone to act for you.`), box,
+    h("div", { class: "row", style: "margin-top:12px" },
+      button("act", "Send grievance", "Sending…", ask("grievance", () => ({ text: box.value }), "Grievance sent.")),
+      button("plain", "Name this person", "Sending…", ask("nomination", () => ({ text: box.value }), "Request sent."))),
+    own.requests.length > 0 && [h("h3", {}, "Requests so far"), requestList(own.requests)])];
 }
 function field(f, value) {
   const choices = f.values || (f.min == null ? [0, 1] : null);
-  const label = v => f.values ? String(v) : v ? "Yes" : "No";
-  return choices ? h("select", { "data-name": f.name }, choices.map((v, i) => h("option", { value: i, selected: v === value }, label(v))))
+  return choices ? h("select", { "data-name": f.name }, value === undefined && h("option", { value: "" }, "Choose…"),
+      choices.map((v, i) => h("option", { value: i, selected: v === value }, shown(f, v))))
     : h("input", { "data-name": f.name, inputmode: "decimal", value: value ?? "" });
 }
-function readFields(box, fields) {
+function readFields(box) {
   return Object.fromEntries([...box.querySelectorAll("[data-name]")].map(el => {
-    const f = fields.find(x => x.name === el.dataset.name), choices = f.values || (f.min == null ? [0, 1] : null);
+    const f = fields().find(x => x.name === el.dataset.name), choices = f.values || (f.min == null ? [0, 1] : null);
+    if (choices && el.value === "") throw new Error(`please choose: ${f.meaning || f.name}`);
+    if (!choices && isNaN(Number(el.value))) throw new Error(`please write a number for: ${f.meaning || f.name}`);
     return [f.name, choices ? choices[Number(el.value)] : el.value.trim() === "" ? null : Number(el.value)];
   }));
 }
 function correction(ask) {
-  const fields = S.contract.features, pick = h("select", { "aria-label": "What is wrong" }, fields.map(f => h("option", { value: f.name }, f.name)));
-  const box = h("span", {}), show = () => box.replaceChildren(field(fields.find(f => f.name === pick.value), person.access.record[pick.value]));
+  const list = S.contract.features, pick = h("select", { "aria-label": "What is wrong" }, list.map(f => h("option", { value: f.name }, f.meaning || f.name)));
+  const box = h("span", {}), show = () => box.replaceChildren(field(list.find(f => f.name === pick.value), held.person.access.record[pick.value]));
   pick.addEventListener("change", show); show();
-  return [h("h3", {}, "Correct a value"), h("div", { class: "row" }, pick, box,
-    h("button", { class: "plain", onclick: e => busy(e.target, "Saving…", ask("correction", () => ({ changes: readFields(box, fields) }))) }, "Correct"))];
+  return h("div", { class: "row" }, pick, box, button("act", "Save", "Saving…", ask("correction", () => ({ changes: readFields(box) }), "Corrected. New training uses the new value.")));
 }
-function requestTable(items, desk) {
-  return h("div", { class: "scroll", style: "margin-top:14px" }, h("table", {},
-    h("tr", {}, ["Request", "Consent", "Answer by", "Answer"].map(t => h("th", {}, t))),
-    items.map(r => {
-      const words = h("input", { placeholder: "Write an answer", "aria-label": "Answer" });
-      return h("tr", {}, h("td", {}, r.kind[0].toUpperCase() + r.kind.slice(1), r.text && h("div", { class: "small muted" }, r.text)),
-        h("td", {}, h("code", {}, short(r.consentId))),
-        h("td", { class: r.late ? "bad-t" : "" }, r.answeredAt ? "Done" : day(r.due) + (r.late ? ", late" : "")),
-        h("td", {}, r.answer || (desk ? h("div", { class: "row" }, words, h("button", { class: "plain", onclick: e => busy(e.target, "Sending…", async () => {
-          await api("/api/answer", {}, { id: r.id, text: words.value }); await loadDuties(); draw(); }) }, "Answer")) : "Waiting")));
-    })));
+function requestList(items, desk) {
+  return items.map(r => {
+    const words = h("input", { placeholder: "Write an answer", "aria-label": "Answer", style: "flex:1 1 220px" });
+    return h("div", { class: "rule" }, h("div", { class: "row apart" }, h("b", {}, upper(r.kind)),
+        h("span", { class: "tag" + (r.answeredAt ? "" : r.late ? " gone" : " part") }, r.answeredAt ? "Answered" : r.late ? `Late since ${day(r.due)}` : `Answer by ${day(r.due)}`)),
+      h("div", {}, r.text), desk && h("div", { class: "small" }, "From ", link(`people/${r.consentId}`, `consent ${short(r.consentId)}`)),
+      r.answer ? h("div", { class: "muted" }, r.answer) : desk && h("div", { class: "row", style: "margin-top:8px" }, words,
+        button("act", "Answer", "Sending…", async () => { await api("/api/answer", {}, { id: r.id, text: words.value }); await reload(); await loadDuties(); draw(); say("Answer saved. The person sees it on their page."); })));
+  });
 }
 
-// ---- Take part
+// ---- Give consent
 async function loadNotice() {
-  at = S.parties.some(p => p.name === at) ? at : S.parties[0].name;
-  notice = await api("/api/notice", { provider: at, language: lang });
+  held.at = held.at || S.parties[0].name;
+  held.notice = await api("/api/notice", { provider: held.at, language: held.lang });
 }
 function join() {
-  const fields = [...S.contract.features.filter(f => !f.fromNote), S.contract.label];
-  const pick = (value, items, set) => h("select", { onchange: e => busy(null, "", async () => { set(e.target.value); joined = ""; await loadNotice(); draw(); }) },
-    items.map(([k, v]) => h("option", { value: k, selected: k === value }, v)));
-  const name = h("input", {}), words = h("textarea", { placeholder: S.scenario === "health" ? "For example: Creatinine 1.1 mg/dL" : "For example: Monthly expenses 60" });
+  const t = held.notice, words = S.languages[held.lang];
+  const pick = (value, items, key, label) => h("label", {}, label, h("select", { "aria-label": label, onchange: e => busy(null, "", async () => { held[key] = e.target.value; await loadNotice(); draw(); }) },
+    items.map(([k, v]) => h("option", { value: k, selected: value === k }, v))));
+  const name = h("input", { autocomplete: "off" }), note = h("textarea", { placeholder: S.scenario === "health" ? "For example: Creatinine 1.1 mg/dL" : "For example: Monthly expenses 60" });
   const adult = h("input", { type: "checkbox" }), agree = h("input", { type: "checkbox" });
-  const form = h("div", { class: "form" }, h("label", {}, "Name (used only to mask the note)", name),
-    fields.map(f => h("label", {}, f.meaning || f.name, field(f))), h("label", { class: "wide" }, "Note", words));
-  const send = yes => e => busy(e.target, "Saving…", async () => {
-    if (yes && !agree.checked) throw new Error("tick the box to agree, or choose No");
-    const r = await api("/api/enrol", {}, { provider: at, language: lang, agree: yes, adult: adult.checked,
-      name: yes ? name.value : "-", note: words.value, values: yes ? readFields(form, fields) : {} });
-    if (yes) { await load(); return openPerson(r.consentId); }
-    joined = "Your answer was recorded. Nothing about you was stored."; draw(); scrollTo(0, 0);
-  });
-  return [joined && h("section", { class: "status ok" }, joined), h("section", {}, h("h2", {}, "Take part in this project"),
-    h("p", { class: "muted" }, "This is what a person sees before deciding. Use made-up values here."),
-    h("div", { class: "row" }, h("label", { class: "row" }, "Language", pick(lang, Object.entries(S.languages), v => lang = v)),
-      h("label", { class: "row" }, "Asked by", pick(at, S.parties.map(p => [p.name, p.name]), v => at = v))),
-    notice && h("div", { class: "notice", lang }, h("h3", {}, notice.title), h("p", {}, notice.who),
-      h("b", {}, notice.itemsTitle), h("ul", {}, notice.items.map(i => h("li", {}, i))),
-      h("p", {}, h("b", {}, notice.useTitle), h("br"), notice.use),
-      [notice.how, notice.keep, notice.none, notice.rights, notice.contact, notice.board].map(t => h("p", {}, t))),
-    form, h("label", { class: "tick" }, adult, "I am 18 or older"),
-    h("label", { class: "tick" }, agree, "I have read the notice and agree to this use of my data"),
-    h("div", { class: "row" }, h("button", { class: "act", onclick: send(true) }, "Give consent"),
-      h("button", { class: "plain", onclick: send(false) }, "No, I do not agree")))];
+  const form = h("div", { class: "form" }, h("label", {}, "Name (only used to mask the note)", name),
+    fields().filter(f => !f.fromNote).map(f => h("label", {}, f.meaning || f.name, field(f))), h("label", { class: "wide" }, "Note", note));
+  const send = async yes => {
+    if (yes && !adult.checked) throw new Error("only adults can take part. Tick the first box if you are 18 or older");
+    if (yes && !agree.checked) throw new Error("tick the second box to agree, or choose no");
+    if (yes && !name.value.trim()) throw new Error("please fill in the name");
+    const r = await api("/api/enrol", {}, { provider: held.at, language: held.lang, agree: yes, adult: adult.checked,
+      name: yes ? name.value : "-", note: note.value, values: yes ? readFields(form) : {} });
+    changed(); held.found = null; await reload();
+    if (yes) { location.hash = `#/people/${r.consentId}`; return; }
+    draw(); scrollTo(0, 0); say("Your answer was recorded. Nothing about you was stored.");
+  };
+  return [peopleTabs(), h("section", {}, h("h2", {}, "Give or refuse consent"), muted("This is what a person sees before deciding. Use made-up values here."),
+    h("div", { class: "form" }, pick(held.lang, Object.entries(S.languages).map(([k, v]) => [k, v.name]), "lang", "Language"),
+      pick(held.at, S.parties.map(p => [p.name, p.name]), "at", "Asked by")),
+    h("div", { class: "notice", lang: held.lang }, h("h3", {}, t.title), h("p", {}, t.who), h("b", {}, t.itemsTitle), h("ul", {}, t.items.map(i => h("li", {}, i))),
+      h("p", {}, h("b", {}, t.useTitle), h("br"), t.use), [t.how, t.keep, t.none, t.rights, t.contact, t.board].map(x => h("p", {}, x))),
+    h("h3", {}, "The person's details"), form,
+    h("div", { lang: held.lang }, h("label", { class: "tick" }, adult, words.adult), h("label", { class: "tick" }, agree, words.agree),
+      h("div", { class: "row", style: "margin-top:16px" }, button("act", words.yes, "…", () => send(true)), button("plain", words.no, "…", () => send(false)))))];
 }
 
 // ---- Duties
-async function loadDuties() { duties = await api("/api/duties"); }
+async function loadDuties() { held.duties = await api("/api/duties"); }
 function dutiesPage() {
   const ask = { nature: "What happened, and when", extent: "How much data", place: "Where", consequences: "What it could mean for people",
-    measures: "What is being done", advice: "What people can do", cause: "Cause (can be added later)" };
-  const who = h("select", {}, S.parties.map(p => h("option", {}, p.name)));
+    measures: "What is being done", advice: "What people can do" };
+  const who = h("select", {}, S.parties.map(p => h("option", {}, p.name))), D = held.duties;
   const boxes = Object.fromEntries(Object.keys(ask).map(k => [k, h("textarea", {})]));
-  return [h("section", {}, h("h2", {}, "Requests from people"),
-      duties.requests.length ? requestTable(duties.requests, true) : h("p", { class: "muted" }, `None yet. Each one is due within ${S.contract.rights.answerWithinDays} days.`)),
-    duties.breaches.map(breachCard),
-    h("section", {}, h("h2", {}, "Report a data breach"),
-      h("p", { class: "muted" }, "Finds everyone affected, drafts the notices the law asks for, and tracks the deadlines. It does not send anything."),
-      h("div", { class: "form" }, h("label", {}, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
-      h("button", { class: "act", onclick: e => busy(e.target, "Preparing…", async () => {
-        await api("/api/breach", {}, { provider: who.value, facts: Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value])) });
-        await loadDuties(); draw(); scrollTo(0, 0);
-      }) }, "Prepare the notices"))];
+  return [h("section", {}, h("h2", {}, "Requests from people"), D.requests.length ? requestList(D.requests, true) :
+      muted(`None yet. Each one must be answered within ${S.contract.rights.answerWithinDays} days.`)),
+    D.breaches.map(breachCard),
+    h("section", {}, h("h2", {}, "Data breach"), muted("Finds who is affected, drafts each notice the law asks for, and tracks the deadlines. It does not send anything."),
+      fold("breach", "Report a breach", h("div", { class: "form" }, h("label", { class: "wide" }, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
+        button("act", "Prepare the notices", "Preparing…", async () => {
+          for (const [k, b] of Object.entries(boxes)) if (!b.value.trim()) throw new Error(`please fill in: ${ask[k]}`);
+          await api("/api/breach", {}, { provider: who.value, facts: Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value])) });
+          held.open.delete("breach"); changed(); await reload(); await loadDuties(); draw(); scrollTo(0, 0); say("The notices are ready below. The first two are due now.");
+        })))];
 }
 function breachCard(b) {
-  return h("section", {}, h("h2", {}, `Breach at ${b.provider}`),
-    h("p", {}, `${plural(b.affected, "person", "people")} affected. Known since ${when(b.awareAt)}.`),
-    Object.entries(b.duties).map(([k, d]) => h("details", { style: "margin:10px 0" },
-      h("summary", {}, d.to, " · ", d.doneAt ? h("span", { class: "ok-t" }, `✓ Sent ${when(d.doneAt)}`) :
-        h("span", { class: b.late.includes(k) ? "bad-t" : "" }, d.within === "without delay" ? "Due now" : `Due ${when(d.due)}`), h("span", { class: "muted small" }, ` (${d.rule})`)),
+  const later = { cause: "Why it happened", who: "Who caused it, if known", prevention: "How it will be prevented" };
+  const boxes = Object.fromEntries(Object.keys(later).map(k => [k, h("textarea", {}, b.facts[k] || "")]));
+  return h("section", {}, h("h2", {}, `Breach at ${b.provider}`), muted(`${plural(b.affected, "person", "people")} affected. Known since ${when(b.awareAt)}.`),
+    Object.entries(b.duties).map(([k, d]) => fold(b.id + k, h("span", {}, d.to, " ",
+        h("span", { class: "tag" + (d.doneAt ? "" : b.late.includes(k) ? " gone" : " part") }, d.doneAt ? `Sent ${when(d.doneAt)}` : b.late.includes(k) ? "Late" : d.within === "without delay" ? "Due now" : `Due ${when(d.due)}`)),
+      h("p", { class: "muted small" }, d.rule),
+      k === "boardFull" && !d.doneAt && [h("div", { class: "form" }, Object.entries(later).map(([f, t]) => h("label", {}, t, boxes[f]))),
+        button("plain", "Add to the report", "Saving…", async () => {
+          await api("/api/breach-facts", {}, { id: b.id, facts: Object.fromEntries(Object.entries(boxes).map(([f, x]) => [f, x.value])) }); await loadDuties(); draw(); say("Added to the full report."); })],
       h("pre", {}, b.letters[k]),
-      !d.doneAt && h("button", { class: "plain", onclick: e => busy(e.target, "Saving…", async () => {
-        await api("/api/duty", {}, { id: b.id, duty: k }); await loadDuties(); draw(); }) }, "I have sent this"))));
+      h("div", { class: "row" }, button("plain", "Copy text", "Copying…", async () => { await navigator.clipboard.writeText(b.letters[k]); say("Copied."); }),
+        !d.doneAt && button("act", "I have sent this", "Saving…", async () => {
+          await api("/api/duty", {}, { id: b.id, duty: k }); await reload(); await loadDuties(); draw(); })))));
 }
 
-// ---- Evidence
+// ---- Proof
 function save(blob, name) {
   const a = h("a", { href: URL.createObjectURL(blob), download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+const download = (text, file, kind) => button(kind || "plain", text, "Preparing…", async () => save(await api("/api/export", { file }), file));
+const proofTabs = () => tabs([["proof", "Evidence"], ["proof/rules", "Rules"], ["proof/log", "History"]]);
 function evidence() {
-  return [h("section", {}, h("h2", {}, "Check the evidence"),
-      h("p", { class: "muted" }, "This runs verify.py, a separate program that shares no code with the pipeline. An auditor can run the same file on their own computer."),
-      h("div", { class: "row" },
-        h("button", { class: "act", onclick: e => busy(e.target, "Checking…", async () => { report = await api("/api/check", {}, {}); draw(); }) }, "Check everything"),
-        h("button", { class: "plain", onclick: e => busy(e.target, "Preparing…", async () => save(await api("/api/export", { file: "audit.json.gz" }), "audit.json.gz")) }, "Download evidence"),
-        h("button", { class: "plain", onclick: e => busy(e.target, "Preparing…", async () => save(await api("/api/export", { file: "trust.json" }), "trust.json")) }, "Download public keys")),
-      report && h("div", { style: "margin-top:16px" },
-        h("p", { class: report.ok ? "ok-t" : "bad-t" }, report.ok
-          ? `✓ All passed. ${n(report.traced)} uses of a record in ${n(report.batches)} provider batches traced to a consent.`
-          : "✕ The evidence does not hold"),
-        h("div", { class: "scroll" }, h("table", {}, report.checks.map(c => h("tr", {},
-          h("td", { class: c.problemCount ? "bad-t" : "ok-t" }, c.problemCount ? "✕ Failed" : "✓ Passed"),
-          h("td", {}, c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))),
-          h("td", { class: "muted", style: "white-space:nowrap" }, n(c.count) + " checks"))))))),
-    h("section", {}, h("h2", {}, "Try to cheat"),
-      h("p", { class: "muted" }, "Runs six kinds of tampering on a copy of the evidence. Your data is not changed."),
-      h("button", { class: "plain", onclick: e => busy(e.target, "Tampering…", async () => { drills = await api("/api/drill", {}, {}); draw(); }) }, "Run tamper tests"),
-      drills && h("div", { class: "scroll", style: "margin-top:12px" }, h("table", {}, drills.map(d => h("tr", {},
-        h("td", {}, d.title), h("td", { class: d.caught ? "ok-t" : "bad-t", style: "white-space:nowrap" }, d.caught ? "✓ Caught" : d.caught === null ? "Skipped" : "✕ Missed"),
-        h("td", { class: "muted" }, d.by)))))), history_()];
+  const { report, drills } = held;
+  return [proofTabs(), h("section", {}, h("h2", {}, "Check the evidence"),
+      muted("A separate checker, which shares no code with the pipeline, traces every batch back to its consents. An auditor can run it on their own computer."),
+      button("act", "Check everything", "Checking…", async () => { held.report = await api("/api/check", {}, {}); draw(); }),
+      report && h("div", { style: "margin-top:18px" }, h("p", { class: report.ok ? "ok-t" : "bad-t" }, report.ok
+          ? `✓ All passed. ${n(report.traced)} uses of a record traced to a consent.` : "✕ The evidence does not hold"),
+        table(null, report.checks.map(c => [h("td", { class: c.problemCount ? "bad-t" : "ok-t", style: "width:28px" }, c.problemCount ? "✕" : "✓"),
+          [c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))]]))),
+      fold("files", "Files for an auditor", h("div", { class: "row" }, download("Download evidence", "audit.json.gz"), download("Download public keys", "trust.json")))),
+    h("section", {}, h("h2", {}, "Try to cheat"), muted("Tampers with a copy of the evidence in six ways to see if the checker notices. Your data is not changed."),
+      button("plain", "Run tamper tests", "Tampering…", async () => { held.drills = await api("/api/drill", {}, {}); draw(); }),
+      drills && h("div", { style: "margin-top:14px" }, table(null, drills.map(d => [d.title,
+        h("td", { class: d.caught ? "ok-t" : "bad-t", style: "white-space:nowrap;text-align:right" }, d.caught ? "✓ Caught" : d.caught === null ? "Skipped" : "✕ Missed")]))))];
 }
-
-// ---- Rules
 function rulesPage() {
-  const look = { "Built in": "ok-t", "Partly": "", "Yours to do": "bad-t" };
-  return h("section", {}, h("div", { class: "row", style: "justify-content:space-between" }, h("h2", {}, "How this maps to the rules"),
-      h("button", { class: "plain", onclick: e => busy(e.target, "Preparing…", async () => save(await api("/api/export", { file: "compliance.md" }), "compliance.md")) }, "Download report")),
-    h("p", { class: "muted" }, "Evidence to support a compliance review. It is not legal advice or a certificate."),
-    rules.map(([source, asks, status, text]) => h("div", { style: "border-top:1px solid var(--line);padding:12px 0" },
-      h("div", { class: "row", style: "justify-content:space-between" }, h("b", {}, source), h("span", { class: look[status] }, status === "Built in" ? "✓ " + status : status)),
-      h("div", { class: "muted small" }, asks), h("div", { style: "margin-top:4px;max-width:85ch" }, text))));
+  const built = held.rules.filter(r => r[2] === "Built in").length;
+  return [proofTabs(), h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Legal rules"), download("Download report", "compliance.md", "act")),
+    muted(`${built} of ${held.rules.length} rules are built in. The others also need something from you. This supports a review. It is not legal advice.`),
+    held.rules.map(([source, asks, status, text]) => h("div", { class: "rule" },
+      h("div", { class: "row apart", style: "flex-wrap:nowrap;align-items:flex-start" }, h("b", {}, asks), h("span", { class: "tag" + (status === "Built in" ? "" : " part") }, status === "Built in" ? "✓ Built in" : status)),
+      h("div", { class: "muted small" }, source), h("div", { style: "margin-top:6px;max-width:80ch" }, text))))];
 }
+const log = () => [proofTabs(), h("section", {}, h("h2", {}, "Recent events"), muted("From the signed log. Single training steps are left out."),
+  table(null, S.log.map(e => [upper(e.about), h("td", { class: "muted", style: "text-align:right" }, when(e.at))])))];
 
-function draw() {
-  runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)));
-  for (const b of document.querySelectorAll("nav button")) {
-    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-  }
-  const pages = {
-    overview: () => [statusCard(), stats(), batchMap(), batchDetail(), partyList(), intake(), h("div", { class: "two" }, budget(), fairness()),
-      h("p", { class: "small muted" }, `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)],
-    consents, join, evidence, duties: dutiesPage, rules: rulesPage };
-  view.replaceChildren(...[pages[tab]()].flat(9).filter(Boolean));
-}
-runBox.addEventListener("change", () => busy(null, "", async () => {
-  run = runBox.value; picked = person = found = report = drills = notice = duties = rules = null; note = query = joined = "";
-  S = await api("/api/state"); await prepare(); draw();
-}));
+// ---- Moving between pages
 async function prepare() {
-  if (tab === "consents" && !found) await search();
-  if (tab === "join") await loadNotice();
-  if (tab === "duties") await loadDuties();
-  if (tab === "rules") rules = await api("/api/rules");
+  if (page === "people" && !sub) { if (!held.found) await search(); }
+  else if (page === "people" && sub === "join") await loadNotice();
+  else if (page === "people") { held.sure = false; held.person = await api("/api/person", { id: sub }); }
+  if (page === "duties") await loadDuties();
+  if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
 }
-document.getElementById("nav").addEventListener("click", e => {
-  const next = e.target.dataset.tab;
-  if (next) busy(null, "", async () => { tab = next; await prepare(); draw(); });
+function draw() {
+  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : personPage, proof: { rules: rulesPage, log }[sub] || evidence };
+  view.replaceChildren(...[pages[page]()].flat(9).filter(Boolean)); frame();
+}
+function frame() {
+  runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)));
+  $("nav").replaceChildren(...Object.entries(PAGES).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
+    k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties))));
+}
+async function show() {
+  const [to, rest = ""] = location.hash.slice(2).split("/");
+  page = PAGES[to] ? to : "overview"; sub = rest;
+  try { await reload(); await prepare(); } catch (e) {
+    if (e.status !== 503) throw e;
+    if (S) frame();
+    view.replaceChildren(h("section", { class: "hero bad" }, h("div", {}, h("h2", {}, "A program has stopped"), h("p", {}, upper(e.message) + ".")),
+      button("", "Start again", "Starting…", async () => { await api("/api/restart", {}, {}); await show(); })));
+    return;
+  }
+  draw();
+}
+addEventListener("hashchange", () => busy(null, "", async () => { await show(); scrollTo(0, 0); }));
+runBox.addEventListener("change", () => {
+  run = runBox.value; sessionStorage.setItem("run", run); held = fresh();
+  if (sub && page === "people") location.hash = "#/people"; else busy(null, "", show);
 });
-busy(null, "", load);
+busy(null, "", async () => { if (!run) run = "health"; await show(); });
 </script>
 </body>
 </html>

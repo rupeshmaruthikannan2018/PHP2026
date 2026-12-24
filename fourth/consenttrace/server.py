@@ -75,6 +75,13 @@ class Dashboard:
                 "cells": [{"round": r, "gen": e["gen"], "bad": r in bad,
                            "people": sizes.get(bundle.step_key(e), 0)}
                           for r, e in sorted(lineage.get(s, {}).items())]})
+        try:
+            checked = run.auditor.done()
+            audited = sum(all(checked.get(r["provider"], {}).get(bundle.step_key(e)) == r["update"]
+                              for r in e["receipts"]) for done in lineage.values() for e in done.values())
+        except Offline:
+            audited = None
+        breaches = run.desk.breaches()
         release, live = co.last_release(), co.live_synthetic()
         paused = [e["at"] for e in co.log if e["type"] == "Pause" and e["index"] > release["index"]]
         return {
@@ -83,7 +90,10 @@ class Dashboard:
                 "id", "title", "purpose", "features", "label", "privacy", "training", "consent",
                 "model", "retention", "rights", "fairness")},
             "consumer": contract["consumer"]["id"], "parties": parties, "known": known,
-            "separate": bool(run.processes), "languages": {k: v["name"] for k, v in TEXT.items()},
+            "services": [{"name": "consent-manager", "online": True},
+                         {"name": "data-auditor", "online": audited is not None}],
+            "audited": audited,
+            "separate": bool(run.processes), "languages": {k: {"name": v["name"], **v["form"]} for k, v in TEXT.items()},
             "origin": co.store.get("meta", "origin"), "shards": shards, "intake": intake,
             "consents": totals,
             "release": {k: release[k] for k in ("index", "at", "auc", "epsilon", "groups", "fair")},
@@ -93,7 +103,8 @@ class Dashboard:
             "epsilon": co.epsilon(),
             "auditorEpsilon": auditor_epsilon(contract, worst, co.synthetic_runs()),
             "list": {"seq": head["seq"], "at": head["issuedAt"]},
-            "openRequests": sum(not r["answeredAt"] for r in run.desk.requests()),
+            "openDuties": (sum(not r["answeredAt"] for r in run.desk.requests())
+                           + sum(not d["doneAt"] for b in breaches for d in b["duties"].values())),
             "log": [{"index": e["index"], "at": e["at"], "about": about(e)}
                     for e in co.log if e["type"] != "Round"][-12:][::-1],
         }
@@ -144,8 +155,7 @@ class Dashboard:
                  for e in done.values()]
         provider = secrets.choice(run.providers)
         used = provider.evidence(secrets.SystemRandom().sample(steps, min(5, len(steps))))["leaves"]
-        run.withdraw([secrets.choice(list(used.values()))["consentId"]])
-        return {}
+        return {"said": run.withdraw_and_say([secrets.choice(list(used.values()))["consentId"]])}
 
     def check(self, name):
         run = self.runs[name]
@@ -167,13 +177,15 @@ class Dashboard:
             raise NotFound("no such file")
         return bundle.encode(bundle.audit_bundle(run), True)
 
-    def restart(self, name, party):
+    def restart(self, name):
+        """Start every party of ours that has stopped."""
         run = self.runs[name]
-        if party not in run.processes:
-            raise NotFound("that party does not run on this computer")
-        if not run.processes[party].running:
+        stopped = [party for party, process in run.processes.items() if not process.running]
+        for party in stopped:
             run.start_party(party)
-        return {}
+        if stopped:
+            run.coordinator.react()  # seal what was withdrawn while they were away
+        return {"started": stopped}
 
     def get(self, path, name, q):
         run = self.runs[name]
@@ -202,21 +214,22 @@ class Dashboard:
                 body["kind"], body["id"], str(body.get("text", "")), body.get("changes")),
             "/api/answer": lambda: run.desk.answer(body["id"], str(body["text"])),
             "/api/breach": lambda: {"id": run.breach(body["provider"], dict(body["facts"]))["id"]},
+            "/api/breach-facts": lambda: run.desk.complete(body["id"], dict(body["facts"])) or {},
             "/api/duty": lambda: run.desk.duty_done(body["id"], body["duty"]) or {},
-            "/api/restart": lambda: self.restart(name, body["party"]),
+            "/api/restart": lambda: self.restart(name),
         }.get(path)
 
 
 def about(entry):
     kind = entry["type"]
     if kind == "Release":
-        return f"model released, AUC {entry['auc']}, epsilon {entry['epsilon']:.2f}"
+        return "model released after inspection"
     if kind == "Pause":
-        return f"part {', '.join(map(str, entry['shards']))} taken out of use after a withdrawal"
+        return f"part {', '.join(str(s + 1) for s in entry['shards'])} taken out of use after a withdrawal"
     if kind == "Rollback":
-        return f"part {entry['shard']} rolled back to step {entry['toRound']}"
+        return f"part {entry['shard'] + 1} rolled back to step {entry['toRound']}"
     if kind == "Retire":
-        return f"part {entry['shard']} dropped, {entry['reason']}"
+        return f"part {entry['shard'] + 1} dropped, {entry['reason']}"
     return {"Start": "contract accepted", "Synthetic": "synthetic data published",
             "SyntheticWithdrawn": "synthetic data withdrawn",
             "SyntheticDiscard": "synthetic data discarded: " + entry.get("reason", ""),

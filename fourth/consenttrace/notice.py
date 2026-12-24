@@ -20,6 +20,8 @@ TEXT = {
         "contact": "Questions: {contact}",
         "board": "If we do not resolve your grievance, you can complain to the Data Protection "
                  "Board of India: dpbi.gov.in",
+        "form": {"adult": "I am 18 or older", "yes": "Give consent", "no": "No, I do not agree",
+                 "agree": "I have read the notice and agree to this use of my data"},
     },
     "hi": {
         "name": "हिन्दी", "title": "क्या हम AI मॉडल के प्रशिक्षण के लिए आपके डेटा का उपयोग कर सकते हैं?",
@@ -35,6 +37,8 @@ TEXT = {
                   "किसी को अपनी ओर से नामित कर सकते हैं या शिकायत कर सकते हैं। हम {answer} दिनों में उत्तर देते हैं।",
         "contact": "प्रश्न: {contact}",
         "board": "यदि हम आपकी शिकायत हल न करें, तो आप भारतीय डेटा संरक्षण बोर्ड से शिकायत कर सकते हैं: dpbi.gov.in",
+        "form": {"adult": "मेरी आयु 18 वर्ष या अधिक है", "yes": "सहमति दें", "no": "नहीं, मैं सहमत नहीं हूँ",
+                 "agree": "मैंने सूचना पढ़ ली है और अपने डेटा के इस उपयोग से सहमत हूँ"},
     },
     "ta": {
         "name": "தமிழ்", "title": "AI மாதிரியைப் பயிற்றுவிக்க உங்கள் தரவைப் பயன்படுத்தலாமா?",
@@ -53,6 +57,9 @@ TEXT = {
         "contact": "கேள்விகள்: {contact}",
         "board": "உங்கள் புகாரை நாங்கள் தீர்க்காவிட்டால், இந்தியத் தரவுப் பாதுகாப்பு வாரியத்திடம் முறையிடலாம்: "
                  "dpbi.gov.in",
+        "form": {"adult": "எனக்கு 18 வயது அல்லது அதற்கு மேல்", "yes": "ஒப்புதல் அளிக்கிறேன்",
+                 "no": "இல்லை, நான் ஒப்புக்கொள்ளவில்லை",
+                 "agree": "அறிவிப்பைப் படித்தேன், என் தரவை இவ்வாறு பயன்படுத்த ஒப்புக்கொள்கிறேன்"},
     },
 }
 ORDER = ("who", "how", "keep", "none", "rights", "contact", "board")
