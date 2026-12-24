@@ -1,0 +1,830 @@
+"""Turn a Terraform folder into principals, policy documents and resources.
+
+Works from the source alone. When a `terraform show -json` file is supplied, its real
+names and ARNs are used wherever the source cannot tell.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import catalog, hcl
+from .hcl import Block, Node
+from .iam import Principal, Statement, as_list, parse_policy, parse_statement
+
+POLICY_LIMITS = {"aws_iam_policy": 6144, "aws_iam_role_policy": 10240, "aws_iam_user_policy": 2048,
+                 "aws_iam_group_policy": 5120, "inline_policy": 10240}
+
+
+class Unknown:
+    """A value the source alone does not settle."""
+
+    def __init__(self, text: str):
+        self.text = re.sub(r"[{}\s]+", " ", text).strip()
+
+    def __str__(self):
+        return "${tf:" + self.text + "}"
+
+    __repr__ = __str__
+
+
+def is_unknown(value) -> bool:
+    return isinstance(value, Unknown) or (isinstance(value, str) and "${tf:" in value)
+
+
+@dataclass
+class Scope:
+    module: "Module"
+    each: tuple | None = None  # (key, value)
+    count: int | None = None
+
+
+@dataclass(eq=False)
+class SrcStatement:
+    """One statement as written in a file, with its value in every module instance."""
+    file: str
+    start: int
+    end: int
+    kind: str  # "obj" (jsonencode), "block" (policy document), "json" (JSON text)
+    node: object = None  # Node, Block or raw dict
+    values: list = field(default_factory=list)  # list[Statement]
+    raw_resources: dict = field(default_factory=dict)  # value -> source text
+    hold: str = ""
+    index: int = 0
+    trust: dict = field(default_factory=dict)  # raw statement, with Principal
+
+
+@dataclass(eq=False)
+class Document:
+    """A policy document: where it is written, and who it applies to."""
+    key: tuple
+    file: str
+    kind: str
+    module: "Module"
+    statements: list
+    span: tuple = ()
+    container: object = None
+    owners: dict = field(default_factory=dict)  # Terraform address -> resource type
+    principals: set = field(default_factory=set)  # ARNs
+    hold: str = ""
+
+    @property
+    def limit(self) -> int:
+        return min((POLICY_LIMITS.get(t, 6144) for t in self.owners.values()), default=6144)
+
+    @property
+    def name(self) -> str:
+        return ", ".join(sorted(self.owners)) or self.file
+
+
+@dataclass
+class ManagedAttachment:
+    """An AWS managed policy attached to a principal."""
+    policy_arn: str
+    principal: str
+    address: str
+    block: Block
+    module: "Module"
+    editable: bool
+    target_text: str = ""
+
+
+class Module:
+    def __init__(self, project, path: Path, address: str, inputs: dict, parent: Scope | None):
+        self.project, self.path, self.address, self.inputs, self.parent = project, path, address, inputs, parent
+        self.resources, self.datas, self.locals, self.variables = {}, {}, {}, {}
+        self.outputs, self.calls, self.providers, self.children = {}, {}, [], {}
+        self.tfvars: dict = {}
+        self._busy: set = set()
+        for f in sorted(path.glob("*.tf")):
+            root = project.parse(f)
+            for b in root.blocks:
+                if b.type == "resource" and len(b.labels) == 2:
+                    self.resources[tuple(b.labels)] = b
+                elif b.type == "data" and len(b.labels) == 2:
+                    self.datas[tuple(b.labels)] = b
+                elif b.type == "locals":
+                    self.locals.update({k: a.expr for k, a in b.attrs.items()})
+                elif b.type == "variable" and b.labels:
+                    self.variables[b.labels[0]] = b
+                elif b.type == "output" and b.labels:
+                    self.outputs[b.labels[0]] = b
+                elif b.type == "module" and b.labels:
+                    self.calls[b.labels[0]] = b
+                elif b.type == "provider":
+                    self.providers.append(b)
+        if parent is None:
+            for f in [path / "terraform.tfvars", *sorted(path.glob("*.auto.tfvars"))]:
+                if f.exists():
+                    self.tfvars.update({k: a.expr for k, a in project.parse(f).attrs.items()})
+
+    # ---- evaluation -------------------------------------------------------
+    def text(self, node: Node, file: str | None = None) -> str:
+        for f in ([file] if file else self.files()):
+            src = self.project.texts[f]
+            if node.end <= len(src):
+                return src[node.start:node.end]
+        return "?"
+
+    def files(self) -> list[str]:
+        return [f for f in self.project.texts if Path(f).parent == self.path]
+
+    def eval(self, node, scope: Scope):
+        if node is None:
+            return None
+        k = node.kind
+        if k == "lit":
+            return node.value
+        if k == "tmpl":
+            out = []
+            for p in node.items:
+                v = p if isinstance(p, str) else Unknown("directive") if p is None else self.eval(p, scope)
+                if isinstance(v, bool):
+                    v = str(v).lower()
+                if isinstance(v, (list, dict)):
+                    v = Unknown("value")
+                out.append("" if v is None else str(v))
+            if len(out) == 1 and not isinstance(node.items[0], str):
+                return self.eval(node.items[0], scope) if node.items[0] is not None else Unknown("directive")
+            return "".join(out)
+        if k == "tup":
+            return [self.eval(n, scope) for n in node.items]
+        if k == "obj":
+            return {str(self.eval(a, scope)): self.eval(b, scope) for a, b in node.items}
+        if k == "ref":
+            return Unknown(str(node.value))
+        if k == "call":
+            return self._call(node, scope)
+        if k == "path":
+            return self._path(node, scope)
+        return Unknown("expression")
+
+    def _call(self, node: Node, scope: Scope):
+        name = node.value
+        if name == "try":
+            for a in node.items:
+                v = self.eval(a, scope)
+                if not is_unknown(v):
+                    return v
+            return Unknown("try()")
+        args = [self.eval(a, scope) for a in node.items]
+        if any(isinstance(a, Unknown) for a in args) and name != "concat":
+            return Unknown(f"{name}()")
+        try:
+            if name in ("toset", "tolist", "distinct", "sort"):
+                vals = list(dict.fromkeys(args[0])) if name != "tolist" else list(args[0])
+                return sorted(vals) if name in ("toset", "sort") else vals
+            if name == "tomap":
+                return args[0]
+            if name == "concat":
+                return [x for a in args for x in as_list(a)]
+            if name == "flatten":
+                return [x for a in args[0] for x in as_list(a)]
+            if name == "merge":
+                return {k: v for a in args for k, v in a.items()}
+            if name == "join":
+                return args[0].join(str(x) for x in args[1])
+            if name == "split":
+                return args[1].split(args[0])
+            if name == "format":
+                return re.sub(r"%[svdq]", "%s", args[0]) % tuple(args[1:])
+            if name == "lookup":
+                return args[0].get(args[1], args[2] if len(args) > 2 else Unknown("lookup()"))
+            if name in ("lower", "upper"):
+                return getattr(args[0], name)()
+            if name == "replace" and not args[1].startswith("/"):
+                return args[0].replace(args[1], args[2])
+            if name == "tostring":
+                return str(args[0])
+            if name == "jsonencode":
+                return json.dumps(args[0], default=str)
+            if name == "keys":
+                return sorted(args[0])
+            if name == "values":
+                return [args[0][k] for k in sorted(args[0])]
+            if name == "length":
+                return len(args[0])
+            if name == "coalesce":
+                return next(a for a in args if a not in (None, ""))
+            if name in ("file", "abspath"):
+                return Path(args[0]).read_text() if name == "file" else args[0]
+        except (TypeError, KeyError, IndexError, AttributeError, OSError, StopIteration, ValueError):
+            pass
+        return Unknown(f"{name}()")
+
+    def _walk(self, value, steps, scope):
+        for kind, s in steps:
+            key = s if kind == "attr" else self.eval(s, scope)
+            if isinstance(value, (Unknown, str)) or value is None or isinstance(key, Unknown):
+                return Unknown("value")
+            if key == "*":
+                return Unknown("splat")
+            if isinstance(value, dict):
+                value = value.get(str(key), Unknown(f"no key {key}"))
+            elif isinstance(value, list) and str(key).isdigit() and int(key) < len(value):
+                value = value[int(key)]
+            else:
+                return Unknown("value")
+        return value
+
+    def _path(self, node: Node, scope: Scope):
+        base, steps = node.value, node.items
+        if base.kind != "ref":
+            return self._walk(self.eval(base, scope), steps, scope)
+        head = base.value
+        names = [s if k == "attr" else None for k, s in steps]
+        label = ".".join([head, *[n if n is not None else "[...]" for n in names]])
+        guard = (id(node), scope.each[0] if scope.each else None, scope.count)
+        if guard in self._busy or not names or names[0] is None:
+            return Unknown(label)
+        self._busy.add(guard)
+        try:
+            if head == "var":
+                target, tscope = self.variable(names[0])
+                value = tscope.module.eval(target, tscope) if target is not None else Unknown(label)
+                return self._walk(value, steps[1:], scope) if len(steps) > 1 else value
+            if head == "local" and names[0] in self.locals:
+                return self._walk(self.eval(self.locals[names[0]], Scope(self)), steps[1:], scope) \
+                    if len(steps) > 1 else self.eval(self.locals[names[0]], Scope(self))
+            if head == "each" and scope.each:
+                return self._walk(scope.each[0] if names[0] == "key" else scope.each[1], steps[1:], scope)
+            if head == "count" and scope.count is not None:
+                return scope.count
+            if head == "path":
+                return str(self.path if names[0] == "module" else self.project.root)
+            if head == "module" and names[0] in self.children:
+                kids = self.children[names[0]]
+                rest = [s for s in steps[1:] if s[0] == "attr"]
+                if len(kids) == 1 and rest and rest[0][1] in kids[0].outputs:
+                    out = kids[0].outputs[rest[0][1]].attrs.get("value")
+                    if out:
+                        return self._walk(kids[0].eval(out.expr, Scope(kids[0])), steps[steps.index(rest[0]) + 1:],
+                                          scope)
+                return Unknown(label)
+            is_data = head == "data"
+            if is_data:
+                rtype, steps = names[0], steps[1:]
+            else:
+                rtype = head
+            if len(steps) < 2 or steps[0][0] != "attr":
+                return Unknown(label)
+            name, rest, index = steps[0][1], steps[1:], None
+            if rest[0][0] == "index":
+                index = self.eval(rest[0][1], scope)
+                rest = rest[1:]
+            if not rest or isinstance(index, Unknown) or rest[0][1] == "*":
+                return Unknown(label)
+            attr = rest[0][1]
+            value = self.data_attr(rtype, name, attr) if is_data else self.resource_attr(rtype, name, index, attr)
+            return self._walk(value, rest[1:], scope) if len(rest) > 1 else value
+        finally:
+            self._busy.discard(guard)
+
+    def variable(self, name: str):
+        """Follow a variable to the expression that sets it, in the scope that wrote it."""
+        if name in self.inputs:
+            return self.inputs[name], self.parent
+        if name in self.tfvars:
+            return self.tfvars[name], Scope(self)
+        block = self.variables.get(name)
+        default = block.attrs.get("default") if block else None
+        return (default.expr if default else None), Scope(self)
+
+    def full(self, addr: str) -> str:
+        return f"{self.address}.{addr}" if self.address else addr
+
+    def data_attr(self, rtype, name, attr):
+        p = self.project
+        known = {("aws_caller_identity", "account_id"): p.account, ("aws_partition", "partition"): "aws",
+                 ("aws_partition", "dns_suffix"): "amazonaws.com", ("aws_region", "name"): p.region,
+                 ("aws_region", "region"): p.region, ("aws_region", "id"): p.region}
+        if (rtype, attr) in known:
+            return known[(rtype, attr)]
+        state = p.state.get(self.full(f"data.{rtype}.{name}"))
+        if state and state.get(attr) is not None and rtype != "aws_iam_policy_document":
+            return state[attr]
+        return Unknown(f"data.{rtype}.{name}.{attr}")
+
+    def resource_attr(self, rtype, name, index, attr):
+        block = self.resources.get((rtype, name))
+        if block is None:
+            return Unknown(f"{rtype}.{name}.{attr}")
+        addr = f"{rtype}.{name}" + ("" if index is None else f"[{json.dumps(index)}]")
+        state = self.project.state.get(self.full(addr))
+        if state and state.get(attr) is not None and attr != "policy":
+            return state[attr]
+        scope = next((s for i, s in self.instances(block) if i == index), None)
+        if scope is None:
+            return Unknown(f"{addr}.{attr}")
+        if attr in block.attrs:
+            return self.eval(block.attrs[attr].expr, scope)
+        return self._computed(rtype, addr, attr, block, scope)
+
+    def _computed(self, rtype, addr, attr, block, scope):
+        acct, region = self.project.account, self.project.region
+
+        def own(key, default=None):
+            if key in block.attrs:
+                return self.eval(block.attrs[key].expr, scope)
+            return default
+
+        name_key = {"aws_s3_bucket": "bucket", "aws_lambda_function": "function_name"}.get(rtype, "name")
+        name = own(name_key)
+        if name is None or is_unknown(name):
+            # Unique stand-in so that links between resources still resolve.
+            name = str(Unknown(self.full(addr)))
+        path = own("path", "/") or "/"
+        shapes = {
+            "aws_s3_bucket": f"arn:aws:s3:::{name}",
+            "aws_dynamodb_table": f"arn:aws:dynamodb:{region}:{acct}:table/{name}",
+            "aws_sqs_queue": f"arn:aws:sqs:{region}:{acct}:{name}",
+            "aws_sns_topic": f"arn:aws:sns:{region}:{acct}:{name}",
+            "aws_lambda_function": f"arn:aws:lambda:{region}:{acct}:function:{name}",
+            "aws_cloudwatch_log_group": f"arn:aws:logs:{region}:{acct}:log-group:{name}",
+            "aws_kinesis_stream": f"arn:aws:kinesis:{region}:{acct}:stream/{name}",
+            "aws_ecr_repository": f"arn:aws:ecr:{region}:{acct}:repository/{name}",
+            "aws_secretsmanager_secret": f"arn:aws:secretsmanager:{region}:{acct}:secret:{name}-??????",
+            "aws_ssm_parameter": f"arn:aws:ssm:{region}:{acct}:parameter/{str(name).lstrip('/')}",
+            "aws_iam_role": f"arn:aws:iam::{acct}:role{path}{name}",
+            "aws_iam_user": f"arn:aws:iam::{acct}:user{path}{name}",
+            "aws_iam_group": f"arn:aws:iam::{acct}:group{path}{name}",
+            "aws_iam_policy": f"arn:aws:iam::{acct}:policy{path}{name}",
+            "aws_iam_instance_profile": f"arn:aws:iam::{acct}:instance-profile{path}{name}",
+        }
+        if attr in ("arn", "qualified_arn") and rtype in shapes:
+            return shapes[rtype]
+        if attr == "id" and rtype in shapes:
+            return shapes[rtype] if rtype in ("aws_iam_policy", "aws_sns_topic") else name
+        if attr in ("name", "bucket", "function_name"):
+            return name
+        return Unknown(f"{addr}.{attr}")
+
+    # ---- instances --------------------------------------------------------
+    def instances(self, block: Block) -> list[tuple]:
+        """[(index, scope)] after count and for_each."""
+        base = Scope(self)
+        if "for_each" in block.attrs:
+            v = self.eval(block.attrs["for_each"].expr, base)
+            if isinstance(v, dict):
+                return [(k, Scope(self, each=(k, x))) for k, x in v.items()]
+            if isinstance(v, list) and not any(is_unknown(x) for x in v):
+                return [(k, Scope(self, each=(k, k))) for k in v]
+            keys = self._state_indexes(block)
+            return [(k, Scope(self, each=(k, Unknown("each.value")))) for k in keys]
+        if "count" in block.attrs:
+            v = self.eval(block.attrs["count"].expr, base)
+            if isinstance(v, int) and not isinstance(v, bool):
+                return [(i, Scope(self, count=i)) for i in range(v)]
+            return [(i, Scope(self, count=i)) for i in self._state_indexes(block)]
+        return [(None, base)]
+
+    def _state_indexes(self, block: Block) -> list:
+        head = self.full(".".join(block.labels)) + "["
+        found = [json.loads(a[len(head):-1]) for a in self.project.state if a.startswith(head)]
+        if not found:
+            self.project.notes.append(f"{self.full('.'.join(block.labels))}: count or for_each depends on values "
+                                      "not in the code; supply a state file to include it")
+        return found
+
+    def values(self, block: Block, scope: Scope) -> dict:
+        out = {k: self.eval(a.expr, scope) for k, a in block.attrs.items()}
+        for b in block.blocks:
+            out.setdefault(b.type, [])
+            if isinstance(out[b.type], list):
+                out[b.type].append(self.values(b, scope))
+        return out
+
+
+class Project:
+    def __init__(self, root: Path, state: dict | None = None, account: str = "", region: str = ""):
+        self.root = Path(root).resolve()
+        self.texts: dict[str, str] = {}
+        self._parsed: dict[str, Block] = {}
+        self.notes: list[str] = []
+        self.state = _flatten_state(state or {})
+        self.account = account or self._account_from_state() or "000000000000"
+        self.region = region or "us-east-1"
+        self.main = Module(self, self.root, "", {}, None)
+        for p in self.main.providers:
+            if not region and p.labels[:1] == ["aws"] and "region" in p.attrs and "alias" not in p.attrs:
+                v = self.main.eval(p.attrs["region"].expr, Scope(self.main))
+                self.region = v if isinstance(v, str) and not is_unknown(v) else self.region
+        self.modules = [self.main]
+        self._load_children(self.main, depth=0)
+        self.principals: dict[str, Principal] = {}
+        self.documents: dict[tuple, Document] = {}
+        self.managed: list[ManagedAttachment] = []
+        self.external: dict[str, list[str]] = defaultdict(list)
+        self.resources: list[dict] = []
+        self._collect()
+
+    def parse(self, path: Path) -> Block:
+        key = str(path)
+        if key not in self._parsed:
+            text = path.read_text(encoding="utf-8")
+            self.texts[key] = text
+            try:
+                self._parsed[key] = hcl.parse(text, key)
+            except RecursionError:
+                raise hcl.HclError(f"{key}: nested too deeply") from None
+        return self._parsed[key]
+
+    def _account_from_state(self) -> str:
+        for v in self.state.values():
+            m = re.match(r"arn:aws[\w-]*:[\w-]+:[\w-]*:(\d{12}):", str(v.get("arn") or ""))
+            if m:
+                return m.group(1)
+        return ""
+
+    def _load_children(self, module: Module, depth: int):
+        for name, block in module.calls.items():
+            src = block.attrs.get("source")
+            value = module.eval(src.expr, Scope(module)) if src else None
+            if not isinstance(value, str) or not value.startswith(("./", "../")):
+                self.notes.append(f"{module.full('module.' + name)}: not a local folder, so its contents are not read")
+                continue
+            path = (module.path / value).resolve()
+            if not path.is_dir() or depth > 8:
+                self.notes.append(f"{module.full('module.' + name)}: folder {value} not found")
+                continue
+            inputs = {k: a.expr for k, a in block.attrs.items()}
+            module.children[name] = []
+            for index, scope in module.instances(block):
+                addr = module.full(f"module.{name}") + ("" if index is None else f"[{json.dumps(index)}]")
+                child = Module(self, path, addr, inputs, scope)
+                module.children[name].append(child)
+                self.modules.append(child)
+                self._load_children(child, depth + 1)
+
+    # ---- collecting -------------------------------------------------------
+    def _each(self, *types):
+        for m in self.modules:
+            for (rtype, name), block in m.resources.items():
+                if rtype in types:
+                    for index, scope in m.instances(block):
+                        yield m, block, scope, m.full(
+                            f"{rtype}.{name}" + ("" if index is None else f"[{json.dumps(index)}]"))
+
+    def _collect(self):
+        for m in self.modules:
+            for (rtype, name), block in m.resources.items():
+                for index, scope in m.instances(block):
+                    addr = f"{rtype}.{name}" + ("" if index is None else f"[{json.dumps(index)}]")
+                    vals = m.values(block, scope)
+                    vals = {**vals, **{k: v for k, v in (self.state.get(m.full(addr)) or {}).items()
+                                       if k not in vals or is_unknown(vals[k])}}
+                    if "arn" not in vals:
+                        arn = m._computed(rtype, addr, "arn", block, scope)
+                        if not isinstance(arn, Unknown):
+                            vals["arn"] = arn
+                    self.resources.append({
+                        "address": m.full(addr), "type": rtype, "name": name, "values": vals, "file": block.file,
+                        "line": self.texts[block.file].count("\n", 0, block.start) + 1, "block": block, "module": m,
+                        "single": index is None and "[" not in m.address})
+        kinds = {"aws_iam_role": "role", "aws_iam_user": "user", "aws_iam_group": "group"}
+        for r in self.resources:
+            if r["type"] in kinds:
+                v = r["values"]
+                name = str(v.get("name") or v["arn"].rsplit("/", 1)[-1])
+                p = Principal(v["arn"], kinds[r["type"]], r["address"], name, tags=v.get("tags") or {})
+                if r["type"] == "aws_iam_role":
+                    p.trust = self._trust(r)
+                self.principals[p.arn] = p
+        self.by_name = {(p.kind, p.name): p for p in self.principals.values()}
+        policy_docs = {}
+        for m, b, scope, addr in self._each("aws_iam_policy"):
+            doc = self._document(m, b.attrs.get("policy"), scope, addr, "aws_iam_policy", b.file)
+            arn = next(r["values"]["arn"] for r in self.resources if r["address"] == addr)
+            policy_docs[arn] = doc
+        self.policy_docs = policy_docs
+        for kind in ("role", "user", "group"):
+            rtype = f"aws_iam_{kind}_policy"
+            for m, b, scope, addr in self._each(rtype):
+                doc = self._document(m, b.attrs.get("policy"), scope, addr, rtype, b.file)
+                self._attach(doc, kind, self._attr(m, b, scope, kind), addr)
+            for m, b, scope, addr in self._each(f"{rtype}_attachment"):
+                target = self._attr(m, b, scope, kind)
+                self._attach_arn(policy_docs, self._attr(m, b, scope, "policy_arn"), kind, target, addr, b, m)
+        for m, b, scope, addr in self._each("aws_iam_policy_attachment"):
+            for kind in ("role", "user", "group"):
+                for target in as_list(self._attr(m, b, scope, kind + "s")):
+                    self._attach_arn(policy_docs, self._attr(m, b, scope, "policy_arn"), kind, target, addr, b, m,
+                                     editable=False)
+        for m, b, scope, addr in self._each("aws_iam_role"):
+            role = self.resource(addr)["values"]
+            for i, inline in enumerate(b.children("inline_policy")):
+                doc = self._document(m, inline.attrs.get("policy"), scope, f"{addr}.inline_policy[{i}]",
+                                     "inline_policy", b.file)
+                self._attach(doc, "role", self.principals[role["arn"]].name, addr)
+            for arn in as_list(role.get("managed_policy_arns")):
+                self._attach_arn(policy_docs, arn, "role", self.principals[role["arn"]].name, addr, b, m,
+                                 editable=False)
+        for _, _, _, addr in self._each("aws_iam_role", "aws_iam_user"):
+            v = self.resource(addr)["values"]
+            if v.get("permissions_boundary"):
+                self.principals[v["arn"]].boundary = self._boundary(str(v["permissions_boundary"]), policy_docs)
+        for m, b, scope, _ in self._each("aws_iam_user_group_membership", "aws_iam_group_membership"):
+            many = "groups" in b.attrs
+            users = as_list(self._attr(m, b, scope, "user" if many else "users"))
+            groups = as_list(self._attr(m, b, scope, "groups" if many else "group"))
+            for u in users:
+                for g in groups:
+                    if ("user", str(u)) in self.by_name and ("group", str(g)) in self.by_name:
+                        self.by_name[("user", str(u))].groups.append(self.by_name[("group", str(g))].arn)
+
+    def resource(self, address: str) -> dict:
+        if not hasattr(self, "_by_address"):
+            self._by_address = {r["address"]: r for r in self.resources}
+        return self._by_address[address]
+
+    @staticmethod
+    def _attr(m, block, scope, name):
+        a = block.attrs.get(name)
+        return m.eval(a.expr, scope) if a else None
+
+    def _trust(self, r) -> list[dict]:
+        attr = r["block"].attrs.get("assume_role_policy")
+        scope = next((s for i, s in r["module"].instances(r["block"])
+                      if r["address"].endswith("" if i is None else f"[{json.dumps(i)}]")), Scope(r["module"]))
+        if attr is None:
+            return []
+        doc = self._document(r["module"], attr, scope, r["address"], "trust", r["file"], keep=False)
+        raw = []
+        for s in doc.statements:
+            raw.append(s.trust)
+        return raw
+
+    def _boundary(self, arn, docs):
+        if arn in docs:
+            return [s.values[-1] for s in docs[arn].statements if s.values]
+        if arn in catalog.managed_policies():
+            return parse_policy(catalog.managed_policies()[arn])
+        return None
+
+    def _principal(self, kind, target):
+        if target is None:
+            return None
+        name = str(target)
+        return self.by_name.get((kind, name)) or self.principals.get(name)
+
+    def _attach(self, doc, kind, target, addr):
+        p = self._principal(kind, target)
+        if p is None:
+            doc.hold = doc.hold or f"it is attached to a {kind} that is not in this code ({target})"
+            self.notes.append(f"{addr}: {doc.hold}")
+            return
+        doc.principals.add(p.arn)
+        if doc not in p.policies:
+            p.policies.append(doc)
+
+    def _attach_arn(self, docs, arn, kind, target, addr, block, module, editable=True):
+        arn = str(arn)
+        if arn in docs:
+            self._attach(docs[arn], kind, target, addr)
+            return
+        p = self._principal(kind, target)
+        if arn in catalog.managed_policies():
+            if p is None:
+                self.notes.append(f"{addr}: the {kind} it is attached to is not in this code")
+                return
+            editable = editable and "for_each" not in block.attrs and "count" not in block.attrs \
+                and "[" not in module.address and len([x for x in self.modules if x.path == module.path]) == 1
+            a = block.attrs.get(kind)
+            self.managed.append(ManagedAttachment(
+                arn, p.arn, addr, block, module, editable,
+                self.texts[block.file][a.expr.start:a.expr.end] if a else ""))
+        elif p is not None:
+            self.external[p.arn].append(arn)
+            self.notes.append(f"{addr}: policy {arn} is not in this code, so its permissions are not analysed")
+
+    def _document(self, m, attr, scope, addr, rtype, file, keep=True) -> Document:
+        src = self._locate(m, attr.expr if attr else None, scope, file)
+        if isinstance(src, str):
+            doc = Document((addr,), file, "none", m, [], hold=src)
+            self.notes.append(f"{addr}: {src}")
+        else:
+            doc = self._read(*src)
+        if keep:
+            doc = self.documents.setdefault(doc.key, doc) if doc.key not in self.documents else \
+                self._merge(self.documents[doc.key], doc)
+            doc.owners[addr] = rtype
+        return doc
+
+    @staticmethod
+    def _merge(old: Document, new: Document) -> Document:
+        for a, b in zip(old.statements, new.statements):
+            a.values += b.values
+            a.hold = a.hold or b.hold
+            for k in list(a.raw_resources):  # the text must mean the same thing in every instance
+                if k not in b.raw_resources:
+                    a.raw_resources.pop(k)
+        if len(old.statements) != len(new.statements):
+            old.hold = "it has a different number of statements in different instances"
+        return old
+
+    def _locate(self, m, node, scope, file):
+        """Follow references to where the policy text really is."""
+        for _ in range(12):
+            if node is None:
+                return "no policy text found"
+            if node.kind == "call" and node.value == "jsonencode" and node.items:
+                node = node.items[0]
+                continue
+            if node.kind == "obj":
+                return ("obj", m, node, scope, self._file_of(m, node, file))
+            if node.kind in ("lit", "tmpl"):
+                return ("json", m, node, scope, self._file_of(m, node, file))
+            if node.kind == "call" and node.value == "file":
+                p = m.eval(node.items[0], scope)
+                if isinstance(p, str) and not is_unknown(p):
+                    path = Path(p) if Path(p).is_absolute() else m.path / p
+                    if path.exists():
+                        return ("jsonfile", m, path.resolve(), scope, str(path.resolve()))
+                return "the policy file was not found"
+            if node.kind == "path" and node.value.kind == "ref":
+                head, steps = node.value.value, node.items
+                names = [s[1] if s[0] == "attr" else None for s in steps]
+                if head == "data" and names[0] == "aws_iam_policy_document" and names[-1] in ("json", "minified_json"):
+                    block = m.datas.get(("aws_iam_policy_document", names[1]))
+                    if block is None:
+                        return "the policy document was not found"
+                    if len(steps) == 4 and steps[2][0] == "index":
+                        index = m.eval(steps[2][1], scope)
+                        scope = next((s for i, s in m.instances(block) if i == index), None)
+                        if scope is None:
+                            return "the policy document instance could not be worked out"
+                    elif len(steps) == 3:
+                        scope = Scope(m)
+                    return ("block", m, block, scope, block.file)
+                if head == "local" and len(names) == 1 and names[0] in m.locals:
+                    node, scope = m.locals[names[0]], Scope(m)
+                    file = None
+                    continue
+                if head == "var" and len(names) == 1:
+                    node, scope = m.variable(names[0])
+                    m, file = scope.module, None
+                    continue
+                if head == "module" and names[0] in m.children and len(m.children[names[0]]) == 1 and len(names) == 2:
+                    m = m.children[names[0]][0]
+                    out = m.outputs.get(names[1])
+                    if not out or "value" not in out.attrs:
+                        return "the module output was not found"
+                    node, scope, file = out.attrs["value"].expr, Scope(m), out.file
+                    continue
+            return "the policy is built by an expression this tool does not evaluate"
+        return "the policy reference is too indirect"
+
+    def _file_of(self, m, node, file):
+        if file and self._contains(self._parsed[file], node):
+            return file
+        for f in m.files():
+            if self._contains(self._parsed[f], node):
+                return f
+        return file
+
+    def _contains(self, block, node) -> bool:
+        stack = [a.expr for a in block.attrs.values()]
+        blocks = list(block.blocks)
+        while stack or blocks:
+            if stack:
+                n = stack.pop()
+                if n is node:
+                    return True
+                for x in n.items:
+                    stack += [y for y in (x if isinstance(x, tuple) else (x,)) if isinstance(y, Node)]
+                if isinstance(n.value, Node):
+                    stack.append(n.value)
+            else:
+                b = blocks.pop()
+                stack += [a.expr for a in b.attrs.values()]
+                blocks += b.blocks
+        return False
+
+    # ---- reading statements -----------------------------------------------
+    def _read(self, kind, m, src, scope, file) -> Document:
+        if kind == "obj":
+            doc = Document((file, src.start), file, kind, m, [], (src.start, src.end), src)
+            body = next((v for k, v in src.items if k.value == "Statement"), None)
+            nodes = [body] if body is not None and body.kind == "obj" else body.items \
+                if body is not None and body.kind == "tup" else None
+            if nodes is None:
+                doc.hold = "its statement list is computed, not written out"
+                return doc
+            doc.container = body
+            for i, n in enumerate(nodes):
+                st = SrcStatement(file, n.start, n.end, "obj", n, index=i)
+                if n.kind != "obj":
+                    st.hold = "the statement is computed, not written out"
+                    st.values = [Statement("Allow", ("${tf:?}",), (), ("*",))]
+                else:
+                    fields = {str(k.value): v for k, v in n.items}
+                    raw = {k: m.eval(v, scope) for k, v in fields.items()}
+                    self._finish(st, raw, fields.get("Resource"), m, file, scope)
+                doc.statements.append(st)
+            return doc
+        if kind == "block":
+            doc = Document((file, src.start), file, kind, m, [], (src.start, src.end), src)
+            if any(k in src.attrs for k in ("source_policy_documents", "override_policy_documents",
+                                            "source_json", "override_json")):
+                doc.hold = "it merges other policy documents"
+            if src.children("dynamic"):
+                doc.hold = "it has dynamic statement blocks"
+            for i, b in enumerate(src.children("statement")):
+                st = SrcStatement(file, b.start, b.end, "block", b, index=i)
+                names = {"sid": "Sid", "effect": "Effect", "actions": "Action", "not_actions": "NotAction",
+                         "resources": "Resource", "not_resources": "NotResource"}
+                raw = {names[k]: m.eval(a.expr, scope) for k, a in b.attrs.items() if k in names}
+                cond: dict = {}
+                for c in b.children("condition"):
+                    v = m.values(c, scope)
+                    cond.setdefault(str(v.get("test")), {})[str(v.get("variable"))] = \
+                        [_amp(x) for x in as_list(v.get("values"))]
+                if cond:
+                    raw["Condition"] = cond
+                princ: dict = {}
+                for c in b.children("principals"):
+                    v = m.values(c, scope)
+                    princ.setdefault(str(v.get("type")), []).extend(as_list(v.get("identifiers")))
+                if princ:
+                    raw["Principal"] = princ
+                if b.children("dynamic"):
+                    st.hold = "it has dynamic blocks"
+                res = b.attrs.get("resources")
+                self._finish(st, raw, res.expr if res else None, m, file, scope)
+                doc.statements.append(st)
+            return doc
+        if kind == "json":
+            heredoc = src.value if src.kind == "tmpl" else (src.items[0] if src.items else None)
+            span = tuple(heredoc[1:]) if heredoc else (src.start, src.end)
+            doc = Document((file, src.start), file, "heredoc" if heredoc else "string", m, [], span, src)
+            evaluated = m.eval(src, scope)
+            text = self.texts[file][span[0]:span[1]]
+        else:
+            doc = Document((file, 0), file, "jsonfile", m, [], None, src)
+            text = evaluated = src.read_text()
+            self.texts.setdefault(file, text)
+            doc.span = (0, len(text))
+        try:
+            values = json.loads(evaluated) if isinstance(evaluated, str) else None
+            raws = values if doc.kind == "string" else json.loads(text)
+        except ValueError:
+            values = raws = None
+        if not isinstance(values, dict):
+            doc.hold = "its JSON could not be read"
+            return doc
+        doc.container = raws
+        for i, (v, r) in enumerate(zip(as_list(values.get("Statement")), as_list(raws.get("Statement")))):
+            st = SrcStatement(file, doc.span[0], doc.span[1], "json", r, index=i)
+            st.values.append(parse_statement(v))
+            st.trust = v
+            st.raw_resources = dict(zip(as_list(v.get("Resource")), as_list(r.get("Resource"))))
+            doc.statements.append(st)
+        if doc.kind == "string" and src.kind == "tmpl":
+            doc.hold = "it is a quoted JSON string with references inside"
+        return doc
+
+    def _finish(self, st, raw, res_node, m, file, scope):
+        raw = {k: ([_amp(x) for x in as_list(v)] if k in ("Action", "NotAction", "Resource", "NotResource") else v)
+               for k, v in raw.items()}
+        for key in ("Action", "NotAction"):
+            if any(is_unknown(a) for a in raw.get(key) or []):
+                st.hold = "its action list is computed, not written out"
+        if isinstance(raw.get("Condition"), Unknown):
+            raw["Condition"] = {"tf": {str(raw["Condition"]): []}}
+        st.trust = raw
+        st.values.append(parse_statement({k: v for k, v in raw.items() if k != "Principal"}))
+        if res_node is not None:
+            text = self.texts[file]
+            for n in res_node.items if res_node.kind == "tup" else [res_node]:
+                for v in as_list(m.eval(n, scope)):
+                    st.raw_resources[_amp(v)] = text[n.start:n.end]
+
+    # ---- names for ARNs ---------------------------------------------------
+    def symbols(self, module: Module) -> dict[str, str]:
+        """ARN -> Terraform expression usable inside `module`."""
+        out = {}
+        for r in self.resources:
+            arn = r["values"].get("arn")
+            if r["module"] is module and r["single"] and isinstance(arn, str) and not is_unknown(arn):
+                out[arn] = f"{r['type']}.{r['name']}.arn"
+        return out
+
+
+def _amp(value) -> str:
+    """aws_iam_policy_document writes policy variables as &{...}."""
+    return re.sub(r"&\{([^}]*)\}", r"${\1}", str(value))
+
+
+def _flatten_state(doc: dict) -> dict[str, dict]:
+    """address -> attribute values from `terraform show -json` (state or plan)."""
+    values = doc.get("values") or (doc.get("prior_state") or {}).get("values") or {}
+    out, todo = {}, [values.get("root_module") or {}]
+    while todo:
+        mod = todo.pop()
+        for r in mod.get("resources") or []:
+            out[r["address"]] = r.get("values") or {}
+        todo += mod.get("child_modules") or []
+    return out

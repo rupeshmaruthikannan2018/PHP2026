@@ -1,0 +1,108 @@
+"""Ask Terraform itself what the edited code would do."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .iam import as_list, parse_policy
+
+ALLOWED = {"aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy", "aws_iam_role",
+           "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",
+           "aws_s3_bucket_public_access_block"}
+
+
+def _drifted(before: dict, after: dict) -> set:
+    return {k for k in set(before or {}) | set(after or {}) if (before or {}).get(k) != (after or {}).get(k)}
+
+
+def binary() -> str:
+    found = os.environ.get("TRIMGUARD_TERRAFORM") or shutil.which("terraform") or shutil.which("tofu")
+    if not found:
+        raise RuntimeError("terraform was not found. Install it, or set TRIMGUARD_TERRAFORM")
+    return found
+
+
+def check(result, base: Path | None = None) -> dict:
+    """Plan the original and the edited code in scratch copies and compare.
+
+    Anything planned for the edited code that was not already planned must be a policy change,
+    and every planned policy must be exactly the one that was proved safe.
+    """
+    top, terraform = base or result.root, binary()
+    problems, seen = [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        plans = []
+        for name in ("before", "after"):
+            copy = Path(tmp) / name
+            shutil.copytree(top, copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+            if name == "after":
+                for f, text in result.files.items():
+                    (copy / Path(f).relative_to(top)).write_text(text, encoding="utf-8")
+            plans.append(_plan(copy / result.root.relative_to(top), terraform))
+        already = {r["address"]: r["change"]["actions"] for r in plans[0].get("resource_changes", [])
+                   if r["change"]["actions"] not in (["no-op"], ["read"])}
+        proved = {}
+        for c in result.accepted:
+            if c.kind in ("edit", "delete"):
+                for addr in c.source.owners:
+                    proved[addr] = c.pairs
+            elif c.kind == "replace-managed":
+                proved[c.source.address.replace("_policy_attachment.", "_policy.")] = c.pairs
+        for r in plans[1].get("resource_changes", []):
+            acts = r["change"]["actions"]
+            if acts in (["no-op"], ["read"]) or already.get(r["address"]) == acts:
+                continue
+            seen.append({"address": r["address"], "actions": acts})
+            if r["type"] not in ALLOWED:
+                problems.append(f"{r['address']} would also change")
+            elif r["type"] == "aws_iam_role" and _drifted(r["change"]["before"], r["change"]["after"]) \
+                    - {"inline_policy", "managed_policy_arns"}:
+                problems.append(f"{r['address']} would change in more than its policies")
+            planned = (r["change"].get("after") or {}).get("policy")
+            if planned and r["type"] != "aws_s3_bucket_public_access_block":
+                now = _norm(parse_policy(planned))
+                if not any(now == _norm(new) for _, new in proved.get(r["address"], [])):
+                    problems.append(f"{r['address']}: Terraform plans a different policy than the one that was proved")
+        missing = [a for a in proved if a not in {s["address"] for s in seen} and proved[a] and proved[a][0][1]
+                   and "inline_policy" not in a]
+        problems += [f"{a}: Terraform plans no change for it" for a in missing]
+    return {"ok": not problems, "problems": problems, "changes": seen}
+
+
+def _norm(statements):
+    return sorted((s.effect, sorted(a.lower() for a in s.actions), sorted(as_list(s.not_actions)), sorted(s.resources),
+                   sorted(s.not_resources), s.condition) for s in statements)
+
+
+def _plan(folder: Path, terraform: str) -> dict:
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "TF_INPUT": "0"}
+
+    def tf(*args):
+        run = subprocess.run([terraform, f"-chdir={folder}", *args], capture_output=True, text=True, env=env,
+                             timeout=900)
+        if run.returncode:
+            raise RuntimeError(f"terraform {args[0]} failed: {(run.stderr or run.stdout).strip()[-1200:]}")
+        return run.stdout
+    if not (folder / ".terraform").exists():
+        tf("init", "-no-color")
+    tf("plan", "-no-color", "-lock=false", "-out=trimguard.tfplan")
+    return json.loads(tf("show", "-json", "trimguard.tfplan"))
+
+
+def tidy(result):
+    """Run `terraform fmt` on edited files that followed its style before. Skipped without Terraform."""
+    try:
+        tool = binary()
+    except RuntimeError:
+        return
+
+    def fmt(text):
+        run = subprocess.run([tool, "fmt", "-"], input=text, capture_output=True, text=True)
+        return run.stdout if run.returncode == 0 else None
+    for f, new in result.files.items():
+        if f.endswith(".tf") and fmt(result.originals[f]) == result.originals[f]:
+            result.files[f] = fmt(new) or new

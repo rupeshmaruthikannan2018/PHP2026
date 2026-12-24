@@ -1,0 +1,721 @@
+"""Work out the smallest policy the evidence supports, and write it back into the source."""
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+
+from . import catalog, hcl
+from .iam import Statement, as_list, covers, expand, match_action, match_resource, parse_policy, touches
+from .tfmodel import is_unknown
+
+USED, UNUSED, BLIND, KEEP, ASSUMED = "used", "unused", "blind", "keep", "assumed"
+KEEP_MARK = "trimguard:keep"
+
+# Permissions CloudTrail never names, and the visible calls they are checked with.
+# "service:x" means only roles trusted by that AWS service ever need it.
+PARTNERS = {
+    "s3:BypassGovernanceRetention": ("s3:DeleteObjectVersion", "s3:PutObjectRetention"),
+    "s3:GetObjectVersionTorrent": ("s3:GetObjectTorrent",),
+    "s3:GetAccountPublicAccessBlock": ("service:none",),
+    "s3:PutAccountPublicAccessBlock": ("service:none",),
+    "s3:PutAccessPointPublicAccessBlock": ("s3:CreateAccessPoint",),
+    "s3:AllowVendedLogDeliveryForResource": ("logs:CreateDelivery",),
+    "s3:InitiateReplication": ("service:batchoperations.s3.amazonaws.com",),
+    "s3:PauseReplication": ("s3:PutReplicationConfiguration",),
+    "sts:SetContext": ("sts:AssumeRole",),
+    "ecs:AllowVendedLogDeliveryForResource": ("logs:CreateDelivery",),
+    "lambda:PassNetworkConnector": ("lambda:CreateFunction", "lambda:UpdateFunctionConfiguration"),
+    "lambda:PassCapacityProvider": ("lambda:CreateFunction", "lambda:UpdateFunctionConfiguration"),
+    **{f"s3:{a}": ("service:s3.amazonaws.com",) for a in (
+        "ReplicateObject", "ReplicateDelete", "ReplicateTags", "ReplicateObjectAnnotation",
+        "ObjectOwnerOverrideToBucketOwner", "GetObjectVersionForReplication",
+        "GetObjectVersionAnnotationForReplication")},
+}
+_RANDOM = re.compile(r"^(i|vol|snap|eni|sg|subnet|ami|vpc|lt|eipalloc)-[0-9a-f]{8,}$|^[0-9a-f-]{16,}$|\d{6,}")
+
+
+@dataclass
+class Settings:
+    min_days: float = 90
+    narrow_resources: bool = True
+    max_resources: int = 10
+    keep_actions: list = field(default_factory=list)
+    keep_principals: list = field(default_factory=list)
+    last_accessed: dict = field(default_factory=dict)  # principal ARN -> services used, any call type
+    sensitive: list = field(default_factory=list)
+
+
+@dataclass
+class Decision:
+    action: str
+    verdict: str
+    reason: str
+    count: int = 0
+    last: str = ""
+
+
+@dataclass
+class Edit:
+    file: str
+    start: int
+    end: int
+    text: str
+
+
+@dataclass
+class Change:
+    """One policy before and after."""
+    title: str
+    file: str
+    line: int
+    principals: list
+    before: list
+    after: list
+    edits: list
+    decisions: list
+    limit: int
+    kind: str = "edit"  # edit, delete, replace-managed
+    notes: list = field(default_factory=list)
+    review: list = field(default_factory=list)  # reasons a person must look closely
+    proof: dict = field(default_factory=dict)
+    blocked: str = ""
+    source: object = None  # the Document, ManagedAttachment or Role this came from
+    pairs: list = field(default_factory=list)  # (before, after) for each distinct instance
+    broken: list = field(default_factory=list)  # logged requests the new policy would refuse
+    replayed: int = 0
+    backtest: dict = field(default_factory=dict)
+
+    def count(self, verdict: str) -> int:
+        return len({d.action for d in self.decisions if d.verdict == verdict})
+
+    @property
+    def tier(self) -> str:
+        return "blocked" if self.blocked else "review" if self.review else "verified"
+
+
+@dataclass
+class Skipped:
+    title: str
+    reason: str
+    kind: str = "held"  # held, unused-principal, nothing-to-do
+
+
+class Refiner:
+    def __init__(self, project, usage, coverage, settings: Settings):
+        self.p, self.usage, self.coverage, self.cfg = project, usage, coverage, settings
+        self.by_principal = usage.by_principal()
+        self.changes: list[Change] = []
+        self.skipped: list[Skipped] = []
+        self._symbols: dict = {}
+        self._unexplained: dict = {}
+        self._profiles = {}
+        for r in project.resources:
+            if r["type"] == "aws_iam_instance_profile":
+                role = project.by_name.get(("role", str(r["values"].get("role"))))
+                self._profiles[str(r["values"].get("name"))] = role.arn if role else None
+
+    # ---- evidence ---------------------------------------------------------
+    def members(self, arns) -> list[str]:
+        """A group acts through its users."""
+        out = set()
+        for arn in arns:
+            p = self.p.principals[arn]
+            if p.kind == "group":
+                out |= {u.arn for u in self.p.principals.values() if arn in u.groups}
+            else:
+                out.add(arn)
+        return sorted(out)
+
+    def evidence(self, arns) -> dict[str, set]:
+        out = defaultdict(set)
+        for arn in arns:
+            for action, res in self.by_principal.get(arn, {}).items():
+                for r in res:
+                    if r and r.startswith("instance-profile:"):
+                        r = self._profiles.get(r.split(":", 1)[1])
+                    out[action].add(r)
+        return out
+
+    def unexplained(self, arns) -> set:
+        """Actions that succeeded although no statement of these identities appears to allow them."""
+        key = tuple(arns)
+        if key not in self._unexplained:
+            found = set()
+            for arn in arns:
+                p = self.p.principals[arn]
+                held = [p, *(self.p.principals[g] for g in p.groups)]
+                rules = [v for h in held for d in h.policies for st in d.statements for v in st.values]
+                rules += [s for m in self.p.managed if m.principal in {h.arn for h in held}
+                          for s in parse_policy(catalog.managed_policies()[m.policy_arn])]
+                for action, resources in self.evidence([arn]).items():
+                    if not all(any(s.effect == "Allow" and s.matches(action, r) for s in rules) for r in resources):
+                        found.add(action)
+            self._unexplained[key] = found
+        return self._unexplained[key]
+
+    def _trusted_by(self, arns, service) -> bool:
+        return any(service in as_list((s.get("Principal") or {}).get("Service"))
+                   for a in arns for s in self.p.principals[a].trust
+                   if isinstance(s.get("Principal"), dict))
+
+    def judge(self, statement_values, arns, used: dict, by_author=True) -> list[Decision]:
+        """Give every action these statements grant a verdict and the reason for it."""
+        granted = sorted({a for v in statement_values for a in expand(v)})
+        patterns = {p for v in statement_values for p in v.actions}
+        # AWS wrote the managed policies, so a service listed there says nothing about intent.
+        named = {p.split(":")[0].lower() for p in patterns if by_author and ":" in p and "*" not in p.split(":")[0]}
+        resources = tuple({r for v in statement_values for r in v.resources}) or ("*",)
+        busy = {a.split(":")[0] for a in used}
+        unmapped = {s for a in arns for s in self.usage.unmapped.get(a, ())}
+        data_blind = {a.split(":")[0] for a in granted if catalog.canonical(a)
+                      and catalog.visibility(a)[0] == catalog.DATA_EVENT and not self.coverage.sees(a, resources)[0]}
+        out = []
+        for a in granted:
+            svc = a.split(":")[0]
+            if a in used and any(v.matches(a, r) for v in statement_values for r in used[a]):
+                keys = [(p, a, r) for p in arns for r in self.by_principal.get(p, {}).get(a, ())]
+                out.append(Decision(a, USED, "seen in the logs", sum(self.usage.seen[k] for k in keys),
+                                    max((self.usage.last[k] for k in keys), default="")))
+                continue
+            if a in used and a in self.unexplained(arns):
+                # The call worked, yet no statement seems to allow it on that resource. Either a
+                # resource policy did, or this tool misread the resource. Do not bet on the first.
+                out.append(Decision(a, BLIND, "it was used on a resource this tool could not match to any statement"))
+                continue
+            if any(match_action(k, a) for k in self.cfg.keep_actions):
+                out.append(Decision(a, KEEP, "kept by your settings"))
+                continue
+            if catalog.canonical(a) is None:
+                out.append(Decision(a, BLIND, "this action is not in the AWS list this tool ships with"))
+                continue
+            if svc in unmapped:
+                out.append(Decision(a, BLIND, f"the logs hold {svc} calls this tool could not match to a permission"))
+                continue
+            seen, why = self.coverage.sees(a, resources)
+            if seen:
+                out.append(Decision(a, UNUSED, "the logs would show it, and it never appears"))
+                continue
+            tracked = [self.cfg.last_accessed.get(p) for p in arns]
+            if all(t is not None for t in tracked) and not any(svc in t for t in tracked):
+                out.append(Decision(a, UNUSED, f"AWS last-accessed data shows no {svc} call of any kind"))
+                continue
+            if a in PARTNERS:
+                idle = all((not self._trusted_by(arns, p[8:])) if p.startswith("service:") else
+                           (p not in used and self.coverage.sees(p, resources)[0]) for p in PARTNERS[a])
+                if idle:
+                    out.append(Decision(a, UNUSED, "only checked together with calls that never happened"))
+                    continue
+            elif catalog.visibility(a)[0] == catalog.NEVER and svc not in busy and svc not in data_blind:
+                out.append(Decision(a, UNUSED, f"only checked together with other {svc} calls, and there were none"))
+                continue
+            literal = any(a.lower() == q.lower() for q in patterns)
+            if catalog.visibility(a)[0] == catalog.NEVER and not literal:
+                out.append(Decision(a, ASSUMED, "nobody asked for it by name, only a wildcard grants it, and "
+                                                "CloudTrail has no record type for it"))
+                continue
+            if svc not in named and svc not in busy:
+                out.append(Decision(a, ASSUMED, f"nobody asked for {svc} by name, and no {svc} activity was seen "
+                                                f"({why})"))
+                continue
+            out.append(Decision(a, BLIND, why))
+        return out
+
+    # ---- resources --------------------------------------------------------
+    def symbols(self, module) -> dict:
+        if module not in self._symbols:
+            self._symbols[module] = self.p.symbols(module)
+        return self._symbols[module]
+
+    def generalise(self, action: str, arns: set, known: dict) -> list[str] | None:
+        """Turn the resources seen in the logs into patterns. None means keep the original."""
+        if None in arns or "*" in arns or not arns:
+            return None
+        out = set()
+        for arn in arns:
+            hit = next((k for k in known if k == arn or touches(k, arn)), None)
+            if hit:
+                out.add(hit)
+                continue
+            head, _, rest = arn.partition(":::")
+            if arn.startswith("arn:aws:s3") and "/" in rest:
+                out.add(f"{head}:::{rest.split('/')[0]}/*")
+                continue
+            if ":log-group:" in arn:
+                out.add(":".join(arn.split(":")[:7]) + ":*")
+                continue
+            if ":table/" in arn and "/index/" in arn:
+                out.add(arn.split("/index/")[0] + "/index/*")
+                continue
+            base, sep, last = (arn.rpartition("/") if "/" in arn.split(":", 5)[-1] else arn.rpartition(":"))
+            out.add(f"{base}{sep}*" if _RANDOM.search(last) else arn)
+        return sorted(out) if len(out) <= self.cfg.max_resources else None
+
+    def narrowed(self, action, statement: Statement, observed: set, known: dict) -> tuple:
+        """Resources for one used action: never wider than the original statement."""
+        if not self.cfg.narrow_resources or not statement.resources or not catalog.resource_patterns(action):
+            return statement.resources
+        observed = {r for r in observed if statement.matches_resource(r)}
+        wanted = self.generalise(action, observed, known)
+        if wanted is None:
+            return statement.resources
+        out = []
+        for w in wanted:
+            inside = [o for o in statement.resources if covers(o, w)]
+            if inside:
+                out.append(w)
+            else:  # the original was tighter here, so keep the original entries that were used
+                out += [o for o in statement.resources if any(touches(o, r) for r in observed)
+                        and (covers(w, o) or match_resource(w, o))]
+        out = list(dict.fromkeys(out))
+        if not out or not all(any(touches(o, r) for o in out) for r in observed):
+            return statement.resources
+        return tuple(out)
+
+    def groups(self, statement: Statement, decisions, used, known, same_everywhere=True) -> list[Statement]:
+        """Rebuild one Allow statement as the fewest statements that grant only what is kept."""
+        kept = [d for d in decisions if d.verdict in (USED, BLIND, KEEP)]
+        if not kept:
+            return []
+        if len(kept) == len(decisions) and not any(d.verdict == USED for d in kept):
+            return [statement]
+        sets: dict[tuple, list] = {}
+        for d in sorted(kept, key=lambda d: d.verdict != USED):
+            res = statement.resources
+            if d.verdict == USED and same_everywhere:
+                res = self.narrowed(d.action, statement, used[d.action], known)
+            sets.setdefault(tuple(sorted(res)), []).append(d.action)
+        merged: list[tuple[list, list]] = []
+        for res, acts in sets.items():
+            for m in merged:
+                union = list(dict.fromkeys([*m[1], *res]))
+                if acts[0].split(":")[0] == m[0][0].split(":")[0] and \
+                        all(_same_reach(a, m[1], union) for a in m[0]) and \
+                        all(_same_reach(a, res, union) for a in acts):
+                    m[0].extend(acts)
+                    m[1][:] = union
+                    break
+            else:
+                merged.append((list(acts), list(res)))
+        out = []
+        for i, (acts, res) in enumerate(merged):
+            order = [r for r in statement.resources if r in res]
+            res = tuple(order + [r for r in res if r not in order])
+            out.append(replace(statement, actions=_compress(statement, acts), not_actions=(), resources=res,
+                               sid=statement.sid if i == 0 or not statement.sid else f"{statement.sid}{i + 1}"))
+        return out
+
+    # ---- whole documents --------------------------------------------------
+    def run(self):
+        for doc in self.p.documents.values():
+            self._document(doc)
+        for att in self.p.managed:
+            self._managed(att)
+        return self
+
+    def _gate(self, title, arns) -> str | None:
+        """Reasons to leave a policy alone before looking at its statements."""
+        for a in arns:
+            p = self.p.principals[a]
+            if any(re.fullmatch(k.replace("*", ".*"), n) for k in self.cfg.keep_principals for n in (p.name, a)):
+                self.skipped.append(Skipped(title, f"{p.name} is on your keep list"))
+                return "keep"
+            if is_unknown(p.name):
+                self.skipped.append(Skipped(title, f"the real name of {p.address} is only known to Terraform; "
+                                                   "supply a state file"))
+                return "unknown"
+        if not any(self.by_principal.get(a) or self.usage.unmapped.get(a) for a in arns):
+            who = ", ".join(self.p.principals[a].name for a in arns) or "nobody"
+            why = (f"{who} made no call the logs could show. Confirm it is not an emergency or yearly identity, "
+                   "then remove it by hand")
+            self.skipped.append(Skipped(title, why, "unused-principal"))
+            return "idle"
+        return None
+
+    def _document(self, doc):
+        if doc.kind == "none":
+            self.skipped.append(Skipped(doc.name, doc.hold))
+            return
+        if doc.hold:
+            self.skipped.append(Skipped(doc.name, doc.hold))
+            return
+        if not doc.principals:
+            self.skipped.append(Skipped(doc.name, "it is not attached to anyone in this code"))
+            return
+        arns = self.members(doc.principals)
+        if self._gate(doc.name, arns):
+            return
+        used, known = self.evidence(arns), self.symbols(doc.module)
+        text = self.p.texts[doc.file]
+        before, after, decisions, plan, notes = [], [], [], [], []
+        for st in doc.statements:
+            first = st.values[0]
+            before += list(dict.fromkeys(st.values))
+            span = text[text.rfind("\n", 0, max(0, text.rfind("\n", 0, st.start))) + 1:st.end]
+            hold = st.hold or (KEEP_MARK in span and st.kind != "json" and "it is marked trimguard:keep")
+            if first.effect != "Allow" or hold:
+                if hold:
+                    notes.append(f"Statement {first.sid or st.index + 1} was left alone: {hold}.")
+                after += list(dict.fromkeys(st.values))
+                plan.append([first] if st.kind == "json" else None)
+                continue
+            verdicts = self.judge(st.values, arns, used)
+            decisions += verdicts
+            same = len(set(st.values)) == 1
+            new = self.groups(first, verdicts, used, known, same)
+            plan.append(None if new == [first] and st.kind != "json" else new)
+            if same:
+                after += new
+            else:
+                after += [replace(v, actions=n.actions, not_actions=()) for v in dict.fromkeys(st.values) for n in new]
+        if before == after:
+            self.skipped.append(Skipped(doc.name, "nothing in it can be shown to be unused", "nothing-to-do"))
+            return
+        change = Change(doc.name, doc.file, text.count("\n", 0, doc.span[0]) + 1, arns, before, after, [],
+                        decisions, doc.limit, notes=notes, source=doc)
+        count = max(len(st.values) for st in doc.statements)
+        for i in range(count):
+            old = [st.values[min(i, len(st.values) - 1)] for st in doc.statements]
+            new = []
+            for st, planned in zip(doc.statements, plan):
+                value = st.values[min(i, len(st.values) - 1)]
+                if planned is None:
+                    new.append(value)
+                elif len(set(st.values)) == 1:
+                    new += planned
+                else:
+                    new += [replace(value, actions=n.actions, not_actions=()) for n in planned]
+            if (old, new) not in change.pairs:
+                change.pairs.append((old, new))
+        if after:  # a Deny statement is reason enough to keep the policy
+            try:
+                change.edits = write_document(self.p, doc, plan, known)
+            except ValueError as err:
+                change.blocked = str(err)
+        else:
+            change.kind = "delete"
+            change.edits, change.blocked = self._delete(doc)
+            change.after = []
+            change.pairs = [(b, []) for b, _ in change.pairs]
+        self._finish(change)
+
+    def _finish(self, change: Change):
+        u = self.usage
+        if u.days < self.cfg.min_days:
+            change.review.append(f"the logs cover {u.days:.0f} days, less than the {self.cfg.min_days:.0f} you "
+                                 "asked for")
+        if u.malformed:
+            change.review.append(f"{u.malformed} log entries or files could not be read, so evidence may be missing")
+        assumed = {d.action for d in change.decisions if d.verdict == ASSUMED}
+        busy = {d.action.split(":")[0] for d in change.decisions if d.verdict == USED}
+        idle = {a for a in assumed if a.split(":")[0] not in busy}
+        if idle:
+            change.review.append(f"{len(idle)} actions in {len({a.split(':')[0] for a in idle})} services were granted "
+                                 "only by a wildcard and dropped because the service showed no activity, which these "
+                                 "logs cannot fully prove. AWS last-accessed data would settle it")
+        if assumed - idle:
+            change.review.append(f"{len(assumed - idle)} permissions that CloudTrail has no record type for were "
+                                 "granted only by a wildcard and dropped: " + ", ".join(sorted(assumed - idle)[:12])
+                                 + (" ..." if len(assumed - idle) > 12 else ""))
+        size = len(json.dumps({"Version": "2012-10-17", "Statement": [s.to_json() for s in change.after]},
+                              separators=(",", ":")))
+        if size > change.limit:
+            change.blocked = f"the exact policy is {size} characters, over the AWS limit of {change.limit}"
+        self.changes.append(change)
+
+    def _delete(self, doc):
+        """Nothing in the policy is used: remove the policy and what attaches it."""
+        edits, refs = [], set()
+        for addr in doc.owners:
+            r = next((r for r in self.p.resources if r["address"] == addr), None)
+            if r is None:
+                return [], "nothing in it is used, but it is written inside its role; remove it by hand"
+            refs.add((r["type"], r["name"], r["module"].path))
+        for rtype, name, path in refs:
+            mod = next(m for m in self.p.modules if m.path == path)
+            targets = [mod.resources[(rtype, name)]]
+            word = re.compile(rf"\b{re.escape(rtype)}\.{re.escape(name)}\b")
+            for f in mod.files():
+                for m in word.finditer(self.p.texts[f]):
+                    holder = next((b for b in mod.resources.values()
+                                   if b.file == f and b.start <= m.start() < b.end), None)
+                    if holder is None or not holder.labels[0].endswith("_policy_attachment"):
+                        return [], "nothing in it is used, but other code refers to it; remove it by hand"
+                    if holder not in targets:
+                        targets.append(holder)
+            for b in targets:
+                edits.append(_cut_block(self.p.texts[b.file], b))
+        return edits, ""
+
+    def _managed(self, att):
+        title = f"{att.address} ({att.policy_arn.rsplit('/', 1)[-1]})"
+        statements = parse_policy(catalog.managed_policies()[att.policy_arn])
+        arns = self.members([att.principal])
+        size = len({a for s in statements if s.effect == "Allow" for a in expand(s)})
+        if self._gate(title, arns):
+            return
+        used, known = self.evidence(arns), self.symbols(att.module)
+        after, decisions = [], []
+        for s in statements:
+            if s.effect != "Allow":
+                after.append(s)
+                continue
+            verdicts = self.judge([s], arns, used, by_author=False)
+            decisions += verdicts
+            after += self.groups(replace(s, sid=""), verdicts, used, known)
+        gone = [d for d in decisions if d.verdict in (UNUSED, ASSUMED)]
+        if not any(catalog.level(d.action) in "PW" for d in gone if catalog.canonical(d.action)) or \
+                (size < 50 and len(gone) < size / 2):
+            self.skipped.append(Skipped(title, "this AWS managed policy is already close to what is used",
+                                        "nothing-to-do"))
+            return
+        text = self.p.texts[att.block.file]
+        change = Change(title, att.block.file, text.count("\n", 0, att.block.start) + 1, arns, statements, after, [],
+                        decisions, POLICY_BY_KIND[self.p.principals[att.principal].kind], kind="replace-managed",
+                        source=att, pairs=[(statements, after)])
+        if not att.editable:
+            change.blocked = "it is attached in a way that covers several identities; replace it by hand"
+        else:
+            kind = self.p.principals[att.principal].kind
+            name = re.sub(r"[^\w+=,.@-]", "-", att.policy_arn.rsplit("/", 1)[-1])
+            body = _hcl_policy(after, known)
+            new = (f'resource "aws_iam_{kind}_policy" "{att.block.labels[1]}" {{\n'
+                   f'  name = "least-privilege-{name}"\n  {kind} = {att.target_text}\n'
+                   f"  policy = {body}\n}}")
+            change.edits = [Edit(att.block.file, att.block.start, att.block.end, new)]
+            change.notes.append("Terraform swaps the attachment for an inline policy. There can be a second or two "
+                                "between the two steps, so apply it in a quiet moment.")
+        self._finish(change)
+
+
+POLICY_BY_KIND = {"role": 10240, "user": 2048, "group": 5120}
+
+
+def _same_reach(action, own, union) -> bool:
+    """Sharing the union of resources gives this action nothing new."""
+    shapes = catalog.resource_patterns(action)
+
+    def fits(r):
+        if action.startswith("s3:") and ":::" in r:
+            wants_object = any(":::" in s and "/*" in s for s in shapes)
+            return ("/" in r.split(":::")[-1]) == wants_object
+        return not shapes or any(match_resource(s, r) or covers(r, s) for s in shapes)
+    return {r for r in union if fits(r)} <= set(own)
+
+
+def _compress(statement: Statement, actions: list) -> tuple:
+    """Keep the author's own patterns where everything they cover is kept."""
+    left, out = set(actions), []
+    for p in statement.actions:
+        real = expand(Statement("Allow", (p,)))
+        if real and set(real) <= left:
+            out.append(p)
+            left -= set(real)
+    return tuple(out + sorted(left))
+
+
+# ---- writing -----------------------------------------------------------------
+def _line_indent(text: str, pos: int) -> str:
+    start = text.rfind("\n", 0, pos) + 1
+    return re.match(r"[ \t]*", text[start:]).group()
+
+
+def _cut_block(text: str, block) -> Edit:
+    """Remove a block, the comment directly above it, and one blank line."""
+    start = text.rfind("\n", 0, block.start) + 1
+    while start > 0:
+        prev = text.rfind("\n", 0, start - 1) + 1
+        if not text[prev:start].lstrip().startswith(("#", "//")) or text[prev:start].lstrip().startswith("# ---"):
+            break
+        start = prev
+    end = block.end
+    while end < len(text) and text[end] in " \t":
+        end += 1
+    end += text[end:end + 1] == "\n"
+    end += text[end:end + 1] == "\n"
+    return Edit(block.file, start, end, "")
+
+
+def _reference(value: str, known: dict, raw: dict) -> tuple[str, str] | None:
+    """(expression, leftover text) naming an ARN through Terraform."""
+    if value in known:
+        return known[value], ""
+    for arn, expr in known.items():
+        if value.startswith(arn) and value[len(arn):len(arn) + 1] in ("/", ":"):
+            return expr, value[len(arn):]
+    return None
+
+
+def _hcl_value(value: str, known: dict, raw: dict, ampersand=False) -> str:
+    if value in raw:
+        return raw[value]
+    if is_unknown(value):
+        raise ValueError(f"the resource {value} cannot be written back")
+    ref = _reference(value, known, raw)
+    if ref:
+        return ref[0] if not ref[1] else '"${' + ref[0] + "}" + hcl.quote(ref[1])[1:]
+    text = hcl.quote(value)
+    return re.sub(r"\$\$\{([^}]*)\}", r"&{\1}", text) if ampersand else text
+
+
+def _hcl_list(items: list[str], indent: str, always=False) -> str:
+    if len(items) == 1:
+        return f"[{items[0]}]" if always else items[0]
+    return "[\n" + "".join(f"{indent}  {i},\n" for i in items) + f"{indent}]"
+
+
+def _edit_list(text, node, keep_text: list[str], indent, always) -> str:
+    """New text for a list. Lines that stay are left exactly as written, comments included."""
+    if node.kind == "tup" and node.items:
+        parts = [text[n.start:n.end] for n in node.items]
+        lines_ok = len({text.count("\n", 0, n.start) for n in node.items}) == len(node.items) and \
+            text.count("\n", node.start, node.items[0].start) > 0
+        if lines_ok and set(keep_text) <= set(parts) and text.count("\n", node.items[-1].end, node.end) > 0:
+            out, pos = [], node.start
+            for n, src in zip(node.items, parts):
+                if src in keep_text:
+                    continue
+                a = text.rfind("\n", 0, n.start) + 1
+                b = text.find("\n", n.end) + 1
+                out.append(text[pos:a])
+                pos = b
+            return "".join(out) + text[pos:node.end]
+    return _hcl_list(keep_text, indent, always)
+
+
+def _statement_text(text, st, new: Statement, known, first: bool) -> str:
+    """The statement's own source with its actions and resources replaced."""
+    if st.kind == "obj":
+        nodes = {str(k.value): (k, v) for k, v in st.node.items}
+        keys = {"Action": "Action", "NotAction": "NotAction", "Resource": "Resource", "Sid": "Sid"}
+        always = False
+    else:
+        nodes = {k: (a, a.expr) for k, a in st.node.attrs.items()}
+        keys = {"Action": "actions", "NotAction": "not_actions", "Resource": "resources", "Sid": "sid"}
+        always = True
+    edits = []
+    indent = _line_indent(text, next(iter(nodes.values()))[0].start)
+    old = st.values[0]
+    acts = [hcl.quote(a) for a in new.actions]
+    if keys["Action"] in nodes:
+        if new.actions != old.actions:
+            _, v = nodes[keys["Action"]]
+            edits.append((v.start, v.end, _edit_list(text, v, acts, indent, always)))
+    else:
+        k, v = nodes[keys["NotAction"]]
+        name = keys["Action"]
+        edits.append((k.start, k.start + len(keys["NotAction"]), name))
+        edits.append((v.start, v.end, _hcl_list(acts, indent, always)))
+    if new.resources != old.resources and keys["Resource"] in nodes:
+        _, v = nodes[keys["Resource"]]
+        res = [_hcl_value(r, known, st.raw_resources, ampersand=always) for r in new.resources]
+        edits.append((v.start, v.end, _edit_list(text, v, res, indent, always)))
+    if new.sid != old.sid and keys["Sid"] in nodes:
+        _, v = nodes[keys["Sid"]]
+        edits.append((v.start, v.end, hcl.quote(new.sid)))
+    out, pos = [], st.start
+    for a, b, s in sorted(edits):
+        out += [text[pos:a], s]
+        pos = b
+    return "".join(out) + text[pos:st.end]
+
+
+def write_document(project, doc, plan: list, known: dict) -> list[Edit]:
+    """Edits that turn the document into the planned statements. None in `plan` means untouched."""
+    text = project.texts[doc.file]
+    if doc.kind in ("heredoc", "jsonfile", "string"):
+        return [_write_json(text, doc, plan, known)]
+    edits = []
+    for st, new in zip(doc.statements, plan):
+        if new is None:
+            continue
+        indent = _line_indent(text, st.start)
+        if new:
+            pieces = [_statement_text(text, st, s, known, i == 0) for i, s in enumerate(new)]
+            listed = doc.kind == "block" or doc.container.kind == "tup"
+            if not listed and len(pieces) > 1:
+                pieces = ["[" + ", ".join(pieces) + "]"]
+            glue = f",\n{indent}" if doc.kind == "obj" else f"\n\n{indent}"
+            edits.append(Edit(doc.file, st.start, st.end, glue.join(pieces)))
+            continue
+        # The whole statement goes, with its comma and the rest of its line.
+        start, end = st.start, st.end
+        tail = re.compile(r"[ \t]*,?[ \t]*").match(text, end).end()
+        line = text.rfind("\n", 0, start) + 1
+        if not text[line:start].strip() and text[tail:tail + 1] in ("\n", ""):
+            start, end = line, tail + 1
+            if text[end:end + 1] == "\n" and doc.kind == "block":
+                end += 1
+        else:
+            end = tail
+        edits.append(Edit(doc.file, start, end, ""))
+    return edits
+
+
+def _write_json(text, doc, plan, known) -> Edit:
+    body = {k: v for k, v in doc.container.items() if k != "Statement"}
+    statements = []
+    for st, new in zip(doc.statements, plan):
+        old = st.values[0]
+        for s in new if new is not None else [old]:
+            raw = dict(st.node)
+            if s.actions != old.actions:
+                raw = {("Action" if k == "NotAction" else k): v for k, v in raw.items()}
+                raw["Action"] = list(s.actions) if len(s.actions) > 1 else s.actions[0]
+            if s.resources != old.resources:
+                res = []
+                for r in s.resources:
+                    ref = _reference(r, known, {}) if doc.kind == "heredoc" else None
+                    literal = r.replace("${", "$${") if doc.kind == "heredoc" else r
+                    res.append(st.raw_resources.get(r) or ("${" + ref[0] + "}" + ref[1] if ref else literal))
+                raw["Resource"] = res if len(res) > 1 else res[0]
+            if s.sid != old.sid:
+                raw["Sid"] = s.sid
+            statements.append(raw)
+    body["Statement"] = statements
+    if doc.kind == "string":
+        return Edit(doc.file, *doc.span, hcl.quote(json.dumps(body)))
+    dumped = json.dumps(body, indent=2, ensure_ascii=False)
+    old_text = text[doc.span[0]:doc.span[1]]
+    indent = re.match(r"\s*", old_text).group().rsplit("\n", 1)[-1]
+    dumped = "\n".join(indent + line for line in dumped.split("\n"))
+    return Edit(doc.file, *doc.span, dumped + ("\n" if old_text.endswith("\n") or doc.kind == "heredoc" else ""))
+
+
+def _hcl_policy(statements, known) -> str:
+    out = ['jsonencode({\n    Version = "2012-10-17"\n    Statement = [\n']
+    for s in statements:
+        out.append("      {\n")
+        if s.sid:
+            out.append(f"        Sid = {hcl.quote(s.sid)}\n")
+        out.append(f"        Effect = {hcl.quote(s.effect)}\n")
+        for key, vals in (("Action", s.actions), ("NotAction", s.not_actions)):
+            if vals:
+                out.append(f"        {key} = {_hcl_list([hcl.quote(v) for v in vals], ' ' * 8)}\n")
+        for key, vals in (("Resource", s.resources), ("NotResource", s.not_resources)):
+            if vals:
+                out.append(f"        {key} = {_hcl_list([_hcl_value(v, known, {}) for v in vals], ' ' * 8)}\n")
+        if s.condition:
+            cond = "\n".join(("        " + x if i else x) for i, x in
+                             enumerate(json.dumps(json.loads(s.condition), indent=2).split("\n")))
+            out.append(f"        Condition = {cond.replace('${', '$${')}\n")
+        out.append("      },\n")
+    return "".join(out) + "    ]\n  })"
+
+
+def apply_edits(texts: dict[str, str], edits: list[Edit]) -> dict[str, str]:
+    """New content of every edited file."""
+    out = {}
+    by_file = defaultdict(list)
+    for e in {(e.file, e.start, e.end, e.text) for e in edits}:
+        by_file[e[0]].append(e)
+    for f, items in by_file.items():
+        text, pos, parts = texts[f], 0, []
+        for _, a, b, new in sorted(items, key=lambda x: (x[1], x[2])):
+            if a < pos:
+                raise ValueError(f"overlapping edits in {f}")
+            parts += [text[pos:a], new]
+            pos = b
+        out[f] = "".join(parts) + text[pos:]
+    return out

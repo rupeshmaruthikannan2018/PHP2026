@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrimGuard report</title>
+<style>
+:root{--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--line:#e7e7e7;--base:#c2c2c2;--accent:#257de0;--accent-ink:#1b64be;
+--old:#c2c2c2;--good:#006c10;--bad:#b3261e;--warn:#7a5200;--add:#e6f5e8;--del:#fdeceb;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#303030;--base:#474747;
+--accent:#338ced;--accent-ink:#84b9f3;--old:#5c5c5c;--good:#53c556;--bad:#f28b82;--warn:#fbb315;--add:#12301a;--del:#3a1a19}}
+*{box-sizing:border-box}
+body{margin:0;overflow-wrap:anywhere;background:var(--page);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:28px;line-height:1.25;margin:0 0 8px;text-wrap:balance;max-width:24em}
+h2{font-size:20px;margin:48px 0 4px}
+p{margin:0 0 12px;max-width:70ch}.sub{color:var(--ink2)}
+code,pre{font-family:var(--mono);font-size:13px}
+.bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px 40px;margin:28px 0 0}
+.bars h3{font-size:14px;font-weight:600;margin:0 0 8px}
+.bar{display:grid;grid-template-columns:52px 1fr;gap:10px;align-items:center;font-size:13px;color:var(--ink2);margin-bottom:4px}
+.track{display:flex;align-items:center;gap:8px;min-width:0}
+.fill{height:14px;border-radius:0 4px 4px 0;min-width:2px;flex:none}
+.track b{color:var(--ink);font-variant-numeric:tabular-nums}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:8px;margin-top:12px}
+.path{padding:12px 16px;border-top:1px solid var(--line)}.path:first-child{border-top:0}
+.hops{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;overflow-wrap:anywhere}
+.hops i{color:var(--ink2);font-style:normal;font-size:13px}
+.state{font-size:13px;font-weight:600}.ok{color:var(--good)}.no{color:var(--bad)}.look{color:var(--warn)}
+details>summary{cursor:pointer;padding:14px 16px;list-style-position:inside;overflow-wrap:anywhere}
+details[open]>summary{border-bottom:1px solid var(--line)}
+summary:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.in{padding:14px 16px}.in ul{margin:0 0 12px;padding-left:20px}
+.meta{color:var(--ink2);font-size:14px}
+pre{margin:0 0 14px;overflow-x:auto;border:1px solid var(--line);border-radius:6px;padding:8px 0;line-height:1.45}
+pre span{display:block;padding:0 12px;white-space:pre;width:max-content;min-width:100%}
+.a{background:var(--add)}.d{background:var(--del)}.h{color:var(--ink2)}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--ink2);font-size:13px}td.n{font-variant-numeric:tabular-nums}
+button{font:inherit;font-size:14px;color:var(--accent-ink);background:none;border:0;padding:10px 0;cursor:pointer}
+li{overflow-wrap:anywhere}
+</style>
+</head>
+<body><main id="app"></main>
+<script>
+const R=/*DATA*/null;
+const app=document.getElementById('app'),num=n=>Number(n).toLocaleString('en');
+function el(tag,cls,...kids){const e=document.createElement(tag);if(cls)e.className=cls;for(const k of kids)if(k!=null)e.append(k);return e}
+const WORDS={used:'Used',blind:'Kept: logs cannot show it',keep:'Kept',assumed:'Removed, not fully proved',unused:'Removed'};
+const S=R.stats,live=R.changes.filter(c=>!c.blocked),sure=live.filter(c=>c.tier==='verified').length;
+const shut=R.paths.filter(p=>p.closed).length;
+app.append(el('h1','',live.length?`${live.length} permission ${live.length===1?'change is':'changes are'} ready, ${sure} passed every check`:'Nothing to change'));
+const spans=[];
+if(S.events)spans.push(`${num(S.events)} AWS calls over ${Math.round(S.days)} days`);
+if(S.audit_events)spans.push(`${num(S.audit_events)} Kubernetes calls over ${Math.round(S.audit_days)} days`);
+app.append(el('p','sub',`Based on ${spans.join(' and ')||'the code alone'}. What the trail records comes from: ${R.coverage}.`));
+if(R.terraform_plan)app.append(el('p',R.terraform_plan.ok?'ok':'no',R.terraform_plan.ok?`Terraform's own plan agrees: ${R.terraform_plan.changes.length} policy resources change and nothing else.`:'Terraform disagrees: '+R.terraform_plan.problems.join('; ')));
+function bars(title,a,b){const m=Math.max(a,b,1);const row=(name,v,c)=>{const f=el('div','fill');f.style.width=`calc((100% - 70px)*${v/m})`;f.style.background=c;return el('div','bar',name,el('div','track',f,el('b','',num(v))))};
+ return el('div','',el('h3','',title),row('Before',a,'var(--old)'),row('After',b,'var(--accent)'))}
+app.append(el('div','bars',bars('AWS actions the changed policies grant',S.granted_before,S.granted_after),bars('Of those, able to change something',S.write_before,S.write_after),bars('Routes to administrator',S.admin_before,S.admin_after),bars('All routes to administrator or sensitive data',S.paths_before,S.paths_after)));
+function listing(items,render,first,noun){const box=el('div','box');items.slice(0,first).forEach(i=>box.append(render(i)));
+ const out=[box];if(items.length>first){const b=el('button','',`Show ${items.length-first} more ${noun}`);b.onclick=()=>{items.slice(first).forEach(i=>box.append(render(i)));b.remove()};out.push(b)}return out}
+if(R.paths.length){app.append(el('h2','','Attack routes'),el('p','sub',`${shut} of ${R.paths.length} routes close with these changes. Each line is the shortest way from a starting point to administrator or sensitive data.`));
+ const order=[...R.paths].sort((a,b)=>b.internet-a.internet||b.admin-a.admin);
+ app.append(...listing(order,p=>{const h=el('div','hops',el('b','',p.steps[0].from));p.steps.forEach(s=>h.append(el('i','',`${s.how} →`),el('b','',s.to)));
+  return el('div','path',el('div','state '+(p.closed?'ok':'no'),p.closed?'✓ Closed':'! Still open'),h)},10,'routes'))}
+function change(c){const d=el('details','');const word=c.blocked?'Blocked':c.tier==='verified'?'✓ Passed every check':'Needs your judgement';
+ const s=el('summary','',el('b','',c.title),' ',el('span','state '+(c.blocked?'no':c.tier==='verified'?'ok':'look'),word));d.append(s);
+ d.addEventListener('toggle',()=>{if(!d.open||d.dataset.done)return;d.dataset.done=1;const i=el('div','in');
+  i.append(el('p','meta',`${c.file}:${c.line}${c.who.length?' · '+c.who.join(', '):''}`));
+  const pts=[];if(c.blocked)pts.push('Blocked: '+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));c.notes.forEach(n=>pts.push(n));
+  if(!c.blocked&&c.kind!=='harden'){pts.push(`Proved in ${c.proof.ms} ms that it allows nothing new.`);pts.push(`${num(c.replayed)} distinct logged requests replayed, ${c.broken} would be refused.`);
+   if(c.backtest.cutoff)pts.push(c.backtest.missed.length?`A run on ${c.backtest.cutoff} would have broken ${c.backtest.missed.length} later calls.`:`A run on ${c.backtest.cutoff} would have broken nothing that came after it.`)}
+  if(pts.length)i.append(el('ul','',...pts.map(x=>el('li','',x))));
+  if(c.diff){const pre=el('pre','');c.diff.split('\n').forEach(l=>pre.append(el('span',l[0]==='+'?'a':l[0]==='-'?'d':l[0]==='@'?'h':'',l||' ')));i.append(pre)}
+  if(c.decisions.length){const t=el('table','',el('thead','',el('tr','',...['Permission','Verdict','Why','Calls','Last used'].map(x=>el('th','',x)))));const b=el('tbody','');
+   c.decisions.forEach(x=>b.append(el('tr','',el('td','',el('code','',x.action)),el('td','',WORDS[x.verdict]),el('td','',x.why),el('td','n',x.count?num(x.count):''),el('td','n',x.last))));t.append(b);i.append(el('div','wrap',t));
+   if(c.decision_count>c.decisions.length)i.append(el('p','meta',`${num(c.decision_count-c.decisions.length)} more removed permissions are not listed here.`))}
+  d.append(i)});return d}
+if(R.changes.length){app.append(el('h2','','Changes'));const rank={review:0,verified:1,blocked:2};[...R.changes].sort((a,b)=>rank[a.tier]-rank[b.tier]).forEach(c=>{const b=el('div','box',change(c));app.append(b)})}
+const held=R.skipped.filter(s=>s.kind!=='nothing-to-do');
+if(held.length){app.append(el('h2','','Left alone'),el('p','sub','The evidence was not good enough to touch these.'));app.append(...listing(held,s=>el('div','path',el('b','',s.title),el('div','meta',s.reason)),8,'items'))}
+if(R.findings.length){app.append(el('h2','','Other misconfigurations'));app.append(...listing(R.findings,f=>el('div','path',el('div','state '+(f.fixed?'ok':f.severity==='critical'||f.severity==='high'?'no':'look'),f.fixed?'✓ Fixed here':f.severity[0].toUpperCase()+f.severity.slice(1)),el('b','',f.title),el('div','meta',`${f.target}${f.file?` · ${f.file}:${f.line}`:''}`),f.fixed?null:el('div','',f.fix)),12,'findings'))}
+if(R.notes.length){app.append(el('h2','','Not analysed'),el('ul','',...R.notes.map(n=>el('li','',n))))}
+</script></body></html>

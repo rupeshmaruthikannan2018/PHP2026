@@ -1,0 +1,14 @@
+TrimGuard bundles two data files, built by tools/build_catalog.py.
+
+trimguard/data/catalog.json.gz
+  AWS action, resource and condition names from Policy Sentry
+  (https://github.com/salesforce/policy_sentry), Copyright (c) Salesforce.com, Inc., MIT licence.
+  API operation names from botocore
+  (https://github.com/boto/botocore), Copyright Amazon.com, Inc. or its affiliates, Apache License 2.0.
+
+trimguard/data/managed.json.gz
+  Text of the AWS managed policies as collected by Moto
+  (https://github.com/getmoto/moto), Copyright Steve Pulec and contributors, Apache License 2.0.
+
+MIT licence: https://github.com/salesforce/policy_sentry/blob/master/LICENSE
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

@@ -1,0 +1,37 @@
+# Copy to .github/workflows/trimguard.yml in the repository that holds your Terraform.
+# It reads a trail from S3 every Monday and opens or refreshes one draft pull request.
+name: Trim unused permissions
+on:
+  schedule: [{ cron: "0 3 * * 1" }]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+jobs:
+  trim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: open-policy-agent/setup-opa@v2
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.TRIMGUARD_ROLE }} # read-only: the log bucket, the trail and the state
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: pip install "./tools/trimguard" # wherever you keep this folder
+      - name: Fetch the evidence
+        run: |
+          aws s3 sync "s3://${{ vars.TRAIL_BUCKET }}/AWSLogs" logs --only-show-errors
+          aws cloudtrail get-event-selectors --trail-name "${{ vars.TRAIL_NAME }}" > trail.json
+          terraform -chdir=infra init -input=false
+          terraform -chdir=infra show -json > state.json
+      - name: Trim
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          trimguard --terraform infra --cloudtrail logs --trail trail.json --state state.json \
+            --terraform-plan --out /tmp/trimguard --open-pr "${{ github.repository }}" --base main

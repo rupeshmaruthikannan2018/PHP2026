@@ -1,0 +1,498 @@
+"""Kubernetes: read manifests and audit logs, and shrink RBAC roles to what was used."""
+from __future__ import annotations
+
+import gzip
+import json
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from .refine import ASSUMED, BLIND, KEEP, UNUSED, USED, Change, Decision, Edit, Settings, Skipped
+
+WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
+# Resource names worth remembering. Pod names change on every rollout, these do not.
+NAMED = {"secrets", "configmaps", "serviceaccounts", "roles", "clusterroles", "leases"}
+CLUSTER_ADMIN = [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]},
+                 {"nonResourceURLs": ["*"], "verbs": ["*"]}]
+# The kubelet API reached through nodes/proxy is not audited (Kubernetes RBAC good practices).
+UNAUDITED = {("", "nodes/proxy")}
+
+
+@dataclass(eq=False)
+class Obj:
+    kind: str
+    name: str
+    namespace: str
+    raw: dict
+    file: str
+    node: object
+    line: int
+
+    @property
+    def title(self) -> str:
+        return f"{self.kind}/{(self.namespace + '/') if self.namespace else ''}{self.name}"
+
+
+@dataclass(frozen=True)
+class Access:
+    user: str
+    groups: frozenset
+    verb: str
+    group: str
+    resource: str  # "pods" or "pods/log"; "" for a plain URL
+    namespace: str
+    name: str
+    url: str = ""
+
+
+@dataclass
+class AuditUsage:
+    seen: Counter = field(default_factory=Counter)
+    last: dict = field(default_factory=dict)
+    first: dict = field(default_factory=dict)
+    events: int = 0
+    denied: int = 0
+    malformed: int = 0
+    start: str = "9999"
+    end: str = ""
+
+    def before(self, cutoff):
+        out = AuditUsage(events=self.events, start=self.start, end=cutoff)
+        for k, v in self.first.items():
+            if v < cutoff:
+                out.seen[k], out.first[k], out.last[k] = self.seen[k], v, min(self.last[k], cutoff)
+        return out
+
+    @property
+    def days(self) -> float:
+        from .events import Usage
+        return Usage(start=self.start, end=self.end).days
+
+
+class Cluster:
+    def __init__(self, root: Path):
+        self.root = Path(root).resolve()
+        self.texts: dict[str, str] = {}
+        self.objects: list[Obj] = []
+        self.notes: list[str] = []
+        for f in sorted(p for p in self.root.rglob("*") if p.suffix in (".yaml", ".yml")):
+            text = f.read_text(encoding="utf-8")
+            if "{{" in text:
+                self.notes.append(f"{f.name}: looks like a Helm template. Render it first (helm template)")
+                continue
+            try:
+                nodes = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
+                docs = list(yaml.safe_load_all(text))
+            except yaml.YAMLError as err:
+                self.notes.append(f"{f.name}: not valid YAML ({str(err).splitlines()[0]})")
+                continue
+            self.texts[str(f)] = text
+            for node, raw in zip(nodes, docs):
+                if not isinstance(raw, dict) or "kind" not in raw:
+                    continue
+                if raw["kind"] == "List":
+                    self.notes.append(f"{f.name}: a List object was skipped; write its items as separate documents")
+                    continue
+                meta = raw.get("metadata") or {}
+                kind = raw["kind"]
+                clusterwide = kind in ("ClusterRole", "ClusterRoleBinding", "Namespace", "PersistentVolume")
+                self.objects.append(Obj(kind, str(meta.get("name", "")),
+                                        "" if clusterwide else meta.get("namespace") or "default",
+                                        raw, str(f), node, node.start_mark.line + 1))
+
+    def of(self, *kinds):
+        return [o for o in self.objects if o.kind in kinds]
+
+    def role(self, ref: dict, namespace: str) -> Obj | None:
+        for o in self.of(ref.get("kind", "")):
+            if o.name == ref.get("name") and (o.kind == "ClusterRole" or o.namespace == namespace):
+                return o
+        return None
+
+    def grants(self):
+        """(binding, role object or None, role name, subjects, namespace scope or None)."""
+        for b in self.of("RoleBinding", "ClusterRoleBinding"):
+            ref = b.raw.get("roleRef") or {}
+            scope = b.namespace if b.kind == "RoleBinding" else None
+            subjects = []
+            for s in b.raw.get("subjects") or []:
+                if s.get("kind") == "ServiceAccount":
+                    subjects.append(("User", f"system:serviceaccount:{s.get('namespace') or b.namespace}:{s['name']}"))
+                else:
+                    subjects.append((s.get("kind"), s.get("name")))
+            yield b, self.role(ref, b.namespace), ref.get("name"), subjects, scope
+
+
+def pod_spec(obj: Obj) -> dict:
+    spec = obj.raw.get("spec") or {}
+    if obj.kind == "Pod":
+        return spec
+    if obj.kind == "CronJob":
+        spec = (spec.get("jobTemplate") or {}).get("spec") or {}
+    return (spec.get("template") or {}).get("spec") or {}
+
+
+def pod_labels(obj: Obj) -> dict:
+    spec = obj.raw.get("spec") or {}
+    if obj.kind == "Pod":
+        return (obj.raw.get("metadata") or {}).get("labels") or {}
+    if obj.kind == "CronJob":
+        spec = (spec.get("jobTemplate") or {}).get("spec") or {}
+    return ((spec.get("template") or {}).get("metadata") or {}).get("labels") or {}
+
+
+# ---- audit log -----------------------------------------------------------------
+def read_audit(source: Path) -> AuditUsage:
+    source = Path(source)
+    files = [source] if source.is_file() else sorted(p for p in source.rglob("*") if p.is_file())
+    u = AuditUsage()
+    for f in files:
+        with (gzip.open if f.suffix == ".gz" else open)(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                try:
+                    _audit_event(u, json.loads(line))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    u.malformed += 1
+    return u
+
+
+def _audit_event(u: AuditUsage, e: dict):
+    for item in e.get("items", [e]):
+        if item.get("stage") not in ("ResponseComplete", "ResponseStarted", "Panic"):
+            continue
+        u.events += 1
+        when = item.get("requestReceivedTimestamp") or item.get("stageTimestamp") or ""
+        if when:
+            u.start, u.end = min(u.start, when), max(u.end, when)
+        decision = (item.get("annotations") or {}).get("authorization.k8s.io/decision")
+        if decision == "forbid" or (item.get("responseStatus") or {}).get("code") == 403:
+            u.denied += 1
+            continue
+        who = item.get("impersonatedUser") or item["user"]
+        ref = item.get("objectRef")
+        if ref:
+            res = ref.get("resource", "") + (f"/{ref['subresource']}" if ref.get("subresource") else "")
+            name = ref.get("name", "") if ref.get("resource") in NAMED else ""
+            a = Access(who["username"], frozenset(who.get("groups") or ()), item["verb"], ref.get("apiGroup", ""),
+                       res, ref.get("namespace", ""), name)
+        else:
+            a = Access(who["username"], frozenset(who.get("groups") or ()), item["verb"], "", "", "", "",
+                       item.get("requestURI", "").split("?")[0])
+        _note(u, a, when)
+        if item.get("impersonatedUser"):
+            _note(u, Access(item["user"]["username"], frozenset(item["user"].get("groups") or ()), "impersonate", "",
+                            "users", "", ""), when)
+
+
+def _note(u, a, when):
+    u.seen[a] += 1
+    u.first[a] = min(u.first.get(a, "9999"), when)
+    u.last[a] = max(u.last.get(a, ""), when)
+
+
+# ---- rules ---------------------------------------------------------------------
+def rule_allows(rule: dict, a: Access) -> bool:
+    verbs = rule.get("verbs") or []
+    if "*" not in verbs and a.verb not in verbs:
+        return False
+    if a.url:
+        return any(u == "*" or u == a.url or (u.endswith("*") and a.url.startswith(u[:-1]))
+                   for u in rule.get("nonResourceURLs") or [])
+    groups, resources = rule.get("apiGroups") or [], rule.get("resources") or []
+    if "*" not in groups and a.group not in groups:
+        return False
+    sub = a.resource.partition("/")[2]
+    if not ("*" in resources or a.resource in resources or (sub and f"*/{sub}" in resources)):
+        return False
+    names = rule.get("resourceNames") or []
+    return not names or a.name in names or a.name == ""
+
+
+class AuditPolicy:
+    """Which requests the API server was told not to log (level None)."""
+
+    def __init__(self, path: Path | None):
+        self.known = path is not None
+        self.rules = (yaml.safe_load(Path(path).read_text()) or {}).get("rules", []) if path else []
+
+    def hides(self, users, verb, group, resource, url="") -> bool:
+        if (group, resource) in UNAUDITED:
+            return True
+        return any(self._level(u, verb, group, resource, url) == "None" for u in users)
+
+    def hidden(self, users) -> list[tuple]:
+        """(verb, group, resource, url) patterns the API server never writes down for these users."""
+        out = []
+        for r in self.rules:
+            if r.get("level") != "None" or not any(self._about(r, u) for u in users):
+                continue
+            for v in r.get("verbs") or ["*"]:
+                for x in r.get("resources") or []:
+                    out += [(v, x.get("group", ""), res, "") for res in x.get("resources") or ["*"]]
+                out += [(v, "", "", u) for u in r.get("nonResourceURLs") or []]
+                if not r.get("resources") and not r.get("nonResourceURLs"):
+                    out += [(v, "*", "*", ""), (v, "", "", "*")]
+        return out
+
+    @staticmethod
+    def _about(rule, user) -> bool:
+        if rule.get("users") and user not in rule["users"]:
+            return False
+        mine = {"system:authenticated"}
+        if user.startswith("system:serviceaccount:"):
+            mine |= {"system:serviceaccounts", f"system:serviceaccounts:{user.split(':')[2]}"}
+        return not rule.get("userGroups") or bool(mine & set(rule["userGroups"]))
+
+    def _level(self, user, verb, group, resource, url):
+        for r in self.rules:
+            if not self._about(r, user):
+                continue
+            if r.get("verbs") and verb not in r["verbs"]:
+                continue
+            if r.get("resources"):
+                if url or not any(x.get("group", "") == group and
+                                  (not x.get("resources") or resource in x["resources"] or "*" in x["resources"]
+                                   or resource.partition("/")[0] + "/*" in x["resources"])
+                                  for x in r["resources"]):
+                    continue
+            if r.get("nonResourceURLs"):
+                if not url or not any(p == url or (p.endswith("*") and url.startswith(p[:-1]))
+                                      for p in r["nonResourceURLs"]):
+                    continue
+            if r.get("namespaces") and r.get("level") == "None":
+                return "None"  # hidden in at least some namespaces
+            return r.get("level")
+        return "None" if self.rules else "Metadata"
+
+
+class RbacRefiner:
+    def __init__(self, cluster: Cluster, usage: AuditUsage, policy: AuditPolicy, settings: Settings):
+        self.c, self.usage, self.policy, self.cfg = cluster, usage, policy, settings
+        self.changes: list[Change] = []
+        self.skipped: list[Skipped] = []
+
+    def _uses(self, subjects, scope):
+        for a, n in self.usage.seen.items():
+            if scope is not None and a.namespace != scope:
+                continue
+            if any((k == "User" and a.user == name) or (k == "Group" and name in a.groups) for k, name in subjects):
+                yield a, n
+
+    def run(self):
+        bound = defaultdict(list)
+        for b, role, name, subjects, scope in self.c.grants():
+            if name == "cluster-admin" and role is None:
+                self._cluster_admin(b, subjects, scope)
+            elif role is None:
+                self.skipped.append(Skipped(b.title, f"it points at {name}, which is not in these files"))
+            else:
+                bound[role].append((b, subjects, scope))
+        for role in self.c.of("Role", "ClusterRole"):
+            self._role(role, bound.get(role, []))
+        return self
+
+    def _judge(self, rule, uses, users) -> tuple[list[Decision], set]:
+        """Verdict for every (verb, group, resource) the rule spells out or was used through."""
+        combos, kept, out = set(), set(), []
+        hits = defaultdict(int)
+        last = {}
+        for a, n in uses:
+            if rule_allows(rule, a):
+                key = (a.verb, a.group, a.resource, a.url)
+                hits[key] += n
+                last[key] = max(last.get(key, ""), self.usage.last[a])
+        if rule.get("nonResourceURLs"):
+            combos = {(v, "", "", u) for v in rule["verbs"] for u in rule["nonResourceURLs"]}
+        else:
+            combos = {(v, g, r, "") for v in rule.get("verbs") or [] for g in rule.get("apiGroups") or []
+                      for r in rule.get("resources") or []}
+        plain = {c for c in combos if "*" not in c[0] and "*" not in c[1] and "*" not in c[2] and "*" not in c[3]}
+        for key in sorted(plain | set(hits)):
+            verb, group, res, url = key
+            label = f"{verb} {res or url}" + (f".{group}" if group else "")
+            pair = {"list": "watch", "watch": "list"}.get(verb)
+            if key in hits:
+                out.append(Decision(label, USED, "seen in the audit log", hits[key], last[key]))
+            elif pair and (pair, group, res, url) in hits:
+                out.append(Decision(label, KEEP, f"clients need it together with {pair}"))
+            elif self.policy.hides(users, verb, group, res, url):
+                out.append(Decision(label, BLIND, "the audit policy does not record it"))
+            else:
+                out.append(Decision(label, UNUSED, "the audit log would show it, and it never appears"))
+                continue
+            kept.add(key)
+        for key in list(hits):  # list and watch travel together, also when a wildcard granted them
+            pair = {"list": "watch", "watch": "list"}.get(key[0])
+            if pair and (pair, *key[1:]) not in kept and ("*" in rule["verbs"] or pair in rule["verbs"]):
+                kept.add((pair, *key[1:]))
+        wild = combos - plain
+        if wild:
+            for verb, group, res, url in self.policy.hidden(users):
+                if url:
+                    inside = any(u == "*" or u == url for u in rule.get("nonResourceURLs") or [])
+                else:
+                    inside = _inside(group, rule.get("apiGroups")) and _inside(res, rule.get("resources"))
+                verbs = rule["verbs"] if verb == "*" else [verb] if _inside(verb, rule["verbs"]) else []
+                for v in verbs if inside else []:
+                    if (v, group, res, url) not in kept:
+                        kept.add((v, group, res, url))
+                        out.append(Decision(f"{v} {res or url}" + (f".{group}" if group else ""), BLIND,
+                                            "the audit policy does not record it"))
+            if "*" in (rule.get("resources") or []) and _inside("", rule.get("apiGroups")):
+                out.append(Decision("get nodes/proxy", ASSUMED, "Kubernetes cannot audit it, and only a wildcard "
+                                                                "grants it"))
+            out.append(Decision("everything else under \"*\"", UNUSED, "granted by a wildcard and never used"))
+        return out, kept
+
+    def _rules(self, rule, kept, uses) -> list[dict]:
+        if rule.get("nonResourceURLs"):
+            by_verbs = defaultdict(set)
+            for v, _, _, u in kept:
+                by_verbs[u].add(v)
+            merged = defaultdict(list)
+            for u, vs in sorted(by_verbs.items()):
+                merged[tuple(sorted(vs))].append(u)
+            return [{"nonResourceURLs": us, "verbs": list(vs)} for vs, us in merged.items()]
+        whole = {(v, g, r, "") for v in rule["verbs"] for g in rule["apiGroups"] for r in rule["resources"]}
+        if kept == whole:
+            return [rule]
+        by_res = defaultdict(set)
+        for v, g, r, _ in kept:
+            by_res[(g, r)].add(v)
+        by_res = {k: {"*"} if "*" in vs else vs for k, vs in by_res.items()}
+        out, merged = [], defaultdict(list)
+        for (g, r), vs in sorted(by_res.items()):
+            names = rule.get("resourceNames")
+            if not names and self.cfg.narrow_resources and r == "secrets" and \
+                    vs <= {"get", "update", "patch", "delete"}:
+                seen = {a.name for a, _ in uses if a.resource == r and a.group == g and rule_allows(rule, a)}
+                names = sorted(seen) if seen and "" not in seen and len(seen) <= self.cfg.max_resources else None
+            if names:
+                out.append({"apiGroups": [g], "resources": [r], "resourceNames": list(names), "verbs": sorted(vs)})
+            else:
+                merged[(g, tuple(sorted(vs)))].append(r)
+        out += [{"apiGroups": [g], "resources": rs, "verbs": list(vs)} for (g, vs), rs in merged.items()]
+        return out
+
+    def _role(self, role: Obj, grants):
+        if role.name.startswith("system:") or "aggregationRule" in role.raw:
+            self.skipped.append(Skipped(role.title, "Kubernetes manages or assembles this role itself"))
+            return
+        if not grants:
+            self.skipped.append(Skipped(role.title, "nothing in these files is bound to it"))
+            return
+        subjects = [s for _, subs, _ in grants for s in subs]
+        users = [n for k, n in subjects if k == "User"]
+        uses = list({a: (a, n) for _, subs, scope in grants for a, n in self._uses(subs, scope)}.values())
+        if self._keep(role.title, users):
+            return
+        if not uses:
+            self.skipped.append(Skipped(role.title, f"{', '.join(n for _, n in subjects)} made no recorded call. "
+                                                    "Confirm it is not needed, then remove it by hand",
+                                        "unused-principal"))
+            return
+        before = role.raw.get("rules") or []
+        after, decisions, texts = [], [], []
+        text = self.c.texts[role.file]
+        rules_node = next(v for k, v in role.node.value if k.value == "rules")
+        for rule, node in zip(before, rules_node.value):
+            d, kept = self._judge(rule, uses, users)
+            decisions += d
+            new = self._rules(rule, kept, uses) if kept else []
+            after += new
+            indent = " " * (node.start_mark.column - 2)
+            if new == [rule]:
+                texts.append(indent + "- " + text[node.start_mark.index:_leaf_end(node)])
+            else:
+                texts += [_dump_rule(r, indent) for r in new]
+        if after == before:
+            self.skipped.append(Skipped(role.title, "nothing in it can be shown to be unused", "nothing-to-do"))
+            return
+        change = Change(role.title, role.file, role.line, sorted({n for _, n in subjects}), before, after, [],
+                        decisions, 0, kind="rbac", source=role)
+        if rules_node.flow_style:
+            change.blocked = "its rules are written in one-line style; reformat them first"
+        else:
+            line = text.rfind("\n", 0, rules_node.start_mark.index) + 1
+            body = "\n".join(texts)
+            if not texts:  # an empty list must sit on the same line as its key
+                line = next(k for k, _ in role.node.value if k.value == "rules").end_mark.index
+                body = ": []"
+            change.edits = [Edit(role.file, line, _leaf_end(rules_node), body)]
+        if role.kind == "ClusterRole" and all(scope is None for _, _, scope in grants):
+            spaces = {a.namespace for a, _ in uses if a.resource}
+            if len(spaces) == 1 and "" not in spaces:
+                change.notes.append(f"Every call was in namespace {spaces.pop()}. A Role and RoleBinding there would "
+                                    "be tighter still than this cluster-wide one.")
+        self._finish(change)
+
+    def _keep(self, title, users) -> bool:
+        names = {u.rsplit(":", 1)[-1] for u in users} | set(users)
+        if names & set(self.cfg.keep_principals):
+            self.skipped.append(Skipped(title, "its identity is on your keep list"))
+            return True
+        return False
+
+    def _cluster_admin(self, b: Obj, subjects, scope):
+        uses = list(self._uses(subjects, scope))
+        users = [n for k, n in subjects if k == "User"]
+        if self._keep(b.title, users):
+            return
+        if not uses:
+            self.skipped.append(Skipped(b.title, "bound to cluster-admin and made no recorded call. Confirm it is not "
+                                                 "an emergency identity, then remove it by hand", "unused-principal"))
+            return
+        decisions, after = [], []
+        for rule in CLUSTER_ADMIN:
+            d, kept = self._judge(rule, uses, users)
+            decisions += d
+            after += self._rules(rule, kept, uses) if kept else []
+        name = f"{b.name}-least-privilege"
+        fields = {k.value: v for k, v in b.node.value}
+        meta = {k.value: v for k, v in fields["metadata"].value}
+        ref = {k.value: v for k, v in fields["roleRef"].value}
+        end = _leaf_end(b.node)
+        role = "\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n" \
+               f"  name: {name}\nrules:\n" + "\n".join(_dump_rule(r, "  ") for r in after)
+        change = Change(b.title, b.file, b.line, sorted({n for _, n in subjects}), CLUSTER_ADMIN, after, [
+            Edit(b.file, meta["name"].start_mark.index, meta["name"].end_mark.index, name),
+            Edit(b.file, ref["name"].start_mark.index, ref["name"].end_mark.index, name),
+            Edit(b.file, end, end, role)], decisions, 0, kind="rbac", source=b)
+        change.review.append(f"Kubernetes cannot repoint a binding, so this creates {name}. The old {b.kind} "
+                             f"{b.name} must be deleted (kubectl delete, or pruning in your GitOps tool) or nothing "
+                             "is gained")
+        self._finish(change)
+
+    def _finish(self, change):
+        if self.usage.days < self.cfg.min_days:
+            change.review.append(f"the audit log covers {self.usage.days:.0f} days, less than the "
+                                 f"{self.cfg.min_days:.0f} you asked for")
+        if change.count(ASSUMED):
+            change.review.append("access to every kubelet (nodes/proxy) is dropped. Kubernetes cannot audit its use, "
+                                 "so confirm the workload does not need it")
+        if not self.policy.known:
+            change.review.append("no audit policy file was given, so it is assumed that every request is logged")
+        if self.usage.malformed:
+            change.review.append(f"{self.usage.malformed} audit entries could not be read")
+        self.changes.append(change)
+
+
+def _inside(value, allowed) -> bool:
+    return value in (allowed or []) or "*" in (allowed or [])
+
+
+def _leaf_end(node) -> int:
+    """End of the last real token. PyYAML's own mark runs on into following comments."""
+    if isinstance(node, yaml.ScalarNode) or node.flow_style or not node.value:
+        return node.end_mark.index
+    last = node.value[-1]
+    return _leaf_end(last[1] if isinstance(last, tuple) else last)
+
+
+def _dump_rule(rule: dict, indent: str) -> str:
+    lines = [f"{k}: {json.dumps(v)}" for k, v in rule.items()]
+    return "\n".join(f"{indent}{'- ' if i == 0 else '  '}{line}" for i, line in enumerate(lines))

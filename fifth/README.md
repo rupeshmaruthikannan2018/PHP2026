@@ -1,0 +1,120 @@
+# TrimGuard
+
+TrimGuard finds cloud permissions nobody uses and writes the pull request that removes them.
+It reads your Terraform and Kubernetes YAML next to your real access logs, edits the files you
+already have, and proves each change before you see it. It runs offline, needs no cloud account
+and uses no AI model.
+
+```
+trimguard --terraform infra --cloudtrail logs --trail trail.json --state state.json --terraform-plan
+```
+
+You get `report.html`, `report.json`, `changes.patch` and the pull request text. Your files change only
+with `--apply`; `--open-pr OWNER/REPO` pushes a branch and opens a draft pull request.
+
+## Results in the lab
+
+`lab/` holds a small shop with the usual mistakes: `s3:*`, an AdministratorAccess "just to get it
+working", a deployer that can rewrite its own policy, and a cluster-admin dashboard.
+The lab runs its normal work, trims it, then runs the work and a set of attacks again.
+
+| | Normal work after the change | Attacks before | Attacks after |
+|---|---|---|---|
+| AWS shop (built on LocalStack, IAM enforced by Moto) | 15 of 15 still work | 12 of 12 succeed | 12 of 12 refused |
+| Kubernetes (a real API server with real RBAC and audit log) | 7 of 7 still work | 7 of 7 succeed | 7 of 7 refused |
+
+The AWS policies it changed went from 25,091 granted actions to 18, and routes to administrator from
+3 to 1. The one left is the emergency role, which it refuses to touch by itself.
+
+The same run with a tool that reads "not in the logs" as "not used" also stops the attacks, but breaks
+3 of the 15 normal jobs: both queue workers and the alerts. CloudTrail does not record those calls by
+default. That difference is the reason this project exists.
+
+## What is different
+
+1. **It knows what the logs cannot show.** Every permission is judged used, unused, blind or assumed,
+   using your trail's own settings or your cluster's audit policy. Blind ones are kept and listed.
+   Assumed ones came only from a wildcard and have no known log record, so that change is marked for
+   your judgement.
+2. **It edits your code.** Comments, modules, `for_each`, heredocs, `jsonencode` and policy documents
+   are changed in place, and resources are named by Terraform reference, not by pasted ARN.
+3. **It proves the edited file.** After writing, it reads the files again and checks them four ways:
+   * Z3 proves that no request is allowed now that was refused before.
+   * Open Policy Agent, a separate engine, replays every logged request.
+   * The same analysis on the first 80% of the log is tested on the last 20%.
+   * `terraform plan` shows that only the intended policies change.
+
+   A change that fails a check is not offered.
+4. **AWS and Kubernetes share one attack graph.** It shows the routes to administrator or sensitive data
+   that the change closes, and those it leaves open.
+
+[docs/reading-notes.md](docs/reading-notes.md) compares it with AWS Access Analyzer, an AWS sample that
+writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audit2rbac and others.
+
+## Install
+
+Python 3.11 or newer, plus the [`opa`](https://www.openpolicyagent.org/docs/latest/#running-opa) and
+[`terraform`](https://developer.hashicorp.com/terraform/install) (or `tofu`) programs on your PATH.
+`TRIMGUARD_OPA` and `TRIMGUARD_TERRAFORM` can point at them instead.
+
+```
+pip install ./fifth
+```
+
+## What to feed it
+
+| Option | Where it comes from |
+|---|---|
+| `--cloudtrail` | the trail's S3 folder, copied down (`.json.gz` is fine) |
+| `--trail` | `aws cloudtrail get-event-selectors --trail-name NAME`. Without it, only management events count as visible |
+| `--state` | `terraform show -json`. Gives real names for values only Terraform knows |
+| `--last-accessed` | optional: IAM service last-accessed details, by role ARN |
+| `--k8s`, `--k8s-audit`, `--audit-policy` | rendered YAML, the audit log and the API server's audit policy |
+
+To protect something, put `trimguard:keep` in a comment on a policy, or list actions and identities
+in a `--config` file (`keep_actions`, `keep_principals`, `min_days`, `sensitive`).
+[examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job. It has not been run on a
+live account.
+
+## Does it scale?
+
+One million log events and 500 roles took 19 seconds on 4 CPU cores (1,000 changes, all proved), and the
+largest process used 225 MB. Reading the log took 4 of those seconds. 50,000 events and 50 roles took 2.
+All 1,644 AWS managed policies in the bundled catalogue were trimmed against random usage, and every
+result was proved.
+
+Logs are read in parallel and reduced to one entry per identity, action and resource as they are read, so
+memory follows the number of different calls, not the length of the log. Everything after reading depends
+on the size of the policies. Going by that speed, 100 million events would take
+under ten minutes to read; that is an estimate, not a test. Beyond it, filter the trail first, for example with Athena.
+
+## Limits
+
+* AWS and Kubernetes only. No Azure or Google Cloud.
+* It judges the window the logs cover. A yearly job outside it looks unused. Changes need 90 days of
+  history to count as verified, and an identity with no activity is never emptied automatically.
+* The lab's log events come from real API calls to emulators, but are written in CloudTrail's format by the lab,
+  since the free emulators have no CloudTrail. It has not been run on a live AWS account.
+* Moto passes "*" as the resource for most services, so `lab/moto_server.py` hands it the real name.
+  Moto's own policy check is unchanged.
+* Service control policies, permission boundaries and bucket policies are not trimmed.
+* Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
+  knows need `--state`; otherwise they are skipped and listed.
+
+## Tests and lab
+
+```
+pip install './fifth[lab]'
+cd fifth && pytest                                 # about a minute
+TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py   # a quarter of all 1,644 AWS managed policies
+python tools/benchmark.py --roles 500 --events 1000000
+
+docker run -d --name ls -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock localstack/localstack:4.14.0
+python lab/run.py --kube-bin DIR                   # DIR holds kube-apiserver, etcd and kubectl
+```
+
+LocalStack 4.14.0 is the last version found that needs no account. On a machine that cannot resolve
+`*.localhost`, add `127.0.0.1 000000000000.localhost 123456789012.localhost` to `/etc/hosts`.
+Use `--only aws` or `--only k8s` for one half.
+
+Bundled AWS data comes from Policy Sentry, botocore and Moto; see [NOTICE](NOTICE).
