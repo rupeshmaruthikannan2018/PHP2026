@@ -1,0 +1,36 @@
+# Handoff
+
+State on 24 December 2026. Start here if you pick this project up without the earlier chat.
+
+* **What it is:** TrimGuard, in `fifth/`. Finds unused cloud permissions and writes the verified Terraform change.
+* **Branch:** `claude/project-thread-h58on3`. **Pull request:** number 4, open. The owner decides when to merge.
+* **Rules from the owner:** leave everything outside `fifth/` alone; report only when something is really done and checked.
+
+## What was asked last
+
+Make what must be deterministic deterministic and the rest not, close the gaps, support all cloud platforms, and add an
+option to choose one. Done in version 0.3.0: Google Cloud and Azure beside AWS and Kubernetes, `--cloud`, cloud buttons in
+the report, byte-for-byte repeatable output, and optional AI advice (`--advice`) that cannot change a decision.
+
+## Run and test
+
+```
+pip install './fifth[lab]'          # also needs the opa and terraform programs, see README.md
+cd fifth
+pytest                              # about two minutes
+TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py     # also 2/4, 3/4 and 4/4: all 1,644 AWS managed policies
+python lab/clouds.py                # Google Cloud and Azure, simulated
+python lab/run.py --kube-bin DIR    # AWS (needs LocalStack 4.14.0 in Docker) and Kubernetes, see README.md
+python lab/weekly.py --log /tmp/trimguard-lab/cloudtrail.json
+```
+
+All of these passed with this version. If Terraform's registry is blocked, download the providers from
+releases.hashicorp.com into a filesystem mirror. For an offline Google plan set `GOOGLE_OAUTH_ACCESS_TOKEN=x`.
+
+## What is left
+
+* Not tried: any live cloud account, the sample GitHub Actions workflow on GitHub, `--advice` with a real model
+  (only a fake local server).
+* Not covered: Oracle, Alibaba and IBM Cloud; narrowing the scope of Google Cloud and Azure grants. See Limits in README.md.
+* No Google Cloud emulator was used. Running floci-gcp was refused by the safety check in the earlier session, as
+  was fakecloud for AWS. Do not work around that; `lab/clouds.py` replaces them.

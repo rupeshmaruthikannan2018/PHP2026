@@ -206,3 +206,20 @@ class Principal:
     boundary: list[Statement] | None = None
     groups: list[str] = field(default_factory=list)
     tags: dict = field(default_factory=dict)
+
+
+# ---- what a reviewer should see first ------------------------------------------
+_POWER = re.compile(r"iam|authorization|secret|password|key|credential|token|actas|passrole", re.I)
+_LOOKS = re.compile(r"(^|[.:/])(get|list|describe|read|search|lookup|view|check|batchget)[^./:]*$", re.I)
+
+
+def rank(action: str) -> tuple:
+    """The permissions a reviewer should see first: those that hand out access, then deletes, then the rest."""
+    if _LOOKS.search(action):
+        return 3, action
+    return 0 if _POWER.search(action) else 1 if "delete" in action.lower() else 2, action
+
+
+def severe(action: str) -> bool:
+    """Worth taking away even when it is the only thing nobody uses."""
+    return rank(action)[0] < 2

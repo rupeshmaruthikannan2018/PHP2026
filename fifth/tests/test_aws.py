@@ -248,6 +248,19 @@ resource "aws_iam_role_policy_attachment" "power" {
     assert c.tier == "review" and c.proof["proved"] and [s.actions for s in c.after] == [("s3:GetObject",)]
 
 
+def test_one_unused_delete_in_a_small_managed_policy_is_worth_a_change(shop):
+    tf = role(allow("s3:GetObject", '"arn:aws:s3:::data/*"')) + '''
+resource "aws_iam_role_policy_attachment" "clusters" {
+  role       = aws_iam_role.app.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSElasticBeanstalkRoleECS"
+}
+'''
+    calls = ("CreateCluster", "RegisterTaskDefinition", "DeregisterTaskDefinition")
+    result, _ = shop(tf, [event("app", "s3", "GetObject", GET), *(event("app", "ecs", n) for n in calls)])
+    c = policy_change(result)
+    assert c.kind == "replace-managed" and verdicts(c)["ecs:DeleteCluster"] == "unused"
+
+
 def test_anonymous_readers_stop_the_public_block(shop):
     tf = 'resource "aws_s3_bucket" "b" {\n  bucket = "data"\n}\n'
     anon = {**event("x", "s3", "GetObject", GET), "userIdentity": {"type": "AWSAccount", "accountId": "anonymous"}}

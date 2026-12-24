@@ -1,3 +1,3 @@
 """TrimGuard: proves which cloud permissions are unused, then removes them in a Terraform pull request."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

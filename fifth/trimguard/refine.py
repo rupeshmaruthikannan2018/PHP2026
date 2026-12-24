@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
 from . import catalog, hcl
-from .iam import Statement, as_list, covers, expand, match_action, match_resource, parse_policy, touches
+from .iam import Statement, as_list, covers, expand, match_action, match_resource, parse_policy, severe, touches
 from .tfmodel import is_unknown
 
 USED, UNUSED, BLIND, KEEP, ASSUMED = "used", "unused", "blind", "keep", "assumed"
@@ -485,7 +485,7 @@ class Refiner:
             after += self.groups(replace(s, sid=""), verdicts, used, known)
         gone = [d for d in decisions if d.verdict in (UNUSED, ASSUMED)]
         if not any(catalog.level(d.action) in "PW" for d in gone if catalog.canonical(d.action)) or \
-                (size < 50 and len(gone) < size / 2):
+                (size < 50 and len(gone) < size / 2 and not any(severe(d.action) for d in gone)):
             self.skipped.append(Skipped(title, "this AWS managed policy is already close to what is used",
                                         "nothing-to-do"))
             return

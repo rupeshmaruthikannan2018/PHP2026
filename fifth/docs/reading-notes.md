@@ -31,9 +31,11 @@ is the problem TrimGuard works on.
 | [IAM-PolicyRefiner](https://dl.acm.org/doi/10.1145/3649852) (D'Antoni et al., OOPSLA 2024) | Refines policies from logs, with an SMT check; 76% of actions removed on average over 11 real roles | Assumes the log is complete; outputs policy JSON, not a code change |
 | [Restricter](https://arxiv.org/abs/2601.14582) | Tightens Cedar rules by synthesis | Cedar only |
 | IAM Policy Autopilot (AWS, 2026) | Reads application source to propose a first policy | Static analysis, no runtime evidence, for new code |
-| [arXiv 2503.11573](https://arxiv.org/abs/2503.11573) | Tests policies written by GPT-4; 83.8% of requests judged correctly | A reason not to let a model write the policy. TrimGuard uses none |
+| [arXiv 2503.11573](https://arxiv.org/abs/2503.11573) | Tests policies written by GPT-4; 83.8% of requests judged correctly | A reason not to let a model write the policy. TrimGuard lets one explain, never decide |
 | [AirIAM](https://github.com/bridgecrewio/AirIAM), [Repokid](https://github.com/Netflix/repokid), [CloudTracker](https://github.com/duo-labs/cloudtracker) | Remove or list unused AWS permissions | AirIAM writes new Terraform instead of editing yours; none proves the result |
 | [PMapper](https://github.com/nccgroup/PMapper), [Cloudsplaining](https://github.com/salesforce/cloudsplaining) | Find routes to admin, or risky policies | Report only |
+| Google IAM Recommender and policy insights | Suggests a smaller role from 90 days of use | Google Cloud only; insights need a paid Security Command Center tier. No code change. TrimGuard reads its insights as evidence |
+| CIEM products (Wiz, Tenable, CyberArk) | Show unused rights across clouds | Commercial and need a connected account; judged from their public pages only, not tried |
 | [audit2rbac](https://github.com/liggitt/audit2rbac), KIEMPossible, kube-chainsaw, KubeHound | The same ideas for Kubernetes | audit2rbac writes new roles; the others report |
 | [pathfinding.cloud](https://pathfinding.cloud) | 65 known AWS escalation routes, 27 of them missed by the open tools it checked | Source for the graph's escalation rules |
 
@@ -70,3 +72,25 @@ Each of these would have removed something in use, and has a test now.
 The event reader was also run on 445 sample events from the public tests of
 [panther-analysis](https://github.com/panther-labs/panther-analysis). None failed to parse. They are not
 copied here; the tests use made-up values in the same shapes.
+
+## Google Cloud and Azure (December 2026)
+
+Read: Google's pages on Data Access logs and the audit pages of Storage, Pub/Sub, Secret Manager, KMS, SQL, Run,
+Functions, GKE, Logging, DNS and Artifact Registry, custom roles, quotas and policy insights; Microsoft's pages on the
+Activity Log and its schema, custom roles, Blob Storage logs and linked access checks.
+
+| | Google Cloud | Azure |
+|---|---|---|
+| Always logged | Admin Activity | control-plane writes, deletes and actions, kept 90 days |
+| Off by default | Data Access (reads and data work), except some BigQuery | resource logs (blob, vault) |
+| Never logged | publishing and pulling Pub/Sub messages, writing log entries, access by `allUsers` | reads in the Activity Log; requests refused for lack of permission; checks on a second resource such as `subnets/join/action` |
+| Custom role limits | 3,000 permissions, 64 KB, 300 per project | 5,000 per tenant; not on a single resource; no data actions on a management group |
+
+What that changed in the code:
+
+* A read or join that a broad role gives is kept even when its service looks idle, because silence proves nothing.
+* Google's own insights count as evidence when supplied; a permission it only infers is kept, not called used.
+* The audit pages of Compute Engine, BigQuery and Resource Manager could not be read in full, so their unclear
+  permissions count as "the logs cannot show it" and are kept.
+* A few unused permissions in a small role used to be left as "close enough". The lab showed that one of them can be
+  the delete that wipes a file store, so deletes and rights over access now always count.

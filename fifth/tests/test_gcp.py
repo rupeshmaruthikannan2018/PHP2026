@@ -93,7 +93,9 @@ def test_exempted_member_is_not_judged_by_logs_that_skip_it(cloud):
     skip = '    exempted_members = ["serviceAccount:worker@shop-prod.iam.gserviceaccount.com"]\n'
     r, _ = cloud("gcp", PROJECT + audit(exempt=skip) + account("worker", "roles/storage.objectAdmin"),
                  every("worker", "storage.objects.create", log="data_access"))
-    assert not r.changes
+    v = verdicts(one(r))
+    assert v["storage.objects.delete"] == v["storage.objects.get"] == v["storage.folders.delete"] == "blind"
+    assert {a for a, x in v.items() if x == "unused"} == {f"storage.managedFolders.{x}" for x in ("create", "delete", "update")}
 
 
 def test_data_logs_switched_on_late_need_a_person(cloud):
@@ -298,3 +300,47 @@ def test_damaged_and_odd_entries_do_not_stop_the_reader(tmp_path):
     (tmp_path / "x.json").write_text("\n".join(lines))
     u = gcp.read(tmp_path)
     assert isinstance(u, Usage) and u.events == 2 and u.nameless == 1 and u.malformed == 3 and len(u.seen) == 1
+
+
+def again(tmp_path, result, tf, events, name="gcp"):
+    """Merge `result`, let `events` happen, then run --restore with the report of the first run."""
+    from trimguard import report
+    from trimguard.engine import Inputs
+    from trimguard.restore import run as give_back
+    (tmp_path / "report.json").write_text(json.dumps(report.data(result, tmp_path, "")))
+    src = tmp_path / "merged"
+    src.mkdir(exist_ok=True)
+    (src / "main.tf").write_text(tf)
+    (tmp_path / "later.json").write_text(json.dumps(events))
+    r = give_back(Inputs(terraform=src, clouds=(name,), **{f"{name}_logs": tmp_path / "later.json"}),
+                  tmp_path / "report.json")
+    return r, r.files.get(str((src / "main.tf").resolve()), tf)
+
+
+def test_a_refused_permission_comes_back_and_only_that_one(cloud, tmp_path):
+    first, tf = cloud("gcp", PROJECT + account("builder", "roles/editor"), every("builder", "compute.instances.create"))
+    assert '"compute.instances.delete"' not in tf
+    refused = [gcp_event("builder", "compute.instances.delete", day=125, granted=False),
+               gcp_event("builder", "resourcemanager.projects.setIamPolicy", day=125, granted=False),  # never had it
+               gcp_event("stranger", "compute.disks.delete", day=125, granted=False)]
+    r, back = again(tmp_path, first, tf, refused)
+    c = one(r)
+    assert not c.blocked, c.blocked
+    assert [d.action for d in c.decisions] == ["compute.instances.delete"] and c.tier == "review"
+    assert '"compute.instances.delete"' in back and "setIamPolicy" not in back and "compute.disks.delete" not in back
+    r, _ = again(tmp_path, first, back, refused)
+    assert not r.changes
+
+
+def test_given_back_permission_is_not_removed_by_the_next_run(cloud):
+    role = '''
+resource "google_project_iam_custom_role" "r" {
+  role_id     = "r"
+  title       = "r"
+  permissions = ["compute.instances.start", "compute.instances.stop", "compute.instances.delete"]
+}
+'''
+    r, _ = cloud("gcp", PROJECT + role + account("w", "google_project_iam_custom_role.r.id"),
+                 every("w", "compute.instances.start") + [gcp_event("w", "compute.instances.delete", granted=False)])
+    v = verdicts(one(r))
+    assert v["compute.instances.delete"] == "keep" and v["compute.instances.stop"] == "unused"

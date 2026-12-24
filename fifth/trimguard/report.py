@@ -6,6 +6,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from .iam import rank
+
 PAGE = Path(__file__).with_name("report.html")
 
 
@@ -38,17 +40,6 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
         "findings": [{**f, "file": _rel(f["file"], base)} for f in result.findings],
         "warnings": result.warnings, "notes": result.notes, "terraform_plan": plan,
         "paths": [{**p, "closed": (p["start"], p["goal"]) not in still} for p in result.paths_before]}
-
-
-_POWER = re.compile(r"iam|authorization|secret|password|key|credential|token|actas|passrole", re.I)
-_READS = re.compile(r"(^|[.:/])(get|list|describe|read|search|lookup|view|check|batchget)[^./:]*$", re.I)
-
-
-def rank(action: str) -> tuple:
-    """The permissions a reviewer should see first: those that hand out access, then deletes, then the rest."""
-    if _READS.search(action):
-        return 3, action
-    return 0 if _POWER.search(action) else 1 if "delete" in action.lower() else 2, action
 
 
 def _owners(c) -> list:

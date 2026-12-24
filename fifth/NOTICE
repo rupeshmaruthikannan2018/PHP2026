@@ -1,4 +1,4 @@
-TrimGuard bundles two data files, built by tools/build_catalog.py.
+TrimGuard bundles four data files, built by tools/build_catalog.py and tools/build_clouds.py.
 
 trimguard/data/catalog.json.gz
   AWS action, resource and condition names from Policy Sentry
@@ -10,5 +10,19 @@ trimguard/data/managed.json.gz
   Text of the AWS managed policies as collected by Moto
   (https://github.com/getmoto/moto), Copyright Steve Pulec and contributors, Apache License 2.0.
 
-MIT licence: https://github.com/salesforce/policy_sentry/blob/master/LICENSE
+trimguard/data/gcp.json.gz and trimguard/data/azure.json.gz
+  Permissions and roles of Google Cloud and Azure from iam-dataset, version 0.0.0-20261013161607-9aa5d819b267
+  (https://github.com/iann0036/iam-dataset), Copyright (c) 2021 Ian Mckay, MIT licence:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright
+  notice and this permission notice shall be included in all copies or substantial portions of the Software. THE
+  SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+  WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+  COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+MIT licence of Policy Sentry: https://github.com/salesforce/policy_sentry/blob/master/LICENSE
 Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

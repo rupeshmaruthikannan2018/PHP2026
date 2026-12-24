@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
 from . import hcl
-from .iam import Statement, match_action
+from .iam import Statement, match_action, severe
 from .refine import (
     ASSUMED,
     BLIND,
@@ -235,7 +235,8 @@ class RoleRefiner:
         if not any(kept):
             self._delete(g, role, title, flat)
             return
-        if not any(map(self.m.is_write, gone)) or (len(flat) < 50 and len(gone) < len(flat) / 2):
+        if not any(map(self.m.is_write, gone)) or (
+                len(flat) < 50 and len(gone) < len(flat) / 2 and not any(map(severe, gone))):
             self.skipped.append(Skipped(title, "this role is already close to what is used", "nothing-to-do"))
             return
         change = self._change(g, title, g.block, g.principals, role, flat)
@@ -290,6 +291,8 @@ class RoleRefiner:
             return
         change = self._change(role, title, role.row["block"], principals, role, flat)
         change.kind = "role"
+        change.notes.append("Only the grants in this code were looked at. If the role is also given out by hand or in "
+                            "other code, check those too.")
         try:
             change.edits = self.m.write_custom(role, after)
         except ValueError as err:
@@ -401,13 +404,3 @@ def check(again: Model, changes):
             c.blocked = "the edited file does not say what was planned"
             continue
         c.pairs = [(old, [replace(s, sid="") for s in new]) for (old, _), new in zip(c.pairs, found.planes)]
-
-
-def requests(change: Change, usage, names_before) -> list[list[dict]]:
-    """Logged calls per plane that the old role allowed."""
-    calls = defaultdict(int)
-    for (p, a, _), n in usage.seen.items():
-        if p in change.principals:
-            calls[a] += n
-    return [[{"action": a, "resource": None, "count": calls[a]} for a in sorted(calls) if a in names]
-            for names in names_before]

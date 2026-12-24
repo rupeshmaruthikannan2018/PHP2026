@@ -208,3 +208,11 @@ def test_other_shape_of_the_activity_log(tmp_path):
 def test_odd_entries_do_not_stop_the_reader(tmp_path, entry):
     (tmp_path / "a.json").write_text(json.dumps([entry, azure_event("a", VM + "write")]))
     assert len(azure.read(tmp_path).seen) == 1
+
+
+def test_one_unused_delete_in_a_small_role_is_worth_a_change(cloud):
+    """Size alone must not hide the permission that can wipe everything."""
+    tf = GROUP + ACCOUNT + LOGGED + identity("app", "Storage Blob Data Owner", "azurerm_storage_account.files.id")
+    events = every("app", VM + "start/action") + [blob("app", k, d) for d in DAYS for k in ("read", "write")]
+    r, after = cloud("azure", tf, events)
+    assert verdicts(one(r))[BLOB + "delete"] == "unused" and not one(r).blocked and "Data Owner" not in after

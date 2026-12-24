@@ -70,7 +70,7 @@ if(how.length)app.append(el('p','sub','What the logs record comes from: '+how.jo
 if(R.terraform_plan)app.append(el('p',R.terraform_plan.ok?'ok':'no',R.terraform_plan.ok?`Terraform's own plan agrees: ${R.terraform_plan.changes.length} resources change and nothing else.`:'Terraform disagrees: '+R.terraform_plan.problems.join('; ')));
 if(present.length>1){const f=el('fieldset','pick',el('legend','','Show'));['all',...present].forEach(c=>{const b=el('button','',c==='all'?'All clouds':NAMES[c]);b.type='button';b.setAttribute('aria-pressed',c===pick);b.onclick=()=>{pick=c;draw();root.querySelector('.pick [aria-pressed=true]').focus()};f.append(b)});app.append(f)}
 const sum=k=>present.filter(inside).reduce((n,c)=>n+((C[c]||{})[k]||0),0),routes=(f,shutOnly)=>paths.filter(p=>f(p)&&!(shutOnly&&p.closed)).length;
-function bars(title,a,b){const m=Math.max(a,b,1);const row=(name,v,c)=>{const f=el('div','fill');f.style.width=`calc((100% - 70px)*${v/m})`;f.style.background=c;return el('div','bar',name,el('div','track',f,el('b','',num(v))))};
+function bars(title,a,b){if(!a&&!b)return null;const m=Math.max(a,b,1);const row=(name,v,c)=>{const f=el('div','fill');f.style.width=`calc((100% - 70px)*${v/m})`;f.style.background=c;return el('div','bar',name,el('div','track',f,el('b','',num(v))))};
  return el('div','',el('h3','',title),row('Before',a,'var(--old)'),row('After',b,'var(--accent)'))}
 app.append(el('div','bars',bars('Permissions the changed policies grant',sum('granted_before'),sum('granted_after')),bars('Of those, able to change something',sum('write_before'),sum('write_after')),bars('Routes to administrator',routes(p=>p.admin),routes(p=>p.admin,true)),bars('All routes to administrator or sensitive data',routes(p=>true),routes(p=>true,true))));
 function listing(items,render,first,noun){const box=el('div','box');items.slice(0,first).forEach(i=>box.append(render(i)));
@@ -86,7 +86,7 @@ function change(c){const d=el('details','');const word=c.blocked?'Blocked':c.tie
   const pts=[];if(c.blocked)pts.push('Blocked: '+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));c.notes.forEach(n=>pts.push(n));
   if(!c.blocked&&c.kind!=='harden'){pts.push('Proved that it allows nothing new.');pts.push(`${num(c.replayed)} distinct logged requests replayed, ${c.broken} would be refused.`);
    if(c.backtest.cutoff)pts.push(c.backtest.missed.length?`A run on ${c.backtest.cutoff} would have broken ${c.backtest.missed.length} later calls.`:`A run on ${c.backtest.cutoff} would have broken nothing that came after it.`)}
-  const tip=A&&A.items[c.title];if(tip)i.append(el('div','advice',el('div','state','AI advice from '+A.model+', not a check'),el('p','',tip.summary),tip.question?el('p','','Ask the owner: '+tip.question):null));
+  const tip=A&&A.items[c.title];if(tip)i.append(el('div','advice',el('div','state','AI advice from '+A.model+', not a check'),el('p','',tip.summary),el('p','','If a removed permission is needed after all, the cost looks '+tip.risk+'.'),tip.question?el('p','','Ask the owner: '+tip.question):null));
   if(pts.length)i.append(el('ul','',...pts.map(x=>el('li','',x))));
   if(c.diff){const pre=el('pre','');c.diff.split('\n').forEach(l=>pre.append(el('span',l[0]==='+'?'a':l[0]==='-'?'d':l[0]==='@'?'h':'',l||' ')));i.append(pre)}
   if(c.decisions.length){const t=el('table','',el('thead','',el('tr','',...['Permission','Verdict','Why','Calls','Last used'].map(x=>el('th','',x)))));const b=el('tbody','');
