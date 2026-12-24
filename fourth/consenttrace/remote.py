@@ -37,7 +37,7 @@ ROLES = {
     "manager": {
         "trainer": {"ping", "record", "latest", "publish"},
         "evidence": {"heads", "snapshots", "artefact", "artefacts", "notices", "revoked_at",
-                     "withdrawn_ids", "counts", "history", "ending",
+                     "withdrawn_ids", "counts", "history", "ending", "ended",
                      "versions"},
         "desk": {"issue_many", "revoke", "refuse", "add_notice", "publish", "latest"},
     },

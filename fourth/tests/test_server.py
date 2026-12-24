@@ -230,3 +230,23 @@ def test_every_text_on_the_personal_page_is_translated():
     for words in WORDS.values():
         for english, other in words.items():
             assert set(re.findall(r"\{\d\}", english)) == set(re.findall(r"\{\d\}", other)), english
+
+
+def test_a_connected_system_can_only_ask_and_confirm(client):
+    call, run = client
+    _, _, who = someone_trained(run)
+    made = call("/api/system", {"run": "health", "name": "Hospital"})[1]
+    key = {"X-Token": made["key"]}
+    assert call(f"/api/status?consent={who}", headers=key)[1]["live"]
+    call("/api/request", {"run": "health", "kind": "erasure", "id": who})
+    assert call(f"/api/status?consent={who}", headers=key)[1]["why"] == "withdrawn"
+    events = call("/api/events?id=someone-else", headers=key)[1]["events"]
+    assert [e["consentId"] for e in events] == [who]
+    assert call("/api/events", {"events": [events[0]["id"]]}, key)[1]["confirmed"] == 1
+    assert call("/api/events", headers=key)[1]["events"] == []
+    for path, body in (("/api/state", None), ("/api/person?id=" + who, None), ("/api/rebuild", {})):
+        assert call(path, body, key)[0] == 403
+    assert made["key"] not in json.dumps(call("/api/duties?run=health")[1])
+    assert call("/api/system-remove", {"run": "health", "id": made["id"]})[0] == 200
+    assert call(f"/api/status?consent={who}", headers=key)[0] == 401
+    assert call("/api/system", {"run": "health", "name": "x", "url": "http://x.example"})[0] == 409

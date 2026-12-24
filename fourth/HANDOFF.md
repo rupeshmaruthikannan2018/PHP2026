@@ -1,6 +1,6 @@
 # Handoff
 
-State on 24 December 2026, for anyone (or any new Claude session) continuing this work.
+State on 25 December 2026, for anyone (or any new Claude session) continuing this work.
 
 - **Repository:** `rupeshmaruthikannan2018/PHP2026`, folder `fourth/`
 - **Branch:** `claude/project-thread-1m9f4h`
@@ -28,15 +28,17 @@ keep its four pages, and check it at 360 px width and in dark mode.
 
 Consent tracing for every batch, an independent auditor, rebuilds after withdrawal, use limits,
 renewal, proof of removal, rebuild plan, personal links in three languages, timed duties, lawful
-demands, rights and breach duties, and the four-page dashboard.
+demands, rights and breach duties, and the four-page dashboard. Then, after comparing with more
+products: your own data files (`project.py`, `docs/OWN_DATA.md`), connected systems (`systems.py`,
+`docs/CONNECT.md`), a preview before withdrawing, a printable page, and language files (`languages.py`).
 
 ## Left
 
 - The owner's review and merge of the pull request.
 - A run on the owner's own Windows laptop.
 - A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3).
-- Reading what could not be opened: GitHub `consent-managed-ai` and `consent-pep`, the VERIDP paper,
-  and US patent 12,613,942. Make no "first" claim before that.
+- Reading what could not be opened: GitHub `consent-managed-ai` and openmed pull request 5863, the
+  VERIDP paper, and US patent 12,613,942. Make no "first" claim before that.
 - Optional: sending reminders by SMS or email, and secure hardware for providers.
 
 No API key or password is needed or stored.

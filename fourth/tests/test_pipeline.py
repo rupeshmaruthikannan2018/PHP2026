@@ -113,7 +113,9 @@ def test_revocation_blocks_then_remediation_clears(make_run):
         run.coordinator.release()
     assert run.coordinator.react()[0] == 1 and provider.custody(unit)["state"] == "sealed"
     assert audit(run).ok, failing(audit(run))
-    assert run.coordinator.store.get("synthetic", "rows") is None
+    # About one invented person in ten never allowed synthetic data, so theirs stays in use.
+    allowed = "synthetic" in run.manager.history(consent_id)[0]["permission"]["uses"]
+    assert (run.coordinator.store.get("synthetic", "rows") is None) == allowed
     report = run.coordinator.remediate()
     assert list(report["rebuilt"]) == ["0"]
     result = audit(run)

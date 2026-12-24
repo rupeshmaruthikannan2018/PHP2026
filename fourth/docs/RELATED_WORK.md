@@ -1,6 +1,6 @@
 # Rules, related work and the gap
 
-Researched on 24 December 2026.
+Researched on 24 and 25 December 2026.
 
 ## What the official documents ask for
 
@@ -67,12 +67,40 @@ the steps between raw data and training input are only partly verifiable.
 | [Privy by IDfy](https://www.privybyidfy.com/products/consent-governance) | Yes | Not mentioned | Not mentioned | Not mentioned | Not mentioned | Not mentioned | Not mentioned |
 | [Transcend](https://transcend.io/blog/ai-auditability-can-you-trace-your-training-data) | Yes, "do not train" choice | Per dataset | Not mentioned | Not mentioned | Not mentioned | Not mentioned | Not mentioned |
 | [LLMConsent](https://dev.to/bassrehab/we-need-a-consent-layer-for-ai-and-im-trying-to-build-one-29ej) | Yes, a proposed standard | No | A flag, no method | No | No | No | No |
+| [consent-pep](https://github.com/d4nish01/consent-pep) | Yes | No, it does not cover training | No | No | No | No | Signed receipts, hash-chained log |
+| [ConsentML](https://github.com/KaranamLokesh/consentml) | Yes | Per training run | Lists the affected models, no retraining | No | No | No | Hash-chained log, own check |
+| [FL-Net](https://arxiv.org/pdf/2609.20650) | No, each site approves | Per-patient logging | No | No | Yes | No | No |
 | [Individualized DP-SGD](https://proceedings.neurips.cc/paper_files/paper/2023/file/3cbf627fa24fb6cb576e04e689b9428b-Paper-Conference.pdf) | A privacy level per person | No | No | Yes, per person | No | Privacy level, not a count | No, people must trust the trainer |
 
 **Lethe is the nearest neighbour.** It is a hackathon project that also splits data into parts,
 retrains only the affected part, and issues a deletion certificate with a separate checker. We
 reached the same basic idea because both follow SISA. It fine-tunes a small language model, which we
 do not. We add consent, several organisations, privacy noise, a budget and an outside auditor.
+
+**The two next nearest.** consent-pep checks a signed consent before each use, refuses with a reason,
+and passes a withdrawal on to processors. It is a service without a web page, and does not touch
+training. ConsentML records which people were behind each model, and shows what a withdrawal affects
+before you confirm it. It stops there: retraining is left to you.
+
+**Paid platforms.** We read vendor and comparison pages for
+[Redacto, OneTrust, Securiti, Privy, Consentin, TrustArc and Consently](https://redacto.ai/blogs/consent-management-platform-india),
+and a second [comparison of DPDP tools](https://protectcomply.com/blog/best-dpdp-platform-in-india/).
+They are far ahead in languages, scale, website banners, integrations and support. None of these
+pages mentions tying a consent to an AI training batch, or retraining after a withdrawal. The pages
+are partly marketing, and we did not try the products.
+
+### What others had and we did not
+
+| Seen in | Feature | Now here |
+|---|---|---|
+| ConsentML, paid platforms | Work on your own data and bring in earlier consents | Yes, from a settings file and CSV files. No direct database connection. |
+| consent-pep, Redacto, Consentin | Tell other systems about a withdrawal, with follow-up | Yes, signed messages repeated until confirmed |
+| Privy, Consentin, consent-pep | Let other software ask if a consent is live | Yes, with a key per system |
+| ConsentML | Show what a withdrawal affects before confirming | Yes, on the person's own page, in their language |
+| ConsentML | A file per person to print | Yes, print or save as PDF |
+| Consentin, Redacto, Consently | 22 or more languages | Partly. Three are included and others are added by file, after translation. |
+| Redacto, Privy | Consent by a parent | No. Children are refused. |
+| Paid platforms | Website banners, mobile kits, phone calls, finding data across a company | No. These are outside the goal of this project. |
 
 Other things we read:
 
@@ -95,11 +123,14 @@ We saw a summary of its first claim. It looks different from what we do, but we 
 lawyers. We could not read US 12,613,942 ("Manage training data in AI"). **Ask a patent attorney
 before selling this.**
 
-**Not read.** GitHub limited our page reader, so two projects with similar aims are not compared:
-[consent-managed-ai](https://github.com/likithkumarkillamsetty/consent-managed-ai) and
-[consent-pep](https://github.com/d4nish01/consent-pep). The search listing describes consent-pep as
-an enforcement point with signed consents, revocation and receipts, and does not mention training. A
-paper named [VERIDP](https://eprint.iacr.org/2026/542.pdf) and an
+We also saw only the titles of several older US patents on consent management in general, such as
+11,928,241 and 12,353,596.
+
+**Not read.** GitHub limited our page reader, so
+[consent-managed-ai](https://github.com/likithkumarkillamsetty/consent-managed-ai) is not compared,
+nor is a change to openmed named
+["Record consent withdrawal across private rounds"](https://github.com/maziyarpanahi/openmed/pull/5863),
+whose title is close to our subject. A paper named [VERIDP](https://eprint.iacr.org/2026/542.pdf) and an
 [article on blockchain patient consent](https://pmc.ncbi.nlm.nih.gov/articles/PMC13378124/) also did
 not open. Check these before claiming to be first at anything.
 

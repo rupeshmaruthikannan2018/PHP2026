@@ -31,6 +31,13 @@ python -m consenttrace serve --open
 Tested on Windows Server (Python 3.11 and 3.13, with Microsoft Edge) and Linux (3.13) by the
 [workflow](../.github/workflows/fourth.yml). Macs are untested.
 
+## Use your own data
+
+`start.bat template --out my-project` writes a small example project: one settings file and one CSV
+file per organisation. Put your data in it, then drop the folder on `start.bat`. Existing consents
+come in with their dates, languages and limits, and rows without one are refused. See
+[docs/OWN_DATA.md](docs/OWN_DATA.md).
+
 ## Other ways to use it
 
 | | On Windows | Elsewhere |
@@ -78,8 +85,9 @@ On that page a person can:
 - **Set a limit**, such as at most 2 or 5 training steps. It counts every rebuild too.
 - **Say no to synthetic data** while still allowing training.
 - **Renew or change the consent.** The notice is shown again, and a reminder appears for the last 30 days.
-- **Withdraw**, and then **get a proof of removal** that the auditor signs once the model is rebuilt.
+- **Withdraw**, after seeing what that will change, and then **get a proof of removal** that the auditor signs once the model is rebuilt.
 - **Download a receipt** that `verify.py` checks offline, or a record in a standard format.
+- **Print the page** or save it as a PDF.
 - See the record, correct it, and send a grievance with a reference number.
 - Read a breach notice, once the organisation has released it.
 
@@ -95,6 +103,11 @@ The consent manager, the auditor and each provider run as separate programs with
 storage, and calls between them are signed.
 If one provider goes offline, training continues with the rest. If consents are withdrawn while a
 provider is unreachable, the whole model pauses, because nobody can say which parts are affected.
+
+## Your other software
+
+Give another system a key under Duties, Connected systems. It can ask if a consent is live, and it is
+told of each withdrawal, change and end until it confirms. See [docs/CONNECT.md](docs/CONNECT.md).
 
 ## Legal duties it covers
 
@@ -124,7 +137,8 @@ Software alone cannot close these:
 - **Truth at the source.** The program proves what was recorded. It cannot tell whether the person
   who ticked the box was really that person, or whether a hospital entered the right value. A real
   service needs a login or e-signature. In the demo all people and consents are invented.
-- **Copies outside the system,** such as backups or the provider's own patient records.
+- **Copies outside the system,** such as backups or the provider's own patient records. Connected
+  systems are told to stop, but the program cannot see whether they do.
 - **Legal compliance itself.** Registration, appointing officers, sending notices and a lawyer's
   opinion are yours. The Hindi and Tamil wording needs a native reviewer.
 
@@ -135,6 +149,9 @@ And these are limits of this version:
   one, which stops the old one. A public service would add a login.
 - Timed duties run only while the program is running. They catch up when it starts again.
 - A proof of removal covers the model released here, not copies someone took earlier.
+- Three languages are included. More can be [added by file](languages/README.md), but each needs a
+  translator. Some paid products list all 22 scheduled languages.
+- There is no consent flow for parents. Children are refused in the demo and in your own projects.
 - Models are small: logistic regression and a one-layer neural network. The auditor redoes all the
   training, so its cost grows with the model.
 - Names in notes can be missed. That is why notes are discarded and never reach training.
@@ -152,6 +169,8 @@ required. This has been tested between programs on one computer, not across a re
 ## Documents
 
 - [docs/RELATED_WORK.md](docs/RELATED_WORK.md): the rules, the existing projects, and the gap
+- [docs/OWN_DATA.md](docs/OWN_DATA.md): use your own files
+- [docs/CONNECT.md](docs/CONNECT.md): connect other software
 - [docs/RESULTS.md](docs/RESULTS.md): measurements and how to repeat them
 
 ## Tests

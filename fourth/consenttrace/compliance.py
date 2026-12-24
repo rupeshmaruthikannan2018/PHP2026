@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
+from .notice import TEXT
+
 IST = timezone(timedelta(hours=5, minutes=30))
 MET, PART, YOURS = "Built in", "Partly", "Yours to do"
 
@@ -15,15 +17,23 @@ def rows(run):
     late = sum(r["late"] for r in desk)
     p, keep = c["privacy"], c["retention"]
     fair = release and release["fair"]
+    sector = run.spec.get("sector", run.scenario)
+    groups = " and ".join(c["fairness"]["groups"]) or "no group"
+    systems, origin = run.systems.listing(), run.coordinator.store.get("meta", "origin", {})
     return [
         ["DPDP Act s.5, Rules r.3", "A clear, itemised notice on its own, with ways to withdraw, use rights and complain",
-         MET, "Shown before consent, in English, Hindi and Tamil. The exact text is kept and its hash is inside each consent. Have the wording reviewed, and add other languages your users need."],
+         MET, f"Shown before consent, in {' and '.join(', '.join(TEXT[c]['name'] for c in run.languages).rsplit(', ', 1))}. The exact text is kept and its hash is inside each consent. Have the wording reviewed, and add other languages your users need."],
         ["DPDP Act s.6(1), 6(4), 6(6)", "Specific consent, as easy to withdraw as to give",
          MET, f"{counts['given']} consents given (renewals count again), {counts['refused']} refusals recorded, {counts['withdrawn']} withdrawn. Checked again for every batch. People can also limit how many training steps use their record, and refuse synthetic data separately. Withdrawal takes two presses, fewer than giving consent, and stops use at once."],
         ["DPDP Act s.6(10)", "Be able to prove notice and consent",
          MET, "The audit file holds the signed consents and notices. Anyone can check it offline."],
         ["MeitY consent management requirements 2025 (not binding)", "Renew and change consents, remind before they end, reference numbers, escalate grievances",
          PART, f"{len(run.ending())} consents end within 30 days, and each person sees a reminder on their page. A renewal shows the notice again. A grievance goes to the Data Protection Officer when two thirds of its time is used. Sending reminders by SMS or email is yours."],
+        *([["DPDP Act s.5(2)", "For consents given earlier, send a fresh notice as soon as you can",
+            PART, "These consents were brought in from your own files with the words shown at the time. Give each person their page link, where the full notice and all choices are ready. That the files are true is yours to vouch for."]]
+          if origin.get("own") else []),
+        ["DPDP Act s.6(6), s.8(7)(b)", "Make processors and other systems stop too when a consent is withdrawn",
+         PART, f"{len(systems)} connected systems are told of each withdrawal, change and end, and {sum(s['waiting'] for s in systems)} messages wait for confirmation. Connecting every system that holds a copy is yours."],
         ["ISO/IEC TS 27560:2023", "Consent records and receipts in a common format",
          PART, "Each person's record downloads as JSON-LD in the W3C vocabulary, following its published guide. It was not checked against the ISO text or by a certifier."],
         ["DPDP Act s.6(9), Rules r.4 and First Schedule", "A registered consent manager, seven years of records, no access to the data",
@@ -51,12 +61,13 @@ def rows(run):
         ["CERT-In directions 2022", "Report incidents within 6 hours, keep logs for 180 days in India, synchronise clocks",
          PART, "The 6-hour deadline is tracked and a report is drafted. Sending it, clock synchronisation and server location are yours."],
         *([["ICMR AI ethics guidelines 2023", "Test for bias, keep humans in control, remove data on opt-out, ethics committee",
-            PART, f"Scores are compared by {' and '.join(c['fairness']['groups'])} at each release, and the last one {'passed' if fair else 'needs a look: the gap is wider than the contract allows'}. Ethics approval and a doctor's final say are yours."]]
-          if run.scenario == "health" else
+            PART, f"Scores are compared by {groups} at each release, and the last one {'passed' if fair else 'needs a look: the gap is wider than the contract allows'}. Ethics approval and a doctor's final say are yours."]]
+          if sector == "health" else
           [["RBI Digital Lending Directions 2025", "Need-based collection with explicit consent, revoke and delete, storage in India",
-            PART, f"Only the contract's fields are kept. Scores are compared by {' and '.join(c['fairness']['groups'])} at each release, and the last one {'passed' if fair else 'needs a look: the gap is wider than the contract allows'}. The published privacy policy and storage in India are yours."],
+            PART, f"Only the contract's fields are kept. Scores are compared by {groups} at each release, and the last one {'passed' if fair else 'needs a look: the gap is wider than the contract allows'}. The published privacy policy and storage in India are yours."],
            ["RBI Account Aggregator directions", "Standard consent with parties, purpose and dates, logged and revocable",
-            PART, "The consent has these parts. Today's Account Aggregator network has no purpose for AI training, so it cannot carry this consent yet."]]),
+            PART, "The consent has these parts. Today's Account Aggregator network has no purpose for AI training, so it cannot carry this consent yet."]]
+          if sector == "finance" else []),
     ]
 
 

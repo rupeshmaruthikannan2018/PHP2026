@@ -20,12 +20,14 @@ class ConsentError(Exception):
 
 def build_artefact(*, provider, consumer, manager, principal, purpose, fields, created_at,
                    expires_at, notice, status_index, adult=True, guardian=None,
-                   uses=("federated", "synthetic"), max_uses=None, replaces=None):
+                   uses=("federated", "synthetic"), max_uses=None, replaces=None,
+                   source="form"):
     return {
         "type": "ConsentArtefact",
         "version": "1.0",
         "consentId": secrets.token_hex(16),
         "replaces": replaces,
+        "source": source,  # given on our form, or imported from an earlier record
         "createdAt": created_at,
         "consentManager": manager,
         "dataProvider": provider,
@@ -189,6 +191,13 @@ class ConsentManager:
         if artefact is None:
             return []
         return [self._artefacts[c] for c in self._versions[artefact["principal"]["ref"]]]
+
+    def ended(self, since):
+        """Consents that ran out after `since` and were not renewed or withdrawn."""
+        now = self.clock()
+        return [c["consentId"] for c in (self._artefacts[v[-1]] for v in self._versions.values())
+                if since < c["permission"]["expiresAt"] <= now
+                and not is_revoked(self._bits, c["statusIndex"])]
 
     def ending(self, before):
         """Live consents that end before a given time, soonest first."""

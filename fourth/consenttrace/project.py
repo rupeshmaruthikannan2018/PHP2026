@@ -1,0 +1,220 @@
+"""Your own data: a project.json beside one CSV file per organisation.
+
+`python -m consenttrace template --out my-project` writes a working example to change.
+Everything is checked before anything is stored, and a problem names the file and the line.
+"""
+
+import csv
+import json
+import random
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .demo_data import SCENARIOS
+
+IST = timezone(timedelta(hours=5, minutes=30))
+FEWEST = 200  # people with consent. Fewer drown in the privacy noise.
+IDENTITY = ("name", "aadhaar", "phone", "email", "address")
+CONSENT = ("consent", "consent_date", "consent_expires", "language", "max_steps", "synthetic", "adult")
+YES, NO = ("yes", "y", "1", "true"), ("no", "n", "0", "false", "")
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{1,30}")
+
+
+class ProjectError(Exception):
+    pass
+
+
+def need(ok, problem):
+    if not ok:
+        raise ProjectError(problem)
+
+
+def load(path):
+    """Read and check a project file. Returns its name, and adds it to the known scenarios."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / "project.json"
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError as error:
+        raise ProjectError(f"{path} does not exist") from error
+    except ValueError as error:
+        raise ProjectError(f"{path} is not valid JSON: {error}") from error
+    need(isinstance(spec, dict), "project.json must hold one object")
+    for key in ("name", "title", "consumer", "contact", "purpose", "providers", "features", "label",
+                "noticeShown", "purposeText", "fieldText", "useText"):
+        need(spec.get(key), f"project.json needs {key}")
+    name = spec["name"]
+    need(isinstance(name, str) and SLUG.fullmatch(name) and name not in ("health", "finance"),
+         "name must be short, in small letters, digits and dashes, and not health or finance")
+    files = spec["providers"]
+    need(isinstance(files, dict) and len(files) >= 2,
+         "at least two providers are needed, so that neither can read the other's update")
+    for provider in [*files, spec["consumer"]]:
+        need(isinstance(provider, str) and SLUG.fullmatch(provider) and provider not in (
+            "consent-manager", "data-auditor", "consumer", "rights-desk", "retention-officer",
+            "operator"), f"{provider} cannot be used as the name of an organisation")
+    need(spec["consumer"] not in files, "the consumer cannot also be a provider")
+    _check_fields(spec)
+    for text in ("purposeText", "fieldText", "useText", "noticeShown"):
+        need(isinstance(spec[text], dict) and spec[text].get("en"), f"{text} needs at least English (en)")
+    spec["files"] = {p: str(path.parent / f) for p, f in files.items()}
+    spec["providers"] = list(files)
+    spec.setdefault("groups", [])
+    known = {f["name"] for f in spec["features"]}
+    need(set(spec["groups"]) <= known, "groups must be names of features")
+    SCENARIOS[name] = spec
+    return name
+
+
+def _check_fields(spec):
+    names = [f.get("name") for f in [*spec["features"], spec["label"]]]
+    need(all(isinstance(n, str) and n for n in names) and len(set(names)) == len(names),
+         "every feature and the label need a name of their own")
+    taken = set(names) & {*IDENTITY, *CONSENT, "note"}
+    need(not taken, f"these names have another meaning: {', '.join(sorted(taken))}")
+    for f in spec["features"]:
+        if "values" in f:
+            need(isinstance(f["values"], list) and len(f["values"]) >= 2, f"{f['name']} needs two or more values")
+            f.setdefault("shown", [str(v) for v in f["values"]])
+            need(len(f["shown"]) == len(f["values"]), f"{f['name']}: shown must match values")
+        else:
+            lo, hi = f.get("min"), f.get("max")
+            need(all(isinstance(v, (int, float)) for v in (lo, hi)) and 0 <= lo < hi,
+                 f"{f['name']} needs min and max from 0 up, taken from general knowledge and not from the data")
+        if "fromNote" in f:
+            try:
+                groups = re.compile(f["fromNote"]).groups
+            except re.error as error:
+                raise ProjectError(f"{f['name']}: fromNote is not a valid pattern") from error
+            need(groups == 1 and "values" not in f, f"{f['name']}: fromNote needs one group that holds a number")
+
+
+def _date(text, where, end=False):
+    for shape in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+        try:
+            day = datetime.strptime(text, shape).replace(tzinfo=IST)
+        except ValueError:
+            continue
+        return (day + timedelta(days=1) if end else day).timestamp()
+    raise ProjectError(f"{where}: {text} is not a date like 2026-05-31 or 31-05-2026")
+
+
+def _yes(text, where, column):
+    text = text.lower()
+    need(text in YES + NO, f"{where}: {column} must be yes or no")
+    return text in YES
+
+
+def _value(text, feature, where):
+    if text == "":
+        return None
+    if "values" in feature:
+        found = [v for v in feature["values"] if str(v).lower() == text.lower()]
+        need(found, f"{where}: {feature['name']} is {text}, which is not one of its values")
+        return found[0]
+    try:
+        value = float(text)
+    except ValueError:
+        value = float("nan")
+    need(0 <= value < float("inf"), f"{where}: {feature['name']} is {text}, not a number from 0 up")
+    return value
+
+
+def rows(spec, now):
+    """Every row of every file, as {provider, identity, record, note, consent}."""
+    out = []
+    for provider, file in spec["files"].items():
+        try:
+            with open(file, newline="", encoding="utf-8-sig") as f:
+                reader = csv.DictReader(f)
+                columns = set(reader.fieldnames or ())
+                wanted = {f["name"] for f in spec["features"] if "fromNote" not in f}
+                wanted |= {spec["label"]["name"], "consent", "consent_date"}
+                need(wanted <= columns, f"{file} has no column {', '.join(sorted(wanted - columns))}")
+                for i, line in enumerate(reader, 2):
+                    out.append(_row(spec, provider, f"{Path(file).name} line {i}", i, now,
+                                    {k: (v or "").strip() for k, v in line.items() if isinstance(k, str)
+                                     and not isinstance(v, list)}))
+        except FileNotFoundError as error:
+            raise ProjectError(f"{file} does not exist") from error
+        except UnicodeDecodeError as error:
+            raise ProjectError(f"{file} is not UTF-8. In Excel, save it as “CSV UTF-8”") from error
+    agreed = sum(r["consent"] is not None for r in out)
+    need(agreed >= FEWEST, f"only {agreed} people have a consent. At least {FEWEST} are needed, "
+         "and a few thousand for a useful model")
+    return out
+
+
+def _row(spec, provider, where, number, now, line):
+    record = {f["name"]: _value(line[f["name"]], f, where)
+              for f in spec["features"] if "fromNote" not in f}
+    label = line[spec["label"]["name"]]
+    need(label in ("0", "1", ""), f"{where}: {spec['label']['name']} must be 0 or 1")
+    record[spec["label"]["name"]] = int(label) if label else None
+    row = {"provider": provider, "line": number, "record": record, "note": line.get("note", ""), "consent": None,
+           "identity": {k: line[k] for k in IDENTITY if line.get(k)}}
+    if not _yes(line["consent"], where, "consent"):
+        return row
+    need(line["consent_date"], f"{where}: a consent needs its date")
+    given = _date(line["consent_date"], where)
+    need(given <= now, f"{where}: the consent date is in the future")
+    language = line.get("language") or "en"
+    need(language in spec["noticeShown"], f"{where}: noticeShown has no text for language {language}")
+    limit = line.get("max_steps", "")
+    need(not limit or limit.isdigit() and int(limit) > 0, f"{where}: max_steps must be a whole number from 1")
+    row["consent"] = {
+        "created_at": given, "language": language, "max_uses": int(limit) if limit else None,
+        "expires_at": (_date(line["consent_expires"], where, True) if line.get("consent_expires")
+                       else given + 365 * 86400),
+        # What nobody wrote down counts as no.
+        "synthetic": _yes(line.get("synthetic", ""), where, "synthetic"),
+        "adult": _yes(line.get("adult", ""), where, "adult") and not any(
+            f["name"].lower() == "age" and (record.get(f["name"]) or 18) < 18 for f in spec["features"])}
+    return row
+
+
+def shown_notice(spec, provider, language):
+    """The words people really agreed to earlier, kept as the notice of an imported consent."""
+    text = spec["noticeShown"][language]
+    return {"id": f"{spec['name']}/{provider}/{language}/imported", "language": language,
+            "title": text.strip().splitlines()[0][:200], "text": text, "imported": True}
+
+
+def template(folder, people=1500):
+    """Write a small working project with made-up people."""
+    folder = Path(folder)
+    if folder.exists() and any(folder.iterdir()):
+        raise ProjectError(f"{folder} is not empty")
+    folder.mkdir(parents=True, exist_ok=True)
+    spec = {
+        "name": "my-project", "sector": "health", "title": "Diabetes follow-up", "consumer": "my-ai-lab",
+        "contact": "privacy-officer@example.com",
+        "purpose": "Train a model that estimates who needs an early diabetes check",
+        "providers": {"clinic-a": "clinic-a.csv", "clinic-b": "clinic-b.csv"},
+        "features": [
+            {"name": "age", "meaning": "Age", "min": 18, "max": 100},
+            {"name": "sex", "meaning": "Sex", "values": ["F", "M"], "shown": ["Female", "Male"]},
+            {"name": "bmi", "meaning": "Body mass index", "min": 12, "max": 60},
+            {"name": "sugar", "meaning": "Fasting sugar", "min": 50, "max": 400, "log": True}],
+        "label": {"name": "diabetes", "meaning": "Diabetes found within a year"},
+        "groups": ["sex"],
+        "noticeShown": {"en": "May we use your data to train an AI model?\nPut the exact text people agreed to here."},
+        "purposeText": {"en": "train an AI model that estimates who needs an early diabetes check"},
+        "fieldText": {"en": ["Age", "Sex", "Body mass index", "Fasting sugar", "Whether diabetes was found"]},
+        "useText": {"en": "Earlier checks for people at higher risk. A doctor always decides."}}
+    (folder / "project.json").write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    rng, day = random.Random(4), (datetime.now(IST) - timedelta(days=30)).strftime("%Y-%m-%d")
+    for file in spec["providers"].values():
+        with open(folder / file, "w", newline="", encoding="utf-8") as f:
+            out = csv.writer(f)
+            out.writerow(["name", "age", "sex", "bmi", "sugar", "diabetes", "consent", "consent_date",
+                          "language", "max_steps", "synthetic", "adult"])
+            for i in range(people):
+                age, bmi, sugar = rng.randint(18, 90), rng.uniform(17, 42), rng.uniform(70, 220)
+                risk = 0.04 * (age - 50) + 0.1 * (bmi - 27) + 0.03 * (sugar - 125)
+                out.writerow([f"Person {i + 1}", age, rng.choice("FM"), f"{bmi:.1f}", f"{sugar:.0f}",
+                              int(rng.random() < 1 / (1 + 2.718 ** -risk)), "yes" if rng.random() < 0.95 else "no",
+                              day, "en", rng.choice(["", "", "", "5"]), rng.choice(["yes", "yes", "no"]), "yes"])
+    return folder

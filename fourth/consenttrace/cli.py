@@ -1,4 +1,4 @@
-"""Command line: python -m consenttrace <demo|serve|export|party>"""
+"""Command line: python -m consenttrace <serve|demo|export|template|language|party>"""
 
 import argparse
 import json
@@ -7,10 +7,10 @@ import sys
 import time
 from pathlib import Path
 
-from . import bundle, compliance, verify
+from . import bundle, compliance, languages, project, verify
 from .demo_data import SCENARIOS
 from .remote import run_party
-from .scenario import CONTRACT_VERSION, NETWORK, Run
+from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run
 
 
 def build(folder, name, limit=None, separate=False, network=False):
@@ -23,13 +23,22 @@ def build(folder, name, limit=None, separate=False, network=False):
         print(f"[{name}] the data of an earlier version was moved to {old}", flush=True)
         run = Run(folder, name, separate=separate)
     if run.ready:
+        try:
+            run.check_project()
+        except NotPossible:
+            run.close()
+            raise
         return run
     if run.coordinator.log:
         run.close()  # a half-finished set-up: start that scenario again
         shutil.rmtree(Path(folder) / name)
         run = Run(folder, name, separate=separate)
     started = time.time()
-    print(f"[{name}] rows: {run.set_up(limit, NETWORK if network else None)}", flush=True)
+    try:
+        print(f"[{name}] rows: {run.set_up(limit, NETWORK if network else None)}", flush=True)
+    except project.ProjectError:
+        run.close()
+        raise
     for p in run.providers:
         counts = p.summary(run.manager.latest()[1])["intake"]
         print(f"[{name}] {p.name}: {counts['admitted']} of {counts['received']} records let in")
@@ -71,15 +80,37 @@ def demo(run, out):
     return check()
 
 
+def write_example(args, parser):
+    if args.command == "template":
+        folder = project.template(args.out or "my-project")
+        print(f"wrote an example with made-up people to {folder}. Change it, then run:\n"
+              f"  python -m consenttrace serve --project {folder} --open")
+        return 0
+    if not args.code:
+        parser.error("language needs a code, for example: language te")
+    out = Path(args.out or languages.FOLDER / f"{args.code}.json.todo")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "x", encoding="utf-8") as f:
+        json.dump(languages.blank(args.code), f, indent=1, ensure_ascii=False)
+    print(f"wrote {out}. Translate the texts, keep the words in braces, then save it as "
+          f"{args.code}.json in {languages.FOLDER}")
+    return 0
+
+
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # older Windows consoles
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) == 1 and (Path(argv[0]).is_dir() or argv[0].endswith("project.json")):
+        argv = ["serve", "--open", "--project", argv[0]]  # a folder dropped on start.bat
     parser = argparse.ArgumentParser(prog="consenttrace")
-    parser.add_argument("command", choices=["demo", "serve", "export", "party"])
+    parser.add_argument("command", choices=["serve", "demo", "export", "template", "language", "party"])
+    parser.add_argument("code", nargs="?", help="for language: its two or three letters")
     parser.add_argument("--data", default="workspace", help="folder for the parties' stores")
     parser.add_argument("--scenario", choices=list(SCENARIOS), default="health")
+    parser.add_argument("--project", help="folder with your own project.json and data files")
     parser.add_argument("--limit", type=int, help="use fewer people")
-    parser.add_argument("--out", default="evidence")
+    parser.add_argument("--out", help="where to write")
     parser.add_argument("--network", action="store_true", help="train a small neural network")
     parser.add_argument("--one-process", action="store_true",
                         help="run every party inside one program")
@@ -102,9 +133,16 @@ def main(argv=None):
             parser.error("party needs --kind, --name, --store and --peers")
         return run_party(args)
 
-    names = list(SCENARIOS) if args.command == "serve" else [args.scenario]
+    if args.project and args.command == "demo":
+        parser.error("demo withdraws somebody's consent, so it does not run on your own data")
+
     runs = {}
     try:
+        if args.command in ("template", "language"):
+            return write_example(args, parser)
+        languages.load_all()
+        own = args.project and project.load(args.project)
+        names = [own] if own else list(SCENARIOS) if args.command == "serve" else [args.scenario]
         for name in names:
             runs[name] = build(args.data, name, args.limit, not args.one_process, args.network)
         run = runs[names[0]]
@@ -112,9 +150,12 @@ def main(argv=None):
             from .server import serve
             return serve(runs, args.port, args.open)
         if args.command == "demo":
-            return demo(run, Path(args.out))
-        print(f"wrote the evidence to {export(run, args.out)}")
+            return demo(run, Path(args.out or "evidence"))
+        print(f"wrote the evidence to {export(run, args.out or 'evidence')}")
         return 0
+    except (project.ProjectError, languages.LanguageError, NotPossible, FileExistsError) as error:
+        print(f"Cannot start: {error}", file=sys.stderr)
+        return 2
     finally:
         for run in runs.values():
             run.close()

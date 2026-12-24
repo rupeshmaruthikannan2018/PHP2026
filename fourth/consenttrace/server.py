@@ -18,6 +18,7 @@ from .privacy import auditor_epsilon
 from .provider import ProviderError
 from .rights import RightsError
 from .scenario import DAY, REMIND_DAYS, USE_LIMITS, NotPossible
+from .systems import SystemsError, send
 from .words import WORDS
 
 TIDY_SECONDS = 60
@@ -37,6 +38,7 @@ class Dashboard:
     def __init__(self, runs):
         self.runs = runs
         self.lock = threading.RLock()
+        self.wake = threading.Event()  # set when there may be something to tell other systems
 
     def state(self, name):
         run = self.runs[name]
@@ -100,7 +102,7 @@ class Dashboard:
             "services": [{"name": "consent-manager", "online": True},
                          {"name": "data-auditor", "online": audited is not None}],
             "audited": audited,
-            "separate": bool(run.processes), "languages": {k: {"name": v["name"], **v["form"]} for k, v in TEXT.items()},
+            "separate": bool(run.processes), "languages": self.forms(run),
             "origin": co.store.get("meta", "origin"), "shards": shards, "intake": intake,
             "consents": totals,
             "release": {k: release[k] for k in ("index", "at", "auc", "epsilon", "groups", "fair")},
@@ -116,6 +118,10 @@ class Dashboard:
             "log": [{"index": e["index"], "at": e["at"], "about": about(e)}
                     for e in co.log if e["type"] != "Round"][-12:][::-1],
         }
+
+    @staticmethod
+    def forms(run):
+        return {k: {"name": TEXT[k]["name"], **TEXT[k]["form"]} for k in run.languages}
 
     def batch(self, name, shard, round_no):
         run = self.runs[name]
@@ -160,7 +166,8 @@ class Dashboard:
             raise NotFound("no such consent")
         report = verify.check(receipt, bundle.trust_file(run))
         live, ends = receipt["revokedAt"] is None, receipt["consent"]["permission"]["expiresAt"]
-        return {"receipt": receipt, "check": report.as_dict(), "access": run.access(consent_id),
+        gone = receipt["revokedAt"] is not None
+        return {"receipt": receipt, "preview": None if gone else run.preview(receipt), "check": report.as_dict(), "access": run.access(consent_id),
                 "endsSoon": live and run.clock() < ends < run.clock() + REMIND_DAYS * DAY}
 
     def standard(self, name, consent_id):
@@ -172,6 +179,8 @@ class Dashboard:
 
     def withdraw_random(self, name):
         run = self.runs[name]
+        if run.coordinator.store.get("meta", "origin", {}).get("own"):
+            raise NotPossible("this project holds real consents, so there is no trial withdrawal")
         steps = [bundle.step_key(e) for done in run.coordinator.lineage().values()
                  for e in done.values()]
         provider = secrets.choice(run.providers)
@@ -187,7 +196,7 @@ class Dashboard:
     def duties(self, name):
         run = self.runs[name]
         return {"requests": run.desk.requests(), "breaches": run.desk.breaches(),
-                "openings": run.custodian.openings()}
+                "openings": run.custodian.openings(), "systems": run.systems.listing()}
 
     # --- One person's own page
 
@@ -207,12 +216,32 @@ class Dashboard:
             "me": True, "scenario": name, "scenarios": {}, "words": WORDS,
             "purpose": run.spec["purposeText"], "useLimits": USE_LIMITS,
             "contract": {k: contract[k] for k in ("title", "purpose", "features", "label", "rights")},
-            "languages": {k: {"name": v["name"], **v["form"]} for k, v in TEXT.items()},
+            "languages": self.forms(run),
             "release": {"index": run.coordinator.last_release()["index"]}}
 
     # What a personal link may call. The server fills in whose data it is.
     MINE = {"GET": {"/api/me", "/api/person", "/api/notice", "/api/standard"},
             "POST": {"/api/request", "/api/renew", "/api/removal"}}
+
+    # What a connected system's key may call.
+    SYSTEM = {"GET": {"/api/status", "/api/events"}, "POST": {"/api/events"}}
+
+    def system(self, key):
+        for name, run in self.runs.items():
+            system_id = run.systems.owner(key)
+            if system_id:
+                return name, system_id
+        return None
+
+    def deliver(self):
+        """Tell systems that have an address. What is not taken is sent again next time."""
+        for run in self.runs.values():
+            with self.lock:
+                outbox = run.systems.outbox()
+            for system, messages in outbox:  # without the lock: the network can be slow
+                if send(system, messages):
+                    with self.lock:
+                        run.systems.confirm(system["id"], [m["id"] for m in messages])
 
     def tidy(self):
         """Do the timed duties of every run. A party that is away is tried again next time."""
@@ -256,6 +285,8 @@ class Dashboard:
             "/api/person": lambda: self.person(name, q["id"]),
             "/api/standard": lambda: self.standard(name, q["id"]),
             "/api/notice": lambda: run.notice(run.provider(q["provider"]).name, q["language"]),
+            "/api/status": lambda: run.consent_status(q["consent"]),
+            "/api/events": lambda: {"events": run.systems.waiting(q["id"])},
             "/api/duties": lambda: self.duties(name),
             "/api/rules": lambda: compliance.rows(run),
             "/api/export": lambda: self.export(name, q["file"]),
@@ -267,6 +298,9 @@ class Dashboard:
             "/api/try": lambda: self.withdraw_random(name),
             "/api/rebuild": lambda: run.rebuild(),
             "/api/link": lambda: {"token": run.personal_link(body["id"])},
+            "/api/events": lambda: {"confirmed": run.systems.confirm(body["id"], list(body["events"]))},
+            "/api/system": lambda: run.systems.add(str(body["name"]), str(body.get("url", ""))),
+            "/api/system-remove": lambda: run.systems.remove(body["id"]) or {},
             "/api/lawful": lambda: run.lawful_open(
                 body["id"], str(body["authority"]), str(body["reason"])),
             "/api/check": lambda: self.check(name),
@@ -335,13 +369,16 @@ def make_handler(dash, token, port):
             given, mine = self.headers.get("X-Token", ""), None
             if not secrets.compare_digest(given.encode(), token.encode()):
                 with dash.lock:
-                    mine = dash.owner(given) if given.startswith("me-") else None
+                    mine = (dash.owner(given) if given.startswith("me-") else
+                            dash.system(given) if given.startswith("sys-") else None)
                 if mine is None:
                     return self.reply(401, {"error": "this link is not valid. Open the newest one"})
-                if url.path not in dash.MINE["POST" if post else "GET"]:
-                    return self.reply(403, {"error": "a personal link opens only your own page"})
+                allowed = dash.MINE if given.startswith("me-") else dash.SYSTEM
+                if url.path not in allowed["POST" if post else "GET"]:
+                    return self.reply(403, {"error": "a personal link opens only your own page"
+                                            if allowed is dash.MINE else "this key cannot do that"})
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
-            name = mine[0] if mine else q.get("run")
+            name = mine[0] if mine else q.get("run") or next(iter(dash.runs))
             if name not in dash.runs:
                 return self.reply(404, {"error": "no such run"})
             try:
@@ -358,11 +395,14 @@ def make_handler(dash, token, port):
                     return self.reply(404, {"error": "no such page"})
                 with dash.lock:
                     out = action()
+                if post:
+                    dash.wake.set()
                 self.reply(200, out, "application/octet-stream" if isinstance(out, bytes)
                            else "application/json")
             except NotFound as error:
                 self.reply(404, {"error": str(error)})
-            except (TrainingError, NotPossible, RightsError, ConsentError, ProviderError) as error:
+            except (TrainingError, NotPossible, RightsError, ConsentError, ProviderError,
+                    SystemsError) as error:
                 self.reply(409, {"error": str(error)})
             except Offline as error:
                 self.reply(503, {"error": str(error)})
@@ -400,9 +440,14 @@ def serve(runs, port, show=False):
     dash = server.dash
 
     def on_time():
+        due = 0
         while True:
-            dash.tidy()
-            time.sleep(TIDY_SECONDS)
+            if time.monotonic() >= due:
+                dash.tidy()
+                due = time.monotonic() + TIDY_SECONDS
+            dash.deliver()
+            dash.wake.wait(max(0, due - time.monotonic()))
+            dash.wake.clear()
 
     threading.Thread(target=on_time, daemon=True).start()
     print(f"\nDashboard: {url}\nPress Ctrl+C to stop.", flush=True)

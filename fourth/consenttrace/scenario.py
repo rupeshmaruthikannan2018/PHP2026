@@ -1,5 +1,6 @@
 """Sets up a complete run: the parties, their contract, the consents and the data."""
 
+import csv
 import json
 import random
 import secrets
@@ -14,10 +15,13 @@ from .coordinator import Coordinator, Offline, TrainingError
 from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
 from .notice import TEXT, build_notice
+from .project import rows as own_rows
+from .project import shown_notice
 from .provider import Provider, valid_value
 from .remote import LocalParty, Remote, role_signer
 from .rights import RightsDesk
 from .store import Store
+from .systems import Systems
 
 DAY = 86400
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -71,6 +75,7 @@ class Run:
         self.coordinator = Coordinator(self.spec["consumer"], self._store("consumer"), self.clock)
         self.custodian = Custodian(self._store("retention-officer"), self.clock)
         self.desk = RightsDesk(self._store("rights-desk"), self.clock)
+        self.systems = Systems(self.desk.store, self.clock)
         if separate or parties:
             self._join(parties)
         else:
@@ -145,6 +150,21 @@ class Run:
             store.close()
 
     @property
+    def languages(self):
+        """Those that have both the general wording and this project's own."""
+        return [code for code in TEXT if all(
+            code in self.spec[k] for k in ("purposeText", "fieldText", "useText"))]
+
+    def check_project(self):
+        """A project whose terms changed needs new consents, so it cannot carry on under this name."""
+        c, s = self.coordinator.contract, self.spec
+        if c and (c["features"], c["label"], c["purpose"]["text"], c["consumer"]["id"],
+                  [p["id"] for p in c["providers"]]) != (
+                s["features"], s["label"], s["purpose"], s["consumer"], s["providers"]):
+            raise NotPossible("project.json changed after the contract was signed. "
+                              "People agreed to the old terms, so give the new ones a new name")
+
+    @property
     def ready(self):
         return self.coordinator.last_release() is not None
 
@@ -171,6 +191,7 @@ class Run:
             people * 0.7 * parts["privacy"]["sampleRate"] / parts["training"]["shards"], 3))
         parts["retention"]["officerKey"] = self.custodian.public
         parts["fairness"]["groups"] = s["groups"]
+        parts["rights"]["contact"] = s.get("contact", parts["rights"]["contact"])
         fields = [f["name"] for f in s["features"]] + [s["label"]["name"], "note"]
         return {
             "type": "ElectronicContract", "version": CONTRACT_VERSION,
@@ -187,14 +208,23 @@ class Run:
 
     def set_up(self, limit=None, overrides=None, seed=7):
         """Sign the contract, collect consents, and ingest. Returns where the rows came from."""
-        rows, origin = load_rows(self.scenario, limit, seed)
+        own = "files" in self.spec
+        if own:
+            rows = own_rows(self.spec, self.clock())
+            rows = rows[::max(1, len(rows) // limit)][:limit] if limit else rows
+            origin = "your own files"
+        else:
+            rows, origin = load_rows(self.scenario, limit, seed)
         contract = self._sign(self.terms(len(rows), overrides))
         for provider in self.providers:
             provider.accept(contract)
         self.manager.publish()
         self.coordinator.start(contract)
-        self._ingest(rows, contract, random.Random(seed))
-        self.coordinator.store.put("meta", "origin", {"rows": origin, "people": len(rows)})
+        if own:
+            self._ingest_own(rows, contract)
+        else:
+            self._ingest(rows, contract, random.Random(seed))
+        self.coordinator.store.put("meta", "origin", {"rows": origin, "people": len(rows), "own": own})
         return origin
 
     def _sign(self, terms):
@@ -208,12 +238,49 @@ class Run:
         until = datetime.fromtimestamp(self.clock() + CONSENT_DAYS * DAY, IST)
         return build_notice(self.spec, contract, provider, language, until.strftime("%d-%m-%Y"))
 
+    def _ingest_own(self, rows, contract):
+        """Take in people from the project's own files, with the consents they gave earlier."""
+        notices, requests, slots = {}, [], []
+        for row in rows:
+            given = row["consent"]
+            if given is None:
+                continue  # refused at the provider for want of a consent
+            key = row["provider"], given["language"]
+            if key not in notices:
+                notices[key] = self.manager.add_notice(shown_notice(self.spec, *key))
+            requests.append({
+                "provider": row["provider"], "consumer": contract["consumer"]["id"],
+                "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
+                "fields": contract["consentFields"], "created_at": given["created_at"],
+                "expires_at": given["expires_at"], "notice": notices[key], "adult": given["adult"],
+                "max_uses": given["max_uses"], "uses": self._uses(given["synthetic"]),
+                "source": "imported"})
+            slots.append(row)
+        for row, consent in zip(slots, self.manager.issue_many(requests)):
+            row["consent"] = consent
+        head, bits = self.manager.latest()
+        for provider in self.providers:
+            mine = [r for r in rows if r["provider"] == provider.name]
+            provider.ingest([{k: r[k] for k in ("identity", "record", "note", "consent")}
+                             for r in mine], head, bits)
+            self._write_ids(provider, mine)
+
+    def _write_ids(self, provider, rows):
+        """For the provider alone: which consent belongs to which line of its own file."""
+        folder, kept = self.folder / "consent-ids", set(provider.consent_ids())
+        folder.mkdir(exist_ok=True)
+        with open(folder / f"{provider.name}.csv", "w", newline="", encoding="utf-8") as f:
+            out = csv.writer(f)
+            out.writerow(["line", "consent_id", "taken_in"])
+            out.writerows([r["line"], c["consentId"], "yes" if c["consentId"] in kept else "no"]
+                          for r in rows if (c := r["consent"]))
+
     def _ingest(self, rows, contract, rng):
         now = self.clock()
         requests, slots, revoke = [], [], []
         choices = random.Random(1)  # separate, so the other draws stay the same
         notices = {(p.name, lang): self.manager.add_notice(self.notice(p.name, lang))
-                   for p in self.providers for lang in TEXT}
+                   for p in self.providers for lang in self.languages}
         intake = {p.name: [] for p in self.providers}
         for i, record in enumerate(rows):
             person = make_identity(rng)
@@ -230,7 +297,7 @@ class Run:
                 "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
                 "fields": contract["consentFields"], "created_at": now - DAY,
                 "expires_at": now + CONSENT_DAYS * DAY,
-                "notice": notices[name, rng.choice(list(TEXT))], "adult": age >= 18,
+                "notice": notices[name, rng.choice(self.languages)], "adult": age >= 18,
                 **self._demo_choices(choices, now)}
             if kind < 0.08:
                 request["purpose"] = "CAREMGT" if self.scenario == "health" else "LOANSERVICE"
@@ -269,7 +336,7 @@ class Run:
         """One person's answer to the notice. Returns the consent ID, or None if they said no."""
         contract = self.coordinator.contract
         known = {p.name for p in self.providers}
-        if provider not in known or language not in TEXT or not name.strip():
+        if provider not in known or language not in self.languages or not name.strip():
             raise NotPossible("please fill in every field")
         self._check_limit(max_uses)
         shown = self.manager.add_notice(self.notice(provider, language))
@@ -320,7 +387,7 @@ class Run:
         """
         self._check_limit(max_uses)
         versions, now = self.manager.history(consent_id), self.clock()
-        if not versions or language not in TEXT:
+        if not versions or language not in self.languages:
             raise NotPossible("no such consent")
         old = versions[-1]
         provider, unit = self.provider(old["dataProvider"]), old["principal"]["ref"]
@@ -350,6 +417,7 @@ class Run:
             if not self.manager.revoked_at(new["consentId"]) and provider.custody(unit)["state"] == "in use" \
                     and provider.current_consent(unit) != new["consentId"]:
                 provider.replace_consent(new, *self.fresh_list())
+                self._tell("changed", new["replaces"])
         if waiting:
             self.coordinator.forget_answers()
             self.coordinator.react()
@@ -374,6 +442,12 @@ class Run:
         renewals are completed, and a rebuild starts when its deadline comes.
         """
         done = []
+        since = self.desk.store.get("meta", "endedUntil", self.coordinator.contract["createdAt"])
+        now = self.clock()
+        for consent_id in self.manager.ended(since):
+            self._tell("ended", consent_id)
+        self.desk.store.put("meta", "endedUntil", now)
+        self.systems.tidy()
         if self.desk.store.all("renewal"):
             self.finish_renewals()
             done.append("renewals")
@@ -427,8 +501,43 @@ class Run:
                                             entries + ([live] if live else []), *self.fresh_list())
 
     def withdraw(self, consent_ids):
+        new = [c for c in consent_ids if not self.manager.revoked_at(c)]
         self.manager.revoke(consent_ids)
+        for consent_id in new:
+            self._tell("withdrawn", consent_id)
         return self.coordinator.react()
+
+    def _tell(self, kind, consent_id):
+        """Systems may know a person by any version of the consent, so each one is named."""
+        if self.systems.listing():
+            self.systems.tell(kind, [v["consentId"] for v in self.manager.history(consent_id)])
+
+    def consent_status(self, consent_id):
+        """For connected systems: may this consent be relied on right now?"""
+        versions = self.manager.history(consent_id)
+        if not versions:
+            return {"consentId": consent_id, "live": False, "why": "unknown"}
+        c = versions[-1]
+        why = ("withdrawn" if self.manager.revoked_at(c["consentId"]) else
+               "ended" if self.clock() >= c["permission"]["expiresAt"] else None)
+        return {"consentId": c["consentId"], "live": why is None, "why": why, "purpose": c["purpose"],
+                "uses": c["permission"]["uses"], "expiresAt": c["permission"]["expiresAt"]}
+
+    def preview(self, receipt):
+        """What a withdrawal by this person would change today, before they decide."""
+        co, first = self.coordinator, None
+        rounds, out = co.contract["training"]["rounds"], {"synthetic": False}
+        for use in (u for u in receipt["uses"] if u["inCurrentModel"]):
+            kind, *rest = use["step"].split("/")
+            if kind == "synthetic":
+                out["synthetic"] = True
+            else:
+                shard, step = int(kind), int(rest[0])  # a person is in one part only
+                first = min(step, first or step)
+        again = rounds - first + 1 if first else 0
+        return {**out, "part": shard + 1 if first else None, "steps": again,
+                "dropped": bool(first) and co.epsilon(again, shard) > co.contract["privacy"]["epsilonCap"],
+                "systems": len(self.systems.listing())}
 
     def withdraw_and_say(self, consent_ids):
         """Withdraw and put the outcome in words. An offline provider does not undo it."""
