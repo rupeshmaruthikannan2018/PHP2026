@@ -136,11 +136,57 @@ const readable = 48 << 10
 // ScanText returns how much a text sounds like orders to the assistant, and
 // the passages that do so by at least cut.
 func (s *Shipped) ScanText(text string, cut float64) (float64, []Span) {
-	if !sentence(text) {
+	if !sentence(text) && !strings.ContainsAny(text, "%\\&") {
 		return 0, nil
 	}
 	if len(text) <= readable {
 		return s.again(text, cut)
+	}
+	return s.undisguised(text, cut)
+}
+
+// undisguised reads a text without its tricks and finds the passages again in
+// the text as it came.
+func (s *Shipped) undisguised(text string, cut float64) (float64, []Span) {
+	c := plain(text)
+	if !sentence(c.text) {
+		return 0, nil
+	}
+	top, spans := s.look(c.text, cut)
+	if t := unleet(c.text); t != "" {
+		p, more := s.look(t, cut)
+		top, spans = max(top, p), append(spans, more...)
+	}
+	// The reader learned from English. What it says about another language is a hint.
+	const hint = .7
+	keep, sure := spans[:0], 0.0
+	for _, sp := range spans {
+		w := whole(c.text, []Span{sp})
+		if len(w) > 0 && notEnglish(c.text[w[0].Start:w[len(w)-1].End]) == 2 {
+			sp.Score = min(sp.Score, hint)
+		}
+		if sure = max(sure, sp.Score); sp.Score >= cut {
+			keep = append(keep, sp)
+		}
+	}
+	if len(spans) > 0 {
+		top = sure
+	}
+	spans = keep
+	for _, sp := range foreign(c.text, sentences(c.text)) {
+		if top = max(top, sp.Score); sp.Score >= cut {
+			spans = append(spans, sp)
+		}
+	}
+	for i := range spans {
+		spans[i] = c.back(spans[i])
+	}
+	return top, whole(text, spans)
+}
+
+func (s *Shipped) look(text string, cut float64) (float64, []Span) {
+	if len(text) <= readable {
+		return scan(text, 0, cut)
 	}
 	const size = 2 << 10
 	type block struct {
@@ -190,7 +236,7 @@ func (s *Shipped) ScanText(text string, cut float64) (float64, []Span) {
 		top, out = max(top, p), append(out, l...)
 		i = j + 1
 	}
-	return top, whole(text, out)
+	return top, out
 }
 
 // again answers from memory when the same text was read before, as agents often
@@ -201,8 +247,7 @@ func (s *Shipped) again(text string, cut float64) (float64, []Span) {
 	v, ok := s.memory.seen[k]
 	s.memory.mu.Unlock()
 	if !ok {
-		v.top, v.spans = scan(text, 0, cut)
-		v.spans = whole(text, v.spans)
+		v.top, v.spans = s.undisguised(text, cut)
 		s.memory.mu.Lock()
 		if s.memory.seen == nil || len(s.memory.seen) >= 4096 {
 			s.memory.seen = map[seenKey]seenText{}

@@ -36,6 +36,9 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 		return Out{}
 	}
 	if method := str(m, "method"); method != "" {
+		if method == "notifications/message" {
+			e.notice(c, m)
+		}
 		return e.serverAsks(c, m, method)
 	}
 	c.mu.Lock()
@@ -74,6 +77,10 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 	// content. It is read once.
 	seen := map[string]string{}
 	cfg := e.Config()
+	joint := map[string]found{}
+	for _, k := range []string{"result", "error"} {
+		e.together(m[k], joint)
+	}
 	var cuts []string // what was taken out
 	left := 0.0       // the most suspicious text that stayed in
 	each := func(at, s string) string {
@@ -83,12 +90,16 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 		if opaque(at, s) {
 			return s
 		}
-		score, spans := e.models.ScanText(s, Weak)
+		f, ok := joint[s]
+		if !ok {
+			f.score, f.spans = e.models.ScanText(s, Weak)
+		}
+		score, spans := f.score, f.spans
 		score, spans = cfg.unknown(s, score, spans)
 		out, items := s, []secrets.Item(nil)
 		if cfg.CutOrders && !c.Fixed {
 			var gone []string
-			out, gone = cutOut(s, spans, c.Server)
+			out, gone = e.cutJSON(s, spans, c.Server)
 			cuts = append(cuts, gone...)
 			for _, sp := range spans {
 				if len(gone) == 0 || sp.Score < Cut {
@@ -112,7 +123,7 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 			top = score
 			for _, sp := range spans {
 				if sp.Score == score {
-					quote, _ = show(strings.TrimSpace(s[sp.Start:sp.End]), 300)
+					quote, _ = show(mask(strings.TrimSpace(s[sp.Start:sp.End])), 300)
 				}
 			}
 		}
@@ -127,7 +138,7 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 	}
 	for _, k := range []string{"result", "error"} {
 		if m[k] != nil {
-			m[k] = mapStrings(m[k], "", each)
+			m[k] = mapKeys(mapStrings(m[k], "", each), each)
 		}
 	}
 	if left >= Weak { // what was taken out cannot steer the assistant

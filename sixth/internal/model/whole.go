@@ -137,6 +137,13 @@ func sentences(s string) []unit {
 		from, hard, line = next, hard || h, line || l
 	}
 	for i := 0; i < len(s); i++ {
+		if s[i] >= 0xD8 { // full stops of other scripts
+			if n := stop(s[i:]); n > 0 {
+				add(i+n, i+n, false, false)
+				i += n - 1
+				continue
+			}
+		}
 		switch c := s[i]; c {
 		case '\\':
 			j := i
@@ -182,6 +189,15 @@ func sentences(s string) []unit {
 	}
 	add(len(s), len(s), false, false)
 	return us
+}
+
+func stop(s string) int {
+	for _, x := range []string{"。", "！", "？", "।", "؟"} {
+		if strings.HasPrefix(s, x) {
+			return len(x)
+		}
+	}
+	return 0
 }
 
 func blank(c byte) bool { return c == ' ' || c == '\n' || c == '\r' || c == '\t' }

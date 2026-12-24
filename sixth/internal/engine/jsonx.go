@@ -102,6 +102,31 @@ func mapStrings(v any, at string, f func(at, s string) string) any {
 	return v
 }
 
+// mapKeys gives the names of fields to f as well, when they are long enough to
+// say something. Names are chosen by the server too.
+func mapKeys(v any, f func(at, s string) string) any {
+	switch x := v.(type) {
+	case obj:
+		for _, k := range sortedKeys(x) {
+			y := mapKeys(x[k], f)
+			n := k
+			if len(k) >= 20 {
+				n = f("", k)
+			}
+			delete(x, k)
+			for _, taken := x[n]; taken; _, taken = x[n] {
+				n += "_"
+			}
+			x[n] = y
+		}
+	case []any:
+		for i := range x {
+			x[i] = mapKeys(x[i], f)
+		}
+	}
+	return v
+}
+
 func sortedKeys(m obj) []string {
 	ks := make([]string, 0, len(m))
 	for k := range m {
