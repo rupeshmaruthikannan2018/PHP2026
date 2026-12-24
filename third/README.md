@@ -4,8 +4,6 @@ Finds the decision that broke an AI agent run, proves it by replaying the run, a
 
 An agent that fails at step 7 often went wrong at step 2. Faultline restarts the recorded run from different steps, sees where the chance of success falls, and then runs a controlled check: the same run with that one decision replaced, against the same run with it kept. Only causes that pass the check can be saved as a test or used for training.
 
-![Finding the broken step](docs/finding.png)
-
 ## Try it
 
 Python 3.10 or newer, no other packages needed.
@@ -74,7 +72,20 @@ Agents written for the OpenAI client can use `ctx.openai.chat.completions.create
 
 It can also answer "no single decision can be proven", "the agent cannot do this task yet", "the check is unstable" or "this run cannot be repeated".
 
-@@RESULTS@@
+## Measured so far
+
+The test agent is SmolLM2-135M, a small language model taught the shop desk from 1,440 worked tickets. It passes 167 of 400 unseen tickets.
+
+**Planted mistakes.** One wrong decision was put into runs that had passed, so the right answer is known (60 runs).
+
+| Method | Right step |
+|---|---|
+| Faultline | 58 of 60 |
+| Retry once from each step, blame the last one a retry fixed | 41 of 60 |
+| Always blame the last step | 23 of 60 |
+| Pick a step at random (expected) | 17 of 60 |
+
+Faultline used 64 replays per run on average. Results on natural failures and on training are not in yet; see `HANDOFF.md`.
 
 ## How it differs from what exists
 
@@ -93,7 +104,10 @@ None of the parts here is new on its own. What Faultline adds is the join: one s
 
 ## Limits
 
-@@LIMITS@@
+- The agent must be repeatable in a sandbox and success must be checkable by code.
+- Replays cost model calls, about 64 replays per failure in the test above.
+- Tested on one example agent with one small model. Large hosted models have not been tried with it.
+- When the agent fails from every starting point, there is nothing to compare; a helper model or a person has to suggest the better decision.
 
 ## Folders
 
