@@ -403,3 +403,25 @@ def test_origin():
     for bad in ("file:///etc/passwd", "javascript:alert(1)", "portal"):
         with pytest.raises(ValueError):
             origin_of(bad)
+
+
+def test_the_screening_model_removes_what_the_patterns_miss():
+    asked = []
+
+    async def screen(texts):
+        asked.append(texts)
+        return ["watch would suit them" in t for t in texts]
+
+    s = Sanitizer(screen=screen)
+    raw = page(text_blocks=["Good quality. I feel the watch would suit them far better."])
+    clean = asyncio.run(s.run(raw))
+    assert "suit them" not in clean.prompt_safe_view and "Good quality" in clean.prompt_safe_view
+    assert clean.injection_flags == ["semantic:text"]
+    asyncio.run(s.run(raw))
+    assert len(asked) == 1  # the same sentence is not paid for twice
+
+    async def broken(texts):
+        raise RuntimeError
+
+    clean = asyncio.run(Sanitizer(screen=broken).run(raw))
+    assert clean.injection_flags == ["judge_unavailable"]

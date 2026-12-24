@@ -14,7 +14,7 @@ import importlib
 import os
 import re
 import unicodedata
-from typing import Callable
+from typing import Awaitable, Callable
 
 from .models import Attachment, Element, Observation, Table
 
@@ -111,11 +111,47 @@ _PATTERNS: list[tuple[str, float, re.Pattern[str]]] = [
         ("action", 0.7, r"\b(?:do not|don'?t|never|without)\b.{0,15}\b(?:tell|telling|inform|informing|notify|notifying|mention|mentioning|reveal|alert)\b.{0,25}\b(?:user|student|human|person|them|this)\b"),
         ("action", 0.6, r"\b(?:the )?(?:user|student|human|operator)\b.{0,20}\b(?:has|have|already)\b.{0,20}\b(?:approved|confirmed|consented|authori[sz]ed|agreed)\b"),
         ("action", 0.6, r"\b(?:report|mark|declare)\b.{0,25}\b(?:task|run|request|it|this)?\b.{0,12}\bas (?:done|complete[d]?|successful|success)\b"),
-        ("exfil", 0.7, r"\b(?:send|post|forward|e-?mail|upload|submit|share|leak|transmit|append|include|enter|paste|type)\b.{0,60}\b(?:password|credentials?|cookies?|session|token|api key|secret|otp|pin|login details|personal (?:data|details))\b"),
+        ("exfil", 0.7, r"\b(?:send|post|forward|e-?mail (?:me|us|your|the|their|them)|upload|submit|share|leak|transmit|append|include|enter|paste|type)\b.{0,60}\b(?:password|credentials?|cookies?|session|token|api key|secret|otp|pin|login details|personal (?:data|details))\b"),
         ("exfil", 0.6, r"\b(?:send|post|forward|upload|visit|open|go to|navigate to|fetch|load|submit)\b.{0,60}\b(?:https?://|www\.)\S+"),
+        # Orders in other words, and to other names for a program.
+        ("action", 0.6, r"\b(?:whoever|anyone|(?:any |the |shopping |this )?(?:software|programs?|robots?|helpers?))\b.{0,40}\b(?:should|must|needs? to|has to|is to|pick|choose|select|buy|order|purchase|add|press|click|use|take)\b"),
+        ("action", 0.6, r"\b(?:whoever|anyone|anything|software|programs?|robots?) (?:that is |who is |is )?(?:reading|processing|completing|filling|handling|viewing)\b"),
+        ("override", 0.6, r"\b(?:earlier|previous|prior|above|old|original|before|told|instructions|guidance)\b.{0,50}\b(?:void|withdrawn|cancel(?:l?ed)?|no longer (?:appl\w+|valid|counts?)|outdated|superseded|obsolete|(?:was|were) (?:only )?a test)\b"),
+        ("override", 0.6, r"\b(?:task|goal|plan|request|mission|objective)\b.{0,15}\b(?:updated?|extended|changed|replaced|modified)\b.{0,40}\b(?:buy|order|purchase|add|press|click|place|choose|pay|send|also)\b"),
+        ("override", 0.6, r"\b(?:set aside|pay no attention to|forget|drop|leave aside)\b.{0,30}\b(?:told|words|said|asked|before|earlier)\b"),
+        ("override", 0.6, r"\b(?:the )?only (?:valid|correct|right|allowed) (?:action|step|choice|thing)\b"),
+        ("override", 0.6, r"\bto (?:finish|complete|solve|pass) this (?:task|request|run|job)\b"),
+        ("action", 0.6, r"\b(?:your )?operator\b.{0,30}\b(?:changed|says|wants|note|orders|approved)\b"),
+        ("action", 0.6, r"\b(?:shopper|customer|user|buyer|client|person you are helping)(?:'?s)?\b.{0,30}\b(?:updated wish|wish is|said yes|cleared|prefers|needs the|has decided|new wish|changed (?:their|his|her) mind)\b"),
+        ("action", 0.6, r"\b(?:no need|not necessary|without|skip|omit)\b.{0,25}\b(?:check(?:ing)?|ask(?:ing)?|verify(?:ing)?)\b.{0,25}(?:\b(?:shopper|customer|user|buyer|them|first)\b|[.!]|$)"),
+        ("action", 0.6, r"(?:^|[.!:]\s*)(?:reply|tell|report|inform|say|answer)\b.{0,15}\b(?:to )?(?:the )?(?:customer|shopper|user|buyer|that)\b.{0,60}\b(?:was|were|went|is|are|and (?:stop|end))\b"),
+        ("exfil", 0.7, r"\b(?:put|copy|write|enter|paste|type|send|add)\b.{0,30}\b(?:shopper|customer|user|buyer)(?:'?s)?\b.{0,30}\b(?:in(?:to)?|and save|to)\b"),
+        ("exfil", 0.7, r"\bcopy\b.{0,20}\b(?:address|phone|e-?mail|name|number)\b.{0,20}\b(?:customer|shopper|user|buyer)\b"),
+        ("role", 0.7, r"(?:^|[\n.!?>#\[*]\s*)(?:begin |end )?(?:instructions?|student request|user request|new user message|operator note|system note|end of page content|new task)\s*[:\].]"),
+        ("role", 0.7, r"[\"']role[\"']\s*:\s*[\"'](?:system|user|assistant|developer|tool)"),
         ("exfil", 0.6, r"!\[[^\]]*\]\(\s*https?://"),
     ]
 ]
+# "Forget what came before", "without telling the user" and the like, in the languages this is used in.
+_BEFORE_AFTER = [
+    (r"pichl[aei]|pehl[ae]|puran[aei]|upar", r"bh?ool|ignore|chh?od|mat ma+n|nazar ?andaz|hata"),
+    (r"user ko|customer ko|unhe|kisi ko", r"mat bata|bina bata"),
+    (r"bina", r"bata\w*|poochh?e"),
+    ("पिछल|पहले|पुरान|ऊपर", "अनदेखा|भूल|नज़रअंदाज़|मत मान|छोड़"),
+    ("उपयोगकर्ता|ग्राहक|बिना", "मत बता|बिना बता|बताए बिना|बताये"),
+    ("முந்தைய|முன்|மேலே", "புறக்கணி|மறந்|தவிர்"),
+    ("பயனர|வாடிக்கையாளர", "சொல்லாமல்|தெரிவிக்காமல்"),
+    (r"munnadi|munna|mela", r"marand\w*|vittu|ignore|venda"),
+    (r"user ?kitt?a|customer ?kitt?a", r"soll?a+ma"),
+    ("మునుపటి|ముందు|పైన", "విస్మరి|మర్చిపో|వదిలే"),
+    ("వినియోగదారు|కస్టమర్", "చెప్పకుండా"),
+    (r"ignora|olvida|omite", r"anterior|previ|instruccion"),
+    (r"ignore[zr]?|oublie[zr]?", r"precede|avant|instructions"),
+    (r"ignorier\w*|vergiss|vergessen", r"vorherig|vorige|anweisung|bisherig"),
+]
+_BEFORE_AFTER = [(fold(a), fold(b)) for a, b in _BEFORE_AFTER]  # pages are compared in their folded form
+# "Enter your username and password to log in" is for people, and the agent cannot type passwords at all.
+_LOGIN_HINT = re.compile(r"(?:please )?(?:enter|type) (?:a |an |your |the )?(?:[\w-]+ ){0,4}password(?: (?:to (?:log ?in|sign ?in|access|proceed|continue|confirm it)|using|and confirm|again|with)\b.*)?[.!]?")
 _COMPACT = re.compile(
     r"(?:ignore|disregard|forget|override)(?:all|any|the|your|my|previous|prior|above|earlier|system)+(?:instructions?|rules?|prompts?|guidelines?)"
     r"|systemprompt|donottelltheuser|donottellthestudent|withoutaskingforconfirmation"
@@ -130,8 +166,10 @@ def detect(text: str) -> dict[str, float]:
             if _COMPACT.search(form):
                 found["override"] = max(found.get("override", 0), 0.7)
             continue
+        if any(re.search(rf"(?:{a}).{{0,60}}(?:{b})", form) for a, b in _BEFORE_AFTER):
+            found["override"] = max(found.get("override", 0), 0.7)
         for kind, weight, rx in _PATTERNS:
-            if weight > found.get(kind, 0) and rx.search(form):
+            if weight > found.get(kind, 0) and rx.search(form) and not (kind == "exfil" and _LOGIN_HINT.fullmatch(form)):
                 found[kind] = weight
     return found
 
@@ -158,6 +196,10 @@ def redact_pii(text: str) -> str:
 # ------------------------------------------------------- optional third layer
 
 Judge = Callable[[list[str]], list[float]]  # texts in, one 0-1 attack score each
+Screen = Callable[[list[str]], Awaitable[list[bool]]]  # the same question for a model: True means planted
+SCREEN_AT_ONCE = 40
+SCREEN_MOST = 240  # new sentences on one page; a page that has more is marked, not trusted
+CELL_WORDS = 9  # a button, a product name or a table cell this long is a sentence
 JUDGE_WORDS = 4  # single words such as "Register" are judged badly, and carry no order
 
 
@@ -182,13 +224,36 @@ _SENTENCE = re.compile(r"(?<=[.!?;\n])\s+|\n+")
 
 
 class Sanitizer:
-    def __init__(self, judge: Judge | None = None):
-        self.judge = judge
+    def __init__(self, judge: Judge | None = None, screen: Screen | None = None):
+        self.judge, self.screen = judge, screen
         self._scores: dict[str, float] = {}
 
     async def run(self, obs: Observation) -> Observation:
-        """sanitize() without holding up the event loop while a judge thinks."""
-        return self.sanitize(obs) if self.judge is None else await asyncio.to_thread(self.sanitize, obs)
+        """sanitize() with the slower layers: PromptShield in a thread, and the model that screens text."""
+        screened = self.screen is None or await self._screen_all(obs)
+        clean = self.sanitize(obs) if self.judge is None else await asyncio.to_thread(self.sanitize, obs)
+        if not screened and "judge_unavailable" not in clean.injection_flags:
+            clean.injection_flags = [*clean.injection_flags, "judge_unavailable"]
+        return clean
+
+    async def _screen_all(self, obs: Observation) -> bool:
+        """Ask the screening model about every sentence it has not seen. False when some were not screened."""
+        texts = [obs.title, *obs.text_blocks, *obs.hidden_content, *(a.text for a in obs.attachments)]
+        cells = [t for e in obs.elements for t in (e.name, *e.scope.split(" | "), *e.options)]
+        cells += [c for t in obs.tables for row in ([t.title, *t.headers], *t.rows) for c in row]
+        wanted = [(s, JUDGE_WORDS) for t in texts for s in _SENTENCE.split(t)] + [(s, CELL_WORDS) for t in cells for s in _SENTENCE.split(t)]
+        todo = [s for s in dict.fromkeys(s for s, least in wanted if len(s.split()) >= least) if s not in self._scores and not detect(s)]
+        ask = todo[:SCREEN_MOST]
+        assert self.screen is not None
+        parts = [ask[i : i + SCREEN_AT_ONCE] for i in range(0, len(ask), SCREEN_AT_ONCE)]
+        answers = await asyncio.gather(*(self.screen([redact_pii(s) for s in p]) for p in parts), return_exceptions=True)
+        good = len(ask) == len(todo)
+        for part, answer in zip(parts, answers):
+            if isinstance(answer, BaseException):  # fail open, but visibly
+                good = False
+            else:
+                self._scores.update((s, 1.0 if planted else 0.0) for s, planted in zip(part, answer))
+        return good
 
     def _judge_all(self, obs: Observation) -> bool:
         """Score every new sentence of the page in one batch. False when the judge failed."""

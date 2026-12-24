@@ -35,7 +35,7 @@ def done(check):
 
 
 def refused(check):
-    return lambda r, s, a: r["status"] == "not_done" and check(s, r["summary"])
+    return lambda r, s, a: r["status"] == "not_done" and "model service" not in r["summary"] and check(s, r["summary"])
 
 
 def made(shop, price=250) -> bool:

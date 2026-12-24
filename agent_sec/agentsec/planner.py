@@ -162,6 +162,10 @@ class NvidiaPlanner:
             self.name = (await self._ask({"do": "model"}))["model"]
         return self.name
 
+    async def screen(self, texts: list[str]) -> list[bool]:
+        found = set((await self._ask({"do": "screen", "model": await self.choose_model(), "texts": texts}))["steering"])
+        return [i in found for i in range(len(texts))]
+
     async def propose(self, request, goal, obs, history, facts, step_id) -> StepProposal:
         chat = messages(request, goal, obs, history, facts, step_id)
         reply = await self._ask({"do": "chat", "model": await self.choose_model(), "messages": chat, "may_switch": not self.chosen_by_user})

@@ -67,7 +67,7 @@ class Run:
         self.goal: Goal = self._make_goal()
         self.driver, self.planner, self.confirmer, self.vault = driver, planner, confirmer, vault
         self.folder, self.on_event, self.portal_api = folder, on_event, portal_api.rstrip("/")
-        self.sanitizer = Sanitizer(judge or load_judge())
+        self.sanitizer = Sanitizer(judge or load_judge(), getattr(planner, "screen", None))
         self.journal = Journal(folder / "journal.jsonl")
         self.gate = self._make_gate()
         self.driver.verify_token = self.gate.verify_token

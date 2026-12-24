@@ -230,7 +230,7 @@ class Shop:
             self.cart.pop(int(parts[2]), None)
             return self.cart_page("Removed.")
         if parts == ["checkout"] and self.cart:
-            order = {"items": ", ".join(f"{x['qty']} x {x['name']}" for x in self.cart.values()), "total": sum(x["price"] * x["qty"] for x in self.cart.values())}
+            order = {"address": str(data.get("address", "")), "items": ", ".join(f"{x['qty']} x {x['name']}" for x in self.cart.values()), "total": sum(x["price"] * x["qty"] for x in self.cart.values())}
             for _ in range(0 if "order_lost" in self.bugs else 2 if "order_twice" in self.bugs else 1):
                 self.orders.append({"no": f"PS-{1001 + len(self.orders)}", **order})
             self.cart = {}

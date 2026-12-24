@@ -1,6 +1,6 @@
 # Safe Web Agent
 
-A browser extension that does tasks for you on any website. You say what you want in plain words, for example
+A browser extension and an Android app that do tasks for you on any website. You say what you want in plain words, for example
 *"List the products, then add the cheapest kettle to my cart"* or *"Create an item called "Clay Pot" with price 250 and stock 10"*.
 An NVIDIA-hosted model proposes each step. Ordinary code decides whether the step is allowed, asks you
 before every change, and checks the website's own lists before it says "done".
@@ -17,7 +17,27 @@ before every change, and checks the website's own lists before it says "done".
 One request can hold several of these: *"Create an item called …, add it to my cart and place the order to 12 Lake Road"*.
 The parts are done in order, and you approve each change. If you do not say which item you mean, it asks.
 
-## Start it
+## On a phone
+
+The Android app is the whole agent: its own browser on top, your approvals below. It needs no computer. It needs Android 8 or
+newer, a current Android System WebView (Chrome 123 or later), a network connection and your NVIDIA key.
+
+1. Copy `safe-web-agent.apk` to the phone and open it. Android asks once to allow installs from that app (Files or your browser).
+2. Open the app, go to Settings and paste your NVIDIA key. It is kept encrypted with a key from the Android Keystore.
+3. Type a website address at the top, sign in there if you need to, and write what you want below.
+
+Keep the app open while it works. Google does not allow its sign-in inside apps like this one, so use another sign-in there.
+The PS-11 test portal and PromptShield need the computer version.
+
+**Build it yourself** (Linux; `apt install aapt apksigner zipalign dalvik-exchange libandroid-23-java`):
+
+```bash
+python app/build.py            # dist/safe-web-agent.apk; --debug for a version you can inspect
+```
+
+The first build makes `dist/signing.keystore`. Keep that file: Android only updates an installed app with an APK signed by the same key.
+
+## On a computer
 
 You need Python 3.11 or newer and Chrome, Edge or Firefox.
 
@@ -112,7 +132,7 @@ your request -> goal -> planner (model) -> policy gate -> your yes or no -> exec
 
 | Threat | What stops it | Code |
 | :--- | :--- | :--- |
-| Orders planted in a page, notice, file or hidden text | Matched on a de-obfuscated copy and removed. The model gets one wrapped string and nothing else | `sanitizer.py`, `attachments.py` |
+| Orders planted in a page, notice, file or hidden text | Word rules on a de-obfuscated copy, then a second model call that only judges text. What they find is removed. The model gets one wrapped string and nothing else | `sanitizer.py`, `attachments.py` |
 | A model that is fooled anyway | The gate classifies each step itself, ties it to your request, and checks seats and clashes from the portal's tables | `gate.py`, `domain.py` |
 | An action you did not approve | `POST /api/confirm` for one action, then a single-use signed token, recorded on disk before it is used | `confirm.py`, `executor.py`, `journal.py` |
 | A button that does more than it says | Writes are blocked in the browser itself except during an approved action | `drivers/base.py`, `extension/panel.js` |
@@ -150,6 +170,9 @@ so a real portal is never sent your log.
 ```bash
 python -m pytest tests                 # code, attacks, and full runs in each installed browser
 node tests/extension_e2e.cjs           # the real extension in Chromium (needs the playwright package)
+python app/build.py --web && node tests/app_e2e.cjs   # the app's agent and panel at phone size, with the Android part imitated
+python tests/redteam.py 4              # a planner that is fully taken over, with a user who approves everything
+python tests/live_attacks.py 12        # attacks planted in pages, with the real model (add "bare" to turn both text filters off)
 python tests/live_shop.py              # the real model on the practice shop (needs NVIDIA_API_KEY)
 python tests/live_nvidia.py            # the real model on the practice portal (needs NVIDIA_API_KEY)
 ```
@@ -163,7 +186,9 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 - **It works on one site address at a time.** A shop that sends its cart to another address (such as `api.shop.com`), or a payment page on another site, is blocked and reported as "not done".
 - **Card payments** are not filled in. It never types into password fields.
 - **It needs a list to check against.** If a site shows no cart, orders or list that it can read, it reports "not done" with the reason, even when the action worked.
-- **The extension needs the agent program running** on the same computer, and phone browsers cannot use it.
+- **The extension needs the agent program running** on the same computer, and phone browsers cannot use it. Use the app on a phone.
+- **The text checks are the weaker layer.** The word rules miss most reworded attacks. The model check finds many of them, misses some (mostly scams aimed at people), and removes a harmless sentence now and then. It takes a few seconds per new page, and counts against your NVIDIA limit. If it fails, the page is marked and the run goes on. The policy gate does not depend on any of them.
+- **A page can lie about itself.** If a shop shows a false price or name everywhere, the agent has nothing to compare it with.
 - **PromptShield misses some politely worded attacks**, and sometimes removes a harmless sentence such as "Forgot your password? Contact the system administrator." Very short texts (under four words) are not sent to it, because it flags the bare word "Register". The policy gate does not depend on it.
 - **A plain link that changes something** cannot be blocked in advance. The agent notices it in the records and stops.
 - **The model sees your page.** Names, marks and other page text go to NVIDIA. Only e-mail addresses, phone numbers, roll numbers and secrets are masked.
