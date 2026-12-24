@@ -180,7 +180,7 @@ function statusCard() {
                        : `Checked against revocation list ${S.list.seq}, signed ${when(S.list.at)}.`)),
     h("button", { class: "plain", onclick: e => busy(e.target, "Withdrawing…", async () => {
       note = ""; report = null; await api("/api/try", {}, {}); await load();
-    }) }, "Try it: one random person withdraws"));
+    }) }, "Try it: someone in a batch withdraws"));
 }
 function startAgain(away) {
   return S.separate && away.length > 0 && h("button", { class: "act", onclick: e => busy(e.target, "Starting…", async () => {

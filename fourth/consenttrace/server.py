@@ -139,8 +139,11 @@ class Dashboard:
 
     def withdraw_random(self, name):
         run = self.runs[name]
+        steps = [bundle.step_key(e) for done in run.coordinator.lineage().values()
+                 for e in done.values()]
         provider = secrets.choice(run.providers)
-        run.withdraw([secrets.choice(provider.consent_ids(True))])
+        used = provider.evidence(secrets.SystemRandom().sample(steps, min(5, len(steps))))["leaves"]
+        run.withdraw([secrets.choice(list(used.values()))["consentId"]])
         return {}
 
     def check(self, name):

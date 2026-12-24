@@ -74,7 +74,7 @@ def walk(page, url, shots):
     page.click("text=Withdraw consent")
     page.wait_for_selector("text=A sealed copy is kept")
     page.click("nav >> text=Overview")
-    page.click("text=one random person withdraws")
+    page.click("text=someone in a batch withdraws")
     page.click("text=Rebuild without them")
     page.wait_for_selector("text=rebuilt with fresh noise")
     page.click("nav >> text=Duties")

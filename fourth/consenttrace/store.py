@@ -13,6 +13,9 @@ class Store:
             os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._lock = threading.RLock()
+        # One wait for the disk per write instead of several. Windows is slow at these.
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=FULL")
         # Deleted personal data must not linger in free pages.
         self._db.execute("PRAGMA secure_delete=ON")
         self._db.execute(
@@ -45,6 +48,8 @@ class Store:
     def delete(self, kind, key):
         with self._lock, self._db:
             self._db.execute("DELETE FROM kv WHERE kind=? AND id=?", (kind, str(key)))
+        with self._lock:  # empty the write-ahead file too, which still holds the old copy
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
     def close(self):
         self._db.close()

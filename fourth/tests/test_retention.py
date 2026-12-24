@@ -42,3 +42,13 @@ def test_report_covers_both_projects(make_run):
     for scenario, word in (("health", "ICMR"), ("finance", "RBI Digital Lending")):
         text = compliance.markdown(make_run(name=scenario, scenario=scenario))
         assert word in text and "not legal advice" in text and "None " not in text.replace("None in this program", "")
+
+
+def test_erased_data_leaves_the_files_too(tmp_path):
+    from consenttrace.store import Store
+    store = Store(tmp_path / "a.db")
+    store.put("vault", "x", "find-me-here")
+    assert any(b"find-me-here" in f.read_bytes() for f in tmp_path.iterdir())
+    store.delete("vault", "x")
+    assert not any(b"find-me-here" in f.read_bytes() for f in tmp_path.iterdir())
+    store.close()
