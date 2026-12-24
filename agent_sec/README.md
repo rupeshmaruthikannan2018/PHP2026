@@ -134,7 +134,7 @@ Runs are stored in `~/.agentsec` (set `AGENTSEC_HOME` to move it): `audit/*.json
 | Variable | Use |
 | :--- | :--- |
 | `NVIDIA_API_KEY` | Required. Read from the environment only and never written to disk. |
-| `NVIDIA_MODEL` | Model to use. Without it, the first available one in `planner.PREFERRED`. |
+| `NVIDIA_MODEL` | Model to use. Without it, the first available one in `model_client.PREFERRED`, and the next one if it stops answering during a task. |
 | `NVIDIA_BASE_URL` | Another OpenAI-compatible service. |
 | `AGENTSEC_VAULT_PASSPHRASE` | Derives the vault key from a passphrase instead of a key file. |
 | `AGENTSEC_PROMPTSHIELD` | PromptShield folder, when you do not use the panel. |
