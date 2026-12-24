@@ -52,12 +52,14 @@ def evidence(make_run):
 
 
 def someone_trained(run, shard=0):
-    """A (provider, unit, consent id) that is in the current model."""
+    """A (provider, unit, consent id) in the current model, of someone who set no limits."""
     for round_no, entry in sorted(run.coordinator.lineage()[shard].items()):
         for provider in run.providers:
             leaves = provider.leaves(f"{shard}/{round_no}/{entry['gen']}")
-            if leaves:
-                return provider, leaves[0]["unit"], leaves[0]["consentId"]
+            for leaf in leaves:
+                allowed = run.manager.history(leaf["consentId"])[-1]["permission"]
+                if "synthetic" in allowed["uses"] and not allowed["maxUses"]:
+                    return provider, leaf["unit"], leaf["consentId"]
     raise AssertionError("nobody was trained on")
 
 
