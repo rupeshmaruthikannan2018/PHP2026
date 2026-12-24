@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ConsentTrace</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --surface: #ffffff; --ink: #191919; --muted: #5f5f5f; --line: #dcdcd8;
+  --blue: #257de0; --blue-ink: #1757ac; --good: #00721a; --bad: #c22f30; --bad-fill: #ec4647;
+  --idle: #c9c9c4; --tint: #eef4fc; --bad-tint: #fdeeee; --good-tint: #ebf6ed; --btn: #1b64be;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111111; --surface: #191919; --ink: #efefef; --muted: #a6a6a6; --line: #333333;
+    --blue: #338ced; --blue-ink: #84b9f3; --good: #4fc763; --bad: #f08a8a; --bad-fill: #eb6263;
+    --idle: #4a4a4a; --tint: #172436; --bad-tint: #331a1a; --good-tint: #15291a; --btn: #1b64be;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+main, header > div { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+header { background: var(--surface); border-bottom: 1px solid var(--line); }
+header > div { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding-block: 12px; }
+h1 { font-size: 17px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 4px; }
+h3 { font-size: 14px; margin: 16px 0 4px; }
+p { margin: 0 0 12px; max-width: 70ch; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+nav { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
+nav button { background: none; border: 0; color: var(--muted); padding: 8px 12px; border-radius: 6px; }
+nav button[aria-current=page] { background: var(--tint); color: var(--blue-ink); font-weight: 600; }
+button, select, input { font: inherit; color: inherit; }
+select, input { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-width: 0; }
+.act { background: var(--btn); color: #fff; border: 1px solid var(--btn); border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+.plain { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+nav button { cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.status { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; justify-content: space-between; }
+.status.ok { background: var(--good-tint); }
+.status.bad { background: var(--bad-tint); }
+.status strong { font-size: 19px; display: block; line-height: 1.3; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px; margin: 20px 0; }
+.stats b { display: block; font-size: 25px; font-weight: 600; line-height: 1.25; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 0 16px; align-items: start; }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 18px 28px; margin-top: 14px; }
+.cells { display: grid; grid-template-columns: repeat(20, 1fr); gap: 2px; margin-top: 6px; }
+.cells button { border: 0; padding: 0; aspect-ratio: 1; border-radius: 3px; background: var(--blue); cursor: pointer; min-width: 0; }
+.cells .again { background: var(--blue-ink); }
+.cells .bad { background: var(--bad-fill) linear-gradient(45deg, transparent 42%, #fff 42% 58%, transparent 58%); }
+.cells [aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; }
+.legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.bar { display: grid; grid-template-columns: 150px 1fr 56px; gap: 10px; align-items: center; margin: 7px 0; }
+.bar i { display: block; height: 12px; border-radius: 0 4px 4px 0; background: var(--blue); min-width: 2px; }
+.bar i.no { background: var(--idle); }
+.bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.meter { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin: 6px 0 4px; }
+.meter i { display: block; height: 100%; background: var(--blue); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; color: var(--muted); font-weight: 500; }
+th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.scroll { overflow-x: auto; }
+code { font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.link { background: none; border: 0; padding: 0; color: var(--blue-ink); text-decoration: underline; cursor: pointer; text-align: left; }
+.ok-t { color: var(--good); font-weight: 600; }
+.bad-t { color: var(--bad); font-weight: 600; }
+.pair { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; margin: 10px 0; }
+.pair dt { color: var(--muted); } .pair dd { margin: 0; overflow-wrap: anywhere; }
+#error { background: var(--bad-tint); }
+@media (max-width: 560px) {
+  main, header > div { padding-inline: 14px; }
+  nav { margin-left: -8px; width: 100%; } nav button { padding: 8px 9px; }
+  section { padding: 15px 14px; }
+  .bar { grid-template-columns: 112px 1fr 46px; }
+  .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 8px; }
+}
+</style>
+</head>
+<body>
+<header><div>
+  <h1>ConsentTrace</h1>
+  <select id="run" aria-label="Project"></select>
+  <nav id="nav">
+    <button data-tab="overview">Overview</button><button data-tab="consents">Consents</button>
+    <button data-tab="evidence">Evidence</button><button data-tab="rules">Rules</button>
+  </nav>
+</div></header>
+<main>
+  <section id="error" hidden role="alert"></section>
+  <div id="view" aria-live="polite"><p class="muted" style="margin-top:24px">Loading…</p></div>
+</main>
+<script>
+"use strict";
+const token = location.hash.slice(1) || sessionStorage.getItem("token") || "";
+sessionStorage.setItem("token", token);
+history.replaceState(null, "", location.pathname);
+const view = document.getElementById("view"), runBox = document.getElementById("run");
+let S = null, run = "health", tab = "overview", picked = null, person = null, found = null,
+    query = "", onlyGone = false, report = null, drills = null, note = "";
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "style") el.style.cssText = v;
+    else if (v === true) el.setAttribute(k, "");
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  el.append(...kids.flat(9).filter(k => k != null && k !== false).map(k => k.nodeType ? k : String(k)));
+  return el;
+}
+const n = v => v.toLocaleString("en-IN");
+const when = t => new Date(t * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "medium" });
+const day = t => new Date(t * 1000).toLocaleDateString("en-IN", { dateStyle: "medium" });
+const short = s => s.slice(0, 12);
+const plural = (c, one, many) => `${n(c)} ${c === 1 ? one : many || one + "s"}`;
+
+async function api(path, params, body) {
+  const url = path + "?" + new URLSearchParams({ run, ...params });
+  const res = await fetch(url, { headers: { "X-Token": token }, method: body ? "POST" : "GET",
+    body: body && JSON.stringify(body) });
+  if (path === "/api/export" && res.ok) return res.blob();
+  const out = await res.json();
+  if (!res.ok) throw new Error(out.error);
+  return out;
+}
+async function busy(button, label, work) {
+  const box = document.getElementById("error"), before = button && button.textContent;
+  box.hidden = true;
+  if (button) { button.disabled = true; button.textContent = label; }
+  try { await work(); } catch (e) {
+    box.textContent = `That did not work: ${e.message}`; box.hidden = false;
+  }
+  if (button) { button.disabled = false; button.textContent = before; }
+}
+async function load() { S = await api("/api/state"); draw(); }
+
+// ---- Overview
+function statusCard() {
+  const waiting = S.shards.filter(s => s.cells.some(c => c.bad)), used = S.shards.filter(s => s.inUse);
+  const total = S.shards.length;
+  if (waiting.length) return h("section", { class: "status bad" },
+    h("div", {}, h("strong", {}, `Withdrawn consent found in ${plural(waiting.length, "model part")}`),
+      used.length ? `${waiting.length > 1 ? "The records are erased and those parts are" : "The record is erased and that part is"} out of use. The other ${used.length} of ${total} still answer.`
+                  : "The records are erased. No model is in use until it is rebuilt."),
+    h("button", { class: "act", onclick: e => busy(e.target, "Rebuilding…", async () => {
+      const r = await api("/api/rebuild", {}, {});
+      const parts = Object.keys(r.rebuilt).length;
+      note = (parts ? `${plural(parts, "part")} rebuilt with fresh noise. ` : "") +
+        (r.retired.length ? `${plural(r.retired.length, "part")} dropped, because the privacy budget could not pay for a rebuild.` : "");
+      picked = null; report = null; await load();
+    }) }, "Rebuild without them"));
+  const missing = total - used.length;
+  return h("section", { class: "status " + (used.length ? "ok" : "bad") },
+    h("div", {}, h("strong", {}, used.length ? "Every batch in use traces to a live consent" : "No model is in use"),
+      note || (missing ? `${missing} of ${total} parts were dropped when the privacy budget ran out.`
+                       : `Checked against revocation list ${S.list.seq}, signed ${when(S.list.at)}.`)),
+    h("button", { class: "plain", onclick: e => busy(e.target, "Withdrawing…", async () => {
+      note = ""; report = null; await api("/api/withdraw", {}, { random: 1 }); await load();
+    }) }, "Try it: one random person withdraws"));
+}
+function stats() {
+  const people = S.shards.flatMap(s => s.cells).reduce((a, c) => a + c.people, 0);
+  const batches = S.shards.reduce((a, s) => a + s.cells.length, 0);
+  const stat = (big, text) => h("div", {}, h("b", {}, big), h("span", { class: "muted" }, text));
+  return h("div", { class: "stats" },
+    stat(n(batches), "training steps behind the model"),
+    stat(n(people), "uses of a record, each tied to a consent"),
+    stat(`${n(S.consents.admitted - S.consents.withdrawn)}`, `live consents, ${n(S.consents.withdrawn)} withdrawn since`),
+    stat(S.release && S.release.auc != null ? S.release.auc.toFixed(3) : "–", "AUC on held-out people at the last release"));
+}
+function batchMap() {
+  const part = s => h("div", {},
+    h("div", { class: "row", style: "justify-content:space-between" },
+      h("b", {}, `Part ${s.shard}`),
+      h("span", { class: "small " + (s.inUse ? "muted" : "bad-t") },
+        s.retired ? "Dropped" : s.inUse ? "In use" : "Out of use")),
+    h("div", { class: "cells" }, s.cells.map(c => h("button", {
+      class: c.bad ? "bad" : c.gen ? "again" : "",
+      title: `Step ${c.round}: ${plural(c.people, "person", "people")}${c.bad ? ", includes a withdrawn consent" : c.gen ? ", rebuilt" : ""}`,
+      "aria-label": `Part ${s.shard} step ${c.round}${c.bad ? ", includes a withdrawn consent" : ""}`,
+      "aria-pressed": String(!!picked && picked.shard === s.shard && picked.round === c.round),
+      onclick: () => busy(null, "", async () => {
+        picked = await api("/api/batch", { shard: s.shard, round: c.round }); draw();
+        document.getElementById("batch").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }) }))));
+  const key = (color, text) => h("span", {}, h("i", { style: `background:${color}` }), text);
+  return h("section", {},
+    h("h2", {}, "Every training step behind the model"),
+    h("p", { class: "muted" }, "The model is the average of its parts. Each person is in one part only, so a withdrawal never touches the others. Select a step to see whose consent it used."),
+    h("div", { class: "parts" }, S.shards.map(part)),
+    h("div", { class: "legend small" }, key("var(--blue)", "Consents live"),
+      key("var(--blue-ink)", "Rebuilt after a withdrawal"), key("var(--bad-fill)", "Includes a withdrawn consent")));
+}
+function batchDetail() {
+  if (!picked) return null;
+  const b = picked, all = b.parts.flatMap(p => p.people.map(x => ({ ...x, provider: p.receipt.provider })));
+  all.sort((x, y) => y.withdrawn - x.withdrawn);
+  const out = h("span", { class: "small", role: "status" });
+  return h("section", { id: "batch" },
+    h("div", { class: "row", style: "justify-content:space-between" },
+      h("h2", {}, `Part ${b.shard}, step ${b.round}`),
+      h("div", { class: "row" }, out, h("button", { class: "plain", onclick: e => busy(e.target, "Recomputing…", async () => {
+        const r = Object.values(await api("/api/recompute", {}, { shard: b.shard, round: b.round }));
+        out.className = "small " + (r.includes(false) ? "bad-t" : r.includes(null) ? "muted" : "ok-t");
+        out.textContent = r.includes(false) ? "✕ Does not match the receipt" :
+          r.includes(null) ? "A record in this step has been erased" : "✓ Same result from the sealed records";
+      }) }, "Recompute from sealed records"))),
+    h("dl", { class: "pair small" },
+      h("dt", {}, "Ran"), h("dd", {}, `${when(b.at)}, log entry ${b.index}`),
+      h("dt", {}, "Weights before"), h("dd", {}, h("code", {}, b.weightsIn)),
+      h("dt", {}, "Weights after"), h("dd", {}, h("code", {}, b.weightsOut))),
+    h("div", { class: "scroll" }, h("table", {},
+      h("tr", {}, ["Provider", "People", "Batch fingerprint", "Revocation list used"].map(t => h("th", {}, t))),
+      b.parts.map(p => h("tr", {}, h("td", {}, p.receipt.provider), h("td", {}, p.people.length),
+        h("td", {}, h("code", {}, p.receipt.batchRoot)), h("td", {}, p.receipt.headSeq))))),
+    h("h3", {}, `Consents used (${all.length})`),
+    h("div", { class: "scroll", style: "max-height:320px;overflow-y:auto" }, consentTable(all)));
+}
+function consentTable(items) {
+  return h("table", {}, h("tr", {}, ["Consent", "Provider", "Status", "Valid until"].map(t => h("th", {}, t))),
+    items.map(c => h("tr", {},
+      h("td", {}, h("button", { class: "link", onclick: () => openPerson(c.consentId) }, h("code", {}, short(c.consentId)))),
+      h("td", {}, c.provider),
+      h("td", { class: c.withdrawn ? "bad-t" : "" }, c.withdrawn ? "✕ Withdrawn" : "Live"),
+      h("td", {}, day(c.expiresAt)))));
+}
+function intake() {
+  const words = { "no consent": "No consent", purpose: "Other purpose", fields: "Fields not covered",
+    expired: "Expired", revoked: "Withdrawn before", quarantined: "Note held back", "no label": "No outcome",
+    "bad signature": "Bad signature", guardian: "No guardian", use: "Use not allowed", parties: "Other parties" };
+  const max = S.intake.received;
+  const bar = (label, v, no, top) => h("div", { class: "bar", title: `${label}: ${n(v)} of ${n(max)}` },
+    h("span", {}, label), h("span", {}, h("i", { class: no ? "no" : "", style: `width:${100 * v / top}%` })), h("span", {}, n(v)));
+  const refused = Object.entries(S.intake.refused).sort((a, b) => b[1] - a[1]);
+  const masked = Object.entries(S.intake.masked).sort((a, b) => b[1] - a[1]);
+  const kind = k => ({ UPI: "UPI ID", PINCODE: "PIN code" })[k] || k[0] + k.slice(1).toLowerCase().replaceAll("_", " ");
+  return h("div", { class: "two" },
+    h("section", {}, h("h2", {}, "Who was let in"),
+      h("p", { class: "muted" }, `${n(max)} records offered. Refused records are not stored.`),
+      bar("Admitted", S.intake.admitted, false, max), refused.map(([k, v]) => bar(words[k] || k, v, true, max))),
+    h("section", {}, h("h2", {}, "What was masked in notes"),
+      h("p", { class: "muted" }, "Masking runs first. Only the fields in the contract are then kept, encrypted. The note itself is discarded."),
+      masked.map(([k, v]) => bar(kind(k), v, false, masked[0][1]))));
+}
+function budget() {
+  const p = S.contract.privacy;
+  return h("section", {}, h("h2", {}, "Privacy budget"),
+    h("div", { class: "row", style: "justify-content:space-between" },
+      h("span", {}, `Epsilon ${S.epsilon.toFixed(2)} of ${p.epsilonCap} for people who use the model`),
+      h("span", { class: "muted small" }, `delta ${p.delta}`)),
+    h("div", { class: "meter", role: "meter", "aria-valuenow": S.epsilon.toFixed(2), "aria-valuemin": 0,
+      "aria-valuemax": p.epsilonCap, "aria-label": "Privacy budget used" },
+      h("i", { style: `width:${Math.min(100, 100 * S.epsilon / p.epsilonCap)}%` })),
+    h("p", { class: "muted", style: "margin-top:10px" },
+      `Each rebuild spends more. When the budget cannot pay, the part is dropped instead. An auditor who reads these batch lists learns more than a model user: for them epsilon is ${S.auditorEpsilon.toFixed(2)}. So give the full evidence only to auditors.`));
+}
+function history_() {
+  return h("section", {}, h("h2", {}, "Recent events"),
+    h("div", { class: "scroll" }, h("table", {}, S.log.map(e => h("tr", {}, h("td", { class: "muted" }, e.index),
+      h("td", {}, e.about[0].toUpperCase() + e.about.slice(1)), h("td", { class: "muted" }, when(e.at)))))));
+}
+
+// ---- Consents
+async function search() {
+  found = await api("/api/consents", { q: query.trim().toLowerCase(), only: onlyGone ? "withdrawn" : "" });
+}
+function openPerson(id) {
+  busy(null, "", async () => { person = await api("/api/person", { id }); await search(); tab = "consents"; draw(); scrollTo(0, 0); });
+}
+function consents() {
+  const box = h("input", { id: "q", placeholder: "Consent ID starts with…", value: query, "aria-label": "Find a consent", style: "flex:1;max-width:340px" });
+  const go = () => busy(null, "", async () => { query = box.value; await search(); draw(); });
+  box.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  return [person && personCard(), h("section", {}, h("h2", {}, "Consents"),
+    h("div", { class: "row", style: "margin:10px 0" }, box, h("button", { class: "plain", onclick: go }, "Find"),
+      h("label", { class: "row", style: "gap:6px" }, h("input", { type: "checkbox", checked: onlyGone,
+        onchange: e => busy(null, "", async () => { onlyGone = e.target.checked; query = box.value; await search(); draw(); }) }), "Withdrawn only")),
+    found && (found.total ? h("div", { class: "scroll" }, consentTable(found.items)) : h("p", { class: "muted" }, "No consent matches.")),
+    found && found.total > found.items.length && h("p", { class: "muted small", style: "margin-top:10px" },
+      `Showing ${found.items.length} of ${n(found.total)}. Type more of the ID to narrow it down.`))];
+}
+function personCard() {
+  const r = person.receipt, c = r.consent, live = r.uses.filter(u => u.inCurrentModel).length;
+  const gone = r.revokedAt != null;
+  return h("section", {}, h("div", { class: "row", style: "justify-content:space-between" },
+      h("h2", {}, `Consent ${short(c.consentId)}`),
+      h("div", { class: "row" },
+        h("button", { class: "plain", onclick: () => save(new Blob([JSON.stringify(r)]), "my-receipt.json") }, "Download receipt"),
+        !gone && h("button", { class: "act", onclick: e => busy(e.target, "Withdrawing…", async () => {
+          note = ""; report = null; picked = null;
+          await api("/api/withdraw", {}, { ids: [c.consentId] }); S = await api("/api/state");
+          person = await api("/api/person", { id: c.consentId }); await search(); draw();
+        }) }, "Withdraw consent"))),
+    h("p", { class: gone ? "bad-t" : "" }, gone ? `✕ Withdrawn ${when(r.revokedAt)}` : `Live until ${day(c.permission.expiresAt)}`),
+    h("dl", { class: "pair" },
+      h("dt", {}, "Purpose"), h("dd", {}, `${S.contract.purpose.text} (${c.purpose})`),
+      h("dt", {}, "Shared by"), h("dd", {}, c.dataProvider), h("dt", {}, "Used by"), h("dd", {}, c.dataConsumer),
+      h("dt", {}, "Fields"), h("dd", {}, c.fields.join(", ")),
+      h("dt", {}, "Record"), h("dd", {}, r.recordHeld ? "Encrypted at the provider" : "Erased"),
+      h("dt", {}, "Training batches"), h("dd", {}, r.uses.length ? `${r.uses.length} in all, ${live} behind the current model or synthetic data` : "Never used in a batch")),
+    gone && live > 0 && h("p", {}, "The part that used this record is out of use. Open the overview to rebuild it without this person."),
+    h("p", { class: person.check.ok ? "ok-t" : "bad-t" }, person.check.ok ? "✓ This person's receipt checks out" : live && gone ? "Not finished: the old training steps are still on file until the rebuild" :
+      "✕ " + person.check.checks.flatMap(x => x.problems)[0]));
+}
+
+// ---- Evidence
+function save(blob, name) {
+  const a = h("a", { href: URL.createObjectURL(blob), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function evidence() {
+  return [h("section", {}, h("h2", {}, "Check the evidence"),
+      h("p", { class: "muted" }, "This runs verify.py, a separate program that shares no code with the pipeline. An auditor can run the same file on their own computer."),
+      h("div", { class: "row" },
+        h("button", { class: "act", onclick: e => busy(e.target, "Checking…", async () => { report = await api("/api/check", {}, {}); draw(); }) }, "Check everything"),
+        h("button", { class: "plain", onclick: e => busy(e.target, "Preparing…", async () => save(await api("/api/export", { file: "audit.json.gz" }), "audit.json.gz")) }, "Download evidence"),
+        h("button", { class: "plain", onclick: e => busy(e.target, "Preparing…", async () => save(await api("/api/export", { file: "trust.json" }), "trust.json")) }, "Download public keys")),
+      report && h("div", { style: "margin-top:16px" },
+        h("p", { class: report.ok ? "ok-t" : "bad-t" }, report.ok
+          ? `✓ All passed. ${n(report.traced)} uses of a record in ${n(report.batches)} provider batches traced to a consent.`
+          : "✕ The evidence does not hold"),
+        h("div", { class: "scroll" }, h("table", {}, report.checks.map(c => h("tr", {},
+          h("td", { class: c.problemCount ? "bad-t" : "ok-t" }, c.problemCount ? "✕ Failed" : "✓ Passed"),
+          h("td", {}, c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))),
+          h("td", { class: "muted", style: "white-space:nowrap" }, n(c.count) + " checks"))))))),
+    h("section", {}, h("h2", {}, "Try to cheat"),
+      h("p", { class: "muted" }, "Runs five kinds of tampering on a copy of the evidence. Your data is not changed."),
+      h("button", { class: "plain", onclick: e => busy(e.target, "Tampering…", async () => { drills = await api("/api/drill", {}, {}); draw(); }) }, "Run tamper tests"),
+      drills && h("div", { class: "scroll", style: "margin-top:12px" }, h("table", {}, drills.map(d => h("tr", {},
+        h("td", {}, d.title), h("td", { class: d.caught ? "ok-t" : "bad-t", style: "white-space:nowrap" }, d.caught ? "✓ Caught" : d.caught === null ? "Skipped" : "✕ Missed"),
+        h("td", { class: "muted" }, d.by)))))), history_()];
+}
+
+// ---- Rules
+const RULES = [
+  ["DPDP Act s.6(1), consent for a specified purpose", "Purpose, parties, fields and dates are checked at intake and again for every batch."],
+  ["DPDP Act s.6(4) and 6(6), withdrawal", "The next batch and the next answer already exclude the person's part. One action, no form."],
+  ["DPDP Act s.6(10), burden of proof", "Signed consent, notice hash and batch receipts, checkable offline."],
+  ["DPDP Act s.8(7), erasure", "The record and its key are deleted, and the model part is retrained without it."],
+  ["DPDP Act s.9, children", "A child's consent is refused unless a guardian is recorded. How the guardian was verified is not checked."],
+  ["DPDP Rules, rule 6, security", "Records are encrypted, each with its own key. Notes are masked, then discarded."],
+  ["DPDP Rules, rule 8(3), one year of logs", "Receipts hold no personal record, so they can stay after erasure. The rule also asks to keep the personal data itself for a year. How that fits with erasure on withdrawal needs a lawyer."],
+  ["DPDP Rules, First Schedule, consent manager", "Signs, tracks and revokes consent without seeing any record. Registration with the Board is outside this software."],
+  ["DEPA for AI Training (MeitY draft, October 2026)", "Signed electronic contract, data stays with the provider, differential privacy with a tracked budget, tamper-evident log. Secure hardware rooms are not included."],
+  ["RBI Account Aggregator directions", "The consent carries parties, purpose, dates and a signature, and can be logged, audited and revoked. Today's Account Aggregator consents do not have a purpose for AI training."],
+];
+function rules() {
+  return h("section", {}, h("h2", {}, "How this maps to the rules"),
+    h("p", { class: "muted" }, "Evidence to support a compliance review. It is not legal advice or a certificate."),
+    h("div", { class: "scroll" }, h("table", {}, h("tr", {}, h("th", {}, "Rule"), h("th", {}, "What the system does, and what it leaves open")),
+      RULES.map(([a, b]) => h("tr", {}, h("td", { style: "min-width:190px" }, a), h("td", {}, b))))));
+}
+
+function draw() {
+  runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)));
+  for (const b of document.querySelectorAll("nav button")) {
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  const pages = {
+    overview: () => [statusCard(), stats(), batchMap(), batchDetail(), intake(), budget(),
+      h("p", { class: "small muted" }, `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)],
+    consents, evidence, rules };
+  view.replaceChildren(...[pages[tab]()].flat(9).filter(Boolean));
+}
+runBox.addEventListener("change", () => busy(null, "", async () => {
+  run = runBox.value; picked = person = found = report = drills = null; note = query = "";
+  if (tab === "consents") await search();
+  await load();
+}));
+document.getElementById("nav").addEventListener("click", e => {
+  const next = e.target.dataset.tab;
+  if (next) busy(null, "", async () => { tab = next; if (tab === "consents" && !found) await search(); draw(); });
+});
+busy(null, "", load);
+</script>
+</body>
+</html>

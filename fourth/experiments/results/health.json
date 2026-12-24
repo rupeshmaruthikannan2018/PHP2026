@@ -1,0 +1,122 @@
+{
+ "rows": "survival::flchain, real and already anonymous",
+ "intake": {
+  "hospital-a": {
+   "received": 2625,
+   "admitted": 2184,
+   "refused": {
+    "quarantined": 29,
+    "fields": 68,
+    "no consent": 107,
+    "revoked": 64,
+    "purpose": 106,
+    "expired": 67
+   },
+   "masked": {
+    "DATE": 441,
+    "NAME": 1790,
+    "EMAIL": 430,
+    "PHONE": 893,
+    "UPI": 428,
+    "AADHAAR": 891,
+    "ADDRESS": 422
+   }
+  },
+  "hospital-b": {
+   "received": 2625,
+   "admitted": 2216,
+   "refused": {
+    "fields": 80,
+    "no consent": 89,
+    "revoked": 62,
+    "expired": 50,
+    "purpose": 111,
+    "quarantined": 17
+   },
+   "masked": {
+    "EMAIL": 417,
+    "PHONE": 885,
+    "NAME": 1813,
+    "AADHAAR": 923,
+    "UPI": 455,
+    "ADDRESS": 430,
+    "DATE": 446
+   }
+  },
+  "hospital-c": {
+   "received": 2624,
+   "admitted": 2215,
+   "refused": {
+    "purpose": 100,
+    "revoked": 63,
+    "quarantined": 20,
+    "fields": 86,
+    "no consent": 98,
+    "expired": 42
+   },
+   "masked": {
+    "DATE": 444,
+    "NAME": 1825,
+    "EMAIL": 452,
+    "PHONE": 924,
+    "UPI": 414,
+    "AADHAAR": 886,
+    "ADDRESS": 433
+   }
+  }
+ },
+ "trainSeconds": 4.0,
+ "people": {
+  "train": 5292,
+  "test": 1323
+ },
+ "auc": {
+  "pooled, no privacy": 0.8743766578249337,
+  "federated, private, 4 shards": 0.8737813144709696,
+  "trained on synthetic rows": 0.8479958738579428
+ },
+ "epsilon": {
+  "model users": 0.9763567800174506,
+  "receipt readers": 4.948040836819822
+ },
+ "audit": {
+  "seconds": 1.7,
+  "batches": 723,
+  "traced": 37017
+ },
+ "one withdrawal": {
+  "seconds": 1.5,
+  "rebuilt": {
+   "0": 59
+  },
+  "share of training redone": 0.24583333333333332,
+  "auc after": 0.8755142941349838,
+  "epsilon after": 1.4027855969380383
+ },
+ "one percent withdraw together": {
+  "people": 66,
+  "seconds": 4.8,
+  "rebuilt": {
+   "0": 60,
+   "1": 60,
+   "2": 60,
+   "3": 59
+  },
+  "retired": [],
+  "synthetic": "replaced",
+  "epsilon after": 1.7449190195345254,
+  "auc after": 0.866875921013852
+ },
+ "epsilon by full rebuilds": {
+  "0": 0.98,
+  "1": 1.41,
+  "2": 1.75,
+  "4": 2.31,
+  "8": 3.19,
+  "16": 4.58
+ },
+ "noise reuse": {
+  "mean cosine to the true gradient, same noise": 0.9999999999999986,
+  "mean cosine to the true gradient, fresh noise": 0.03877512483900354
+ }
+}

@@ -1,0 +1,144 @@
+"""Demo scenarios: real public health and credit outcomes with made-up identities.
+
+The rows come from the `rdatasets` package: `survival::flchain` (7,874 residents of
+Olmsted County, Minnesota) and `modeldata::credit_data` (4,454 loans). Those people are
+already anonymous. Names, Aadhaar numbers, phones and notes are invented here so there is
+something to redact. Without the package, similar rows are generated and labelled so.
+"""
+
+import math
+import random
+
+from .redact import verhoeff_digit
+
+FIRST = ("Aarav Vihaan Ishaan Kabir Rohan Arjun Karthik Suresh Ramesh Manoj Imran Farhan Joseph "
+         "Gurpreet Tenzin Ananya Diya Meera Kavya Priya Lakshmi Sunita Fatima Ayesha Mary Harpreet "
+         "Nandini Revathi Shalini Deepa").split()
+LAST = ("Sharma Verma Iyer Nair Reddy Patel Khan Singh Das Ghosh Kulkarni Menon Pillai Rao Gupta "
+        "Joshi Fernandes Bhat Mishra Chauhan").split()
+STREETS = ("MG Road", "Anna Salai", "Station Road", "Gandhi Nagar", "Park Street", "Link Road")
+CITIES = (("Chennai", "600"), ("Pune", "411"), ("Kochi", "682"), ("Kolkata", "700"), ("Delhi", "110"))
+
+SCENARIOS = {
+    "health": {
+        "title": "Hospital mortality risk",
+        "consumer": "asha-health-ai",
+        "providers": ["hospital-a", "hospital-b", "hospital-c"],
+        "source": ("survival", "flchain"),
+        "size": 7874,
+        "purpose": "Train a model that estimates mortality risk from routine blood tests",
+        "features": [
+            {"name": "age", "min": 50, "max": 100},
+            {"name": "sex", "values": ["F", "M"]},
+            {"name": "kappa", "min": 0.01, "max": 20, "log": True},
+            {"name": "lambda", "min": 0.01, "max": 20, "log": True},
+            {"name": "creatinine", "min": 0.4, "max": 10, "log": True,
+             "fromNote": r"(?i)creatinine\s*(?:is|was|:)?\s*(\d{1,2}(?:\.\d{1,2})?)"},
+            {"name": "mgus", "values": [0, 1]},
+        ],
+        "label": {"name": "death", "meaning": "Died during follow-up"},
+    },
+    "finance": {
+        "title": "Loan default risk",
+        "consumer": "udhaar-score-ai",
+        "providers": ["bank-a", "bank-b", "nbfc-c"],
+        "source": ("modeldata", "credit_data"),
+        "size": 4454,
+        "purpose": "Train a model that estimates the risk of loan default",
+        "features": [
+            {"name": "Seniority", "min": 0, "max": 40},
+            {"name": "Home", "values": ["owner", "rent", "parents", "priv", "other", "ignore"]},
+            {"name": "Time", "min": 6, "max": 72},
+            {"name": "Age", "min": 18, "max": 70},
+            {"name": "Records", "values": ["no", "yes"]},
+            {"name": "Job", "values": ["fixed", "freelance", "partime", "others"]},
+            {"name": "Expenses", "min": 30, "max": 180,
+             "fromNote": r"(?i)expenses\s*(?:are|of|:)?\s*(\d{2,3})\b"},
+            {"name": "Income", "min": 0, "max": 1000, "log": True},
+            {"name": "Assets", "min": 0, "max": 300000, "log": True},
+            {"name": "Debt", "min": 0, "max": 30000, "log": True},
+            {"name": "Amount", "min": 100, "max": 5000},
+            {"name": "Price", "min": 100, "max": 11000, "log": True},
+        ],
+        "label": {"name": "default", "meaning": "Did not repay on time"},
+    },
+}
+
+
+def load_rows(scenario, limit=None, seed=7):
+    """Return (rows, where they came from)."""
+    spec = SCENARIOS[scenario]
+    try:
+        import rdatasets
+        frame = rdatasets.data(*spec["source"])
+        rows = [{k: _plain(v) for k, v in r.items()} for r in frame.to_dict("records")]
+        for row in rows:
+            if "Status" in row:
+                row["default"] = {"bad": 1, "good": 0}.get(row["Status"])
+        origin = "{}::{}, real and already anonymous".format(*spec["source"])
+    except ImportError:
+        rows, origin = _generate(spec, seed), "generated rows, not real people"
+    random.Random(seed).shuffle(rows)
+    return rows[:limit], origin
+
+
+def _plain(value):
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, float):
+        if math.isnan(value):
+            return None
+        return int(value) if value.is_integer() else value
+    return value
+
+
+def _generate(spec, seed):
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(spec["size"]):
+        row, risk = {}, -1.2
+        for i, f in enumerate(spec["features"]):
+            u = rng.random()
+            if "values" in f:
+                row[f["name"]] = f["values"][int(u * len(f["values"]))]
+            else:
+                row[f["name"]] = round(f["min"] + (f["max"] - f["min"]) * u, 2)
+                risk += (3.0 if i == 0 else 0.6) * (u - 0.5)
+        row[spec["label"]["name"]] = int(rng.random() < 1 / (1 + math.exp(-risk)))
+        rows.append(row)
+    return rows
+
+
+def make_identity(rng):
+    """An invented person. The Aadhaar number starts with 0, which UIDAI never issues."""
+    name = f"{rng.choice(FIRST)} {rng.choice(LAST)}"
+    stem = "0" + "".join(rng.choices("0123456789", k=10))
+    city, pin = rng.choice(CITIES)
+    return {
+        "name": name,
+        "aadhaar": stem + verhoeff_digit(stem),
+        "phone": "5" + "".join(rng.choices("0123456789", k=9)),
+        "email": f"{name.split()[0].lower()}{rng.randint(1, 99)}@example.com",
+        "address": f"{rng.randint(1, 200)} {rng.choice(STREETS)}, {city} {pin}{rng.randint(0, 999):03d}",
+    }
+
+
+def make_note(scenario, record, person, rng):
+    a = person["aadhaar"]
+    spaced = f"{a[:4]} {a[4:8]} {a[8:]}"
+    if scenario == "health":
+        value = record.get("creatinine")
+        fact = f"Serum creatinine {value} mg/dL." if value is not None else "Creatinine not done."
+    else:
+        value = record.get("Expenses")
+        fact = f"Monthly expenses {value}." if value is not None else "Expenses not stated."
+    return rng.choice([
+        f"Patient {person['name']}, Aadhaar {spaced}. {fact} Call {person['phone']}.",
+        f"{fact} Contact +91 {person['phone'][:5]} {person['phone'][5:]} or {person['email']}.",
+        f"{person['name']} came with wife {rng.choice(FIRST)} {rng.choice(LAST)}. {fact} "
+        f"Address: {person['address']}.",
+        f"{fact} UPI {person['name'].split()[0].lower()}@okaxis, Aadhaar {a}.",
+        f"{fact} Seen by Dr {rng.choice(FIRST)} {rng.choice(LAST)} on 14/08/2025.",
+    ]) if rng.random() > 0.01 else (
+        # A few notes carry an identifier in a shape the detectors do not know.
+        f"{fact} Aadhaar read out as {' - '.join(a)}.")

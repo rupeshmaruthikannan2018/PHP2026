@@ -1,0 +1,5 @@
+cryptography>=42
+numpy>=2.0
+# Real public outcomes for the demo. Leave these out and similar rows are generated.
+rdatasets>=0.2.10
+pandas>=2.2

@@ -1,0 +1,5 @@
+workspace/
+evidence/
+__pycache__/
+.pytest_cache/
+*.db

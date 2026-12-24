@@ -1,0 +1,50 @@
+"""A small SQLite key-value and log store. Each party opens its own file."""
+
+import json
+import os
+import sqlite3
+import threading
+
+
+class Store:
+    def __init__(self, path):
+        self.path = str(path)
+        if self.path != ":memory:":
+            os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
+        self._db = sqlite3.connect(self.path, check_same_thread=False)
+        self._lock = threading.RLock()
+        # Deleted personal data must not linger in free pages.
+        self._db.execute("PRAGMA secure_delete=ON")
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS kv (kind TEXT, id TEXT, body TEXT, PRIMARY KEY (kind, id))"
+        )
+        self._db.commit()
+
+    def put(self, kind, key, obj):
+        self.put_many(kind, [(key, obj)])
+
+    def put_many(self, kind, pairs):
+        rows = [(kind, str(k), json.dumps(v, ensure_ascii=False)) for k, v in pairs]
+        with self._lock, self._db:
+            self._db.executemany("INSERT OR REPLACE INTO kv VALUES (?,?,?)", rows)
+
+    def get(self, kind, key, default=None):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT body FROM kv WHERE kind=? AND id=?", (kind, str(key))
+            ).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def all(self, kind):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, body FROM kv WHERE kind=? ORDER BY rowid", (kind,)
+            ).fetchall()
+        return {k: json.loads(v) for k, v in rows}
+
+    def delete(self, kind, key):
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM kv WHERE kind=? AND id=?", (kind, str(key)))
+
+    def close(self):
+        self._db.close()
