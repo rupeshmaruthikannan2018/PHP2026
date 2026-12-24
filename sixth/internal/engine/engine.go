@@ -104,6 +104,7 @@ type saved struct {
 
 // Conn is one client-to-server connection.
 type Conn struct {
+	Fixed         bool // replies can be read here but not changed
 	Agent, Server string
 	client        string
 	named         bool // the setup said which app this is

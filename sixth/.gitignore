@@ -1,5 +1,7 @@
 /checkpost
 /dist/
 __pycache__/
+train/data/tags.jsonl
+train/data/held.jsonl
 train/data/texts.jsonl
 train/data/commands.jsonl

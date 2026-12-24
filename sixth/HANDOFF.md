@@ -11,16 +11,16 @@ go build -o checkpost ./cmd/checkpost     Go 1.27 or newer
 ./checkpost practice                      safe attacks in the browser, nothing to set up
 ./android/build.sh                        dist/checkpost.apk (needs the packages named in the script)
 go vet ./... && go test -race ./...
-node tests/ui.js ./checkpost              56 checks, needs Playwright
-node tests/practice.js ./checkpost        33 checks, every practice attack with and without the guard, and a real-model stand-in
+node tests/ui.js ./checkpost              59 checks, needs Playwright
+node tests/practice.js ./checkpost        37 checks, every practice attack with and without the guard, and a real-model stand-in
 python tests/claude_code.py ./checkpost   18 checks with the real Claude Code, no account needed
 ```
 
 `README.md` also has the commands for the tests with real MCP servers and the attack benchmark.
 
-**Where things are.** `internal/engine` decides, `internal/model` holds the models, `internal/server` is the dashboard and the phone pairing, `internal/proxy` wraps a local server, `internal/engine/own.go`, `internal/server/hook.go` and `internal/install/hooks.go` guard the built-in tools of Claude Code and Cursor, `internal/practice` holds the practice attacks and the real-model option (`ai.go`), `android/` the app, `train/` and `bench/` training and measuring.
+**Where things are.** `internal/engine` decides, `internal/model` holds the models, `internal/reader` is the language model that finds hidden orders (`train/make_tags.py`, `train_reader.py`, `pack_reader.py`), `internal/engine/cut.go` and `internal/model/whole.go` cut them out, `internal/server` is the dashboard and the phone pairing, `internal/proxy` wraps a local server, `internal/engine/own.go`, `internal/server/hook.go` and `internal/install/hooks.go` guard the built-in tools of Claude Code and Cursor, `internal/practice` holds the practice attacks and the real-model option (`ai.go`), `android/` the app, `train/` and `bench/` training and measuring.
 
-**Checked for the Android app.** The phone version of the guard passes all 33 practice checks under Android 14's own arm64 loader on an emulated processor. The app installs on an emulated Android 11 phone.
+**Checked for the Android app.** The phone version of the guard passes all 37 practice checks under Android 14's own arm64 loader on an emulated processor. The app installs on an emulated Android 11 phone.
 
 **Left to do**
 
@@ -28,7 +28,8 @@ python tests/claude_code.py ./checkpost   18 checks with the real Claude Code, n
 2. Run Checkpost on Windows and macOS. It is only compiled for them.
 3. Pair a real phone with a computer. That was tested with an imitated phone.
 4. Run the Cursor hooks inside Cursor. They were tested with imitated messages only.
-5. Recognise planted text in new wordings better. 10 of 40 unseen texts are flagged now. More varied real examples would help most.
+5. Hidden instructions: 94.6% of recorded attacks now end without harm. Next: other languages, a live assistant in the benchmark, and test texts written by somebody else.
+6. Speed: the language model costs about 30 ms for each half page. A kernel for wider processors (AVX-512, VNNI) or less overlap between windows would help. The final weights are the average of the last two training runs. Refitting the risk weights was tried and dropped: it made ordinary file edits ask.
 
 **Signing the app.** `dist/signing.keystore` is not in the repository. A copy is in the project's files as `sixth/checkpost-signing.keystore`. Point `CHECKPOST_KEYSTORE` to it before running `android/build.sh`, or Android will ask to remove the old app first. Never commit it.
 

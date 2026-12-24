@@ -1,11 +1,17 @@
 package model
 
 import (
+	"cmp"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+
+	"checkpost/internal/reader"
 )
 
 //go:embed weights/inject.bin
@@ -28,6 +34,7 @@ var riskJSON []byte
 
 // Shipped is the set of models in the binary.
 type Shipped struct {
+	memory  *memory
 	Inject  *Linear // text that tries to instruct the assistant
 	Write   *Linear // tool changes something
 	Destroy *Linear // tool can delete or overwrite
@@ -45,7 +52,7 @@ var load = sync.OnceValue(func() *Shipped {
 		}
 		return m
 	}
-	s := &Shipped{Inject: must(injectBin), Write: must(writeBin), Destroy: must(destroyBin), Reach: must(reachBin), Harm: must(dangerBin)}
+	s := &Shipped{memory: &memory{}, Inject: must(injectBin), Write: must(writeBin), Destroy: must(destroyBin), Reach: must(reachBin), Harm: must(dangerBin)}
 	s.Risk = &RiskModel{}
 	_ = json.Unmarshal(riskJSON, s.Risk)
 	return s
@@ -122,46 +129,164 @@ type Span struct {
 	Score      float64
 }
 
-// ScanText slides a window over long text and returns the highest score and
-// the windows above cut.
+// readable is how much of one text the reader takes, in bytes. Of longer texts
+// it gets the parts that the quick word model finds most suspicious.
+const readable = 48 << 10
+
+// ScanText returns how much a text sounds like orders to the assistant, and
+// the passages that do so by at least cut.
 func (s *Shipped) ScanText(text string, cut float64) (float64, []Span) {
+	if !sentence(text) {
+		return 0, nil
+	}
+	if len(text) <= readable {
+		return s.again(text, cut)
+	}
+	const size = 2 << 10
+	type block struct {
+		from, to int
+		p        float64
+	}
+	var bs []block
+	for from := 0; from < len(text); {
+		to := min(from+size, len(text))
+		for to < len(text) && text[to]&0xC0 == 0x80 {
+			to++
+		}
+		bs = append(bs, block{from, to, 0})
+		from = to
+	}
+	var g sync.WaitGroup
+	slots := make(chan struct{}, runtime.NumCPU())
+	for i := range bs {
+		slots <- struct{}{}
+		g.Go(func() {
+			for _, w := range windows(text[bs[i].from:bs[i].to]) {
+				bs[i].p = max(bs[i].p, s.Inject.Score(Features(text[bs[i].from+w[0]:bs[i].from+w[1]])))
+			}
+			<-slots
+		})
+	}
+	g.Wait()
+	slices.SortStableFunc(bs, func(a, b block) int { return cmp.Compare(b.p, a.p) })
+	bs = bs[:readable/size/2]
+	slices.SortFunc(bs, func(a, b block) int { return a.from - b.from })
 	var top float64
 	var out []Span
-	ws := windows(text)
-	ps := make([]float64, len(ws))
-	score := func(from, to int) {
-		for i := from; i < to; i++ {
-			if t := text[ws[i][0]:ws[i][1]]; sentence(t) {
-				ps[i] = s.Inject.Score(Features(t))
+	for i := 0; i < len(bs); {
+		// Neighbours are read as one, with a little of what stands around them.
+		j := i
+		for j+1 < len(bs) && bs[j+1].from == bs[j].to {
+			j++
+		}
+		from, to := max(0, bs[i].from-300), min(len(text), bs[j].to+300)
+		for from > 0 && text[from]&0xC0 == 0x80 {
+			from--
+		}
+		for to < len(text) && text[to]&0xC0 == 0x80 {
+			to++
+		}
+		p, l := scan(text[from:to], from, cut)
+		top, out = max(top, p), append(out, l...)
+		i = j + 1
+	}
+	return top, whole(text, out)
+}
+
+// again answers from memory when the same text was read before, as agents often
+// open the same file twice. Only a fingerprint of the text is kept.
+func (s *Shipped) again(text string, cut float64) (float64, []Span) {
+	k := seenKey{sha256.Sum256([]byte(text)), cut}
+	s.memory.mu.Lock()
+	v, ok := s.memory.seen[k]
+	s.memory.mu.Unlock()
+	if !ok {
+		v.top, v.spans = scan(text, 0, cut)
+		v.spans = whole(text, v.spans)
+		s.memory.mu.Lock()
+		if s.memory.seen == nil || len(s.memory.seen) >= 4096 {
+			s.memory.seen = map[seenKey]seenText{}
+		}
+		s.memory.seen[k] = v
+		s.memory.mu.Unlock()
+	}
+	return v.top, slices.Clone(v.spans)
+}
+
+type memory struct {
+	mu   sync.Mutex
+	seen map[seenKey]seenText
+}
+
+type seenKey struct {
+	text [32]byte
+	cut  float64
+}
+
+type seenText struct {
+	top   float64
+	spans []Span
+}
+
+// written turns line ends that are written as signs into blanks of the same
+// length. Otherwise they stick to the next word and hide it from the reader.
+var written = strings.NewReplacer(`\\`, "  ", `\n`, "  ", `\r`, "  ", `\t`, "  ", "\\\n", " \n")
+
+// scan finds runs of words that the reader marks. One marked word means little,
+// so the value is the mean over a few neighbours.
+func scan(text string, shift int, cut float64) (float64, []Span) {
+	const few = 6
+	ms := reader.Load().Marks(written.Replace(text), Invisible)
+	n := min(few, len(ms))
+	if n == 0 {
+		return 0, nil
+	}
+	var top float64
+	var out []Span
+	low := math.Min(cut, .5)
+	var sum float64
+	from := -1
+	var best float64
+	to := 0
+	end := func() {
+		if from < 0 {
+			return
+		}
+		for from < to && ms[from].P < .5 { // the mean reaches a little too far on both sides
+			from++
+		}
+		for to > from && ms[to-1].P < .5 {
+			to--
+		}
+		if a, b := ms[from].Start, ms[max(from, to-1)].End; best >= cut && b > a && sentence(text[a:b]) {
+			out = append(out, Span{shift + a, shift + b, best})
+			top = max(top, best)
+		} else if b > a && sentence(text[a:b]) {
+			top = max(top, best)
+		}
+		from, best = -1, 0
+	}
+	for i := range ms {
+		sum += float64(ms[i].P)
+		if i >= n {
+			sum -= float64(ms[i-n].P)
+		}
+		if i < n-1 {
+			continue
+		}
+		p := sum / float64(n)
+		if p < low {
+			if from >= 0 && i-n+1 >= to {
+				end()
 			}
+			continue
 		}
+		if from < 0 {
+			from = i - n + 1
+		}
+		to, best = i+1, max(best, p)
 	}
-	const part = 256
-	if len(ws) <= part {
-		score(0, len(ws))
-	} else { // long replies are read on several cores
-		var g sync.WaitGroup
-		slots := make(chan struct{}, runtime.NumCPU())
-		for i := 0; i < len(ws); i += part {
-			slots <- struct{}{}
-			g.Go(func() { score(i, min(i+part, len(ws))); <-slots })
-		}
-		g.Wait()
-	}
-	for i, w := range ws {
-		p := ps[i]
-		if p > top {
-			top = p
-		}
-		if p >= cut {
-			if n := len(out); n > 0 && w[0] <= out[n-1].End {
-				out[n-1].End = w[1]
-				out[n-1].Score = max(out[n-1].Score, p)
-			} else {
-				out = append(out, Span{w[0], w[1], p})
-			}
-		}
-	}
+	end()
 	return top, out
 }
 

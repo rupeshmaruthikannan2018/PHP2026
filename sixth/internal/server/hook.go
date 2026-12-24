@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -77,6 +78,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil)
 		return
 	}
+	c.Fixed = cursor || v.Event == "PostToolUseFailure" // here the assistant gets the text as it is
 	switch v.Event {
 	case "UserPromptSubmit":
 		s.E.GoalOf(c, v.Prompt)
@@ -91,7 +93,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		}
 	case "PostToolUse":
 		out.Output, out.Context = s.E.After(c, v.ID, v.Output)
-		if out.Output != nil && out.Context == "" { // Claude Code compares an edit with the file before it asks the guard
+		if out.Context == "" && bytes.Contains(out.Output, []byte("cp_secret_")) { // Claude Code compares an edit with the file before it asks the guard
 			out.Context = "[Checkpost] A value starting with cp_secret_ stands for a secret that is kept hidden. It works as the real one in commands and when a whole file is written, but leave it out of old_string when you edit."
 		}
 	case "PostToolUseFailure": // the text cannot be replaced, but it is remembered

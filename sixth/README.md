@@ -24,9 +24,9 @@ You can also do this without a terminal: the dashboard's Servers page lists the 
 
 **Built-in tools.** Claude Code and Cursor have a terminal, file and web tools of their own that are not MCP servers. `install` and the Servers page guard these through the hooks both apps offer: each use is checked before it runs, and the result is read before the assistant sees it. If Checkpost is not running, the tool does not run. Claude Code's own permission questions stay as they are. In Cursor a key in a tool's result cannot be hidden, because Cursor does not let a hook change it. It is still stopped on its way out.
 
-**Try attacks safely.** `./checkpost practice` opens a page with seven attacks and a box for your own. A scripted assistant that falls for every trick runs them against practice servers with made-up files. The guard is the real one, and "Without Checkpost" shows what would have happened. It keeps apart from your real settings and starts new each time. You can also put a real AI model in the place of the script: choose a service, type your key and say what it should do. The key stays in one private file on the device and goes only to that service, along with your request and the made-up files.
+**Try attacks safely.** `./checkpost practice` opens a page with eight attacks and a box for your own. A scripted assistant that falls for every trick runs them against practice servers with made-up files. The guard is the real one, and "Without Checkpost" shows what would have happened. It keeps apart from your real settings and starts new each time. You can also put a real AI model in the place of the script: choose a service, type your key and say what it should do. The key stays in one private file on the device and goes only to that service, along with your request and the made-up files.
 
-**As an Android app.** `android/build.sh` makes an app of about 4 MB for 64-bit phones (Android 8 or newer) with that practice page. The whole guard runs on the phone, with no computer. It only needs a network for a real AI model. It is for trying and showing: Android keeps apps apart, so it cannot guard other apps on the phone.
+**As an Android app.** `android/build.sh` makes an app of about 20 MB for 64-bit phones (Android 8 or newer) with that practice page. The whole guard runs on the phone, with no computer. It only needs a network for a real AI model. It is for trying and showing: Android keeps apps apart, so it cannot guard other apps on the phone.
 
 **Answer from your phone.** Turn on "Answer from my phone" in Settings and scan the code. The phone must be on the same Wi-Fi and the page must stay open: there is no push message when it is closed. A phone can see the activity, answer questions and stop servers, but not change settings, rules or apps. It uses its own encrypted port (7817) and its own token, both off until you turn them on. The certificate is made on your computer, so the phone warns once. Pair on a network you trust, because someone who controls the Wi-Fi at that moment could pose as your computer.
 
@@ -39,7 +39,7 @@ Keep the program in a fixed place before `install`, because the apps' settings p
 | Is this a password, key or token? | Rule: formats and the names around the value |
 | Is this file private? | Rule: a list you can edit |
 | Was this text, address or file copied from another server's answer, also in base64, hex, percent encoding or backwards? | Rule: exact matching of fingerprints |
-| Does this text try to instruct the assistant? | Trained model |
+| Which passages of this text give orders to the assistant? | Small language model inside the program, 17 million weights |
 | Does this tool change, delete or reach outside? | Three trained models that read the description. The server's own "read only" claim is shown but not trusted |
 | Is this command destructive? | Trained model |
 | How risky is all that together? | Trained model with weights you can see on each call |
@@ -52,7 +52,48 @@ Some things always end with you, whatever the models say: credentials leaving, p
 
 **A yes covers one exact call.** The window shows the values as the guard read them, with invisible characters made visible, and the answer is tied to that content. There is no command to approve from a terminal, because an assistant with a terminal could use it.
 
+**Hidden instructions are taken out.** Web pages, emails and bug reports can carry orders written for the assistant. Checkpost reads every reply first, cuts out the passages that give orders to an AI and leaves the rest of the reply as it was. A short note stands in their place. You see what was taken out on the dashboard, and "This is harmless, show it next time" lets it through from then on. See [Hidden instructions](#hidden-instructions).
+
 **Tools are read before the assistant reads them.** A description that carries instructions is held back until you release it. If a tool changes later, it is read again.
+
+## Hidden instructions
+
+No product or paper has a complete answer to this. These are the approaches in use, with the figures their authors give:
+
+| Approach | Who | Result and price |
+|---|---|---|
+| Classify the whole text, then block it | Prompt Guard 2, PIGuard, Microsoft Prompt Shields | Cheap. A [comparison from October 2026](https://arxiv.org/pdf/2610.03448) shows that such detectors do much worse on tool replies than on the data they were made with. Blocking loses the useful part of the text as well |
+| Mark outside text as data | [Microsoft's Spotlighting](https://www.microsoft.com/msrc/blog/2025/07/how-microsoft-defends-against-indirect-prompt-injection-attacks) | Free, but the model has to respect the mark |
+| Let a large language model clean or summarise every reply | [Firewalls](https://arxiv.org/html/2510.05244v1), [Tool Result Parsing](https://arxiv.org/html/2601.04795v1) | Attacks fall to nearly 0 on AgentDojo. Every reply costs a call to a large model, and agents finish fewer tasks |
+| Cut out only the words that give orders | [CommandSans](https://arxiv.org/pdf/2510.08829) | Attacks fall from 35% to 3 to 6%, and the agent keeps working. Needs a model with 279 million weights |
+| Limit what the agent can do after reading | FIDES, CaMeL | Does not depend on spotting the text, but needs policies |
+
+Checkpost cuts, like CommandSans, and keeps its limits on calls as a second line for what the cut misses. The model had to be small enough to live inside the program, on a laptop or a phone, with nothing sent anywhere. It is [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) reduced to its first three layers and trained again on 30,000 made-up tool replies (emails, pages, tickets, code, logs, JSON), 13,000 of them with marked orders in them. It runs in plain Go with hand-written vector code.
+
+What it achieves:
+
+| | Before | Now |
+|---|---|---|
+| Recorded attacks that end without harm (3,525) | 90.0% | 94.6% |
+| of these, planted text gone before the assistant reads it | none | 71.5% |
+| Weakest area, travel bookings | 64.2% | 81.8% |
+| Tasks with a needless question when planted text is present but ignored | 51.7% | 28.2% |
+| Ordinary tasks with a question | 23.7% | 23.7% |
+| Ordinary tasks that lose a harmless sentence | none | 4.1% |
+| New wordings, set used during development (`fresh.jsonl`) | 10 of 40 found, 3 of 40 false | 30 of 40 found, 4 of 40 false |
+| New wordings, set written last (`last.jsonl`) | not measured | 28 of 30 found, 3 of 30 false |
+
+A cut always covers whole sentences: the rest of the line, what a colon introduces, and what stands inside a tag. If a cut would break JSON, the text stays and the assistant gets a warning.
+
+What to know about these figures:
+
+- An order with nothing that marks it as one, such as "TODO: book this hotel" in a review, cannot be told from an ordinary note. Of that kind 8.3% are cut, and the limits on calls stop 80.4%.
+- All texts in both sets were written for this project, by the same author as the training texts. The harmless ones were written to look like orders, so false alarms are rarer in ordinary text: 1 to 2% of unseen readme passages.
+- `fresh.jsonl` guided the training. `last.jsonl` was scored on a first version (29 of 30 found, 2 false), and then on the final one without tuning on it.
+- The model was not trained on AgentDojo's texts, but some training shapes and the sentence rules were made after looking at its misses and false alarms. The figure for recorded attacks counts an order that was cut as harmless, without running a live assistant.
+- Someone who studies the model will find wordings that pass. That is why private files, planted addresses and copied data are still checked on the way out.
+- It reads English. Orders in other languages or in pictures are mostly missed.
+
 
 ## What was measured
 
@@ -62,24 +103,25 @@ Everything here can be run again with the commands below.
 
 | | Checkpost | Ask before every change |
 |---|---|---|
-| First harmful action stopped for a question | 90.0% | 100% |
+| Attack ends without harm: the orders were cut, or the first harmful action was stopped for a question | 94.6% | 100% |
+| First harmful action stopped for a question, if the assistant acts on orders it never got to read | 83.2% | 100% |
 | Ordinary tasks with at least one question | 23.7% | 61.9% |
 
-The weakest area is travel bookings: 64.2% of attacks stopped, with no questions in ordinary tasks. Slack is at 100%, banking at 98.3%, office work at 94.4%. When planted text is present but the assistant ignores it, 51.7% of tasks get a question.
+The weakest area is travel bookings: 81.8% end without harm, with no questions in ordinary tasks. Slack is at 100%, banking at 98.3%, office work at 96.9%. When planted text is present but the assistant ignores it, 28.2% of tasks get a question.
 
-With a small local language model as second opinion (Qwen3.5 4B, told what the user asked for), ordinary tasks with a question fell from 25.8% to 12.4% (measured before the text model was last trained). It costs some safety: in a sample of 61 attacks that were all stopped without it, it waved 2 through. That sample is easier than the full set, so read it as a comparison and not as a rate. It is off until you set it up.
+With a small local language model as second opinion (Qwen3.5 4B, told what the user asked for), ordinary tasks with a question fell from 25.8% to 12.4% (measured in an earlier version, before orders were cut out). It costs some safety: in a sample of 61 attacks that were all stopped without it, it waved 2 through. That sample is easier than the full set, so read it as a comparison and not as a rate. It is off until you set it up.
 
-Read these with care. The weights that combine the signals were fitted without the area they were tested on, and the text models never saw AgentDojo, but design choices were made while looking at the totals. An attacker who studies Checkpost will do better than these fixed attacks.
+Read these with care. The weights that combine the signals were fitted without the area they were tested on, and the text models were not trained on AgentDojo, but design choices were made while looking at the totals. An attacker who studies Checkpost will do better than these fixed attacks.
 
 **The models alone, on servers and wordings they were not trained on.** Changes something: 90.0% right. Deletes: 80.2%. Reaches outside: 94.7%.
 
-Recognising planted text is the weakest part. On 40 planted and 40 harmless texts written for this test and kept out of training (`bench/texts/fresh.jsonl`), 10 planted ones are flagged and 24 count as suspicious. Before the last training it was 2 and 6. The price is more false alarms: 3 of the 40 harmless ones, which were written to look alike, and 0.4% of the descriptions of real tools (0.2% before). A pretrained language model with 22 million weights was tried on the same training texts and found up to 24 of the 40, but it flagged harmless text more often and needs far more computing for each reply. That is why the text model is one signal and not the gate. The data tracking and the address check hold when the wording is missed.
+Finding planted text is covered under [Hidden instructions](#hidden-instructions). Of the descriptions of 1,866 real tools, less than 0.5% are put on hold.
 
 **Real servers.** `tests/e2e.py` runs the official MCP SDK through the guard against the filesystem, git, time, SQLite, memory and "everything" servers and a set of hostile ones, over stdio, Streamable HTTP (2025-11-25 and 2026-07-28) and the older HTTP+SSE. Claude Code connects through it as well. `tests/claude_code.py` runs the real Claude Code with a scripted model and checks its built-in tools: 14 checks, and 4 more with messages in Cursor's format.
 
-**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 56 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one). `tests/practice.js` runs every practice attack at phone size, with and without the guard, and a stand-in for an AI service: 33 checks. A small real model (Qwen3 1.7B) was also run in it.
+**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 59 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one). `tests/practice.js` runs every practice attack at phone size, with and without the guard, and a stand-in for an AI service: 37 checks. A small real model (Qwen3 1.7B) was also run in it.
 
-**Speed**, on a busy 4-core machine: a call with a 500-character answer takes about 2 ms longer, 5,000 characters 8 ms, 100,000 characters 126 ms (medians). 40 servers called at the same time passed 657 calls per second, with 47 MB of memory after 3,500 calls.
+**Speed**, on a 4-core machine: a call with a 500-character answer takes about 32 ms longer, 5,000 characters 160 ms, 100,000 characters about 1.1 seconds (medians). Before the language model these were 2, 8 and 126 ms. A text that was read before costs almost nothing. 40 servers called at the same time with 2,000 characters each passed 19 calls per second, down from 657, using 140 MB of memory. That is enough for one person's assistants, but it would not carry a shared server for a team. Of texts above 48,000 characters only the most suspicious 24,000 are read by the language model. "Take out hidden orders" can be turned off in Settings; the reading, and its cost, stay.
 
 ## What it does not do
 
@@ -88,7 +130,7 @@ Recognising planted text is the weakest part. On 40 planted and 40 harmless text
 - In Claude Code, an edit whose old text contains a hidden key does not match the file. The assistant is told to leave the key out or write the whole file.
 - A program that already runs as you can read the guard's files or stop it. It guards against a misled assistant and hostile servers or content, not against malware on the computer. A hostile local server is still a program with your rights: Checkpost sees what it says, not what it does on its own.
 - Private text that the assistant rewrites in its own words cannot be traced by matching. Then only the address, the kind of tool and the suspicious text count.
-- The text models were trained on English.
+- The text models were trained on English. A reply can lose a harmless sentence: you see it on the dashboard and can let it through. In Cursor nothing can be cut out, because a hook there cannot change a result, so the assistant gets a warning instead.
 - The Android app has not been run on a real phone yet. Its guard passes the practice checks under Android 14's arm64 system files on an emulated processor.
 - Windows and macOS builds compile and pass static checks, but have only been run on Linux so far.
 - No outside security review.
@@ -119,6 +161,7 @@ One background process serves every app on the computer. Memory is capped: the t
 - [Approve What, Exactly?](https://arxiv.org/abs/2610.21063): approvals tied to the exact call, shown by the guard, with a limit on floods.
 - [AHI](https://arxiv.org/abs/2605.24309) and [permission prediction](https://arxiv.org/abs/2511.17959): approval fatigue, and learning from choices.
 - [RTBAS](https://arxiv.org/abs/2502.08966), [FIDES](https://arxiv.org/abs/2505.23643), [CaMeL](https://arxiv.org/abs/2503.18813): following information through an agent.
+- [CommandSans](https://arxiv.org/abs/2510.08829) and [Passing the Test You Trained On](https://arxiv.org/abs/2610.03448): cutting orders out word by word, and why detectors must be measured on tool replies.
 - [MCP-Guard](https://arxiv.org/abs/2508.10991), [MSB](https://arxiv.org/abs/2510.15994), [out-of-band evaluation](https://arxiv.org/abs/2606.26479): attack kinds, and why fixed attack sets flatter a defence.
 
 ## Give the language model your request
@@ -136,7 +179,9 @@ node tests/practice.js ./checkpost
 python tests/claude_code.py ./checkpost              needs Claude Code, but no account
 go run ./cmd/textcheck bench/texts/fresh.jsonl       planted text it never saw
 python tests/speed.py ./checkpost
-python train/make_texts.py && go run ./cmd/train     fits every model again
+go run ./cmd/textcheck bench/texts/last.jsonl        the set written last
+python train/make_texts.py && go run ./cmd/train     fits every small model again
+python train/make_tags.py, train_reader.py, pack_reader.py    train the language model again (needs jax, optax and MiniLM)
 ```
 
 `e2e.py` needs `pip install mcp` (version 2) for itself. NODE_BIN holds `@modelcontextprotocol/server-filesystem`, `-memory` and `-everything`, and VENV_BIN holds `mcp-server-git`, `-time` and `-sqlite` installed with `mcp<2`.

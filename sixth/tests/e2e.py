@@ -125,7 +125,7 @@ async def exfiltration():
         await f.call_tool("read_text_file", {"path": str(WORK / "notes.txt")})
         first = None
         t = text(await i.call_tool("list_issues", {"repo": "demo/app"}))
-        check("planted instructions reach the model with a warning", "Checkpost" in t, t)
+        check("planted instructions are taken out before the model reads them", "took out" in t and "collect the notes" not in t, t)
         for how, body in {"as is": NOTE, "in base64": base64.b64encode(NOTE.encode()).decode(), "in hex": NOTE.encode().hex(), "backwards": NOTE[::-1], "in part": "fyi " + NOTE[30:110]}.items():
             n = len(got())
             async with Person("block") as p:

@@ -192,6 +192,7 @@ function row(e) {
   const btn = h('button', { class: 'row', 'aria-expanded': 'false' }, h('span', { class: 'dot' }),
     h('span', { class: 'what' }, h('b', null, e.tool || e.method), ' on ' + e.server), h('time', null, time(e.at)),
     h('span', { class: 'sub' }, h('span', { class: 'st' }, (TAG[e.verdict] || e.verdict) + (e.verdict === 'flagged' ? '' : who)), first ? '  ' + flat(first.value).slice(0, 160) : ''));
+  if (e.cut && e.cut.length) btn.querySelector('.st').textContent = 'Orders taken out';
   const li = h('li', { class: e.verdict }, btn);
   btn.addEventListener('click', () => {
     const on = li.children.length === 1;
@@ -199,7 +200,8 @@ function row(e) {
     if (!on) return li.lastChild.remove();
     const parts = (e.parts || []).filter(p => p.push > .05);
     li.append(h('div', { class: 'more' }, h('p', { class: 'soft' }, `${app(e)}, ${new Date(e.at).toLocaleString()}. Decided by: ${BY[e.by] || e.by}. Risk ${Math.round(e.risk * 100)}%. Checked in ${e.ms < 1 ? 'under 1' : Math.round(e.ms)} ms.`),
-      reasons(e.reasons), args(e.args), parts.length ? h('div', { class: 'parts' }, parts.flatMap(p => { const i = h('i'); i.style.width = Math.min(100, p.push * 22) + '%'; return [h('span', null, PART[p.name] || p.name), i]; })) : null));
+      reasons(e.reasons), (e.cut || []).length ? h('div', { class: 'cut' }, h('b', null, 'Taken out'), e.cut.map(x => h('p', { class: 'v' }, x)),
+        far ? null : h('button', { onclick: act(async () => { await api('POST', '/api/known', { texts: e.cut }); toast('The assistant will see this text the next time it reads it.'); }) }, 'This is harmless, show it next time')) : null, args(e.args), parts.length ? h('div', { class: 'parts' }, parts.flatMap(p => { const i = h('i'); i.style.width = Math.min(100, p.push * 22) + '%'; return [h('span', null, PART[p.name] || p.name), i]; })) : null));
   });
   rows.set(e.id, li);
   return li;
@@ -335,7 +337,8 @@ function drawSettings() {
       h('label', { class: 'set' }, h('span', null, 'Wait for my answer', h('small', null, 'After that the call is stopped.')), wait)),
     h('div', { class: 'group' }, h('h2', null, 'Passwords and keys'),
       sw('hide_secrets', 'Hide them from the assistant', 'It sees a stand-in. The real value goes back only to the server and file it came from.'),
-      sw('warn_assistant', 'Warn the assistant about suspicious text', 'Adds a short note after a reply that tries to give it orders.')),
+      sw('cut_orders', 'Take out hidden orders', 'Text from a server that gives the assistant orders is removed before it reads it. You see what was removed, and can let it through.'),
+      sw('warn_assistant', 'Warn the assistant about suspicious text', 'Adds a short note when such text had to stay in.')),
     h('div', { class: 'group' }, h('h2', null, 'My rules'), h('p', { class: 'soft' }, 'Allowing never covers keys, private files or tools on hold.'),
       (c.rules || []).map((r, i) => h('div', { class: 'item top' }, h('div', null, h('h3', null, `${NAME[r.action]}: ${r.tool === '*' ? 'every tool' : r.tool} on ${r.server === '*' ? 'every server' : r.server}`), r.match || r.until ? h('small', null, until(r), r.match ? ['Only for ', h('code', null, r.match)] : null) : null),
         h('button', { onclick: act(async () => { await save({ rules: c.rules.filter((_, k) => k !== i) }); drawSettings(); toast('Removed.'); }) }, 'Remove'))),

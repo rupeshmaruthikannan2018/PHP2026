@@ -54,6 +54,7 @@ type Config struct {
 	Popup        bool        `json:"popup"`
 	Unattended   bool        `json:"unattended"` // nobody is there: block instead of asking
 	WarnModel    bool        `json:"warn_assistant"`
+	CutOrders    bool        `json:"cut_orders"` // take planted instructions out of replies
 	LogArguments bool        `json:"log_arguments"`
 	PrivatePaths []string    `json:"private_paths"`
 	Judge        JudgeConfig `json:"judge"`
@@ -61,12 +62,14 @@ type Config struct {
 	// Upstreams maps a name to the address of a remote MCP server.
 	Upstreams map[string]string `json:"upstreams,omitempty"`
 	LogDays   int               `json:"log_days"`
+	// Known holds fingerprints of passages a person has let through.
+	Known []string `json:"known_texts,omitempty"`
 }
 
 // DefaultConfig is used until the person changes something.
 func DefaultConfig() Config {
 	return Config{
-		AskSeconds: 50, HideSecrets: true, Learn: true, Popup: true, WarnModel: true, LogArguments: true,
+		AskSeconds: 50, HideSecrets: true, Learn: true, Popup: true, WarnModel: true, CutOrders: true, LogArguments: true,
 		PrivatePaths: []string{
 			"**/.ssh/id_*", "**/.ssh/*_rsa", "**/.ssh/*_ed25519", "**/*.pem", "**/*.ppk", "**/.gnupg/**",
 			"**/.aws/credentials", "**/.config/gcloud/**", "**/.azure/**", "**/.kube/config", "**/.docker/config.json",
@@ -109,7 +112,8 @@ type Event struct {
 	Parts   []model.Part   `json:"parts,omitempty"`
 	From    []lineage.From `json:"from,omitempty"`
 	Digest  string         `json:"digest,omitempty"`
-	Millis  float64        `json:"ms"` // time the guard itself took, without waiting for the person
+	Cut     []string       `json:"cut,omitempty"` // passages the assistant did not get to see
+	Millis  float64        `json:"ms"`            // time the guard itself took, without waiting for the person
 }
 
 // Card is a question for the person.

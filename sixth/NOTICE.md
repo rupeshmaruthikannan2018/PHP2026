@@ -1,5 +1,6 @@
 # Data from others
 
+- `internal/reader/reader.bin.gz` is derived from [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) by sentence-transformers, Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Changed: cut to three of six layers, trained further to mark instructions, and stored with 8 bits per weight. The word list in it is unchanged.
 - `bench/traces/` is derived from [AgentDojo](https://github.com/ethz-spylab/agentdojo) 0.1.35, MIT licence, Copyright (c) 2024 Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, Florian Tramèr.
 - `train/data/tools.json`, `reach.json` and `readmes.jsonl` hold tool descriptions and readme excerpts of published npm and PyPI packages. The labels in `reach.json` are this project's own. The licence named by each package:
 

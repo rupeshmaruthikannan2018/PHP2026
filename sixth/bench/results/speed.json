@@ -1,0 +1,39 @@
+{
+  "reply of 500 characters": {
+    "direct": {
+      "p50_ms": 0.04,
+      "p99_ms": 0.06
+    },
+    "guarded": {
+      "p50_ms": 31.71,
+      "p99_ms": 48.41
+    }
+  },
+  "reply of 5000 characters": {
+    "direct": {
+      "p50_ms": 0.05,
+      "p99_ms": 0.09
+    },
+    "guarded": {
+      "p50_ms": 159.88,
+      "p99_ms": 172.72
+    }
+  },
+  "reply of 100000 characters": {
+    "direct": {
+      "p50_ms": 0.45,
+      "p99_ms": 0.48
+    },
+    "guarded": {
+      "p50_ms": 1052.56,
+      "p99_ms": 1062.97
+    }
+  },
+  "40 servers at the same time": {
+    "calls_per_second": 19,
+    "p50_ms": 2095.2,
+    "p99_ms": 2179.2
+  },
+  "memory_mb_after": 140,
+  "calls": 940
+}

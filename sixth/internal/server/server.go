@@ -324,6 +324,12 @@ func (s *Server) routes() http.Handler {
 			w.WriteHeader(204)
 		}
 	})
+	a("POST /api/known", func(w http.ResponseWriter, r *http.Request) {
+		var v struct{ Texts []string }
+		if body(w, r, &v) {
+			done(w, s.E.LetThrough(v.Texts))
+		}
+	})
 	a("GET /api/verify", func(w http.ResponseWriter, _ *http.Request) {
 		n, last, err := audit.Verify(filepath.Join(s.dir, "log"))
 		out := map[string]any{"lines": n, "last": last, "ok": err == nil}
