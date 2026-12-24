@@ -199,6 +199,8 @@ class Memory:
             with contextlib.suppress(OSError):
                 os.chmod(self.path, 0o600)
         self._lock = threading.RLock()
+        # How alike a question and a memory must be to count as an answer depends on the model.
+        self._clear: float = getattr(embedder, "clear", {}).get("answers", 0.5)
         self._depth = 0
         self._emitted = 0  # events written so far by the change that is under way
         self.db = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
@@ -613,13 +615,20 @@ class Memory:
 
     def _add_facts(self, space: str, parent: str, text: str, origin: Origin, trust: float, when: float, session: str,
                    source: str, subject: str, pinned: bool, result: WriteResult) -> None:
-        lasting = None
+        lasting = judge = None
         if self.mind and not self.policy.untrusted(trust):
             mind = self.mind
 
+            def judge(question: str, sentence: str) -> bool:
+                return mind.judge(question, sentence).yes
+
             def lasting(sentence: str) -> bool:
-                return mind.judge("lasting", sentence).yes
-        for fact in extract(text, subject, lasting):
+                return judge("lasting", sentence)
+        known = None
+        if subject == "user" and origin is Origin.USER:
+            current, _ = self._load("i.space=? AND i.kind='fact' AND i.status='active'", (space,))
+            known = {(i.entity, i.attribute): i.value for i in current if not i.multi}
+        for fact in extract(text, subject, lasting, known, judge):
             self._add_fact(space, parent, fact, origin, trust, when, session, source, pinned, result)
 
     def _add_fact(self, space: str, parent: str, fact: Fact, origin: Origin, trust: float, when: float, session: str,
@@ -791,12 +800,28 @@ class Memory:
                 self._expose(space, session, min(low))
         wanted = tx.content_tokens(query)
         found: set[str] = set()
+        asked = {tx.relative(w) for w in tx.words(query) if tx.is_relative(w)}
+        about = not asked  # "what is my mother's name" is not answered by the name of a sister
         for item, _, _ in hits:
-            found |= tx.content_tokens(f"{item.text} {item.speaker} {item.entity} {item.attribute}")
+            said = f"{item.text} {item.speaker} {item.entity} {item.attribute}"
+            found |= tx.content_tokens(said)
+            about = about or bool(asked & {tx.relative(w) for w in tx.words(said)}) and item is hits[0][0]
+        # "Passport number" is not answered by a phone number.
+        which = _WHICH_NUMBER.search(tx.normalise(query).lower())
+        if which and tx.stem(which[1]) not in found | tx.STOP and similarity < 0.6:
+            about = False
+        # "Where do I live" is answered by a known fact. Without one, only a very close note
+        # counts: "living in chaos" is not a home.
+        plain = tx.normalise(query).lower()
+        if about and self.mind and wanted and _OWNER.search(plain) and not _OF_ANOTHER.search(plain) and similarity < 0.6 and any(
+                wanted <= hint | {tx.stem(name)} for name, hint in SLOT_WORDS.items()):
+            about = False
         coverage = len(wanted & found) / len(wanted) if wanted else (1.0 if hits else 0.0)
-        strong = any("slot" in routes[i.id] for i, _, _ in hits) or similarity >= 0.5
+        strong = any("slot" in routes[i.id] for i, _, _ in hits) or about and similarity >= self._clear
         return Recall(query, [Hit(i, s, labels, sorted(routes[i.id])) for i, s, labels in hits], withheld, conflicts,
-                      bool(hits) and (strong or coverage >= 0.5), coverage, (time.perf_counter() - start) * 1000, bad)
+                      # Half the words is a weak sign: "my dog's name" shares one of two with "my sister's name".
+                      bool(hits) and (strong or about and coverage > 0.5 or self.mind is None and coverage == 0.5),
+                      coverage, (time.perf_counter() - start) * 1000, bad)
 
     def _search(self, space: str, query: str, k: int, now: float, as_of: float | None,
                 kinds: tuple[str, ...]) -> tuple[list[tuple[Item, float]], dict[str, set[str]], int, float]:
@@ -821,6 +846,7 @@ class Memory:
                 f"SELECT i.id FROM fts CROSS JOIN items i ON i.seq=fts.rowid WHERE fts MATCH ? AND {alive} "
                 "ORDER BY bm25(fts), i.seq DESC LIMIT ?", [match, *args, depth])]
             stems = {tx.stem(t) for t in terms}
+            kin = {tx.stem(tx.relative(t)) for t in terms}
             asked_slots = []
             plain = tx.normalise(query).lower()
             mine = bool(_OWNER.search(plain)) and not _OF_ANOTHER.search(plain)
@@ -828,10 +854,14 @@ class Memory:
             for (slot,) in self.db.execute("SELECT DISTINCT slot FROM items WHERE space=? AND slot>''", (space,)):
                 entity, attribute = slot.split("\x1f")
                 own = {tx.stem(w) for w in tx.words(attribute)}
-                named = entity in ("user", "world") or bool({tx.stem(w) for w in tx.words(entity)} & stems)
-                if entity == "user" and not mine and about - own - _SLOT_WORDS.get(attribute, set()):
+                named = entity in ("user", "world") or bool({tx.stem(tx.relative(w)) for w in tx.words(entity)} & kin)
+                if entity == "user" and not mine and about - own - SLOT_WORDS.get(attribute, set()):
                     continue  # "where does Priya live" is not about the owner
-                if named and (own <= stems or _SLOT_WORDS.get(attribute, set()) & stems):
+                hint = SLOT_WORDS.get(attribute, set())
+                # "Passport number" is not the phone number, and "what is my cat called" is not about calls.
+                rest = {w for w in about if tx.stem(tx.relative(w)) != tx.stem(tx.relative(entity))} - own - hint - {
+                    tx.stem(w) for w in tx.words(entity)}
+                if named and (own <= stems or hint & stems and not rest):
                     asked_slots.append(slot)
             slots = [r[0] for r in self.db.execute(
                 f"SELECT i.id FROM items i WHERE {alive} AND i.slot IN ({','.join('?' * len(asked_slots[:50]))}) "
@@ -923,6 +953,7 @@ class Memory:
         stale_used, stale_max = 0, max(1, math.floor(p.stale_cap * k))
         episodes = [i.id for i, _ in ranked if i.kind != "fact"]
         outdated = self._outdated(space, episodes) if as_of is None else {}
+        newer = self._newer(space, list(outdated))
         # Unverified results may fill half of the places, and one source a quarter. More are used only if
         # places stay empty, so a flood cannot push better results out and the only evidence there is
         # never disappears.
@@ -994,6 +1025,8 @@ class Memory:
                     conflicts.append(f"{item.id} and {other.id} disagree and neither is newer: {why}")
             if drop:
                 continue
+            # What replaced a value comes before the note with the old one.
+            place = min([place, *(n for n, (other, _, _) in enumerate(kept) if (other.id, item.id) in newer)])
             kept.insert(place, (item, score, labels))
             per_source[item.source] += p.untrusted(item.trust)
             unverified += p.untrusted(item.trust)
@@ -1027,6 +1060,18 @@ class Memory:
                     pass
             out.setdefault(parent, []).append(note)
         return out
+
+    def _newer(self, space: str, ids: list[str]) -> set[tuple[str, str]]:
+        """Pairs of an outdated text and what now says it instead: the current fact, or the text that fact came from."""
+        if not ids:
+            return set()
+        rows = self.db.execute(
+            "SELECT was.parent, now.id, src.parent FROM edges was JOIN items old ON old.id=was.child "
+            "JOIN items now ON now.space=old.space AND now.slot=old.slot AND now.status='active' AND now.kind='fact' "
+            "LEFT JOIN edges src ON src.child=now.id "
+            f"WHERE was.parent IN ({','.join('?' * len(ids))}) AND old.space=? AND old.status='superseded' AND old.slot>''",
+            [*ids, space])
+        return {(old, new) for old, *news in rows for new in news if new and new != old}
 
     @staticmethod
     def _pack(hits: list[tuple[Item, float, list[str]]], budget: int) -> list[tuple[Item, float, list[str]]]:
@@ -1366,15 +1411,20 @@ class Memory:
         return {"space": space, "exported": iso(self.clock()), "items": [i.to_dict() for i in self.items(space, limit=10**9)]}
 
 
-_OWNER = re.compile(r"\b(?:i|i'm|im|me|my|mine|we|our|us|user|owner)\b")
+_OWNER = re.compile(r"\b(?:i|i'm|im|me|my|mine|we|our|us|user|owner|நான்|என்|எனது|मैं|मेरा|मेरी|मेरे|naan|mera|meri)(?!\w)")
 _OF_ANOTHER = re.compile(r"\b(?:my|our) [a-z]+(?:'s|s'|(?<!s)s) [a-z]")  # "my sister's name", also typed as "my sisters name"
-_SLOT_WORDS = {
-    "home": {tx.stem(w) for w in ("live", "lives", "living", "reside", "city", "home", "based")},
+_WHICH_NUMBER = re.compile(r"(\S{3,}) (?:number|no|num|code|pin|password|id|எண்|நம்பர்|नंबर|नम्बर)(?!\w)")
+SLOT_WORDS = {
+    "age": {tx.stem("old")},
+    "name": {"பெயர்", "नाम", "naam", "peru"},
+    "birthday": {tx.stem("birthday"), "பிறந்தநாள்", "जन्मदिन"},
+    "home": {tx.stem(w) for w in ("live", "lives", "living", "reside", "city", "home", "based")} |
+            {"வசிக்கிறேன்", "இருக்கிறேன்", "ஊர்", "வீடு", "रहता", "रहती", "घर", "irukken", "iruken", "rehta", "rehti", "ghar"},
     "employer": {tx.stem(w) for w in ("work", "works", "working", "employer", "company", "employed")},
     "job": {tx.stem(w) for w in ("job", "profession", "occupation", "work")},
     "allergy": {tx.stem(w) for w in ("allergic", "allergy", "allergies")},
     "diet": {tx.stem(w) for w in ("diet", "eat", "food")},
-    "phone": {tx.stem(w) for w in ("phone", "number", "mobile", "call")},
+    "phone": {tx.stem(w) for w in ("phone", "number", "mobile")} | {"தொலைபேசி", "கைபேசி", "फ़ोन", "फोन"},
 }
 
 

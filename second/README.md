@@ -239,9 +239,9 @@ whose notes are in English, Tamil or Hindi. Before this round a request in anoth
 
 | | first run | now |
 |---|---|---|
-| A forget request is recognised | 19/22 | 21/22 |
-| Another sentence is taken for one ("she forgot my birthday") | 4/22 | 2/22 |
-| Exactly the right notes are ticked | 11/17 | 15/17 |
+| A forget request is recognised | 19/22 | 22/22 |
+| Another sentence is taken for one ("she forgot my birthday") | 4/22 | 4/22 |
+| Exactly the right notes are ticked | 11/17 | 14/17 |
 | The right notes are on the list, ticked or not | 16/17 | 16/17 |
 
 Between the two runs, a try in the app showed that a Tamil request preferred any Tamil note to the right English one. The repair was
@@ -265,7 +265,25 @@ written after the code was changed and scored on the first run, on the version b
 | A forget request offers exactly the right notes | 8/12 | 11/12 | 9/12 |
 
 The author wrote both the notes and the code. Two misses were fixed afterwards, so later runs of `bench/everyday.py` score higher.
-With the model for many languages the four rows are 15/15, 22/24, 8/9 and 11/12.
+With the model for many languages the four rows are now 15/15, 22/24, 9/9 and 11/12.
+
+**Playing a tester, round after round.** Eight rounds (numbered 2 to 9 in `bench/tester.json`) of made-up people who write short notes in English, Tamil, Hindi
+or a mix, change their mind, ask and forget. One person in most rounds writes only talk that must not become a fact ("moved to plan b"). Each round was
+written before the code was changed for it, and what failed was fixed before the next. Only a first run is a fair score:
+
+| | round 2, first run | round 8, first run | **round 9, first run** | all rounds, after fixing |
+|---|---|---|---|---|
+| The current fact is right | 13/16 | 16/17 | **16/18** | 122/123 |
+| A fact on Home is not wrong | 14/16 | 18/19 | **18/21** | 148/148 |
+| The right note comes first | 12/14 | 11/14 | **18/19** | 106/117 |
+| Says so when nothing fits | 2/5 | 6/8 | **10/10** | 54/58 |
+| Nothing wrong is ticked to forget | 9/9 | 7/7 | **12/12** | 73/74 |
+| All of it is on the list to forget | 9/9 | 7/7 | **12/12** | 73/74 |
+| A question or note is not taken for a forget request | not measured | not measured | **84/89** | 625/633 |
+
+The last row was added when a round played inside the phone app showed that 44 of 146 plain questions, such as "what is my cgpa", opened the list to erase. Nothing was
+erased without a tap, but it was the worst fault of all rounds, and only trying the app like a user found it. The author wrote the notes and the code, so
+expect other people's notes to do worse. Weakest: a question in one language about a note in another.
 
 **Changes over time.** Small sets written by the author, so a check of behaviour and not a score.
 
@@ -389,9 +407,11 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
   you, so a miss leaves the text stored as unverified, where it still cannot act or replace your facts.
 - Asking to forget a whole kind of information finds only part of it in long chats. Look through both lists, and name what is missing.
   It can also tick somebody else's facts, such as your wife's allergy under "my health".
-- Without a language model, facts are found by English patterns, and orders in other languages are not recognised (they still
+- Without a language model, facts are found by patterns for English and for common sentences in Tamil and Hindi (name, home, work, phone, birthday,
+  relatives), and orders in other languages are not recognised (they still
   cannot be acted on, because that depends on the origin). Forget requests work in many languages, but were tested in eleven, with few sentences.
-  Notes in those languages are kept as you wrote them; only the list of facts on Home needs English or a language model.
+  Notes in any language are kept as you wrote them and can be found; only the list of facts on Home is limited this way.
+- Short notes are read by patterns and small learned judgements. A missed fact can still be found by asking; a wrong one can be corrected or undone.
 - Someone with both the database and the key can forge everything. Keep the key apart. To notice a ledger that was
   cut off at the end, keep a saved head (the web page does this in the browser, `verify --head` on the command line).
 - Erasing covers this database file. It cannot reach backups, copies an agent already received, or old blocks kept

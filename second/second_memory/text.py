@@ -13,6 +13,8 @@ STOP = frozenset(
     them their theirs this that these those there here what which who whom whose when where why how
     not no nor so than too very just also as s t d ll m re ve don didn doesn isn aren wasn weren won
     wouldn couldn shouldn hasn haven hadn now up out any some all more most other such only own same
+    நான் நாங்கள் என் எனது எனக்கு என்ன எங்கே எங்கு எப்போது யார் எது मैं हम मेरा मेरी मेरे मुझे
+    enga enna eppo yaar kahan kya kab kaun hai hoon क्या कहाँ कहां कब कौन है हूँ हूं हैं में का की के को
     """.split()
 )
 
@@ -152,3 +154,27 @@ def sentences(text: str) -> list[str]:
 
 def estimate_tokens(text: str) -> int:
     return max(1, (len(text) + 3) // 4)
+
+
+_RELATIVES = {word: names[0] for names in (
+    ("mother", "mom", "mum", "mummy", "amma", "maa", "அம்மா", "माँ", "मां"),
+    ("father", "dad", "daddy", "appa", "papa", "அப்பா", "पापा", "पिता"),
+    ("wife", "manaivi", "மனைவி", "पत्नी", "biwi", "patni"), ("husband", "purushan", "கணவர்", "पति", "pati"),
+    ("daughter", "magal", "மகள்", "बेटी", "beti"), ("son", "magan", "மகன்", "बेटा", "beta"),
+    ("sister", "sis", "akka", "thangachi", "அக்கா", "தங்கை", "बहन", "behen"),
+    ("brother", "anna", "thambi", "அண்ணன்", "தம்பி", "भाई", "bhai"),
+    ("girlfriend", "gf"), ("boyfriend", "bf")) for word in names}
+
+
+def _owner(word: str) -> str:
+    """ "mother" for "mother's", and for "mothers" as it is often typed."""
+    return word if word in _RELATIVES else re.sub(r"['\u2019]?s$", "", word)
+
+
+def relative(word: str) -> str:
+    """One word for one relation, so "what is my father's name" finds "en appa peru Selvam"."""
+    return _RELATIVES.get(_owner(word), word)
+
+
+def is_relative(word: str) -> bool:
+    return _owner(word) in _RELATIVES

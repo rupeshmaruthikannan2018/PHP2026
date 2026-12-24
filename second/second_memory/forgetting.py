@@ -14,8 +14,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .extract import attribute_name
-from .memory import Item, Memory
-from .text import content_tokens, normalise, sentences, stem
+from .memory import SLOT_WORDS, Item, Memory
+from .shorthand import asks_or_tells
+from .text import content_tokens, is_relative, normalise, relative, sentences, stem, words
 from .timeparse import MONTHS
 from .understand import Understanding
 
@@ -117,11 +118,20 @@ def is_forget_request(text: str) -> bool:
     return False
 
 
+_COMMAND = re.compile(r"(?:please |pls |ok(?:ay)? |now |just )*(?:forget|erase|delete|remove) (?!to\b|it\b)(?:\S+ ?){1,6}$", re.I)
+
+
 def forget_intent(memory: Memory, text: str) -> str:
     """"yes", "maybe" or "no". The learned judgement alone is only a maybe: "delete my old photos" fools it."""
     if is_forget_request(text):
         return "yes"
-    return "maybe" if memory.mind and text.strip() and memory.mind.judge("forget", text).yes else "no"
+    if memory.mind and _COMMAND.match(normalise(text).strip()):  # "forget the sofa": the owner sees the list before anything goes
+        return "maybe"
+    if not memory.mind or not text.strip():
+        return "no"
+    found = memory.mind.judge("forget", text)
+    # A question or a plain statement needs a much clearer sign: it is seldom a request to erase.
+    return "maybe" if found.yes and (found.score >= 0.6 or not asks_or_tells(text)) else "no"
 
 
 def _months(request: str) -> list[tuple[str, int]]:
@@ -175,10 +185,13 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
         out.scope = "says this fact about you, now or earlier"
         out.matches = [Match(i.id, s, out.scope, i.text) for i, s in pool if (i.id, normalise(s)) in named]
         if out.matches:
+            word = content_tokens(request) - _FRAME
+            out.maybe = [Match(i.id, s, "may be about it too", i.text) for i, s in pool
+                         if (i.id, normalise(s)) not in named and word and word <= content_tokens(s)][:MAX_MAYBE]
             return out
     group = _group(request)
     topic = _any_topic(request) if memory.mind else None
-    foreign = memory.mind is not None and (bool(_OTHER_SCRIPT.search(request)) or len({*_ENGLISH.findall(request.lower())}) < 2)
+    foreign = memory.mind is not None and _foreign(request)
     maybe: list[tuple[Item, str]] = []
     if memory.mind and not group and not months:
         whole = memory.mind.judge("whole", request)
@@ -200,17 +213,15 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
         word = content_tokens(topic)
         near = [x for x in _statements(pool) if word and word <= content_tokens(x[1])]
         near += _echoes(near, pool, re.compile("|".join(rf"\b{re.escape(w)}\w*" for w in sorted(word)) or r"(?!)", re.I))
-        if near:
-            maybe = _in_meaning(memory, space, pool, topic)[1]
-        else:
-            near, maybe = _in_meaning(memory, space, pool, topic)
+        clear, less = _in_meaning(memory, space, pool, topic)
+        maybe = clear + less  # without the word itself, likeness is only a guess
     elif group:
         out.scope = f"about {group}"
         pattern = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I)
         near = [x for x in _statements(pool) if pattern.search(x[1])]
         near += _echoes(near, pool, pattern)
     else:
-        near = [] if foreign else _closest(pool, _topics(request), share, wide=chat is not None)
+        near = _closest(pool, _topics(request), share, wide=chat is not None and not foreign)
         out.scope = "says the same in similar words"
         if chat is not None and not foreign:
             chosen = _choose(request, near, chat)
@@ -268,13 +279,35 @@ def _in_meaning(memory: Memory, space: str, pool: list[tuple[Item, str]], reques
 
 def _named_fact(memory: Memory, space: str, request: str) -> set[tuple[str, str]]:
     """The sentences behind a fact that is asked for by its name alone, such as "forget my home"."""
-    m = re.fullmatch(r"(?:please )?(?:forget|erase|delete|remove) (?:about )?my (?P<name>[\w -]{2,40}?)(?: please)?",
+    m = re.fullmatch(r"(?:please )?(?:forget|erase|delete|remove) (?:about )?my (?P<name>[\w' -]{2,40}?)(?: please)?",
                      normalise(request).strip(" .!"), re.I)
-    if not m:
-        return set()
-    name = attribute_name(m["name"])
     facts = memory.items(space, kind="fact", limit=10**9)
+    if not m:
+        return _fact_inside(facts, request) if memory.mind and _foreign(request) else set()
+    whose, _, what = m["name"].rpartition("'s ")
+    if whose:
+        return {(parent, normalise(f.text)) for f in facts if relative(f.entity) == relative(whose.lower())
+                and f.attribute == attribute_name(what) for parent in f.parents}
+    name = attribute_name(m["name"])
     return {(parent, normalise(f.text)) for f in facts if f.entity == "user" and f.attribute == name for parent in f.parents}
+
+
+def _foreign(request: str) -> bool:
+    return bool(_OTHER_SCRIPT.search(request)) or len({*_ENGLISH.findall(request.lower())}) < 2
+
+
+def _fact_inside(facts: list[Item], request: str) -> set[tuple[str, str]]:
+    """The fact whose name stands inside a request in another language, as "salary" does in "en salary ah marandhudu"."""
+    said = {stem(w) for w in words(request)}
+    people = {relative(w) for w in words(request) if is_relative(w)}
+    found = []
+    for f in facts:
+        named = {stem(w) for w in words(f.attribute)}
+        if (relative(f.entity) in people if people else f.entity == "user") and (
+                named <= said or SLOT_WORDS.get(f.attribute, set()) & said):
+            found.append((len(named), f))
+    most = max((n for n, _ in found), default=0)
+    return {(parent, normalise(f.text)) for n, f in found if n == most for parent in f.parents}
 
 
 _KIND = r"(?:info\w*|details?|data|stuff|matters?|life|things|history|records?|side|facts?|notes?|memor\w+)"

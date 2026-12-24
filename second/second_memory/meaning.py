@@ -9,7 +9,9 @@ from typing import Any
 
 NAME = "multilingual-e5-small-2"  # stored with the vectors; those of another model cannot be compared with these
 PREFIX = "query: "  # the model was trained to expect it
-CLEAR = {"steers": 0.6}  # how clear a sign must be with this model; chosen on the first set in bench/unseen.json
+# How clear a sign must be with this model: "steers" was chosen on the first set in bench/unseen.json,
+# "answers" and "forget" on the rounds in bench/tester.json that were already used for fixing.
+CLEAR = {"steers": 0.6, "answers": 0.4, "forget": 0.06}
 WRITINGS = ("LATIN", "TAMIL", "DEVANAGARI", "TELUGU", "MALAYALAM", "KANNADA", "BENGALI")
 
 

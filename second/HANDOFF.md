@@ -20,7 +20,7 @@ second-memory serve        # prints a link; the first start fetches an 82 MB mod
 **Test it**
 
 ```sh
-pytest && ruff check . && mypy second_memory      # 172 tests; the three for the real model are skipped unless you add:
+pytest && ruff check . && mypy second_memory      # 218 tests; those for the real model are skipped unless you add:
 SECOND_TEST_MODEL=~/.second_memory/model pytest
 ```
 
@@ -29,16 +29,17 @@ LoCoMo conversations 1 to 3 and the even-numbered BEMULA dialogues were used for
 `bench/unseen.json`, `bench/everyday.py` and `bench/languages.json` are for reporting only: do not tune on them.
 Other tools can replace the `mcp` package with an old one (semgrep does); if the test of the assistant tools fails, install `.[mcp]` again.
 
-**Where to look.** `memory.py` is the store, `understand.py` the learned judgement (examples in `examples.json`), `gate.py` the action
+**Where to look.** `memory.py` is the store, `understand.py` the learned judgement (examples in `examples.json`), `shorthand.py` short notes, Tamil and Hindi, `gate.py` the action
 check, `forgetting.py` forget requests, `server.py` and `web/` the page. `README.md` has the design, results, comparison and limits.
 
 **Phone app.** `python app/build.py` (needs the packages named at its top). The signing key is not in the repository: it is
 `app-signing.keystore` in the project's shared files, folder `second/`. Always set `SECOND_KEYSTORE` to it, or phones refuse the update. Raise
 `versionCode` in `app/AndroidManifest.xml` for every release. Python is `second_memory/phone.py`, the page side is `app/web/`.
 
-**Done.** All five requests so far: the project, fixing its limits, the new page, less hardcoding with a check for similar apps, a round of
+**Done.** All requests so far: the project, fixing its limits, the new page, less hardcoding with a check for similar apps, a round of
 gaps (everyday wording, undo, locked backups, the phone app), and a round on open points: forget requests in many languages, a second list of
-unsure matches, and the author's own security check (`SECURITY.md`).
+unsure matches, and the author's own security check (`SECURITY.md`). Then nine tester rounds: play new people, fix, write a new round
+(`bench/tester.py`, first runs kept in `bench/results/tester.json`; only the first run of a new round is a fair score). Always play one round in the app too.
 
 **Left, none of it started**
 
@@ -46,6 +47,7 @@ unsure matches, and the author's own security check (`SECURITY.md`).
 - "Forget everything about my health" is fully met in only 5 of 13 test requests, 6 with the unsure list.
 - Tamil, Hindi and other sentences in `bench/languages.json` and `examples.json` need a native speaker's look.
 - 5 of 16 ordinary texts in the fresh test were held by mistake.
-- The facts on Home are read from English only unless a language model is connected.
+- The facts on Home are read from English and from common Tamil and Hindi sentences only, unless a language model is connected.
+- A question in one language about a note in another often gets "nothing fits well", with the right note below it.
 - No encryption on disk, an outside security review (guide in `SECURITY.md`), no answer-quality score, the phone app not tried on a real phone.
 - The page of one similar project, MnemoCore, could not be opened and should be compared.

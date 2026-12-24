@@ -80,6 +80,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_parser("calls", help="actions that wait for your approval")
     for name in ("allow", "refuse"):
         s.add_parser(name, help=f"{name} a waiting action").add_argument("id")
+    s.add_parser("undo", help="take back a text you just added, and bring back what it replaced").add_argument("id")
     s.add_parser("still-true", help="remove the outdated mark from a memory").add_argument("id")
     c = s.add_parser("rollback", help="return to how things stood after an event")
     c.add_argument("event", type=int)
@@ -136,6 +137,10 @@ def run(a: argparse.Namespace) -> int:
             gate.decide(m, a.space, a.id, a.command == "allow")
         elif a.command == "still-true":
             _show(m.still_true(a.space, a.id).to_dict())
+        elif a.command == "undo":
+            undone = m.undo(a.space, a.id)
+            _show(asdict(undone))
+            return 0 if undone.verified else 1
         elif a.command == "rollback":
             _show(m.rollback(a.space, a.event))
         elif a.command == "verify":
@@ -187,9 +192,16 @@ def _serve(m: Memory, a: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        return run(parser().parse_args(argv))
+        code = run(parser().parse_args(argv))
+        sys.stdout.flush()
+        return code
     except NotFound as e:
         print(f"error: there is no memory {e.args[0]} in this space", file=sys.stderr)
+    except BrokenPipeError:  # "second-memory export | head" closed its end; nothing went wrong
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 0
+    except FileNotFoundError as e:
+        print(f"error: there is no file {e.filename}", file=sys.stderr)
     except (ValueError, PermissionError) as e:
         print(f"error: {e}", file=sys.stderr)
     return 2

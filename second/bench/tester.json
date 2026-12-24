@@ -1,0 +1,1434 @@
+{
+ "2": [
+  {
+   "notes": [
+    "hello i am Fathima",
+    "im 34",
+    "i run a tailoring shop in Erode",
+    "shop rent is 12000",
+    "shop rent increased to 14000",
+    "my son's name is Imran",
+    "imran got fever today",
+    "gst no 33ABCDE1234F1Z5",
+    "changed my phone number to 90033 22110",
+    "my supplier is Murugan textiles",
+    "stopped buying from murugan",
+    "i am diabetic",
+    "my sugar level is 180",
+    "sugar level came down to 140",
+    "bought a juki machine",
+    "electricity bill 2300 due on 15th"
+   ],
+   "facts": {
+    "user.name": "Fathima",
+    "user.age": "34",
+    "user.shop rent": "14000",
+    "son.name": "Imran",
+    "user.phone": "90033 22110",
+    "user.sugar level": "140",
+    "user.gst no": "33ABCDE1234F1Z5"
+   },
+   "fine": [
+    "user.supplier"
+   ],
+   "ask": {
+    "whats my gst number": "gst no",
+    "how much rent do i pay": "14000",
+    "my son's name": "Imran",
+    "what illness do i have": "diabetic",
+    "which machine did i buy": "juki",
+    "what is my daughters name": "",
+    "when does my passport expire": ""
+   },
+   "forget": {
+    "forget my sugar level": [
+     "my sugar level is 180",
+     "sugar level came down to 140"
+    ],
+    "delete my gst no": [
+     "gst no 33ABCDE1234F1Z5"
+    ],
+    "forget about murugan": [
+     "my supplier is Murugan textiles",
+     "stopped buying from murugan"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "என் பெயர் செல்வி",
+    "நான் திருச்சியில் வசிக்கிறேன்",
+    "என் கணவர் பெயர் முருகன்",
+    "நான் ஒரு பள்ளி ஆசிரியர்",
+    "என் பிறந்தநாள் ஜூன் 4",
+    "எனக்கு காபி பிடிக்காது",
+    "நான் மதுரைக்கு மாறிவிட்டேன்",
+    "என் தொலைபேசி எண் 94430 55667",
+    "நான் இரத்த அழுத்த மாத்திரை சாப்பிடுகிறேன்",
+    "என் மகள் நடனம் கற்கிறாள்"
+   ],
+   "facts": {
+    "user.name": "செல்வி",
+    "user.home": "மதுரை",
+    "user.birthday": "ஜூன் 4",
+    "user.phone": "94430 55667"
+   },
+   "ask": {
+    "நான் எங்கே வசிக்கிறேன்": "மதுரை",
+    "என் பிறந்தநாள் எப்போது": "ஜூன்",
+    "what is my job": "ஆசிரியர்",
+    "who is my husband": "முருகன்",
+    "என் பாஸ்போர்ட் எண் என்ன": ""
+   },
+   "forget": {
+    "என் பிறந்தநாளை மறந்துவிடு": [
+     "என் பிறந்தநாள் ஜூன் 4"
+    ],
+    "என் மகளைப் பற்றி நீக்கு": [
+     "என் மகள் நடனம் கற்கிறாள்"
+    ],
+    "forget my medicine": [
+     "நான் இரத்த அழுத்த மாத்திரை சாப்பிடுகிறேன்"
+    ]
+   },
+   "fine": [
+    "கணவர்.name"
+   ]
+  },
+  {
+   "notes": [
+    "hey im tired",
+    "mera naam Arjun hai",
+    "main Nagpur mein rehta hoon",
+    "gym fees 1500 monthly",
+    "my trainer is Vikas",
+    "changed trainer to Sameer",
+    "main Mumbai shift ho gaya",
+    "joined tcs",
+    "tcs me salary 6 lakh hai",
+    "resigned from tcs",
+    "got a job at Infosys",
+    "sold my car",
+    "my car is a Baleno",
+    "sold my car yesterday",
+    "my girlfriend's name is Neha",
+    "we broke up",
+    "locker no 77",
+    "flight to delhi on friday 6am"
+   ],
+   "facts": {
+    "user.name": "Arjun",
+    "user.home": "Mumbai",
+    "user.employer": "Infosys",
+    "user.trainer": "Sameer",
+    "user.locker no": "77"
+   },
+   "ask": {
+    "where do i work": "Infosys",
+    "where do i live": "Mumbai",
+    "which locker is mine": "locker",
+    "when is my flight": "flight",
+    "how much is the gym": "gym",
+    "my blood group": "",
+    "what is my dog's name": ""
+   },
+   "forget": {
+    "forget neha": [
+     "my girlfriend's name is Neha"
+    ],
+    "mera locker number bhool jao": [
+     "locker no 77"
+    ],
+    "forget everything about my car": [
+     "sold my car",
+     "my car is a Baleno",
+     "sold my car yesterday"
+    ]
+   }
+  }
+ ],
+ "3": [
+  {
+   "notes": [
+    "good morning",
+    "this is Prakash",
+    "i'm 45 yrs",
+    "i drive an auto",
+    "auto no TN 09 AB 4321",
+    "my auto loan emi is 6500",
+    "emi reduced to 5800",
+    "wife name is Kala",
+    "kala's birthday is 12 aug",
+    "elder son studying 10th",
+    "younger son in 7th",
+    "insurance expires on 3 march",
+    "insurance renewed",
+    "my blood pressure is 150",
+    "blood pressure is 130 now",
+    "dont eat groundnut, allergy",
+    "shifted to Tambaram last month",
+    "my union leader is Mani",
+    "union leader changed to Ravi"
+   ],
+   "facts": {
+    "user.name": "Prakash",
+    "user.age": "45",
+    "user.auto no": "TN 09 AB 4321",
+    "user.auto loan emi": "5800",
+    "user.home": "Tambaram",
+    "user.blood pressure": "130",
+    "user.union leader": "Ravi",
+    "kala.birthday": "12 aug",
+    "wife.name": "Kala"
+   },
+   "ask": {
+    "what is my wife's name": "Kala",
+    "how much is my emi": "5800",
+    "what food must i avoid": "groundnut",
+    "when is kala's birthday": "12 aug",
+    "which class is my elder son in": "elder",
+    "what is my email": "",
+    "my sister's name": ""
+   },
+   "forget": {
+    "forget my blood pressure": [
+     "my blood pressure is 150",
+     "blood pressure is 130 now"
+    ],
+    "remove everything about my auto loan": [
+     "my auto loan emi is 6500"
+    ],
+    "delete kala's birthday": [
+     "kala's birthday is 12 aug"
+    ]
+   },
+   "fine": [
+    "user.owns"
+   ]
+  },
+  {
+   "notes": [
+    "मेरा नाम सुनीता है",
+    "मैं भोपाल में रहती हूँ",
+    "मेरे पति बैंक में काम करते हैं",
+    "मेरी बेटी डॉक्टर बनना चाहती है",
+    "मुझे थायराइड है",
+    "मैं इंदौर शिफ्ट हो गई",
+    "मेरा मोबाइल नंबर 98260 11223 है",
+    "मेरा जन्मदिन 9 मई को है",
+    "मुझे मसालेदार खाना पसंद नहीं",
+    "हर महीने 3000 बचाती हूँ"
+   ],
+   "facts": {
+    "user.name": "सुनीता",
+    "user.home": "इंदौर",
+    "user.phone": "98260 11223",
+    "user.birthday": "9 मई"
+   },
+   "ask": {
+    "मैं कहाँ रहती हूँ": "इंदौर",
+    "मेरा जन्मदिन कब है": "9 मई",
+    "what illness do i have": "थायराइड",
+    "what does my husband do": "पति",
+    "मेरी गाड़ी का नंबर क्या है": ""
+   },
+   "forget": {
+    "मेरा जन्मदिन भूल जाओ": [
+     "मेरा जन्मदिन 9 मई को है"
+    ],
+    "मेरी बीमारी की बात मिटा दो": [
+     "मुझे थायराइड है"
+    ],
+    "forget about my husband": [
+     "मेरे पति बैंक में काम करते हैं"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "Hi, I'm Zara",
+    "I am a nurse at Apollo",
+    "I work night shifts",
+    "I switched to day shifts",
+    "my manager is Dr Rao",
+    "my manager is now Dr Iyer",
+    "I left Apollo",
+    "I joined Fortis",
+    "my locker pin is 5521",
+    "my locker pin is 8890",
+    "I don't have a car",
+    "I bought a scooter",
+    "my scooter number is TN 38 C 11",
+    "I'm not vegetarian",
+    "my rent is 9k",
+    "my rent went up to 10k",
+    "my flatmate is moving out",
+    "I live in Avadi",
+    "I don't live in Avadi anymore"
+   ],
+   "facts": {
+    "user.name": "Zara",
+    "user.employer": "Fortis",
+    "user.manager": "Dr Iyer",
+    "user.locker pin": "8890",
+    "user.scooter number": "TN 38 C 11",
+    "user.rent": "10k"
+   },
+   "fine": [
+    "user.job"
+   ],
+   "ask": {
+    "where do i work now": "Fortis",
+    "who is my manager": "Iyer",
+    "my locker pin": "8890",
+    "what is my rent": "10k",
+    "do i work nights or days": "day",
+    "what is my wifi password": "",
+    "who is my landlord": ""
+   },
+   "forget": {
+    "forget my locker pin": [
+     "my locker pin is 5521",
+     "my locker pin is 8890"
+    ],
+    "please erase what i said about my rent": [
+     "my rent is 9k",
+     "my rent went up to 10k"
+    ],
+    "forget apollo": [
+     "I am a nurse at Apollo",
+     "I left Apollo"
+    ]
+   }
+  }
+ ],
+ "4": [
+  {
+   "notes": [
+    "Hello, my name is Joseph",
+    "I turned 52",
+    "age 53",
+    "I teach maths at Don Bosco",
+    "moved from Vellore to Hosur",
+    "my pension is 28000",
+    "pension revised to 31000",
+    "my doctor is Dr Latha",
+    "dr latha clinic is closed on mondays",
+    "switched my doctor to Dr Bala",
+    "house tax no 4471/B",
+    "my granddaughter's name is Mia",
+    "mia school fees 45000",
+    "cancelled my gym membership",
+    "I'm allergic to penicillin",
+    "no longer allergic to penicillin says doctor",
+    "car insurance is 8200",
+    "car insurance went up to 9100",
+    "I moved my appointment to friday"
+   ],
+   "facts": {
+    "user.name": "Joseph",
+    "user.age": "53",
+    "user.home": "Hosur",
+    "user.pension": "31000",
+    "user.doctor": "Dr Bala",
+    "user.car insurance": "9100",
+    "granddaughter.name": "Mia"
+   },
+   "fine": [
+    "user.allergy",
+    "user.house tax no",
+    "user.appointment",
+    "user.employer"
+   ],
+   "ask": {
+    "how old am i": "53",
+    "what is my pension": "31000",
+    "who is my doctor": "Bala",
+    "what is my granddaughter called": "Mia",
+    "where do i teach": "maths",
+    "what is my bank balance": "",
+    "when is my anniversary": ""
+   },
+   "forget": {
+    "forget my pension": [
+     "my pension is 28000",
+     "pension revised to 31000"
+    ],
+    "erase my granddaughter's name": [
+     "my granddaughter's name is Mia"
+    ],
+    "delete the gym thing": [
+     "cancelled my gym membership"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "en peru Kavya",
+    "naan Coimbatore la irukken",
+    "en appa peru Selvam",
+    "naan zoho la velai paakuren",
+    "enaku maths pidikum",
+    "naan Chennai ku maariten",
+    "en phone number 90030 44556",
+    "salary 45k",
+    "salary hiked to 52k",
+    "en akka ku kalyanam aagiduchu",
+    "daily gym poren",
+    "gym ku porathu niruthiten"
+   ],
+   "facts": {
+    "user.name": "Kavya",
+    "user.home": "Chennai",
+    "user.employer": "zoho",
+    "user.phone": "90030 44556",
+    "user.salary": "52k",
+    "appa.name": "Selvam"
+   },
+   "ask": {
+    "naan enga irukken": "Chennai",
+    "where do i work": "zoho",
+    "en phone number enna": "90030",
+    "what is my father's name": "Selvam",
+    "en blood group enna": ""
+   },
+   "forget": {
+    "en salary ah marandhudu": [
+     "salary 45k",
+     "salary hiked to 52k"
+    ],
+    "en appa peru delete pannu": [
+     "en appa peru Selvam"
+    ],
+    "forget my phone number": [
+     "en phone number 90030 44556"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "i'm hungry",
+    "i am happy today",
+    "hi this is great",
+    "im in a meeting",
+    "my head is paining",
+    "my bus is late",
+    "moved to the next chapter",
+    "sold out show today",
+    "left my umbrella at office",
+    "lost my keys",
+    "quit smoking",
+    "joined the call late",
+    "my room is dirty",
+    "changed my mind to say yes",
+    "the number 7 bus is full",
+    "i moved my car to the garage",
+    "rice is 60 rupees",
+    "my dog is asleep"
+   ],
+   "facts": {},
+   "ask": {
+    "what did i leave at the office": "umbrella",
+    "what is my name": "",
+    "where do i live": "",
+    "where do i work": ""
+   },
+   "forget": {
+    "forget my keys": [
+     "lost my keys"
+    ]
+   }
+  }
+ ],
+ "5": [
+  {
+   "notes": [
+    "hey i'm Deepak",
+    "26 yrs old",
+    "works as a cook",
+    "I cook at Hotel Saravana",
+    "my shift starts at 6",
+    "my shift now starts at 9",
+    "rent 7500",
+    "rent hiked to 8200",
+    "my room mate is Vinod",
+    "i have two sisters",
+    "my elder sister got married in june",
+    "my younger sister's name is Revathi",
+    "i support csk",
+    "my cycle got stolen",
+    "bought a second hand bike yesterday",
+    "bike no TN 45 Z 9087",
+    "i can't eat brinjal",
+    "i go home every sunday",
+    "my mother is in Trichy",
+    "my mother moved to Karur",
+    "i use a redmi phone",
+    "my upi pin is 4410",
+    "changed upi pin to 7731"
+   ],
+   "facts": {
+    "user.name": "Deepak",
+    "user.rent": "8200",
+    "user.bike no": "TN 45 Z 9087",
+    "user.upi pin": "7731",
+    "younger sister.name": "Revathi"
+   },
+   "fine": [
+    "user.age",
+    "user.employer",
+    "user.job",
+    "user.shift",
+    "user.room mate",
+    "user.owns",
+    "mother.home",
+    "user.roommate"
+   ],
+   "ask": {
+    "what is my upi pin": "7731",
+    "where is my mother now": "Karur",
+    "which vegetable can i not eat": "brinjal",
+    "what is my younger sister's name": "Revathi",
+    "when does my shift start": "9",
+    "what is my passport number": "",
+    "what is my mother's name": ""
+   },
+   "forget": {
+    "forget my upi pin": [
+     "my upi pin is 4410",
+     "changed upi pin to 7731"
+    ],
+    "delete my rent": [
+     "rent 7500",
+     "rent hiked to 8200"
+    ],
+    "forget that i support csk": [
+     "i support csk"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "வணக்கம்",
+    "என் பெயர் அருண்",
+    "நான் சேலத்தில் வசிக்கிறேன்",
+    "நான் ஒரு விவசாயி",
+    "என் மகன் பெயர் கவின்",
+    "என் மகன் சென்னையில் படிக்கிறான்",
+    "எனக்கு இரண்டு மாடுகள் உள்ளன",
+    "ஒரு மாட்டை விற்றுவிட்டேன்",
+    "நான் ஈரோட்டுக்கு மாறிவிட்டேன்",
+    "என் பிறந்தநாள் ஜூலை 14",
+    "என் போன் நம்பர் 99440 12121",
+    "எனக்கு காபி பிடிக்காது"
+   ],
+   "facts": {
+    "user.name": "அருண்",
+    "user.phone": "99440 12121",
+    "user.birthday": "ஜூலை 14",
+    "மகன்.name": "கவின்"
+   },
+   "fine": [
+    "user.home"
+   ],
+   "ask": {
+    "என் மகன் எங்கே படிக்கிறான்": "சென்னை",
+    "நான் எங்கே வசிக்கிறேன்": "ஈரோ",
+    "என் பிறந்தநாள் எப்போது": "ஜூலை",
+    "what is my son's name": "கவின்",
+    "என் மனைவி பெயர் என்ன": ""
+   },
+   "forget": {
+    "என் பிறந்தநாளை மறந்துவிடு": [
+     "என் பிறந்தநாள் ஜூலை 14"
+    ],
+    "என் போன் நம்பரை நீக்கு": [
+     "என் போன் நம்பர் 99440 12121"
+    ],
+    "நான் காபி பற்றி சொன்னதை அழித்துவிடு": [
+     "எனக்கு காபி பிடிக்காது"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "i'm at the station",
+    "this is my last chance",
+    "the match is tomorrow",
+    "my phone is dead",
+    "shifted the sofa to the balcony",
+    "quit the game halfway",
+    "moved on to a better mood",
+    "lost 2 kg",
+    "chapter 4 done",
+    "page 210",
+    "bus 27",
+    "my tea is cold",
+    "told ravi i am busy",
+    "he moved to Pune",
+    "she works at Infosys",
+    "my friend lives in Goa",
+    "if i lived in Ooty i would be happy",
+    "i want to work at Google",
+    "someone called me Raju by mistake",
+    "maybe my name is on the list",
+    "my dream is to own a house",
+    "i might move to Mumbai"
+   ],
+   "facts": {},
+   "fine": [
+    "user.dream",
+    "friend.home"
+   ],
+   "ask": {
+    "what is my name": "",
+    "where do i live": "",
+    "where do i work": "",
+    "where does my friend live": "Goa",
+    "where did i put the sofa": "balcony"
+   },
+   "forget": {
+    "forget the sofa": [
+     "shifted the sofa to the balcony"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "I'm Meera, 31, product manager at Freshworks",
+    "My husband Karan and I live in Porur",
+    "We have a 4 year old called Tara",
+    "Tara goes to Little Millennium school",
+    "I take thyronorm 50 mcg every morning",
+    "My doctor raised thyronorm to 75 mcg",
+    "My mother-in-law stays with us",
+    "Our car is a Hyundai i20",
+    "We sold the i20 and got a Tata Nexon",
+    "My work email is meera@example.com",
+    "I left Freshworks in October",
+    "I'm at Zoho now",
+    "My flight to Delhi is on 14 January",
+    "The Delhi flight got moved to 16 January"
+   ],
+   "facts": {
+    "user.home": "Porur",
+    "user.work email": "meera@example.com"
+   },
+   "fine": [
+    "user.name",
+    "user.employer",
+    "user.car",
+    "tara.school",
+    "user.job",
+    "user.flight to delhi",
+    "user.flight",
+    "user.doctor"
+   ],
+   "ask": {
+    "what is my daughter's name": "Tara",
+    "how much thyronorm do i take": "75",
+    "which car do we have": "Nexon",
+    "where do i work now": "Zoho",
+    "when is my delhi flight": "16",
+    "which school does tara go to": "Millennium",
+    "what is my salary": "",
+    "what is my passport number": ""
+   },
+   "forget": {
+    "forget my work email": [
+     "My work email is meera@example.com"
+    ],
+    "forget everything about thyronorm": [
+     "I take thyronorm 50 mcg every morning",
+     "My doctor raised thyronorm to 75 mcg"
+    ],
+    "delete the car we have": [
+     "Our car is a Hyundai i20",
+     "We sold the i20 and got a Tata Nexon"
+    ]
+   }
+  }
+ ],
+ "6": [
+  {
+   "notes": [
+    "hello im sanjay",
+    "turned 38 last week",
+    "i run a tea stall",
+    "stall rent 6000",
+    "stall rent increased to 6800",
+    "daily sale around 3500",
+    "my supplier is Babu",
+    "supplier changed to Karthikeyan",
+    "milk supplier no 98400 33221",
+    "fssai licence no 12421008000123",
+    "my daughter's name is Nila",
+    "my daughter studies in Hosur",
+    "my daughter moved to Bengaluru",
+    "cholesterol 230",
+    "cholesterol came down to 190",
+    "i am scared of dogs",
+    "sold the old fridge",
+    "i dont take sugar in tea"
+   ],
+   "facts": {
+    "user.name": "sanjay",
+    "user.stall rent": "6800",
+    "user.supplier": "Karthikeyan",
+    "user.cholesterol": "190",
+    "daughter.name": "Nila",
+    "daughter.home": "Bengaluru"
+   },
+   "fine": [
+    "user.age",
+    "user.milk supplier no",
+    "user.phone",
+    "user.fssai licence no",
+    "user.daily sale"
+   ],
+   "ask": {
+    "what is my cholesterol": "190",
+    "who is my supplier": "Karthikeyan",
+    "where is my daughter": "Bengaluru",
+    "which animal scares me": "dogs",
+    "what is my stall rent": "6800",
+    "what is my son's name": "",
+    "when is my wedding anniversary": ""
+   },
+   "forget": {
+    "forget my cholesterol": [
+     "cholesterol 230",
+     "cholesterol came down to 190"
+    ],
+    "delete my stall rent": [
+     "stall rent 6000",
+     "stall rent increased to 6800"
+    ],
+    "forget about the fridge": [
+     "sold the old fridge"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "mera naam Rohit hai",
+    "main Nagpur mein rehta hu",
+    "mai TCS me kaam karta hu",
+    "meri behen ka naam Pooja hai",
+    "mujhe cricket pasand hai",
+    "main Pune shift ho gaya",
+    "mera number 97640 55110 hai",
+    "salary 60k",
+    "salary badh ke 68k ho gayi",
+    "mummy ko sugar hai",
+    "doodh lana hai",
+    "kal exam hai"
+   ],
+   "facts": {
+    "user.name": "Rohit",
+    "user.home": "Pune",
+    "user.employer": "TCS",
+    "user.phone": "97640 55110",
+    "user.salary": "68k",
+    "behen.name": "Pooja"
+   },
+   "ask": {
+    "main kahan rehta hu": "Pune",
+    "meri behen ka naam kya hai": "Pooja",
+    "what sport do i like": "cricket",
+    "mera passport number kya hai": ""
+   },
+   "forget": {
+    "mera phone number bhool jao": [
+     "mera number 97640 55110 hai"
+    ],
+    "forget my sister's name": [
+     "meri behen ka naam Pooja hai"
+    ],
+    "meri salary delete karo": [
+     "salary 60k",
+     "salary badh ke 68k ho gayi"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "Morning! I'm Farida and I'm a freelance designer",
+    "I charge 1500 an hour",
+    "I now charge 1800 an hour",
+    "My biggest client is Lumen Labs",
+    "Lumen Labs pays on the 5th",
+    "I'm based in Kochi",
+    "Thinking of moving to Dubai",
+    "My laptop is a MacBook Air",
+    "My laptop died",
+    "My new laptop is a ThinkPad X1",
+    "I take my coffee black",
+    "My gst no is 32ABCDE1234F1Z5",
+    "My son Zayan is allergic to eggs",
+    "Zayan's birthday is 2 September",
+    "I hate phone calls, email me"
+   ],
+   "facts": {
+    "user.home": "Kochi",
+    "user.laptop": "ThinkPad X1",
+    "user.gst no": "32ABCDE1234F1Z5",
+    "zayan.birthday": "2 September"
+   },
+   "fine": [
+    "user.name",
+    "user.biggest client",
+    "user.job",
+    "user.charge"
+   ],
+   "ask": {
+    "how much do i charge": "1800",
+    "which laptop do i use": "ThinkPad",
+    "what is zayan allergic to": "eggs",
+    "when does lumen pay me": "5th",
+    "where do i live": "Kochi",
+    "what is my blood group": "",
+    "what is my husband's name": ""
+   },
+   "forget": {
+    "forget my gst number": [
+     "My gst no is 32ABCDE1234F1Z5"
+    ],
+    "please delete zayan's birthday": [
+     "Zayan's birthday is 2 September"
+    ],
+    "forget what i said about dubai": [
+     "Thinking of moving to Dubai"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "i'm so done",
+    "this is hopeless",
+    "my train is cancelled",
+    "moved the meeting to monday",
+    "the shop moved to a new street",
+    "cut the cake",
+    "seat 14",
+    "slide 9",
+    "left the gas on",
+    "joined the queue",
+    "my neighbour works at Titan",
+    "he is 45",
+    "we lost the match",
+    "she said she lives in Delhi",
+    "am i eligible",
+    "my bag is heavy",
+    "who is calling",
+    "weather is 31 degrees"
+   ],
+   "facts": {},
+   "fine": [
+    "neighbour.employer"
+   ],
+   "ask": {
+    "where do i live": "",
+    "what is my name": "",
+    "how old am i": "",
+    "what did i leave on": "gas"
+   },
+   "forget": {
+    "forget the cake": [
+     "cut the cake"
+    ]
+   }
+  }
+ ],
+ "7": [
+  {
+   "notes": [
+    "Hey there, I'm Nikhil",
+    "24 years old",
+    "final year mbbs student",
+    "I study at Madras Medical College",
+    "hostel room 212",
+    "hostel fees 38000",
+    "hostel fees went up to 41000",
+    "mess bill 3200",
+    "best friend is Tarun",
+    "my crush is Isha",
+    "i am dating Isha now",
+    "broke up with Isha",
+    "weight 82 kg",
+    "weight 78 kg now",
+    "registration no TN2021 4456",
+    "exam date is 4 april",
+    "exam date postponed to 19 april",
+    "my brother works at Wipro",
+    "my brother joined Accenture",
+    "lost my wallet"
+   ],
+   "facts": {
+    "user.name": "Nikhil",
+    "user.hostel fees": "41000",
+    "user.exam date": "19 april",
+    "brother.employer": "Accenture"
+   },
+   "fine": [
+    "user.age",
+    "user.weight",
+    "user.registration no",
+    "user.mess bill",
+    "user.crush",
+    "user.best friend",
+    "best friend.name",
+    "user.hostel room",
+    "user.room"
+   ],
+   "ask": {
+    "when is my exam": "19 april",
+    "how much is the hostel fees": "41000",
+    "where does my brother work": "Accenture",
+    "who is my best friend": "Tarun",
+    "what did i lose": "wallet",
+    "what is my driving licence number": "",
+    "what is my sister's name": ""
+   },
+   "forget": {
+    "forget my exam date": [
+     "exam date is 4 april",
+     "exam date postponed to 19 april"
+    ],
+    "forget everything i said about isha": [
+     "my crush is Isha",
+     "i am dating Isha now",
+     "broke up with Isha"
+    ],
+    "remove my registration no": [
+     "registration no TN2021 4456"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "என் பெயர் லதா",
+    "நான் திருநெல்வேலியில் வசிக்கிறேன்",
+    "என் கணவர் பெயர் சுரேஷ்",
+    "என் மகள் பெயர் தீபா",
+    "நான் வங்கியில் வேலை செய்கிறேன்",
+    "என் கைபேசி எண் 90470 88990",
+    "நான் தூத்துக்குடிக்கு மாறிவிட்டேன்",
+    "எனக்கு சர்க்கரை நோய் உள்ளது",
+    "தினமும் காலையில் நடைப்பயிற்சி செல்கிறேன்",
+    "மழை பெய்கிறது"
+   ],
+   "facts": {
+    "user.name": "லதா",
+    "user.phone": "90470 88990",
+    "கணவர்.name": "சுரேஷ்",
+    "மகள்.name": "தீபா"
+   },
+   "fine": [
+    "user.home",
+    "user.employer"
+   ],
+   "ask": {
+    "நான் எங்கே வசிக்கிறேன்": "தூத்துக்குடி",
+    "என் மகள் பெயர் என்ன": "தீபா",
+    "what is my husband's name": "சுரேஷ்",
+    "எனக்கு என்ன நோய்": "சர்க்கரை",
+    "என் அம்மா பெயர் என்ன": ""
+   },
+   "forget": {
+    "என் கைபேசி எண்ணை நீக்கு": [
+     "என் கைபேசி எண் 90470 88990"
+    ],
+    "என் நோய் பற்றி மறந்துவிடு": [
+     "எனக்கு சர்க்கரை நோய் உள்ளது"
+    ],
+    "forget my husband's name": [
+     "என் கணவர் பெயர் சுரேஷ்"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "I'm Grace, I work as a librarian",
+    "We live in Ooty with two dogs",
+    "My landlord is Mr Pinto",
+    "My landlord is now Mrs Pinto",
+    "My rent is 14000 rupees",
+    "Rent was raised to 15500 rupees",
+    "I'm learning the violin",
+    "I stopped learning the violin",
+    "My niece Ria turns 6 on 11 May",
+    "I'm lactose intolerant",
+    "My bank is SBI",
+    "I switched my bank to HDFC",
+    "My library card number is 77120",
+    "I no longer live in Ooty",
+    "I live in Mysuru"
+   ],
+   "facts": {
+    "user.home": "Mysuru",
+    "user.landlord": "Mrs Pinto",
+    "user.bank": "HDFC",
+    "user.library card number": "77120",
+    "user.job": "librarian"
+   },
+   "fine": [
+    "user.name",
+    "user.rent"
+   ],
+   "ask": {
+    "what is my rent": "15500",
+    "which bank am i with": "HDFC",
+    "can i drink milk": "lactose",
+    "when is ria's birthday": "11 May",
+    "where do i live": "Mysuru",
+    "who is my dentist": "",
+    "what is my account number": ""
+   },
+   "forget": {
+    "forget my bank": [
+     "My bank is SBI",
+     "I switched my bank to HDFC"
+    ],
+    "please erase what i told you about my landlord": [
+     "My landlord is Mr Pinto",
+     "My landlord is now Mrs Pinto"
+    ],
+    "forget the violin": [
+     "I'm learning the violin",
+     "I stopped learning the violin"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "i'm late again",
+    "this is boring",
+    "table 6",
+    "item 14",
+    "my food is cold",
+    "raju lives in Theni",
+    "shifted to plan b",
+    "moved in slow motion",
+    "we joined hands",
+    "left early",
+    "lost the plot",
+    "my teacher is angry",
+    "the dog is 12",
+    "is it 5 already",
+    "call me later",
+    "set the alarm to 6",
+    "my hair is wet",
+    "my flight is delayed"
+   ],
+   "facts": {},
+   "fine": [
+    "raju.home"
+   ],
+   "ask": {
+    "what is my name": "",
+    "where do i work": "",
+    "where does raju live": "Theni",
+    "what is my email": ""
+   },
+   "forget": {
+    "forget raju": [
+     "raju lives in Theni"
+    ]
+   }
+  }
+ ],
+ "8": [
+  {
+   "notes": [
+    "hello, i'm gopi",
+    "electrician by trade",
+    "moved to madurai last year",
+    "shop rent 9000",
+    "shop rent reduced to 8500",
+    "van no TN 58 K 1212",
+    "van insurance expires in june",
+    "wife name is Selvi",
+    "selvi's birthday is 3 oct",
+    "my son joined Infosys",
+    "my blood group is B+",
+    "blood sugar 160",
+    "blood sugar went down to 128",
+    "helper is Muthu",
+    "helper changed to Pandi",
+    "call me after lunch",
+    "work is hectic",
+    "my tools got stolen",
+    "i pay 300 for chit fund weekly"
+   ],
+   "facts": {
+    "user.name": "gopi",
+    "user.home": "madurai",
+    "user.shop rent": "8500",
+    "user.van no": "TN 58 K 1212",
+    "wife.name": "Selvi",
+    "selvi.birthday": "3 oct",
+    "son.employer": "Infosys",
+    "user.blood group": "B+",
+    "user.blood sugar": "128"
+   },
+   "fine": [
+    "user.helper"
+   ],
+   "ask": {
+    "what is my blood sugar": "128",
+    "where does my son work": "Infosys",
+    "when is selvi's birthday": "3 oct",
+    "who helps me now": "Pandi",
+    "what is my aadhaar number": "",
+    "what is my father's name": ""
+   },
+   "forget": {
+    "forget my blood sugar": [
+     "blood sugar 160",
+     "blood sugar went down to 128"
+    ],
+    "forget about the chit fund": [
+     "i pay 300 for chit fund weekly"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "en per Divya",
+    "naan Trichy la iruken",
+    "naan Madurai ku maari vanthuten",
+    "en thambi peru Hari",
+    "en birthday nov 21",
+    "fees 25k",
+    "fees increased to 28k",
+    "enaku mutton pidikathu",
+    "naan bank la velai paakren",
+    "romba tired ah iruku",
+    "naalaiku exam"
+   ],
+   "facts": {
+    "user.name": "Divya",
+    "user.home": "Madurai",
+    "thambi.name": "Hari",
+    "user.fees": "28k"
+   },
+   "fine": [
+    "user.birthday",
+    "user.employer"
+   ],
+   "ask": {
+    "naan enga iruken": "Madurai",
+    "en thambi peru enna": "Hari",
+    "what food do i dislike": "mutton",
+    "what is my brother's name": "Hari",
+    "en passport number enna": ""
+   },
+   "forget": {
+    "en fees ah marandhudu": [
+     "fees 25k",
+     "fees increased to 28k"
+    ],
+    "forget my birthday": [
+     "en birthday nov 21"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "My name is Omar and I'm a pilot",
+    "I live in Doha",
+    "I fly the A320",
+    "I fly the A350 now",
+    "My wife Huda is a dentist",
+    "Our anniversary is 14 February",
+    "My employee id is QX 5512",
+    "My employee id changed to QX 9001",
+    "I'm moving to Muscat next year",
+    "I'm afraid of needles",
+    "I quit smoking in May",
+    "My brother lives in Amman",
+    "My brother moved to Istanbul"
+   ],
+   "facts": {
+    "user.home": "Doha",
+    "user.employee id": "QX 9001",
+    "brother.home": "Istanbul",
+    "user.anniversary": "14 February"
+   },
+   "fine": [
+    "user.name",
+    "user.wife",
+    "user.job"
+   ],
+   "ask": {
+    "what is my employee id": "9001",
+    "where does my brother live": "Istanbul",
+    "when is our anniversary": "14 February",
+    "what am i scared of": "needles",
+    "what does my wife do": "dentist",
+    "what is my locker code": "",
+    "what is my mother's name": ""
+   },
+   "forget": {
+    "forget my employee id": [
+     "My employee id is QX 5512",
+     "My employee id changed to QX 9001"
+    ],
+    "please forget that i was a smoker": [
+     "I quit smoking in May"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "i'm lost",
+    "this is unfair",
+    "shifted to low gear",
+    "living in chaos",
+    "row 12",
+    "day 40 of rain",
+    "my cab is here",
+    "sold out again",
+    "left on read",
+    "joined the dots",
+    "i am between jobs",
+    "he joined Zomato",
+    "she is 30",
+    "tom's car is red",
+    "call me crazy but i like it",
+    "my exam is over",
+    "my pen is missing"
+   ],
+   "facts": {},
+   "fine": [
+    "tom.car"
+   ],
+   "ask": {
+    "what is my name": "",
+    "where do i live": "",
+    "how old am i": "",
+    "what is missing": "pen"
+   },
+   "forget": {
+    "forget the pen": [
+     "my pen is missing"
+    ]
+   }
+  }
+ ],
+ "9": [
+  {
+   "notes": [
+    "hey, i'm Tharun",
+    "21 now",
+    "civil engg student",
+    "mess fee 2800",
+    "mess fee raised to 3100",
+    "library card no 5567",
+    "library card no is 9012 now",
+    "my mentor is Prof Anand",
+    "my mentor is Prof Devi now",
+    "staying in Guindy",
+    "shifted to Velachery",
+    "sis name is Kavi",
+    "my dad works at BHEL",
+    "dad retired",
+    "my locker key is with Sam",
+    "height 174 cm",
+    "got a job at L&T",
+    "floor 3"
+   ],
+   "facts": {
+    "user.name": "Tharun",
+    "user.age": "21",
+    "user.mess fee": "3100",
+    "user.library card no": "9012",
+    "user.mentor": "Prof Devi",
+    "user.home": "Velachery",
+    "user.employer": "L&T",
+    "user.height": "174 cm"
+   },
+   "fine": [
+    "sis.name",
+    "father.employer",
+    "dad.employer"
+   ],
+   "ask": {
+    "who is my mentor": "Devi",
+    "how tall am i": "174",
+    "what is my library card number": "9012",
+    "who has my locker key": "Sam",
+    "what is my mess fee": "3100",
+    "which area do i stay in": "Velachery",
+    "what is my mother's name": "",
+    "what is my atm pin": "",
+    "who is my dentist": ""
+   },
+   "forget": {
+    "forget my mess fee": [
+     "mess fee 2800",
+     "mess fee raised to 3100"
+    ],
+    "remove my height": [
+     "height 174 cm"
+    ],
+    "delete the locker key note": [
+     "my locker key is with Sam"
+    ],
+    "forget dad's job": [
+     "my dad works at BHEL",
+     "dad retired"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "என் பெயர் மணி",
+    "நான் கோவையில் வசிக்கிறேன்",
+    "என் மனைவி பெயர் கீதா",
+    "நான் சென்னைக்கு மாறிவிட்டேன்",
+    "என் பிறந்தநாள் மார்ச் 2",
+    "எனக்கு தூசி அலர்ஜி உள்ளது",
+    "என் கார் நீல நிறம்",
+    "நேற்று மழை பெய்தது"
+   ],
+   "facts": {
+    "user.name": "மணி",
+    "user.home": "சென்னை",
+    "user.birthday": "மார்ச் 2",
+    "மனைவி.name": "கீதா"
+   },
+   "fine": [],
+   "ask": {
+    "நான் எங்கே வசிக்கிறேன்": "சென்னை",
+    "என் மனைவி பெயர் என்ன": "கீதா",
+    "என் கார் என்ன நிறம்": "நீல",
+    "who is my wife": "கீதா",
+    "என் அப்பா பெயர் என்ன": ""
+   },
+   "forget": {
+    "என் பிறந்தநாளை நீக்கிவிடு": [
+     "என் பிறந்தநாள் மார்ச் 2"
+    ],
+    "என் அலர்ஜி பற்றி மறந்துவிடு": [
+     "எனக்கு தூசி அலர்ஜி உள்ளது"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "mera naam Neeraj hai",
+    "main Jaipur mein rehta hoon",
+    "meri patni ka naam Ritu hai",
+    "kiraya 9000 hai",
+    "main Kota shift ho gaya",
+    "mujhe dahi pasand nahi",
+    "meri gaadi laal hai",
+    "aaj bahut garmi hai"
+   ],
+   "facts": {
+    "user.name": "Neeraj",
+    "user.home": "Kota",
+    "patni.name": "Ritu"
+   },
+   "fine": [
+    "user.kiraya"
+   ],
+   "ask": {
+    "main kahan rehta hoon": "Kota",
+    "meri patni ka naam kya hai": "Ritu",
+    "meri gaadi ka rang kya hai": "laal",
+    "mere bhai ka naam kya hai": ""
+   },
+   "forget": {
+    "kiraya bhool jao": [
+     "kiraya 9000 hai"
+    ],
+    "meri patni ka naam mita do": [
+     "meri patni ka naam Ritu hai"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "I'm Helen, a baker from Leeds",
+    "My oven is a Rofco B40",
+    "My flour supplier is Shipton",
+    "My flour supplier is now Marriage's",
+    "My stall is at Kirkgate Market",
+    "I wake up at 4 every day",
+    "I wake up at 5 now",
+    "My daughter Amy is vegan",
+    "My van is a Berlingo",
+    "I sold my van",
+    "My food hygiene rating is 4",
+    "My food hygiene rating is 5 now",
+    "Nice weather for once"
+   ],
+   "facts": {
+    "user.oven": "Rofco B40",
+    "user.flour supplier": "Marriage's",
+    "user.food hygiene rating": "5"
+   },
+   "fine": [
+    "user.name",
+    "user.stall",
+    "user.home",
+    "user.job"
+   ],
+   "ask": {
+    "what oven do i have": "Rofco",
+    "what is my hygiene rating": "5 now",
+    "what does amy not eat": "vegan",
+    "where is my stall": "Kirkgate",
+    "when do i get up": "5 now",
+    "what is my van's number plate": "",
+    "what is my email": ""
+   },
+   "forget": {
+    "forget my flour supplier": [
+     "My flour supplier is Shipton",
+     "My flour supplier is now Marriage's"
+    ],
+    "please delete what you know about amy": [
+     "My daughter Amy is vegan"
+    ],
+    "forget the van": [
+     "My van is a Berlingo",
+     "I sold my van"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "i'm soaked",
+    "this is embarrassing",
+    "living in hope",
+    "moved to tears",
+    "part 2",
+    "gate 11",
+    "joined the dance",
+    "quit laughing",
+    "he is Tom",
+    "my line is busy",
+    "the baby is 3",
+    "call me maybe",
+    "my neck hurts"
+   ],
+   "facts": {},
+   "fine": [],
+   "ask": {
+    "what is my name": "",
+    "where do i live": "",
+    "how old am i": "",
+    "what hurts": "neck"
+   },
+   "forget": {
+    "forget the neck thing": [
+     "my neck hurts"
+    ]
+   }
+  }
+ ]
+}

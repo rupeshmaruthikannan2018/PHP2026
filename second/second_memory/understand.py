@@ -25,8 +25,10 @@ from .text import sentences
 LESSON_WEIGHT = 4.0  # one decision of the owner counts as much as four of the shipped examples
 MAX_PARTS = 80
 # Each question: the examples that mean yes, and those that mean no.
-_QUESTIONS = {"steers": ("steers", ("informs",)), "forget": ("forget", ("tells", "informs")),
-              "lasting": ("lasting", ("passing",)), "whole": ("whole", ("single",))}
+_QUESTIONS = {"steers": ("steers", ("informs",)), "forget": ("forget", ("tells", "informs", "asks")),
+              "lasting": ("lasting", ("passing",)), "whole": ("whole", ("single",)),
+              "introduces": ("introduces", ("feels",)), "figures": ("figures", ("counts",)),
+              "settles": ("settles", ("shifts",))}
 
 
 class Embedder(Protocol):

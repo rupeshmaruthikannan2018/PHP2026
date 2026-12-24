@@ -11,7 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .text import HEDGES, anchors, containment, content_tokens, negated, normalise, sentences, words
+from . import shorthand
+from .text import HEDGES, anchors, containment, content_tokens, is_relative, negated, normalise, sentences, words
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,23 @@ _NAMED_VERB = re.compile(rf"\b(?P<entity>{_NAME}) (?i:{_ADV}(?P<verb>lives in|mo
 # "My sister's name is Priya", "mom's birthday is June 4": the person is whoever the word names.
 _KIN = re.compile(rf"(?:\b(?:my|our) |^)(?!(?:my|our|the|a|an|your|his|her|their) )(?P<entity>[a-z]+(?: [a-z]+)?)'s "
                   rf"(?:new |current |updated )?(?P<attr>favou?rite [\w ]{{2,25}}?|{_ATTR}) {_IS} {_ADV}{_VALUE}", re.I)
+# "wife name is Kala"
+_KIN_NAME = re.compile(r"^(?:my |our )?(?P<entity>(?:(?:elder|younger|big|little|best) )?"
+                       r"(?:wife|husband|son|daughter|mother|father|mom|mum|dad|amma|appa|sis|bro|"
+                       r"brother|sister|friend|gf|bf|girlfriend|boyfriend|uncle|aunt|cousin|baby|dog|cat)) (?P<attr>name) "
+                       r"(?:is )?(?P<value>[^\W\d]{2,20}(?: [^\W\d]{1,20})?)$", re.I)
+# "my mother moved to Karur"
+_KIN_PLACE = re.compile(rf"^(?:my |our )?(?P<entity>(?:(?:elder|younger|big|little) )?[a-z]+) {_ADV}(?P<verb>is in|lives in|"
+                        rf"stays in|moved to|shifted to|works at|works for|joined) (?P<value>(?-i:[A-Z])[^\n]{{1,60}})", re.I)
 _NOBODY = re.compile(r"(?:let|it|that|what|here|there|he|she|who|where|when|how|today|this|one)\b", re.I)  # "let's", "what's"
 # "wifi password is tiger123"
 _BARE = re.compile(rf"^(?!(?:the|my|our|your|his|her|their|this|that|a|an|what|which|if|when) )(?P<attr>{_ATTR}) is "
                    rf"{_ADV}{_VALUE}", re.I)
+# "shop rent is 12000": with a number it can be about anything
+_BARE_ANY = re.compile(r"^(?!(?:the|my|our|your|his|her|their|this|that|a|an|what|which|if|when|it|he|she|there|here|today) )"
+                       r"(?P<attr>[a-z]+(?: [a-z]+){0,2}) is (?P<value>[^\s\d]{0,4}\d[\w.,/-]*(?: \w+)?)$", re.I)
+# "My blood pressure is 150" says enough: a figure for something of one's own.
+_FIGURE = re.compile(r"[^\s\w]?\d[\d.,/]*(?:k|l)?[.!]?$", re.I)
 _THE = re.compile(rf"\bthe (?:new |current |updated )?(?P<attr>{_ATTR})"
                   rf"(?: (?:for|of) (?P<of>[\w' -]{{2,40}}?))? {_IS} {_ADV}{_VALUE}", re.I)
 _ENDS = [
@@ -112,11 +126,12 @@ def _tidy(value: str, attribute: str) -> str:
     return re.sub(r"^(?:a|an|the|to|on|at|in) (?=\S)", "", value)  # with a capital it is part of the value, as in "A negative"
 
 
-def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | None = None) -> list[Fact]:
+def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | None = None,
+            known: shorthand.Known | None = None, judge: Callable[[str, str], bool] | None = None) -> list[Fact]:
     """Facts stated outright by the speaker. Questions, guesses and plans are left alone.
 
     ``lasting`` decides if a sentence states something that stays true. With it, "my X is Y" counts for any X,
-    not only for the names listed above.
+    not only for the names listed above. ``known`` holds the owner's current facts and turns on the reading of short notes.
     """
     facts: list[Fact] = []
 
@@ -134,16 +149,39 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
         if sentence.endswith("?") or HEDGES.search(sentence):
             continue
         ended = False
+        said = sentence  # facts quote the note as it was written
+        if known is not None:
+            short = shorthand.find(sentence, known, attribute_name, judge)
+            for who, what, value, over in short:
+                add(who, what, value, sentence, False, ends=over)
+            if short:
+                continue
+            said, sentence = sentence, shorthand.plain(sentence)
         for pattern, attribute in _ENDS:
             if m := pattern.search(sentence):
-                add(speaker, attribute, m["value"], sentence, attribute == "allergy", ends=True)
+                add(speaker, attribute, m["value"], said, attribute == "allergy", ends=True)
                 ended = True
         for pattern, attribute, multi in _PATTERNS:
             m = pattern.search(sentence)
+            if m and attribute in ("home", "employer") and not shorthand.is_place(m["value"]):
+                continue
+            # "Moved to salem" or "moved to plan b", "call me ravi" or "call me later": without a capital it takes a judgement.
+            if m and judge and attribute in ("home", "name") and not re.search("[A-Z]", value := _tidy(m["value"], attribute)):
+                asked = ("settles", f"moved to {value}") if attribute == "home" else ("introduces", f"i am {value}")
+                if not judge(*asked):
+                    continue
             if m and not (ended or negated(m[0][: m.start("value") - m.start()])):
-                add(speaker, attribute, m["value"], sentence, multi)
+                add(speaker, attribute, m["value"], said, multi)
         kin = _KIN.search(sentence)
         kin = None if kin and _NOBODY.match(kin["entity"]) else kin
+        if known is not None and (m := _KIN_NAME.search(sentence.rstrip(".! "))):
+            add(m["entity"], "name", m["value"], said, False)
+            continue
+        if m := _KIN_PLACE.search(sentence):
+            if is_relative(m["entity"].split()[-1].lower()) and shorthand.is_place(m["value"]):
+                works = m["verb"].lower().startswith(("work", "join"))
+                add(m["entity"], "employer" if works else "home", m["value"], said, False)
+                continue
         for pattern in (_MY, _NAMED, _KIN, _THE, _BARE):
             m = kin if pattern is _KIN else None if kin and pattern in (_MY, _NAMED) else pattern.search(sentence)
             if pattern is _NAMED and m and _NOBODY.match(m["entity"]):
@@ -156,6 +194,9 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
             # "My boss is tired" is not a name.
             if re.search(rf"(?:^| )(?:{_PERSON})$", attr, re.I) and not re.search(r"^\W*(?:an? |the )?[A-Z0-9]", m["value"]):
                 continue
+            # "My room is dirty" is about now. A number or a name says more.
+            if lasting and pattern is _MY and not re.search(r"[A-Z\d]", m["value"]) and not lasting(m[0]):
+                continue
             groups = m.groupdict()
             if pattern in (_NAMED, _KIN):
                 entity = groups["entity"]
@@ -163,14 +204,23 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
                 entity = speaker
             else:
                 entity = groups.get("of") or "world"
-            add(entity, attr, m["value"], sentence, False)
+            add(entity, attr, m["value"], said, False)
         m = _MY_ANY.search(sentence)
-        if (m and lasting and not ended and not kin and not any(f.text == sentence for f in facts) and not negated(sentence)
-                and len(_tidy(m["value"], "").split()) <= 5 and lasting(sentence)):
-            add(speaker, m["attr"], m["value"], sentence, False)
+        # "My son Zayan is allergic to eggs" is about Zayan.
+        about_kin = m and " " in m["attr"] and is_relative(m["attr"].split()[0].lower())
+        with_whom = m and re.match(r"with\b", m["value"], re.I)
+        if (m and lasting and not (ended or kin or about_kin or with_whom or negated(sentence))
+                and not any(f.text == said for f in facts)
+                and len(_tidy(m["value"], "").split()) <= 5
+                and (known is not None and _FIGURE.match(m["value"]) or lasting(sentence))):
+            add(speaker, m["attr"], m["value"], said, False)
+        m = _BARE_ANY.search(sentence)
+        if m and judge and known is not None and not any(f.text == said for f in facts) and (
+                (speaker, attribute_name(m["attr"])) in known or judge("figures", f"{m['attr']} {m['value']}")):
+            add(speaker, m["attr"], m["value"], said, False)
         m = _NAMED_VERB.search(sentence)
         if m and m["entity"].split()[0] not in ("I", "He", "She", "They", "We", "It", "You", "Who", "That", "This"):
-            add(m["entity"], _VERBS[m["verb"].lower()], m["value"], sentence, False)
+            add(m["entity"], _VERBS[m["verb"].lower()], m["value"], said, False)
     return facts
 
 

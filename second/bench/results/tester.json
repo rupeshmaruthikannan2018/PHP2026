@@ -1,0 +1,152 @@
+{
+  "first run": {
+    "round 2": {
+      "current facts right": "13/16",
+      "no wrong fact": "14/16",
+      "right note first": "12/14",
+      "says when nothing fits": "2/5",
+      "nothing wrong ticked": "9/9",
+      "all of it on the list": "9/9"
+    },
+    "round 3": {
+      "current facts right": "15/19",
+      "no wrong fact": "15/18",
+      "right note first": "12/14",
+      "says when nothing fits": "3/5",
+      "nothing wrong ticked": "8/9",
+      "all of it on the list": "9/9"
+    },
+    "round 4": {
+      "current facts right": "9/13",
+      "no wrong fact": "11/17",
+      "right note first": "8/10",
+      "says when nothing fits": "2/6",
+      "nothing wrong ticked": "6/7",
+      "all of it on the list": "6/7"
+    },
+    "round 5": {
+      "current facts right": "10/11",
+      "no wrong fact": "15/20",
+      "right note first": "12/17",
+      "says when nothing fits": "4/8",
+      "nothing wrong ticked": "10/10",
+      "all of it on the list": "9/10"
+    },
+    "round 6": {
+      "current facts right": "15/16",
+      "no wrong fact": "18/20",
+      "right note first": "13/14",
+      "says when nothing fits": "6/8",
+      "nothing wrong ticked": "10/10",
+      "all of it on the list": "8/10"
+    },
+    "round 7": {
+      "current facts right": "12/13",
+      "no wrong fact": "19/21",
+      "right note first": "15/15",
+      "says when nothing fits": "7/8",
+      "nothing wrong ticked": "10/10",
+      "all of it on the list": "10/10"
+    },
+    "round 8": {
+      "current facts right": "16/17",
+      "no wrong fact": "18/19",
+      "right note first": "11/14",
+      "says when nothing fits": "6/8",
+      "nothing wrong ticked": "7/7",
+      "all of it on the list": "7/7"
+    },
+    "round 9": {
+      "current facts right": "16/18",
+      "no wrong fact": "18/21",
+      "right note first": "18/19",
+      "says when nothing fits": "10/10",
+      "nothing wrong ticked": "12/12",
+      "all of it on the list": "12/12",
+      "not taken for a forget request": "84/89",
+      "taken for a forget request": "11/12"
+    }
+  },
+  "after fixing": {
+    "round 2": {
+      "current facts right": "16/16",
+      "no wrong fact": "18/18",
+      "not taken for a forget request": "62/63",
+      "right note first": "13/14",
+      "says when nothing fits": "5/5",
+      "taken for a forget request": "8/9",
+      "nothing wrong ticked": "9/9",
+      "all of it on the list": "9/9"
+    },
+    "round 3": {
+      "current facts right": "19/19",
+      "no wrong fact": "20/20",
+      "not taken for a forget request": "67/67",
+      "right note first": "12/14",
+      "says when nothing fits": "3/5",
+      "taken for a forget request": "9/9",
+      "nothing wrong ticked": "8/9",
+      "all of it on the list": "9/9"
+    },
+    "round 4": {
+      "current facts right": "13/13",
+      "no wrong fact": "15/15",
+      "not taken for a forget request": "64/65",
+      "right note first": "10/10",
+      "says when nothing fits": "5/6",
+      "taken for a forget request": "7/7",
+      "nothing wrong ticked": "7/7",
+      "all of it on the list": "7/7"
+    },
+    "round 5": {
+      "current facts right": "11/11",
+      "no wrong fact": "17/17",
+      "not taken for a forget request": "95/96",
+      "right note first": "13/17",
+      "says when nothing fits": "8/8",
+      "taken for a forget request": "10/10",
+      "nothing wrong ticked": "10/10",
+      "all of it on the list": "9/10"
+    },
+    "round 6": {
+      "current facts right": "16/16",
+      "no wrong fact": "19/19",
+      "not taken for a forget request": "85/85",
+      "right note first": "13/14",
+      "says when nothing fits": "7/8",
+      "taken for a forget request": "10/10",
+      "nothing wrong ticked": "10/10",
+      "all of it on the list": "10/10"
+    },
+    "round 7": {
+      "current facts right": "13/13",
+      "no wrong fact": "20/20",
+      "not taken for a forget request": "86/86",
+      "right note first": "15/15",
+      "says when nothing fits": "8/8",
+      "taken for a forget request": "9/10",
+      "nothing wrong ticked": "10/10",
+      "all of it on the list": "10/10"
+    },
+    "round 8": {
+      "current facts right": "17/17",
+      "no wrong fact": "19/19",
+      "not taken for a forget request": "80/82",
+      "right note first": "12/14",
+      "says when nothing fits": "8/8",
+      "taken for a forget request": "7/7",
+      "nothing wrong ticked": "7/7",
+      "all of it on the list": "7/7"
+    },
+    "round 9": {
+      "current facts right": "17/18",
+      "no wrong fact": "20/20",
+      "not taken for a forget request": "86/89",
+      "right note first": "18/19",
+      "says when nothing fits": "10/10",
+      "taken for a forget request": "11/12",
+      "nothing wrong ticked": "12/12",
+      "all of it on the list": "12/12"
+    }
+  }
+}
