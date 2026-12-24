@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import kin
 from .iam import rank
 
 BRANCH = "trimguard/least-privilege"
@@ -129,6 +130,9 @@ def _change(c, base, box=False) -> list[str]:
         out.append(f"  - Used: {_short(used)}")
     if gone:
         out.append(f"  - Removed: {_short(gone, 6)}")
+    if c.kind != "restore" and (same := kin.kin(*kin.split(c.decisions))):
+        out.append(f"  - Ask the owner about: {_short(same, kin.SHOWN)}. They were removed, but look like part of the "
+                   "same job, so a rare run may need them")
     if blind:
         out.append(f"  - Kept because the logs cannot show them: {_short(blind, 6)}")
     out += [f"  - Check: {_plain(r)}" for r in c.review]

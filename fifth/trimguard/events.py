@@ -229,6 +229,7 @@ class Usage:
     dates: set = field(default_factory=set)  # days with at least one event, YYYY-MM-DD
     regions: set = field(default_factory=set)
     shown_since: dict = field(default_factory=dict)  # data event type -> first time the log holds one
+    looked_up: bool = False  # some of it comes from the event history, which is kept per Region
     aliases: dict = field(default_factory=dict)  # another name of a principal -> the one used here
     start: str = "9999"
     end: str = ""
@@ -248,6 +249,7 @@ class Usage:
         self.aliases.update(other.aliases)
         self.dates |= other.dates
         self.regions |= other.regions
+        self.looked_up |= other.looked_up
         self.nameless += other.nameless
         for k, v in other.first.items():
             self.first[k] = min(self.first.get(k, "9999"), v)
@@ -270,8 +272,8 @@ class Usage:
     def before(self, cutoff: str) -> "Usage":
         """The usage a run on `cutoff` would have seen, for back-testing."""
         out = Usage(events=self.events, start=self.start, end=cutoff, unmapped=self.unmapped,
-                    anonymous=self.anonymous, dates=self.dates, regions=self.regions, shown_since=self.shown_since,
-                    aliases=self.aliases)
+                    anonymous=self.anonymous, dates=self.dates, regions=self.regions, looked_up=self.looked_up,
+                    shown_since=self.shown_since, aliases=self.aliases)
         for k, v in self.first.items():
             if v < cutoff:
                 out.seen[k], out.first[k], out.last[k] = self.seen[k], v, min(self.last[k], cutoff)
@@ -363,6 +365,7 @@ def _consume(usage: Usage, event: dict):
         usage.dates.add(when[:10])
     if event.get("awsRegion"):
         usage.regions.add(event["awsRegion"])
+    usage.looked_up |= event.get("lookedUp") is True
     ident = event.get("userIdentity") or {}
     acts = actions_for(event)
     for action in acts:

@@ -46,8 +46,9 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--region", default="")
     g.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     g = p.add_argument_group("advice (optional, never used for a decision)")
-    g.add_argument("--advice", metavar="URL", help="ask a language model to explain each change, for example "
-                   "http://localhost:11434/v1 for Ollama. Your own names are masked. The key comes from TRIMGUARD_AI_KEY")
+    g.add_argument("--advice", metavar="URL", help="ask a language model which removed permissions a rare job "
+                   "may need, for example at http://localhost:11434/v1 for Ollama. It can only pick "
+                   "from a list and has to pass an exam first. The key comes from TRIMGUARD_AI_KEY")
     g.add_argument("--advice-model", default="", help="name of the model at that address")
     g = p.add_argument_group("what to do")
     g.add_argument("--out", type=Path, default=Path("trimguard-out"), help="folder for the report and the patch")
@@ -138,8 +139,12 @@ def _advice(args, data: dict, say) -> dict | None:
         return None
     found = advice.ask(data, args.advice, args.advice_model, os.environ.get("TRIMGUARD_AI_KEY", ""))
     stale.write_text(json.dumps(found, indent=1), encoding="utf-8")
+    if found["exam"] and not found["exam"]["passed"]:
+        say("The model failed its exam, so its suggestions are left out: {right} of {picked} picks were right"
+            .format(**found["exam"]))
+        return found
     say(f"Advice for {len(found['items'])} changes"
-        + (f", {found['dropped']} answers dropped because they did not fit the facts" if found["dropped"] else "")
+        + (f", {found['dropped']} answers dropped because they broke the rules" if found["dropped"] else "")
         + (f", {found['failed']} questions failed ({found['first_error']})" if found["failed"] else ""))
     return found
 
@@ -193,7 +198,9 @@ def _work(args) -> int:
             if not token:
                 raise RuntimeError("set GITHUB_TOKEN to open a pull request")
             say("Pull request: " + pr.open_pull_request(result, args.open_pr, token, args.base))
-    return 3 if args.fail_on_findings and result.files else 0
+    # A refused call that has to be given back by hand is a finding too, so a watch never misses it.
+    found = result.files or (args.restore and result.skipped)
+    return 3 if args.fail_on_findings and found else 0
 
 
 if __name__ == "__main__":

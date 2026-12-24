@@ -521,6 +521,9 @@ def log_doubts(usage, coverage) -> list[str]:
     others = usage.regions - {coverage.home, "us-east-1"}  # global services report to us-east-1
     if coverage.home is not None and len(others) <= (0 if coverage.home else 1):
         out.append("the trail records one region only, so work in other regions would not show")
+    if usage.looked_up and len(usage.regions) < 2:
+        out.append("the event history is kept per region, and all of this comes from "
+                   f"{min(usage.regions, default='an unknown one')}. Look up the other regions you use as well")
     return out
 
 

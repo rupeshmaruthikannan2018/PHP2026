@@ -27,17 +27,24 @@ is the problem TrimGuard works on.
 
 | Work | What it does | What it leaves open |
 |---|---|---|
-| AWS blog sample, September 2026, "Operationalizing least privilege: Automate IAM remediation through your CI/CD pipeline" | Access Analyzer findings, a language model writes CDK Python, a pull request is opened | The nearest thing to this project. It describes no check of the result, no Terraform or Kubernetes, and no route analysis; shared policies only get an issue |
+| [iam-autopilot](https://github.com/singha105/iam-autopilot) (open source, 2026) | The nearest running tool. Shrinks AWS roles from 90 days of event history and Access Advisor, tests with the free IAM policy simulator, opens a pull request, watches 45 minutes after the merge and rolls back by itself. Reports 2,110 to 11 permissions on 3 roles and one real rollback in a live account | AWS only, one managed policy per role in its own files, no formal proof, no attack routes. **It is ahead in two ways: it has run on a live account, and its rollback needs nobody.** TrimGuard now reads the same free history and watches after a merge, but asks a person before giving access back |
+| [ScopeDown](https://www.ischool.berkeley.edu/projects/2025/scopedown) (Berkeley student project, 2025) | CloudTrail and Access Analyzer in, Terraform pull request out: the same basic idea as this project, a year earlier | AWS only; its page describes no check of the result and nothing about what the logs cannot show |
+| AWS blog sample, September 2026, "Operationalizing least privilege: Automate IAM remediation through your CI/CD pipeline" | Access Analyzer findings, a language model writes CDK Python, a pull request is opened | It describes no check of the result, no Terraform or Kubernetes, and no route analysis; shared policies only get an issue |
 | [IAM-PolicyRefiner](https://dl.acm.org/doi/10.1145/3649852) (D'Antoni et al., OOPSLA 2024) | Refines policies from logs, with an SMT check; 76% of actions removed on average over 11 real roles | Assumes the log is complete; outputs policy JSON, not a code change |
 | [Restricter](https://arxiv.org/abs/2601.14582) | Tightens Cedar rules by synthesis | Cedar only |
-| IAM Policy Autopilot (AWS, 2026) | Reads application source to propose a first policy | Static analysis, no runtime evidence, for new code |
-| [arXiv 2503.11573](https://arxiv.org/abs/2503.11573) | Tests policies written by GPT-4; 83.8% of requests judged correctly | A reason not to let a model write the policy. TrimGuard lets one explain, never decide |
+| IAM Policy Autopilot (AWS, 2026) | Reads application source, or a [Terraform plan](https://aws.amazon.com/about-aws/whats-new/2026/08/iam-policy-autopilot-now-supports-terraform-plan-files), to propose a first policy | Static analysis, no runtime evidence, for new code |
+| [arXiv 2503.11573](https://arxiv.org/abs/2503.11573) | Tests policies written by GPT-4; 83.8% of requests judged correctly | A reason not to let a model write the policy. TrimGuard lets one pick questions from a list, after an exam, and never decide |
 | [AirIAM](https://github.com/bridgecrewio/AirIAM), [Repokid](https://github.com/Netflix/repokid), [CloudTracker](https://github.com/duo-labs/cloudtracker) | Remove or list unused AWS permissions | AirIAM writes new Terraform instead of editing yours; none proves the result |
 | [PMapper](https://github.com/nccgroup/PMapper), [Cloudsplaining](https://github.com/salesforce/cloudsplaining) | Find routes to admin, or risky policies | Report only |
 | Google IAM Recommender and policy insights | Suggests a smaller role from 90 days of use | Google Cloud only; insights need a paid Security Command Center tier. No code change. TrimGuard reads its insights as evidence |
-| CIEM products (Wiz, Tenable, CyberArk) | Show unused rights across clouds | Commercial and need a connected account; judged from their public pages only, not tried |
+| CIEM products (Wiz, Tenable, CyberArk) | Show unused rights across clouds | Commercial and need a connected account; judged from public pages only, not tried. [Sonrai](https://sonraisecurity.com) says the fix is "usually up to your team, identity by identity", though it sells a rival product |
+| Sonrai Cloud Permissions Firewall | Blocks unused sensitive permissions centrally and lets people ask for them back at once | Commercial. Leaves the roles in your code as wide as they were |
+| [arXiv 2609.19425](https://arxiv.org/abs/2609.19425) | Checks every name a model gives against a fixed list before acting; 322 invented names from ten models, none carried out | The idea behind the numbered list in `advice.py` |
 | [audit2rbac](https://github.com/liggitt/audit2rbac), KIEMPossible, kube-chainsaw, KubeHound | The same ideas for Kubernetes | audit2rbac writes new roles; the others report |
 | [pathfinding.cloud](https://pathfinding.cloud) | 65 known AWS escalation routes, 27 of them missed by the open tools it checked | Source for the graph's escalation rules |
+
+Two more projects turned up in the search and could not be opened, because the fetch service was at its limit for GitHub:
+`koushikbal/autonomous-iam-security-agent` and `fabiocicerchia/iam-shrink`. They are not judged here.
 
 This table is what the reading for this project turned up, not proof that nothing else exists.
 
@@ -100,3 +107,11 @@ What that changed in the code:
 * In Kubernetes a 403 can come from an admission check. Only the audit log's own `forbid` counts as a missing permission.
 * A few unused permissions in a small role used to be left as "close enough". The lab showed that one of them can be
   the delete that wipes a file store, so deletes and rights over access now always count.
+
+## What testing a real model showed
+
+* Free text cannot be checked. Asked for two sentences about a change, Qwen3 4B wrote that a role "removes" permissions
+  and called a list of losses its purpose. The old check, which only looked for unknown names, accepted that.
+* A fixed list of answers stops invented names, not bad judgement. For a job that only reads an organisation, the model
+  picked closing the account. A job that only looks at a service is no longer matched with permissions that change it.
+* A fixed rule beat the model clearly, so the rule is always on and the model has to earn its place each time.

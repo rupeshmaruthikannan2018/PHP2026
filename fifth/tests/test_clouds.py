@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,8 @@ import test_azure
 import test_gcp
 from conftest import azure_event, gcp_event
 
-from trimguard import advice, azure
+from trimguard import advice, azure, exam
+from trimguard.kin import near
 
 VM = "Microsoft.Compute/virtualMachines/write"
 AWS = '''
@@ -114,14 +116,26 @@ def test_same_input_same_bytes(mixed):
     assert [n for n in first if first[n] != second[n]] == []
 
 
+def right_answers():
+    return {frozenset(near(used, removed)): right for _, used, removed, right in exam.cases(exam.JOBS, exam.SEED)}
+
+
 class Model(BaseHTTPRequestHandler):
-    said, asked, keys = "", [], []
+    """Answers the exam well when `passes`, and everything else with `said`."""
+    said, asked, keys, passes, exam = "", [], [], True, None
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        Model.asked.append(body["messages"][1]["content"])
+        text, said = body["messages"][1]["content"], Model.said
         Model.keys.append(self.headers.get("Authorization"))
-        text = json.dumps({"choices": [{"message": {"content": Model.said}}]}).encode()
+        listed = re.findall(r"^\d+\. (.+)$", text, re.M)
+        right = Model.exam.get(frozenset(listed))
+        if right is None:
+            Model.asked.append(text)
+        else:
+            picks = [i for i, p in enumerate(listed, 1) if (p in right) == Model.passes]
+            said = json.dumps({"needed": picks[:8]})
+        text = json.dumps({"choices": [{"message": {"content": said}}]}).encode()
         self.send_response(200)
         self.end_headers()
         self.wfile.write(text)
@@ -134,23 +148,20 @@ class Model(BaseHTTPRequestHandler):
 def model():
     server = HTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    Model.asked, Model.keys = [], []
+    Model.asked, Model.keys, Model.passes, Model.exam = [], [], True, Model.exam or right_answers()
     yield f"http://127.0.0.1:{server.server_port}/v1"
     server.shutdown()
 
 
-GOOD = '{"summary": "It seems to create machines. </script><img src=x onerror=alert(1)>", "risk": "low", ' \
-       '"question": "Does a yearly job use this?"}'
-BAD = ['Sure! {"summary": "Needs storage.objects.frobnicate", "risk": "low", "question": ""}', "not json",
-       '{"summary": "This is safe to merge.", "risk": "low"}', '{"summary": "x", "risk": "none"}', "[]", "",
-       '{"summary": {"a": 1}, "risk": "low"}']
+GOOD = '{"needed": []}'
+BAD = '{"needed": [999], "summary": "It is safe to merge."}'
 
 
 def test_advice_changes_nothing_but_the_advice(mixed, model):
     assert trim(mixed, out="without").returncode == 0
     a = files(mixed, "without")
     a.pop("report.html")
-    for said in (GOOD, *BAD):
+    for said in (GOOD, BAD):
         Model.said = said
         done = trim(mixed, "--advice", model, "--advice-model", "m", out="with")
         assert done.returncode == 0, done.stderr
@@ -158,23 +169,31 @@ def test_advice_changes_nothing_but_the_advice(mixed, model):
         given = json.loads(b.pop("advice.json"))
         page = b.pop("report.html").decode()
         assert a == b, said
-        assert len(given["items"]) == (3 if said == GOOD else 0) and given["dropped"] == (0 if said == GOOD else 3)
-        assert "</script><img" not in page
+        assert len(given["items"]) == (2 if said == GOOD else 0) and given["dropped"] == (0 if said == GOOD else 2), said
+        assert "safe to merge" not in page
 
 
-def test_names_are_masked_and_put_back(mixed, model):
-    Model.said = '{"summary": "NAME1 makes machines", "risk": "low", "question": ""}'
+def test_a_model_that_fails_the_exam_is_not_heard(mixed, model):
+    Model.said, Model.passes = '{"needed": [1]}', False
+    done = trim(mixed, "--advice", model, "--advice-model", "m")
+    given = json.loads((mixed / "out/advice.json").read_text())
+    assert done.returncode == 0 and "failed its exam" in done.stderr
+    assert not given["items"] and not given["exam"]["passed"] and given["exam"]["right"] == 0 and not Model.asked
+
+
+def test_only_permission_names_are_sent(mixed, model):
+    Model.said = GOOD
     trim(mixed, "--advice", model, "--advice-model", "m", "--cloud", "gcp", TRIMGUARD_AI_KEY="k")
-    assert Model.keys == ["Bearer k"]
+    assert set(Model.keys) == {"Bearer k"}
     sent = "".join(Model.asked)
     assert "builder" not in sent and "shop-prod" not in sent and "compute.instances.create" in sent
-    item = next(iter(json.loads((mixed / "out/advice.json").read_text())["items"].values()))
-    assert "NAME1" not in item["summary"]
+    lines = [x.split(". ")[-1] for x in sent.splitlines() if x and not x.startswith(("USED", "REMOVED"))]
+    assert all(advice._NAME.fullmatch(x) for x in lines)
 
 
 def test_a_model_that_is_down_costs_only_the_advice(mixed):
     done = trim(mixed, "--advice", "http://127.0.0.1:9/v1", "--advice-model", "m")
-    assert done.returncode == 0 and "3 questions failed" in done.stdout + done.stderr
+    assert done.returncode == 0 and "1 questions failed" in done.stdout + done.stderr
     assert (mixed / "out/changes.patch").exists()
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 NAMES = (".json", ".json.gz", ".jsonl", ".jsonl.gz", ".ndjson", ".ndjson.gz", ".log", ".log.gz")
 # Words that only one kind of log has, in the order they are looked for.
 MARKS = [("kubernetes", ('"audit.k8s.io/',)), ("gcp", ('"protoPayload"', "cloudaudit.googleapis.com")),
-         ("aws", ('"eventSource"', '"userIdentity"')),
+         ("aws", ('"eventSource"', '"userIdentity"', '"CloudTrailEvent"')),
          ("azure", ('"operationName"', '"resourceProviderName"', '"eventDataId"'))]
 
 
@@ -65,11 +65,22 @@ def records(path: Path):
 
 def _unwrap(entry):
     if isinstance(entry, dict):
+        if isinstance(entry.get("Events"), list):  # `aws cloudtrail lookup-events`
+            yield from map(_looked_up, entry["Events"])
+            return
         for key in ("Records", "records", "value"):
             if isinstance(entry.get(key), list):
                 yield from entry[key]
                 return
     yield entry
+
+
+def _looked_up(entry):
+    """The event history wraps each event as text. `lookedUp` tells the reader where it came from."""
+    try:
+        return {**json.loads(entry["CloudTrailEvent"]), "lookedUp": True}
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def cloud_of(path: Path) -> str | None:

@@ -54,17 +54,37 @@ same input gives the same files, byte for byte, on any number of cores and with 
 stops after a number of steps, not after a time, so a slow computer reaches the same answer as a fast one.
 Only `timing.json` differs.
 
-Explaining a change and asking the right question are judgement, so a language model may help there, if you ask:
+One question stays open whatever the logs say: which removed permission belongs to a job that simply has not run yet?
+Two helpers answer it, and both only write a line for the reviewer. Neither decides anything.
+
+* **A fixed rule**, always on. A job that creates network interfaces will delete them one day. The rule
+  names removed permissions about the same thing as the used ones, and the report says "Ask the owner first".
+* **A language model**, only if you ask. It looks at what the rule did not pick:
 
 ```
 trimguard ... --advice http://localhost:11434/v1 --advice-model llama3.1    # Ollama on your own computer
 ```
 
-It runs after everything is decided. Names of your identities, files and projects are replaced before anything is sent, an
-answer that names a permission outside the facts is thrown away, and what is left goes to `advice.json` and a
-marked box in the report. The tests compare every other file with and without it, also when the model lies.
-It is off by default. A hosted model gets its key from `TRIMGUARD_AI_KEY`. Masking covers names, not
-the list of permissions, so use a local model if that list is confidential.
+The model cannot invent a fact, because it cannot write anything. It gets a numbered list and may only answer with numbers.
+An answer with any other content is thrown away, and a number counts only when the model picks the same
+permission again from a shuffled list. The words around it come from this program. No name of an identity, file, project or
+resource is sent, only names of permissions; use a local model if even that list is confidential. The tests compare every
+other file with and without it, also when the model misbehaves. A hosted model gets its key from `TRIMGUARD_AI_KEY`.
+
+It can still judge badly, so **it has to pass an exam before each use**: 24 jobs whose needs are known, because AWS
+publishes a policy for each. Unless three in four of its picks are right, you see none of its suggestions.
+
+| On jobs with known needs | Picks that were right | By chance |
+|---|---|---|
+| The fixed rule, 296 jobs | 688 of 747 (92%), covering 37% of what the jobs need | 33% |
+| Qwen3 4B on a laptop-size computer, on what the rule left over | 21 of 39 (54%): **failed, suggestions left out** | 29% |
+
+In the lab, the first report asked about deleting a row in the orders table. That is the one permission a yearly job
+then turned out to need (`lab/weekly.py`).
+
+So the rule carries this feature, and a small model adds nothing you can rely on. A larger one may pass; none has been
+tried. `tools/eval_advice.py` repeats the measurement. The rule was chosen on these same AWS jobs, and it has not been
+measured for the other clouds, which publish no such policies.
 
 ## What is different
 
@@ -89,8 +109,11 @@ the list of permissions, so use a local model if that list is confidential.
 6. **It can take a mistake back.** After a merge, `--restore` finds calls that are refused since, and gives
    back only that permission on only that resource, proved to be no more than was allowed before.
 
-[docs/reading-notes.md](docs/reading-notes.md) compares it with AWS Access Analyzer, an AWS sample that
-writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audit2rbac and others.
+7. **Its AI has to pass an exam.** It can only pick from a list, and is not heard unless it scores well enough first.
+
+[docs/reading-notes.md](docs/reading-notes.md) compares it with iam-autopilot, AWS Access Analyzer, an AWS sample that
+writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audit2rbac and others, and says where
+they are ahead.
 
 ## Install
 
@@ -107,6 +130,7 @@ pip install ./fifth
 | Option | Where it comes from |
 |---|---|
 | `--cloudtrail` | the trail's S3 folder, copied down (`.json.gz` is fine) |
+| `--logs`, without a trail | AWS keeps 90 days of management events for free in every account. Fetch them for each region you use: `aws cloudtrail lookup-events --region REGION --output json > logs/REGION.json`. AWS answers two requests of 50 events a second, so this suits small accounts. Object, table and queue work is never in there, so it is kept |
 | `--trail` | `aws cloudtrail get-event-selectors --trail-name NAME`, ideally joined with `get-trail` as in the sample workflow. Without it, only management events count as visible |
 | `--state` | `terraform show -json`. Gives real names for values only Terraform knows |
 | `--last-accessed` | optional: IAM service last-accessed details, by role ARN |
@@ -134,6 +158,9 @@ in a `--config` file (`keep_actions`, `keep_principals`, `min_days`, `sensitive`
 [one for Google Cloud](examples/trimguard-gcp.yml) and [one for Azure](examples/trimguard-azure.yml). Its shell
 steps pass a two-week run against emulators (`lab/weekly.py`): the clean-up is merged, a yearly job is
 refused, and the next run proposes giving back that one permission. It has not run on GitHub itself.
+[examples/trimguard-watch.yml](examples/trimguard-watch.yml) does not wait for Monday: it starts with each merge, looks every five
+minutes for 50 minutes, and turns red with a pull request ready when work is refused. With `--fail-on-findings`, `--restore` ends
+with exit code 3 whenever something needs to go back, so any scheduler can do the same for the other clouds.
 
 ## Does it scale?
 

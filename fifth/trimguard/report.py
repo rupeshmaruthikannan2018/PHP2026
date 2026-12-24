@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from . import kin
 from .iam import rank
 
 PAGE = Path(__file__).with_name("report.html")
@@ -33,7 +34,8 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
             "review": c.review, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
             "broken": len(c.broken), "backtest": c.backtest, "verdicts": Counter(r["verdict"] for r in rows.values()),
-            "decisions": list(rows.values())[:400], "decision_count": len(rows), "diff": diff})
+            "decisions": list(rows.values())[:400], "decision_count": len(rows),
+            "kin": kin.kin(*kin.split(c.decisions)), "near": kin.near(*kin.split(c.decisions)), "diff": diff})
     return {
         "kind": result.kind, "until": result.until,
         "stats": result.stats, "coverage": _rel(result.coverage, base), "changes": changes,

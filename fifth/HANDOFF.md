@@ -1,6 +1,6 @@
 # Handoff
 
-State on 24 December 2026. Start here if you pick this project up without the earlier chat.
+State on 25 December 2026. Start here if you pick this project up without the earlier chat.
 
 * **What it is:** TrimGuard, in `fifth/`. Finds unused cloud permissions and writes the verified Terraform change.
 * **Branch:** `claude/project-thread-h58on3`. **Pull request:** number 4, open. The owner decides when to merge.
@@ -14,6 +14,11 @@ the report, byte-for-byte repeatable output, and optional AI advice (`--advice`)
 Version 0.4.0 also judges a grant only by logs from its own project or subscription, gives back Kubernetes permissions,
 and adds weekly workflows for Google Cloud and Azure.
 
+After that the owner asked for a comparison with similar tools, for the gaps to be closed, and for the AI part to be accurate.
+Version 0.5.0: the model may only pick numbers from a list (`trimguard/advice.py`), a fixed rule does most of that work
+(`trimguard/kin.py`), `tools/eval_advice.py` measures both, AWS's free event history works as a log source, and
+`examples/trimguard-watch.yml` watches after each merge. The comparison is in `docs/reading-notes.md`.
+
 ## Run and test
 
 ```
@@ -21,6 +26,7 @@ pip install './fifth[lab]'          # also needs the opa and terraform programs,
 cd fifth
 pytest                              # about two minutes
 TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py     # also 2/4, 3/4 and 4/4: all 1,644 AWS managed policies
+python tools/eval_advice.py          # how often the hints are right; add --url and --model for the AI part
 python lab/clouds.py                # Google Cloud and Azure, simulated
 python lab/run.py --kube-bin DIR    # AWS (needs LocalStack 4.14.0 in Docker) and Kubernetes, see README.md
 python lab/weekly.py --log /tmp/trimguard-lab/cloudtrail.json
@@ -31,8 +37,8 @@ releases.hashicorp.com into a filesystem mirror. For an offline Google plan set 
 
 ## What is left
 
-* Not tried: any live cloud account, the sample GitHub Actions workflows on GitHub, `--advice` with a real model
-  (only a fake local server).
+* Not tried: any live cloud account, the sample GitHub Actions workflows on GitHub, `--advice` with a large hosted model.
+  It was measured with Qwen3 4B (Docker Hub `ai/qwen3:4b-instruct-2507`, run with llama-cpp-python).
 * Not covered: Oracle, Alibaba and IBM Cloud; narrowing the scope of Google Cloud and Azure grants. See Limits in README.md.
 * No Google Cloud emulator was used. Running floci-gcp was refused by the safety check in the earlier session, as
   was fakecloud for AWS. Do not work around that; `lab/clouds.py` replaces them.

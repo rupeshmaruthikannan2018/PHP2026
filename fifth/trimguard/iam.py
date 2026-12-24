@@ -210,12 +210,12 @@ class Principal:
 
 # ---- what a reviewer should see first ------------------------------------------
 _POWER = re.compile(r"iam|authorization|secret|password|key|credential|token|actas|passrole", re.I)
-_LOOKS = re.compile(r"(^|[.:/])(get|list|describe|read|search|lookup|view|check|batchget)[^./:]*$", re.I)
+LOOKS = re.compile(r"(^|[.:/])(get|list|describe|read|search|lookup|view|check|batchget)[^./:]*$", re.I)
 
 
 def rank(action: str) -> tuple:
     """The permissions a reviewer should see first: those that hand out access, then deletes, then the rest."""
-    if _LOOKS.search(action):
+    if LOOKS.search(action):
         return 3, action
     return 0 if _POWER.search(action) else 1 if "delete" in action.lower() else 2, action
 
