@@ -11,7 +11,6 @@ import json
 import re
 from urllib.parse import urlsplit
 
-import aiohttp
 
 from .vault import origin_of
 
@@ -36,6 +35,8 @@ class PortalRun:
         return cls(origin_of(url), m[1]) if m else None
 
     async def _call(self, method: str, path: str, **body) -> str:
+        import aiohttp
+
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http:
                 async with http.request(method, self.origin + path, allow_redirects=False, **body) as r:

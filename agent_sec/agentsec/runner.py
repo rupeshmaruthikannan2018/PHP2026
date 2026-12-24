@@ -10,7 +10,6 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Coroutine
 
-import aiohttp
 
 from . import domain
 from .audit import AuditLog
@@ -177,6 +176,8 @@ class Run:
         (self.folder / "reports" / f"{self.run_id}.json").write_text(json.dumps(report, indent=2), "utf-8")
         if not self.portal_api or self.hooks:
             return
+        import aiohttp  # here, because the Android app has no sockets and never gets this far
+
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
                 for path, body in (("audit", {"run_id": self.run_id, "entries": self.audit.entries}), ("report", report)):

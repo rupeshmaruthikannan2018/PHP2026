@@ -7,9 +7,12 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Awaitable, Callable
 
 
 class Journal:
+    settle: Callable[[], Awaitable[None]] | None = None  # where writing a file is not enough to keep it (the Android app)
+
     def __init__(self, path: Path):
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)

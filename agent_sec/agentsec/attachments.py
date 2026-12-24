@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html.parser
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -45,12 +46,20 @@ class _Text(html.parser.HTMLParser):
             self.out.append(data.strip())
 
 
+def _pdf_here(data: bytes) -> str:
+    from pypdf import PdfReader
+
+    return "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages[:MAX_PAGES])
+
+
 def parse(name: str, data: bytes, content_type: str = "") -> Attachment:
     name = Path(name).name[:120]
     if len(data) > MAX_BYTES:
         return Attachment(name=name, text="", error="file is too large to read")
     try:
-        if data[:5] == b"%PDF-":
+        if data[:5] == b"%PDF-" and sys.platform == "emscripten":
+            text = _pdf_here(data)  # the Android app cannot start a process; the page's sandbox holds it instead
+        elif data[:5] == b"%PDF-":
             # Not -I: that would hide a pypdf that was installed for this user only.
             run = subprocess.run([sys.executable, "-E", "-P", "-c", _PDF], input=data, capture_output=True, timeout=15)
             if run.returncode:

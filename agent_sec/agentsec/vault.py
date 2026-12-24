@@ -9,8 +9,6 @@ import secrets
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from cryptography.fernet import Fernet, InvalidToken
-from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 
 def origin_of(url: str) -> str:
@@ -31,6 +29,8 @@ class Vault:
         self._file = folder / "vault.bin"
         self._leases: dict[str, str] = {}
         self._held: dict[str, tuple[str, str]] = {}  # logins given for one run, never written to disk
+        from cryptography.fernet import Fernet  # here, because the Android app has its own encrypted store
+
         self._fernet = Fernet(self._key())
 
     def _private_file(self, name: str, make) -> bytes:
@@ -42,6 +42,9 @@ class Vault:
         return path.read_bytes()
 
     def _key(self) -> bytes:
+        from cryptography.fernet import Fernet
+        from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
         phrase = os.environ.get("AGENTSEC_VAULT_PASSPHRASE")
         if not phrase:
             return self._private_file("vault.key", Fernet.generate_key)
@@ -49,6 +52,8 @@ class Vault:
         return base64.urlsafe_b64encode(Scrypt(salt=salt, length=32, n=2**15, r=8, p=1).derive(phrase.encode()))
 
     def _load(self) -> dict[str, dict[str, str]]:
+        from cryptography.fernet import InvalidToken
+
         if not self._file.exists():
             return {}
         try:
@@ -56,21 +61,24 @@ class Vault:
         except InvalidToken:
             raise PermissionError("the vault cannot be opened with this key or passphrase") from None
 
-    def store(self, url: str, username: str, password: str) -> str:
-        origin = origin_of(url)
-        data = self._load()
-        data[origin] = {"username": username, "password": password}
+    def _save(self, data: dict[str, dict[str, str]]) -> None:
         tmp = self._file.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(self._fernet.encrypt(json.dumps(data).encode()))
         os.replace(tmp, self._file)
+
+    def store(self, url: str, username: str, password: str) -> str:
+        origin = origin_of(url)
+        data = self._load()
+        data[origin] = {"username": username, "password": password}
+        self._save(data)
         return origin
 
     def forget(self, url: str) -> None:
         data = self._load()
         if data.pop(origin_of(url), None):
-            self._file.write_bytes(self._fernet.encrypt(json.dumps(data).encode()))
+            self._save(data)
 
     def origins(self) -> list[str]:
         return sorted(self._load())

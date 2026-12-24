@@ -65,8 +65,8 @@ def test_a_listed_model_that_the_account_cannot_call_is_skipped(monkeypatch):
 
     monkeypatch.setattr(mc, "request", request)
     assert asyncio.run(mc.answer({"do": "model"})) == {"model": mc.PREFERRED[1]}
-    broken.update({m: mc.KeyRefused("the service did not accept NVIDIA_API_KEY") for m in mc.PREFERRED})
-    with pytest.raises(mc.ModelError, match="did not accept NVIDIA_API_KEY"):
+    broken.update({m: mc.KeyRefused("the service did not accept the NVIDIA key") for m in mc.PREFERRED})
+    with pytest.raises(mc.ModelError, match="did not accept the NVIDIA key"):
         asyncio.run(mc.answer({"do": "model"}))
 
 

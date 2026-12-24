@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Callable
@@ -214,7 +215,7 @@ class BrowserDriver(Driver):
             got = await self._fetch(e.href)
             if isinstance(got, str):
                 return Attachment(name=name, text="", error=got)
-            self._files[e.href] = await asyncio.to_thread(attachments.parse, name, *got)
+            self._files[e.href] = attachments.parse(name, *got) if sys.platform == "emscripten" else await asyncio.to_thread(attachments.parse, name, *got)
         return self._files[e.href]
 
     @staticmethod

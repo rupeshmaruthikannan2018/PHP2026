@@ -57,5 +57,7 @@ class Executor:
             raise PageChanged("the page changed after the action was approved")
         self.gate.check_token(token, action)
         self.journal.burn(action.run_id, action.step_id, token.nonce, action.action_hash)
+        if Journal.settle is not None:
+            await Journal.settle()
         self.gate.mark_done(clean, obs)
         await self.driver.execute_irreversible(action, _aim(step, target), token)

@@ -11,7 +11,6 @@ import json
 import os
 import sys
 
-import aiohttp
 
 BASE_URL = "https://integrate.api.nvidia.com/v1"
 # First one that the account can use wins. NVIDIA_MODEL overrides the list.
@@ -31,26 +30,37 @@ class KeyRefused(ModelError):
     pass
 
 
-async def request(method: str, path: str, body: dict | None = None, timeout: float = 90, attempts: int = 4) -> dict:
-    """Any OpenAI-compatible service works; the default is NVIDIA's."""
+async def send(method: str, path: str, body: dict | None, timeout: float) -> tuple[int, dict]:
+    """Any OpenAI-compatible service works; the default is NVIDIA's. The Android app puts its own `send` here."""
+    import aiohttp
+
     base = (os.environ.get("NVIDIA_BASE_URL") or BASE_URL).rstrip("/")
     headers = {"Authorization": f"Bearer {os.environ.get('NVIDIA_API_KEY', '')}", "Accept": "application/json"}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), trust_env=True) as http:
+            async with http.request(method, base + path, json=body, headers=headers) as r:
+                return r.status, await r.json() if r.status == 200 else {}
+    except aiohttp.ClientError as e:
+        raise ConnectionError(type(e).__name__) from None
+
+
+async def request(method: str, path: str, body: dict | None = None, timeout: float = 90, attempts: int = 4) -> dict:
     problem = ""
     for attempt in range(attempts):
         if attempt:
             await asyncio.sleep(2**attempt)
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), trust_env=True) as http:
-                async with http.request(method, base + path, json=body, headers=headers) as r:
-                    if r.status == 200:
-                        return await r.json()
-                    problem = f"HTTP {r.status}"
-                    if r.status in (401, 403):
-                        raise KeyRefused("the service did not accept NVIDIA_API_KEY")
-                    if r.status not in (408, 429, 500, 502, 503, 504):
-                        break
-        except (aiohttp.ClientError, TimeoutError) as e:
+            status, reply = await send(method, path, body, timeout)
+        except (OSError, ValueError) as e:  # TimeoutError is an OSError
             problem = type(e).__name__
+            continue
+        if status == 200:
+            return reply
+        problem = f"HTTP {status}"
+        if status in (401, 403):
+            raise KeyRefused("the service did not accept the NVIDIA key")
+        if status not in (408, 429, 500, 502, 503, 504):
+            break
     # Status only: prompts, replies and the key never reach a log.
     raise ModelError(f"the model service failed ({problem})")
 

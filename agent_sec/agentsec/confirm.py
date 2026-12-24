@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import aiohttp
-
 
 class Confirmer:
     """Anything but an explicit, matching yes counts as no."""
@@ -19,6 +17,8 @@ class Confirmer:
             "action_description": action_description,
             "warnings": warnings,
         }
+        import aiohttp  # here, because the Android app asks in its own panel instead
+
         headers = {"Authorization": f"Bearer {self.bearer}"} if self.bearer else {}
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout)) as http:

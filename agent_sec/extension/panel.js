@@ -6,7 +6,8 @@
 "use strict";
 (() => {
   const api = globalThis.browser?.scripting ? globalThis.browser : globalThis.chrome;
-  const installed = Boolean(api?.scripting);
+  const app = globalThis.agentApp; // inside the Android app
+  const installed = Boolean(app || api?.scripting);
   const PORT = 8765;
   const HOST = "com.agentsec.host";
   const $ = (id) => document.getElementById(id);
@@ -32,7 +33,7 @@
     return installed ? (await api.storage.local.get("code")).code || "" : sessionStorage.getItem("code") || "";
   }
 
-  const send = (m) => ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
+  const send = (m) => app ? app.send(m) : ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
 
   function status(text, on) {
     $("status").textContent = text;
@@ -69,6 +70,15 @@
   }
 
   async function connect() {
+    if (app) {
+      status("Starting the agent", false);
+      return app.connect(receive, (why) => {
+        ready = false;
+        refresh();
+        status("The agent could not start", false);
+        problem(`Close the app and open it again. If that does not help, update "Android System WebView" in the Play Store. (${why})`);
+      });
+    }
     clearTimeout(retry);
     if (ws) {
       ws.onclose = null;
@@ -107,9 +117,11 @@
         ready = !m.problem;
         status(m.problem ? "Connected, no model" : `Connected, ${m.model}`, !m.problem);
         problem(m.problem);
-        $("promptshield").value = m.settings.promptshield;
-        $("report-to").value = m.settings.report_to;
-        shield(m.shield);
+        if (!app) {
+          $("promptshield").value = m.settings.promptshield;
+          $("report-to").value = m.settings.report_to;
+          shield(m.shield);
+        }
         browsers(m.browsers);
         logins(m.logins);
         refresh();
@@ -140,9 +152,10 @@
     const before = select.value;
     select.replaceChildren();
     const add = (value, text) => select.add(new Option(text, value));
-    if (installed) add("tab", "This tab");
+    if (installed) add("tab", app ? "The page above" : "This tab");
     for (const b of list) add(b.key, b.protocol === "http-readonly" ? b.label : `${b.label}, separate window`);
     if ([...select.options].some((o) => o.value === before)) select.value = before;
+    $("where-to-work").hidden = Boolean(app);
     describeChoice();
   }
 
@@ -150,7 +163,8 @@
     const v = $("browser").value;
     $("address").hidden = v === "tab";
     $("where").textContent =
-      v === "tab" ? "Uses the tab you are looking at, with your own sign-in."
+      app ? "Open the website above and sign in there if it needs it."
+      : v === "tab" ? "Uses the tab you are looking at, with your own sign-in."
       : v === "http" ? "Can look things up and download files. It cannot change, submit or pay for anything."
       : "Opens a fresh browser that knows nothing about you and is deleted afterwards. Save your login in Settings first.";
   }
@@ -172,6 +186,7 @@
   }
 
   async function currentTab() {
+    if (app) return app.native("current");
     const asked = Number(new URLSearchParams(location.search).get("tab"));
     if (asked) return api.tabs.get(asked);
     const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
@@ -213,11 +228,14 @@
     if (!start.request) return problem("Say what you want done first.");
     if (start.browser === "tab") {
       const tab = await currentTab();
-      if (!/^https?:/.test(tab?.url || "")) return problem("Open the website in this tab first.");
-      const site = `${new URL(tab.url).protocol}//${new URL(tab.url).hostname}/*`;
-      const held = await api.permissions.contains({ origins: [site] });
-      if (!held && !(await api.permissions.request({ origins: [site] }))) return problem("The agent needs your permission to work on this site.");
-      Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: Boolean(api.declarativeNetRequest?.updateSessionRules) });
+      if (!/^https?:/.test(tab?.url || "")) return problem(app ? "Open the website above first." : "Open the website in this tab first.");
+      if (app) Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: true });
+      else {
+        const site = `${new URL(tab.url).protocol}//${new URL(tab.url).hostname}/*`;
+        const held = await api.permissions.contains({ origins: [site] });
+        if (!held && !(await api.permissions.request({ origins: [site] }))) return problem("The agent needs your permission to work on this site.");
+        Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: Boolean(api.declarativeNetRequest?.updateSessionRules) });
+      }
     } else if (!start.url) return problem("Enter the website address.");
     running = true;
     refresh();
@@ -288,6 +306,7 @@
 
   function finish(report, portal) {
     running = false;
+    app?.native("show", { size: "half" });
     refresh();
     closeQuestion();
     $("working").hidden = true;
@@ -326,6 +345,7 @@
     $("yes").disabled = true; // so that a click meant for something else cannot approve
     setTimeout(() => ($("yes").disabled = false), 700);
     $("no").focus();
+    app?.native("show", { size: "half" }); // the question must be in sight, also when the panel was made small
   }
 
   function closeQuestion() {
@@ -353,7 +373,7 @@
     host: "",
     open: false,
     async apply() {
-      if (!installed) return;
+      if (!installed || app) return; // the Android code blocks requests itself
       const old = (await api.declarativeNetRequest.getSessionRules()).map((r) => r.id);
       const addRules = [];
       if (this.tabs.length) {
@@ -426,10 +446,17 @@
     },
   };
 
+  /** In the app the Android code keeps the pages and the write block. The user's approvals are still counted here. */
+  async function inApp(method, params) {
+    if (method === "writes" && params.allowed && params.action_hash !== "sign-in" && !approved.delete(params.action_hash)) throw new Error("the user has not approved this action");
+    if (method === "release") approved.clear();
+    return app.native(method, params);
+  }
+
   async function driverCall({ id, method, params }) {
     try {
       if (!installed || !Object.hasOwn(methods, method)) throw new Error("not supported here");
-      send({ type: "driver_result", id, result: await methods[method](params) });
+      send({ type: "driver_result", id, result: await (app ? inApp(method, params) : methods[method](params)) });
     } catch (e) {
       send({ type: "driver_result", id, error: String(e.message || e) });
     }
@@ -443,6 +470,11 @@
   });
   $("close-settings").addEventListener("click", () => $("settings").close());
   $("browser").addEventListener("change", describeChoice);
+  $("key-form").addEventListener("submit", async () => {
+    problem("");
+    await app.setKey($("key").value.trim());
+    $("key").value = "";
+  });
   $("pair").addEventListener("submit", async () => {
     code = $("code").value.trim();
     if (installed) await api.storage.local.set({ code });
@@ -463,7 +495,9 @@
 
   $("live").checked = localStorage.getItem("live") !== "no";
 
+  document.body.dataset.home = app ? "phone" : "computer";
   (async () => {
+    if (app) return connect();
     if (installed) {
       api.runtime.connect({ name: "panel" }); // the background lifts the write block if this panel closes
       await guard.apply();

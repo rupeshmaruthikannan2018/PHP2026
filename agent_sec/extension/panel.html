@@ -35,7 +35,7 @@
           <button type="button">Create an item called "Clay Pot" with price 250 and stock 10</button>
           <button type="button">Register me for an elective that doesn't clash with my timetable</button>
         </div>
-        <div class="pair">
+        <div id="where-to-work" class="pair">
           <div>
             <label for="browser">Work in</label>
             <select id="browser"></select>
@@ -80,7 +80,13 @@
 
     <dialog id="settings">
       <h2>Settings</h2>
-      <form id="pair" method="dialog">
+      <form id="key-form" class="phone" method="dialog">
+        <label for="key">NVIDIA key</label>
+        <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-..." />
+        <p class="hint">Make one at build.nvidia.com. It is encrypted on this phone and sent only to NVIDIA.</p>
+        <button>Save key</button>
+      </form>
+      <form id="pair" class="computer" method="dialog">
         <label for="code">Pairing code</label>
         <input id="code" autocomplete="off" spellcheck="false" />
         <p class="hint">Filled in for you after <code>python -m agentsec install-host</code>. Otherwise copy it from the terminal that runs <code>python -m agentsec serve</code>.</p>
@@ -95,10 +101,10 @@
         <input id="login-user" autocomplete="off" />
         <label for="login-pass">Password</label>
         <input id="login-pass" type="password" autocomplete="off" />
-        <p class="hint">Encrypted on this computer and used only to sign in to that address. The AI model never sees it.</p>
+        <p class="hint">Encrypted on this device and used only to sign in to that address. The AI model never sees it.</p>
         <button>Save login</button>
       </form>
-      <form id="options" method="dialog">
+      <form id="options" class="computer" method="dialog">
         <h3>Protection</h3>
         <label for="promptshield">PromptShield folder</label>
         <input id="promptshield" autocomplete="off" spellcheck="false" placeholder="Leave empty to turn it off" />
