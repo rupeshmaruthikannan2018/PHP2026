@@ -87,6 +87,8 @@ def attribute_name(raw: str) -> str:
 def _tidy(value: str, attribute: str) -> str:
     if attribute != "address":
         value = _CUT.sub("", value)
+    if attribute in ("employer", "home"):
+        value = re.sub(r"\s+as (?:an?|the) .*$", "", value, flags=re.I | re.S)
     value = value.strip().rstrip(".!,;:").strip("\"' ")
     return re.sub(r"^(?:a|an|the|to) (?=\S)", "", value, flags=re.I)
 

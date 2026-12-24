@@ -10,9 +10,13 @@ local memory store built to handle those four problems together.
 It also checks what your agent is about to do: before a payment or an email, it asks who first said each
 value in that call, and stops the call when the value came from an email or a web page and not from you.
 
-| Ask | Before an action | Forget in your own words |
-|---|---|---|
-| <img src="docs/ask.png" width="230" alt="Answer page: the current home, the old home marked as outdated, and a web page marked as unverified"> | <img src="docs/check.png" width="230" alt="A payment waits: the account number comes only from an email, so the owner is asked to allow it once or refuse"> | <img src="docs/forget.png" width="230" alt="The request 'Forget what I said about my savings' and the one sentence that would be erased, with a tick box"> |
+| Home | Memories | Approve | Privacy |
+|---|---|---|---|
+| <img src="docs/home.png" width="200" alt="One box to ask or save, and the answer: the current home, and the old one marked as outdated"> | <img src="docs/memories.png" width="200" alt="Every memory once, with its source and date, a search box, filters, and Edit and Erase buttons"> | <img src="docs/approve.png" width="200" alt="A payment waits: the account number comes only from an email, so the owner refuses it or allows it once"> | <img src="docs/privacy.png" width="200" alt="The request 'Forget what I said about my savings' and the one sentence that would be erased, with a tick box"> |
+
+The page has these four parts. **Home** asks, saves, and shows what is known about you; tap a fact for its history, to lock it or to
+erase it. **Memories** searches and filters everything, and corrects your own words; the old wording is erased. It follows the
+light or dark setting of your device. Colours keep one meaning: blue is yours, amber is not checked, coral needs you, red erases.
 
 ## Start
 

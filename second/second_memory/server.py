@@ -68,6 +68,7 @@ class Api:
             ("POST", "/api/pin"): (self.pin, True), ("POST", "/api/forget"): (self.forget, True),
             ("POST", "/api/verify"): (self.verify, True), ("POST", "/api/rollback"): (self.rollback, True),
             ("GET", "/api/export"): (self.export, True),
+            ("GET", "/api/notes"): (self.notes, True), ("POST", "/api/correct"): (self.correct, True),
             ("POST", "/api/observe"): (self.observe, True), ("POST", "/api/check"): (self.check, False),
             ("GET", "/api/calls"): (self.calls, True), ("POST", "/api/decide"): (self.decide, True),
             ("POST", "/api/forget/plan"): (self.plan, True), ("POST", "/api/forget/cut"): (self.cut, True),
@@ -108,6 +109,15 @@ class Api:
         found = m.items(a.space, status=q.get("status"), kind=q.get("kind"),
                                   limit=min(200, max(1, int(q.get("limit", 50)))), offset=max(0, int(q.get("offset", 0))))
         return [i.to_dict() for i in found]
+
+    def notes(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        found = m.notes(a.space, view=_text(q, "view", "all"), query=_text(q, "query", ""),
+                        limit=min(200, max(1, int(q.get("limit", 50)))), offset=max(0, int(q.get("offset", 0))))
+        changed = m.outdated(a.space, [i.id for i in found if i.kind != "fact"])
+        return [{**i.to_dict(), "changed": changed.get(i.id, [])} for i in found]
+
+    def correct(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return m.correct(a.space, _text(b, "id"), _text(b, "text")).to_dict()
 
     def history(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
         return [i.to_dict() for i in m.history(a.space, _text(q, "entity", "user"), _text(q, "attribute"))]

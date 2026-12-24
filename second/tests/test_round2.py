@@ -83,6 +83,17 @@ def test_plan_with_a_model_cannot_pick_outside_the_list(m):
     assert plan(m, "a", "Forget that I use an inhaler and have asthma.", chat=lambda _: "none").matches == []
 
 
+def test_plan_without_a_usable_model_reply_uses_the_words(m):
+    m.remember("a", "My savings are 40 lakh rupees. I like tea.", origin="user")
+
+    def down(_):
+        raise llm.ModelError("no answer")
+
+    for chat in (down, lambda _: "Sure, I can help with that!"):
+        p = plan(m, "a", "Forget what I said about my savings.", chat=chat)
+        assert [x.sentence for x in p.matches] == ["My savings are 40 lakh rupees."] and not p.used_model
+
+
 def test_a_whole_kind_takes_the_assistants_echo_too(m):
     m.remember("a", "I am allergic to shellfish. I like chess.", origin="user")
     m.remember("a", "Noted your shellfish allergy, so no prawns.\nAllergy seasons differ by city.", origin="agent")

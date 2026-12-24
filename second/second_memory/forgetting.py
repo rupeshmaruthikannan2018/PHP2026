@@ -170,7 +170,11 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
         near = _closest(pool, _topics(request), share, wide=chat is not None)
         out.scope = "says the same in similar words"
         if chat is not None:
-            near = _choose(request, near, chat)
+            chosen = _choose(request, near, chat)
+            if chosen is None:  # the owner still sees every sentence before anything is erased
+                out.used_model = False
+                chosen = _closest(pool, _topics(request), share, wide=False)
+            near = chosen
     out.matches = [Match(i.id, s, out.scope, i.text) for i, s in near]
     return out
 
@@ -255,12 +259,19 @@ def read_numbers(reply: str, top: int) -> list[int]:
     return [n for n in dict.fromkeys(map(int, re.findall(r"\d+", lines[-1]))) if 0 < n <= top]
 
 
-def _choose(request: str, near: list[tuple[Item, str]], chat: Chat) -> list[tuple[Item, str]]:
+def _choose(request: str, near: list[tuple[Item, str]], chat: Chat) -> list[tuple[Item, str]] | None:
+    """The sentences the model picks, or None when the model is unreachable or does not reply with a list."""
     out = []
     for start in range(0, len(near), 40):
         part = near[start : start + 40]
         listing = "\n".join(f"{n}. {s[:300]}" for n, (_, s) in enumerate(part, 1))
-        reply = chat([{"role": "system", "content": _PICK},
-                      {"role": "user", "content": f"Sentences:\n{listing}\n\nRequest: {request}"}])
-        out += [part[n - 1] for n in read_numbers(reply, len(part))]
+        try:
+            reply = chat([{"role": "system", "content": _PICK},
+                          {"role": "user", "content": f"Sentences:\n{listing}\n\nRequest: {request}"}])
+        except RuntimeError:  # llm.ModelError; that module imports this one
+            return None
+        numbers = read_numbers(reply, len(part))
+        if not numbers and not re.search(r"\b(?:none|0)\W*$", reply, re.I):
+            return None
+        out += [part[n - 1] for n in numbers]
     return out

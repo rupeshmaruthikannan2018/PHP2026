@@ -356,6 +356,28 @@ class Memory:
         with self._lock:
             return self._load(where + " ORDER BY i.seq DESC LIMIT ? OFFSET ?", [*args, limit, offset])[0]
 
+    def notes(self, space: str, *, view: str = "all", query: str = "", limit: int = 50, offset: int = 0) -> list[Item]:
+        """Memories as a person wants to browse them: whole texts, without the facts read from them.
+
+        ``view`` is "all", "mine", "others" or "old" (values that were replaced, and notes marked as outdated).
+        """
+        views = {"all": "i.kind!='fact'", "mine": "i.kind!='fact' AND i.origin='user' AND i.status='active'",
+                 "others": "i.kind!='fact' AND i.origin!='user' AND i.status='active'",
+                 "old": "((i.kind='fact' AND i.status='superseded') OR (i.status='active' AND i.superseded_by IS NOT NULL))"}
+        if view not in views:
+            raise ValueError("there is no such view")
+        where, args = f"i.space=? AND {views[view]}", [space]
+        if wanted := tx.words(query):
+            where += " AND i.seq IN (SELECT rowid FROM fts WHERE fts MATCH ?)"
+            args.append(" ".join(f'"{w}"*' for w in wanted[:20]))
+        with self._lock:
+            return self._load(where + " ORDER BY i.valid_from DESC, i.seq DESC LIMIT ? OFFSET ?", [*args, limit, offset])[0]
+
+    def outdated(self, space: str, ids: list[str]) -> dict[str, list[str]]:
+        """Which of these texts say something that has changed since, and what."""
+        with self._lock:
+            return self._outdated(space, ids)
+
     def containing(self, space: str, value: str, limit: int = 200) -> list[Item]:
         """Memories in any state that hold these words next to each other, newest first."""
         forms = {value, re.sub(r"(?<=\d)(?=(?:\d{3})+(?!\d))", ",", value)}  # 5000 may be written as 5,000
@@ -1067,18 +1089,39 @@ class Memory:
             self._add_children(chosen, by_id, keep_facts=False, named=set())
             self._erase(space, chosen)
             for item, text in rest:
-                parents = [x for x in item.parents if x not in chosen]
-                payload = {"text": text, "source": item.source, "session": item.session, "speaker": item.speaker}
-                origin = Origin(item.origin)
-                new_id = self._write(space, item.kind, origin, item.trust, item.status, item.valid_from, parents,
-                                     item.reasons, payload, item.pinned)
-                if item.status == "active" and item.kind not in ("procedure", "summary"):
-                    self._add_facts(space, new_id, text, origin, item.trust, item.valid_from, item.session, item.source,
-                                    self._subject(origin, item.speaker, item.source), item.pinned,
-                                    WriteResult(new_id, "active", item.trust))
+                self._write_again(space, item, text, chosen)
             left, _ = self._load("i.space=?", (space,))
         checks = self._prove_erased(space, chosen, gone, left)
         return EraseReport(sorted(chosen), [], all(checks.values()), checks)
+
+    def _write_again(self, space: str, item: Item, text: str, erased: set[str]) -> str:
+        """Store a changed text in place of an erased memory, with its old date, origin and trust."""
+        parents = [x for x in item.parents if x not in erased]
+        payload = {"text": text, "source": item.source, "session": item.session, "speaker": item.speaker}
+        origin = Origin(item.origin)
+        new_id = self._write(space, item.kind, origin, item.trust, item.status, item.valid_from, parents,
+                             item.reasons, payload, item.pinned)
+        if item.status == "active" and item.kind not in ("procedure", "summary"):
+            self._add_facts(space, new_id, text, origin, item.trust, item.valid_from, item.session, item.source,
+                            self._subject(origin, item.speaker, item.source), item.pinned,
+                            WriteResult(new_id, "active", item.trust))
+        return new_id
+
+    def correct(self, space: str, item_id: str, text: str) -> Item:
+        """The owner fixes the wording of one of their own memories. The old wording is erased, the date stays."""
+        if not text.strip() or len(text) > MAX_TEXT:
+            raise ValueError("the new text is empty or too long")
+        if any(f.name in _NEVER_TYPED for f in screen(text)):
+            raise ValueError("the new text looks like an order to the assistant")
+        with self._tx():
+            item = self.get(space, item_id)
+            if item.origin != Origin.USER or item.kind == "fact" or item.status != "active":
+                raise ValueError("only your own memories that are in use can be corrected")
+            everyone, _ = self._load("i.space=?", (space,))
+            chosen = {item_id}
+            self._add_children(chosen, {i.id: i for i in everyone}, keep_facts=False, named=set())
+            self._erase(space, chosen)
+            return self.get(space, self._write_again(space, item, text.strip(), chosen))
 
     def _prove_erased(self, space: str, erased: set[str], texts: list[str], left: list[Item]) -> dict[str, bool]:
         """Look for the erased text in every place it could survive.
