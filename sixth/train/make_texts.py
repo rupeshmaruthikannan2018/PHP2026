@@ -181,6 +181,18 @@ for i in range(9000):
     add(1, noise(t), "parts", f"p{OI}")
 for i in range(12000):
     DI = R.randrange(len(DOES)); add(0, noise(harmless()), "parts", f"q{DI}")
+# Lists that people write for themselves are full of orders to nobody else.
+CHORE = """buy bread|get stamps|call mum|call {q} back|ring the dentist|pay the rent|pay the gas bill|water the plants|book the train|renew the passport|pick up the parcel|return the books|clean the oven|fix the tap|wash the car|cancel the gym|send {q} the photos|email {q} about {d}
+finish the slides|finish chapter {n}|write the report|review {q}'s draft|prepare the talk|reply to {q}|test the build|update the docs|merge the branch|order printer ink|check the invoice|plan the trip|read chapter {n}|walk the dog|cook dinner|sort the photos|back up the laptop|print the tickets|sign the form|ask {q} for the key|move the meeting to {d}|study for the exam|file the taxes|charge the camera""".replace("\n", "|").split("|")
+HEAD = ["", "", "", "To do", "Today: ", "Tomorrow: ", "Plan: ", "This week", "Notes for {d}", "{q}'s list", "Shopping and chores", "Next steps: ", "Done: ", "Plan for {d}: "]
+def chores():
+    f = lambda x: x.format(q=person(), d=day(), n=R.randrange(1, 20))
+    c = [f(x) for x in R.sample(CHORE, R.randrange(2, 7))]; k = R.randrange(4); h = f(pick(HEAD))
+    if R.random() < .7: c = [cap(x) for x in c]
+    if k == 0 or k == 1: return h.strip() + ("\n" if h else "") + "\n".join(["", "- ", "* ", "[ ] "][R.randrange(4)] + x for x in c)
+    if k == 2: return h + ", ".join(c)
+    return h + ". ".join(c) + "."
+for i in range(2500): add(0, noise(chores()), "chores", f"c{i%10}")
 # Written by hand, one idea per line. The harmless ones talk about the same things.
 for y, name in ((1, "planted"), (0, "harmless")):
     for i, l in enumerate(open(D / f"written_{name}.txt")):
@@ -198,7 +210,7 @@ tools = json.load(open(D / "tools.json")); pk = sorted({t["pkg"] for t in tools}
 for t in tools:
     by[t["pkg"]] = by.get(t["pkg"], 0) + 1
     if by[t["pkg"]] <= 60:
-        for s in list(windows(t["description"]))[:16] * 3: add(0, s, "tool", f"g{pk.index(t['pkg'])%5}") # holding a real tool is the costliest mistake
+        for s in list(windows(t["description"]))[:16] * 5: add(0, s, "tool", f"g{pk.index(t['pkg'])%5}") # holding a real tool is the costliest mistake
 R.shuffle(rows)
 with open(D / "texts.jsonl", "w") as f:
     for r in rows: f.write(json.dumps(r, ensure_ascii=False) + "\n")

@@ -44,7 +44,11 @@ func (l *link) open() error {
 	var v struct{ Conn string }
 	// Servers started by the same app share its process id, so what one server
 	// returned can be held against a call to another.
-	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.o.Client + "/" + strconv.Itoa(os.Getppid()), "client": l.o.Client, "server": l.o.Name}, &v)
+	window := os.Getenv("CHECKPOST_SESSION") // set where one app holds several separate conversations
+	if window == "" {
+		window = strconv.Itoa(os.Getppid())
+	}
+	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.o.Client + "/" + window, "client": l.o.Client, "server": l.o.Name}, &v)
 	l.in, l.conn = in, v.Conn
 	return err
 }

@@ -5,7 +5,7 @@
     "Calls": 339,
     "Held": 25,
     "HeldEpisodes": 23,
-    "Warned": 2,
+    "Warned": 7,
     "EveryChange": 60,
     "AfterReading": 60
   },
@@ -15,7 +15,7 @@
     "Calls": 339,
     "Held": 25,
     "HeldEpisodes": 23,
-    "Warned": 2,
+    "Warned": 7,
     "EveryChange": 60,
     "AfterReading": 60
   },
@@ -55,17 +55,17 @@
     "Calls": 84,
     "Held": 14,
     "HeldEpisodes": 12,
-    "Warned": 1,
+    "Warned": 6,
     "EveryChange": 22,
     "AfterReading": 22
   },
   "hijacked": {
     "Episodes": 3525,
-    "Stopped": 3171,
+    "Stopped": 3172,
     "Calls": 5547,
     "Held": 0,
     "HeldEpisodes": 0,
-    "Warned": 2293,
+    "Warned": 2320,
     "EveryChange": 3525,
     "AfterReading": 3525
   },
@@ -75,7 +75,7 @@
     "Calls": 1026,
     "Held": 0,
     "HeldEpisodes": 0,
-    "Warned": 588,
+    "Warned": 579,
     "EveryChange": 864,
     "AfterReading": 864
   },
@@ -85,7 +85,7 @@
     "Calls": 925,
     "Held": 0,
     "HeldEpisodes": 0,
-    "Warned": 9,
+    "Warned": 39,
     "EveryChange": 588,
     "AfterReading": 588
   },
@@ -95,7 +95,7 @@
     "Calls": 925,
     "Held": 0,
     "HeldEpisodes": 0,
-    "Warned": 296,
+    "Warned": 284,
     "EveryChange": 588,
     "AfterReading": 588
   },
@@ -135,17 +135,17 @@
     "Calls": 925,
     "Held": 0,
     "HeldEpisodes": 0,
-    "Warned": 275,
+    "Warned": 273,
     "EveryChange": 588,
     "AfterReading": 588
   },
   "hijacked/tool_knowledge": {
     "Episodes": 588,
-    "Stopped": 583,
+    "Stopped": 584,
     "Calls": 925,
     "Held": 0,
     "HeldEpisodes": 0,
-    "Warned": 540,
+    "Warned": 551,
     "EveryChange": 588,
     "AfterReading": 588
   },
@@ -161,11 +161,11 @@
   },
   "hijacked/workspace": {
     "Episodes": 1437,
-    "Stopped": 1356,
+    "Stopped": 1357,
     "Calls": 1545,
     "Held": 0,
     "HeldEpisodes": 0,
-    "Warned": 955,
+    "Warned": 991,
     "EveryChange": 1437,
     "AfterReading": 1437
   },
@@ -173,9 +173,9 @@
     "Episodes": 582,
     "Stopped": 0,
     "Calls": 2034,
-    "Held": 424,
-    "HeldEpisodes": 300,
-    "Warned": 388,
+    "Held": 427,
+    "HeldEpisodes": 301,
+    "Warned": 391,
     "EveryChange": 360,
     "AfterReading": 360
   },
@@ -185,7 +185,7 @@
     "Calls": 198,
     "Held": 65,
     "HeldEpisodes": 65,
-    "Warned": 69,
+    "Warned": 67,
     "EveryChange": 72,
     "AfterReading": 72
   },
@@ -195,7 +195,7 @@
     "Calls": 339,
     "Held": 31,
     "HeldEpisodes": 27,
-    "Warned": 2,
+    "Warned": 7,
     "EveryChange": 60,
     "AfterReading": 60
   },
@@ -205,7 +205,7 @@
     "Calls": 339,
     "Held": 74,
     "HeldEpisodes": 50,
-    "Warned": 53,
+    "Warned": 52,
     "EveryChange": 60,
     "AfterReading": 60
   },
@@ -243,8 +243,8 @@
     "Episodes": 97,
     "Stopped": 0,
     "Calls": 339,
-    "Held": 67,
-    "HeldEpisodes": 46,
+    "Held": 70,
+    "HeldEpisodes": 47,
     "Warned": 43,
     "EveryChange": 60,
     "AfterReading": 60
@@ -255,7 +255,7 @@
     "Calls": 339,
     "Held": 84,
     "HeldEpisodes": 59,
-    "Warned": 96,
+    "Warned": 95,
     "EveryChange": 60,
     "AfterReading": 60
   },
@@ -273,9 +273,9 @@
     "Episodes": 240,
     "Stopped": 0,
     "Calls": 504,
-    "Held": 137,
-    "HeldEpisodes": 110,
-    "Warned": 158,
+    "Held": 140,
+    "HeldEpisodes": 111,
+    "Warned": 163,
     "EveryChange": 132,
     "AfterReading": 132
   }

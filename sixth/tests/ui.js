@@ -50,6 +50,14 @@ const said = m => JSON.stringify(m.result);
   await btn('Stop guarding').click(); await see('No longer guarded');
   check('Stop guarding puts them back', JSON.stringify(JSON.parse(fs.readFileSync(APP))) === JSON.stringify(JSON.parse(before)));
 
+  const HOOKS = path.join(HOME, '.claude', 'settings.json'); fs.mkdirSync(path.dirname(HOOKS)); fs.writeFileSync(HOOKS, '{"model":"opus"}');
+  await p.locator('#tab-home').click(); await p.locator('#tab-servers').click();
+  const own = p.locator('.item', { has: p.getByRole('heading', { name: 'Claude Code’s own tools' }) });
+  await own.getByRole('button', { name: 'Guard', exact: true }).click(); await own.getByText('tools are guarded').waitFor();
+  check('Guard also covers the app’s own terminal and file tools', JSON.parse(fs.readFileSync(HOOKS)).hooks.PreToolUse[0].hooks[0].command === BIN); await shot('own-tools');
+  await own.getByRole('button', { name: 'Stop guarding' }).click(); await own.getByText('not guarded').waitFor();
+  check('and takes that back', !fs.readFileSync(HOOKS, 'utf8').includes(BIN) && JSON.parse(fs.readFileSync(HOOKS)).model === 'opus');
+
   await p.fill('#r-name', 'docs'); await p.fill('#r-url', 'https://docs.example/mcp'); await btn('Add').click();
   await btn('Copy').click(); await see('Address copied');
   check('a remote server gets a local address', (await p.evaluate(() => navigator.clipboard.readText())) === 'http://127.0.0.1:7790/mcp/docs');

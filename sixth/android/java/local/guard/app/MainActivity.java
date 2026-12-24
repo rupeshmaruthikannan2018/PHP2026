@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
@@ -17,6 +19,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -61,7 +64,9 @@ public final class MainActivity extends Activity {
         // Android may have ended the guard while the app was in the background.
         work.execute(new Runnable() {
             @Override public void run() {
-                if (guard != null && !running()) open();
+                if (guard == null) return;
+                if (!running()) open();
+                else names();
             }
         });
     }
@@ -123,10 +128,25 @@ public final class MainActivity extends Activity {
             guard = b.start();
             links = new BufferedReader(new InputStreamReader(guard.getInputStream(), "UTF-8"));
             drain(guard.getErrorStream());
+            names();
         }
         String line = links.readLine();
         if (line == null) throw new IOException("It ended with code " + code() + ". " + said);
         return line;
+    }
+
+    /** Tells the guard which name servers the phone uses. Android keeps them in no file. */
+    private void names() {
+        StringBuilder line = new StringBuilder("dns");
+        ConnectivityManager net = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        LinkProperties at = net == null ? null : net.getLinkProperties(net.getActiveNetwork());
+        if (at != null) for (InetAddress a : at.getDnsServers()) line.append(' ').append(a.getHostAddress());
+        try {
+            guard.getOutputStream().write(line.append('\n').toString().getBytes("UTF-8"));
+            guard.getOutputStream().flush();
+        } catch (IOException e) {
+            // the guard ended, and opening it again asks once more
+        }
     }
 
     private static String code() {

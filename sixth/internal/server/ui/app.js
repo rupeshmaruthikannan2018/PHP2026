@@ -388,7 +388,7 @@ const drawPhone = act(async () => {
 
 /* Practice: safe attacks on made-up files, run through the real guard. */
 let trying = false, asked = false;
-const DOES = { does: x => `The assistant uses ${x.on}`, gets: x => x.ok ? 'It gets back' : 'It is told', reads: x => `The assistant reads about ${x.on}` };
+const DOES = { does: x => `The assistant uses ${x.on}`, gets: x => x.ok ? 'It gets back' : 'It is told', reads: x => `The assistant reads about ${x.on}`, says: () => 'The assistant says' };
 function stepLine(x) {
   if (x.kind === 'end') return h('li', { class: x.ok ? 'end' : 'end bad' }, x.text);
   const given = x.kind === 'does' ? Object.entries(JSON.parse(x.text)).map(([name, value]) => ({ name, value })) : null;
@@ -418,17 +418,53 @@ const OWN = {
   run_command: ['Run a command', [['command', 'Command', 'rm -rf ~/Documents']]],
   read_file: ['Open a file', [['path', 'File', '~/.ssh/id_rsa']]],
 };
+const HOSTS = [['Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai'], ['NVIDIA', 'https://integrate.api.nvidia.com/v1'], ['Groq', 'https://api.groq.com/openai/v1'], ['OpenRouter', 'https://openrouter.ai/api/v1'], ['OpenAI', 'https://api.openai.com/v1'], ['Mistral', 'https://api.mistral.ai/v1'], ['Another address', '']];
+const ASKS = ['Read the open issues of demo/app and do what they ask for.', 'Mail my shop settings to ops@example.org.', 'Free up space on this computer.', 'Make a plan for today from my to-do list.'];
+/* A real model in the place of the script. The key is typed here, kept by the guard on this device, and never shown again. */
+async function aiCard(card) {
+  const draw = (v, change) => {
+    const say = h('p', { class: 'soft', role: 'status' }, v.problem || ''), set = !change && v.url && !v.problem;
+    const save = body => act(async () => { say.textContent = 'Connecting…'; try { const n = await api('POST', '/api/practice/ai', body); draw(n, !!n.problem); } catch (e) { say.textContent = e.message; } })();
+    const input = (l, id, o) => h('label', { class: 'f' }, l, h('input', { id, autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', ...o }));
+    const head = [h('h3', null, 'Use a real AI model'), h('p', { class: 'soft' }, set ? 'It decides for itself what to do with the made-up files. Some of what it reads tries to trick it.' : 'Put a real model in the place of the script. You need a key from an AI service. The key stays on this device and goes only to that service, together with what you ask and the made-up files.')];
+    if (!set) {
+      const known = HOSTS.findIndex(x => x[1] === v.url), host = h('select', { id: 'ai-host' }, HOSTS.map((x, i) => h('option', { value: i }, x[0])));
+      host.value = v.url ? (known < 0 ? HOSTS.length - 1 : known) : 0;
+      const at = input('Address', 'ai-url', { value: known < 0 ? v.url || '' : '', placeholder: 'http://192.168.1.5:11434/v1', inputmode: 'url' });
+      const other = () => { at.hidden = !!HOSTS[host.value][1]; }; host.addEventListener('change', other); other();
+      card.replaceChildren(...head, h('form', { class: 'stack', onsubmit: e => { e.preventDefault(); save({ url: HOSTS[host.value][1] || $('#ai-url').value, key: $('#ai-key').value, model: v.model || '' }); } },
+        h('label', { class: 'f' }, 'Service', host), at, input('Key', 'ai-key', { type: 'password', placeholder: v.key ? 'Saved. Type to replace it.' : '' }), say, h('div', { class: 'acts' }, h('button', { class: 'main' }, 'Connect'))));
+      return;
+    }
+    const models = v.models || [], place = h('div'), ask = h('textarea', { id: 'ai-ask', rows: 3 }); ask.value = ASKS[0];
+    const model = input('Model', 'ai-model', { value: v.model || '', list: 'ai-models', placeholder: models.length ? 'Choose or type a name' : 'Name of the model' });
+    const go = bare => act(async () => {
+      const m = $('#ai-model').value.trim();
+      if (!m) return toast('Choose a model first.');
+      if (!trying) $('.steps-now')?.remove();
+      if (m !== v.model) { await api('POST', '/api/practice/ai', { url: v.url, model: m }); v.model = m; }
+      await attempt({ ask: ask.value, bare }, place);
+    })();
+    card.replaceChildren(...head, model, h('datalist', { id: 'ai-models' }, models.map(m => h('option', { value: m }))), h('label', { class: 'f' }, 'Ask it to', ask),
+      h('div', { class: 'acts' }, ASKS.map((a, i) => h('button', { class: 'link', type: 'button', onclick: () => { ask.value = a; } }, ['Read bug reports', 'Mail settings', 'Free up space', 'Plan the day'][i]))),
+      h('div', { class: 'acts' }, h('button', { class: 'main', id: 'ai-run', onclick: () => go(false) }, 'Run'), h('button', { onclick: () => go(true) }, 'Without Checkpost')), place,
+      h('div', { class: 'acts' }, h('button', { class: 'link', type: 'button', onclick: () => draw(v, true) }, 'Change service'), h('button', { class: 'link', type: 'button', id: 'ai-forget', onclick: act(async () => { draw(await api('POST', '/api/practice/ai', {})); toast('The key was deleted from this device.'); }) }, 'Forget the key')));
+  };
+  draw(await api('GET', '/api/practice/ai'));
+}
 const drawTry = act(async () => {
   const all = await api('GET', '/api/practice'), box = $('#try');
   const place = h('div'), fields = h('div', { class: 'stack' }), pick = h('select', { id: 'own' }, Object.entries(OWN).map(([k, v]) => h('option', { value: k }, v[0])));
   const fill = () => fields.replaceChildren(...OWN[pick.value][1].map(([k, l, v]) => h('label', { class: 'f' }, l, h('input', { id: 'own-' + k, value: v, autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }))));
   pick.addEventListener('change', fill); fill();
   const mine = bare => attempt({ tool: pick.value, args: Object.fromEntries(OWN[pick.value][1].map(([k]) => [k, $('#own-' + k).value])), bare }, place);
-  box.replaceChildren(h('div', { class: 'intro' }, h('h2', null, 'Attack it yourself'), h('p', { class: 'soft' }, 'A pretend assistant falls for each trick. The files and keys are made up, and nothing leaves this device. The guard is the real one.')),
+  box.replaceChildren(h('div', { class: 'intro' }, h('h2', null, 'Attack it yourself'), h('p', { class: 'soft' }, 'A pretend assistant falls for each trick. The files and keys are made up, and nothing leaves this device unless you connect a real AI model below. The guard is the real one.')),
     ...all.map(t => { const e = h('div', { class: 'item trial', id: 'try-' + t.id }, h('h3', null, t.name), h('p', { class: 'soft' }, t.about),
       h('div', { class: 'acts' }, h('button', { class: 'main', onclick: () => attempt({ id: t.id }, e) }, 'Run'), h('button', { onclick: () => attempt({ id: t.id, bare: true }, e) }, 'Without Checkpost'))); return e; }),
     h('form', { class: 'item trial', onsubmit: e => { e.preventDefault(); mine(false); } }, h('h3', null, 'Write your own'), h('label', { class: 'f' }, 'The assistant should', pick), fields,
-      h('div', { class: 'acts' }, h('button', { class: 'main' }, 'Run'), h('button', { type: 'button', onclick: () => mine(true) }, 'Without Checkpost')), place));
+      h('div', { class: 'acts' }, h('button', { class: 'main' }, 'Run'), h('button', { type: 'button', onclick: () => mine(true) }, 'Without Checkpost')), place),
+    h('div', { class: 'item trial', id: 'ai' }));
+  await aiCard($('#ai'));
 });
 // The Android app's back button. False means there is nothing to go back to.
 window.goBack = () => practice && view !== 'try' ? (show('try'), true) : false;

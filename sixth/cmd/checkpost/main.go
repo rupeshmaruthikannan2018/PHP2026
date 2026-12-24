@@ -144,7 +144,7 @@ func main() {
 		}
 	case "practice":
 		dir := fs.String("dir", filepath.Join(home(), "practice"), "folder for the made-up files")
-		app := fs.Bool("app", false, "run inside the Android app: print a new link for every line read, end with the input")
+		app := fs.Bool("app", false, "run inside the Android app: print a new link for every empty line read, take name servers from lines like \"dns 1.1.1.1\", end with the input")
 		_ = fs.Parse(args)
 		if err := try(*dir, *app); err != nil {
 			die(err)
@@ -282,7 +282,19 @@ func try(dir string, app bool) error {
 	return server.Run(ctx, lab.Home, 0, lab, func(in server.Info) {
 		go func() {
 			// The first link has to wait until the server answers.
-			for l := bufio.NewScanner(os.Stdin); ; {
+			l := bufio.NewScanner(os.Stdin)
+			next := func() bool {
+				for l.Scan() {
+					ns, ok := strings.CutPrefix(l.Text(), "dns")
+					if !ok {
+						return true
+					}
+					list := strings.Fields(ns) // the app tells which name servers the phone uses now
+					practice.Names.Store(&list)
+				}
+				return false
+			}
+			for {
 				if a, err := server.Link(in); err != nil {
 					fmt.Fprintln(os.Stderr, "checkpost:", err)
 				} else {
@@ -292,7 +304,7 @@ func try(dir string, app bool) error {
 						return
 					}
 				}
-				if !l.Scan() {
+				if !next() {
 					stop()
 					return
 				}

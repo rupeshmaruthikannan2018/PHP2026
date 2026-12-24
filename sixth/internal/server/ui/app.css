@@ -145,3 +145,4 @@ body:not(.popup) main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .nums{display:grid;grid-template-columns:repeat(3,auto);gap:12px;justify-content:space-between}.nums span{font-size:14px;line-height:1.25;display:block}.nums b{font-size:27px}
 }
 @media(prefers-reduced-motion:no-preference){#now{transition:background .2s}}
+.acts button.link{min-height:36px;padding:4px 10px;border:0;background:none;color:inherit;text-decoration:underline;font-weight:400;font-size:14px}

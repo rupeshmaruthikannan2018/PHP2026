@@ -306,6 +306,7 @@ func (s *Server) routes() http.Handler {
 	s.phoneAPI(a)
 	if s.try != nil {
 		a("/api/practice", s.try.ServeHTTP)
+		a("/api/practice/ai", s.try.ServeHTTP)
 	}
 	a("GET /api/apps", s.apps)
 	a("POST /api/apps", s.guard)
