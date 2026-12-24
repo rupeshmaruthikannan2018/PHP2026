@@ -2,7 +2,6 @@ import random
 import re
 
 import pytest
-
 from consenttrace.demo_data import make_identity, make_note
 from consenttrace.redact import redact, residue, verhoeff_digit, verhoeff_ok
 

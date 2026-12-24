@@ -2,15 +2,20 @@
 
 import json
 import secrets
-import tempfile
 import threading
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import bundle, drills, verify
-from .consent import is_revoked
-from .coordinator import TrainingError
+from . import bundle, compliance, drills, verify
+from .consent import ConsentError, is_revoked
+from .coordinator import Offline, TrainingError
+from .notice import TEXT
+from .privacy import auditor_epsilon
+from .provider import ProviderError
+from .rights import RightsError
+from .scenario import NotPossible
 
 PAGE = Path(__file__).parent / "static" / "index.html"
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
@@ -33,43 +38,63 @@ class Dashboard:
         run = self.runs[name]
         co, contract = run.coordinator, run.coordinator.contract
         head, bits = run.manager.latest()
-        blockers, lineage = co.blockers(), co.lineage()
-        served = co.store.get("served", "models", {})
+        lineage, served = co.lineage(), co.store.get("served", "models", {})
+        keys = [bundle.step_key(e) for done in lineage.values() for e in done.values()]
+        parties, sizes = [], {}
+        totals = {"admitted": 0, "withdrawn": 0, "inUse": 0, "sealed": 0}
+        intake = {"received": 0, "admitted": 0, "refused": {}, "masked": {}}
+        worst = 0
+        for p in run.providers:
+            try:
+                summary, counts = p.summary(bits), p.step_sizes(keys)
+            except Offline:
+                parties.append({"name": p.name, "online": False})
+                continue
+            parties.append({"name": p.name, "online": True})
+            worst = max(worst, summary["participations"])
+            for k in totals:
+                totals[k] += summary[k]
+            for k, n in counts.items():
+                sizes[k] = sizes.get(k, 0) + n
+            for k in ("received", "admitted"):
+                intake[k] += summary["intake"][k]
+            for k in ("refused", "masked"):
+                for kind, n in summary["intake"][k].items():
+                    intake[k][kind] = intake[k].get(kind, 0) + n
+        try:
+            blockers, known = co.blockers(), True
+        except Offline:
+            blockers, known = {}, False
         shards = []
         for s in range(contract["training"]["shards"]):
             bad = set(blockers.get(str(s), []))
             shards.append({
                 "shard": s, "retired": s not in lineage,
-                "inUse": str(s) in served and not bad, "steps": co.steps_run(s),
+                "inUse": known and str(s) in served and not bad,
                 "cells": [{"round": r, "gen": e["gen"], "bad": r in bad,
-                           "people": sum(len(p.leaves(bundle.step_key(e))) for p in run.providers)}
+                           "people": sizes.get(bundle.step_key(e), 0)}
                           for r, e in sorted(lineage.get(s, {}).items())]})
-        intake = {"received": 0, "admitted": 0, "refused": {}, "masked": {}}
-        for p in run.providers:
-            part = p.store.get("meta", "intake")
-            for k in ("received", "admitted"):
-                intake[k] += part[k]
-            for k in ("refused", "masked"):
-                for kind, n in part[k].items():
-                    intake[k][kind] = intake[k].get(kind, 0) + n
-        artefacts = [a for p in run.providers for a in p.artefacts().values()]
-        gone = sum(is_revoked(bits, a["statusIndex"]) for a in artefacts)
         release, live = co.last_release(), co.live_synthetic()
+        paused = [e["at"] for e in co.log if e["type"] == "Pause" and e["index"] > release["index"]]
         return {
             "scenario": name, "scenarios": {n: r.spec["title"] for n, r in self.runs.items()},
             "contract": {k: contract[k] for k in (
-                "id", "title", "purpose", "features", "label", "privacy", "training", "consent")},
-            "consumer": contract["consumer"]["id"], "providers": [p.name for p in run.providers],
+                "id", "title", "purpose", "features", "label", "privacy", "training", "consent",
+                "model", "retention", "rights", "fairness")},
+            "consumer": contract["consumer"]["id"], "parties": parties, "known": known,
+            "separate": bool(run.processes), "languages": {k: v["name"] for k, v in TEXT.items()},
             "origin": co.store.get("meta", "origin"), "shards": shards, "intake": intake,
-            "consents": {"admitted": len(artefacts), "withdrawn": gone},
-            "release": release and {k: release[k] for k in ("index", "at", "auc", "epsilon")},
-            "synthetic": {"live": bool(live) and "synthetic" not in blockers,
-                          "sample": co.store.get("synthetic", "rows", [])[:5]},
-            "blockers": blockers, "epsilon": co.epsilon(), "auditorEpsilon": co.auditor_epsilon(),
-            "list": {"seq": head["seq"], "at": head["issuedAt"], "hash": head["listHash"]},
-            "log": [{"index": e["index"], "type": e["type"], "at": e["at"],
-                     "about": about(e)} for e in co.log if e["type"] != "Round"][-12:][::-1],
-            "logLength": len(co.log),
+            "consents": totals,
+            "release": {k: release[k] for k in ("index", "at", "auc", "epsilon", "groups", "fair")},
+            "rebuildBy": (min(paused) + contract["consent"]["rebuildWithinDays"] * 86400
+                          if paused else None),
+            "synthetic": bool(live) and "synthetic" not in blockers,
+            "epsilon": co.epsilon(),
+            "auditorEpsilon": auditor_epsilon(contract, worst, co.synthetic_runs()),
+            "list": {"seq": head["seq"], "at": head["issuedAt"]},
+            "openRequests": sum(not r["answeredAt"] for r in run.desk.requests()),
+            "log": [{"index": e["index"], "at": e["at"], "about": about(e)}
+                    for e in co.log if e["type"] != "Round"][-12:][::-1],
         }
 
     def batch(self, name, shard, round_no):
@@ -78,88 +103,104 @@ class Dashboard:
         if entry is None:
             raise NotFound("no such batch in the current model")
         _, bits = run.manager.latest()
-        parts = []
+        key, parts, done = bundle.step_key(entry), [], run.auditor.done()
         for receipt in entry["receipts"]:
-            provider = run.coordinator.providers[receipt["provider"]]
-            people = []
-            for leaf in provider.leaves(bundle.step_key(entry)):
-                a = provider.artefacts()[leaf["unit"]]
-                people.append({"consentId": leaf["consentId"], "expiresAt":
-                               a["permission"]["expiresAt"],
-                               "withdrawn": is_revoked(bits, a["statusIndex"])})
-            parts.append({"receipt": receipt, "people": people})
-        return {"shard": shard, "round": round_no, "gen": entry["gen"], "index": entry["index"],
-                "at": entry["at"], "weightsIn": entry["weightsIn"],
-                "weightsOut": entry["weightsOut"], "parts": parts}
+            leaves = run.provider(receipt["provider"]).evidence([key])["leaves"].values()
+            consents = run.manager.artefacts([leaf["consentId"] for leaf in leaves])
+            parts.append({
+                "receipt": receipt,
+                "confirmed": done.get(receipt["provider"], {}).get(key) == receipt["update"],
+                "people": [self._line(c, bits) for c in consents.values()]})
+        return {"shard": shard, "round": round_no, "index": entry["index"], "at": entry["at"],
+                "weightsIn": entry["weightsIn"], "weightsOut": entry["weightsOut"], "parts": parts}
 
-    def recompute(self, name, shard, round_no):
-        run = self.runs[name]
-        entry = run.coordinator.lineage().get(shard, {}).get(round_no)
-        if entry is None:
-            raise NotFound("no such batch in the current model")
-        before = run.coordinator.weights(shard, round_no - 1)
-        return {r["provider"]: run.coordinator.providers[r["provider"]].recompute(r, before)
-                for r in entry["receipts"]}
+    @staticmethod
+    def _line(consent, bits):
+        return {"consentId": consent["consentId"], "provider": consent["dataProvider"],
+                "expiresAt": consent["permission"]["expiresAt"],
+                "withdrawn": is_revoked(bits, consent["statusIndex"])}
 
     def consents(self, name, query, only):
         run = self.runs[name]
         _, bits = run.manager.latest()
-        out, total = [], 0
-        for p in run.providers:
-            for a in p.artefacts().values():
-                withdrawn = is_revoked(bits, a["statusIndex"])
-                if (query and not a["consentId"].startswith(query)) or (only and not withdrawn):
-                    continue
-                total += 1
-                if len(out) < 25:
-                    out.append({"consentId": a["consentId"], "provider": p.name,
-                                "withdrawn": withdrawn, "expiresAt": a["permission"]["expiresAt"]})
-        return {"total": total, "items": out}
+        gone = set(run.manager.withdrawn_ids())
+        ids = [c for p in run.providers for c in p.consent_ids()
+               if c.startswith(query) and (not only or c in gone)]
+        found = run.manager.artefacts(ids[:25])
+        return {"total": len(ids), "items": [self._line(c, bits) for c in found.values()]}
 
     def person(self, name, consent_id):
         run = self.runs[name]
-        receipt = bundle.personal_receipt(run.coordinator, run.manager, consent_id)
+        receipt = bundle.personal_receipt(run, consent_id)
         if receipt is None:
             raise NotFound("no such consent")
-        report = verify.check(receipt, bundle.trust_file(run.coordinator, run.manager))
-        return {"receipt": receipt, "check": report.as_dict()}
+        report = verify.check(receipt, bundle.trust_file(run))
+        return {"receipt": receipt, "check": report.as_dict(), "access": run.access(consent_id)}
 
-    def withdraw(self, name, consent_ids):
+    def withdraw_random(self, name):
         run = self.runs[name]
-        known = {a["consentId"] for p in run.providers for a in p.artefacts().values()}
-        if not consent_ids or not set(consent_ids) <= known:
-            raise NotFound("no such consent")
-        run.manager.revoke(consent_ids)
-        run.coordinator.react()
+        provider = secrets.choice(run.providers)
+        run.withdraw([secrets.choice(provider.consent_ids(True))])
         return {}
-
-    def withdraw_random(self, name, count):
-        run = self.runs[name]
-        held = [a["consentId"] for p in run.providers
-                for u, a in p.artefacts().items() if p.holds(u)]
-        picks = secrets.SystemRandom().sample(held, min(count, len(held)))
-        return self.withdraw(name, picks)
 
     def check(self, name):
         run = self.runs[name]
-        report = verify.check(bundle.audit_bundle(run.coordinator, run.manager),
-                              bundle.trust_file(run.coordinator, run.manager))
+        report = verify.check(bundle.audit_bundle(run), bundle.trust_file(run))
         return {**report.as_dict(), "batches": getattr(report, "batches", 0),
                 "traced": getattr(report, "traced", 0)}
 
-    def drill(self, name):
+    def duties(self, name):
         run = self.runs[name]
-        return drills.run(bundle.audit_bundle(run.coordinator, run.manager),
-                          bundle.trust_file(run.coordinator, run.manager))
+        return {"requests": run.desk.requests(), "breaches": run.desk.breaches()}
 
     def export(self, name, what):
         run = self.runs[name]
         if what == "trust.json":
-            return json.dumps(bundle.trust_file(run.coordinator, run.manager)).encode()
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "audit.json.gz"
-            bundle.write(path, bundle.audit_bundle(run.coordinator, run.manager))
-            return path.read_bytes()
+            return json.dumps(bundle.trust_file(run)).encode()
+        if what == "compliance.md":
+            return compliance.markdown(run).encode()
+        if what != "audit.json.gz":
+            raise NotFound("no such file")
+        return bundle.encode(bundle.audit_bundle(run), True)
+
+    def restart(self, name, party):
+        run = self.runs[name]
+        if party not in run.processes:
+            raise NotFound("that party does not run on this computer")
+        if not run.processes[party].running:
+            run.start_party(party)
+        return {}
+
+    def get(self, path, name, q):
+        run = self.runs[name]
+        return {
+            "/api/state": lambda: self.state(name),
+            "/api/batch": lambda: self.batch(name, int(q["shard"]), int(q["round"])),
+            "/api/consents": lambda: self.consents(name, q.get("q", ""), q.get("only") == "withdrawn"),
+            "/api/person": lambda: self.person(name, q["id"]),
+            "/api/notice": lambda: run.notice(run.provider(q["provider"]).name, q["language"]),
+            "/api/duties": lambda: self.duties(name),
+            "/api/rules": lambda: compliance.rows(run),
+            "/api/export": lambda: self.export(name, q["file"]),
+        }.get(path)
+
+    def post(self, path, name, body):
+        run = self.runs[name]
+        return {
+            "/api/try": lambda: self.withdraw_random(name),
+            "/api/rebuild": lambda: run.coordinator.remediate(),
+            "/api/check": lambda: self.check(name),
+            "/api/drill": lambda: drills.run(bundle.audit_bundle(run), bundle.trust_file(run)),
+            "/api/enrol": lambda: {"consentId": run.enrol(
+                body["provider"], body["language"], body["agree"] is True, dict(body["values"]),
+                str(body["name"])[:200], str(body["note"])[:5000], body["adult"] is True)},
+            "/api/request": lambda: run.request(
+                body["kind"], body["id"], str(body.get("text", "")), body.get("changes")),
+            "/api/answer": lambda: run.desk.answer(body["id"], str(body["text"])),
+            "/api/breach": lambda: {"id": run.breach(body["provider"], dict(body["facts"]))["id"]},
+            "/api/duty": lambda: run.desk.duty_done(body["id"], body["duty"]) or {},
+            "/api/restart": lambda: self.restart(name, body["party"]),
+        }.get(path)
 
 
 def about(entry):
@@ -174,6 +215,7 @@ def about(entry):
         return f"part {entry['shard']} dropped, {entry['reason']}"
     return {"Start": "contract accepted", "Synthetic": "synthetic data published",
             "SyntheticWithdrawn": "synthetic data withdrawn",
+            "SyntheticDiscard": "synthetic data discarded: " + entry.get("reason", ""),
             "Discard": "step discarded: " + entry.get("reason", "")}.get(kind, kind)
 
 
@@ -209,47 +251,30 @@ def make_handler(dash, token, port):
                     self.headers.get("X-Token", "").encode(), token.encode()):
                 return self.reply(401, {"error": "open the link printed in the terminal"})
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
-            name, call = q.get("run"), (post, url.path)
+            name = q.get("run")
             if name not in dash.runs:
                 return self.reply(404, {"error": "no such run"})
             try:
-                body = {}
                 if post:
                     size = int(self.headers.get("Content-Length", 0))
                     if not 0 <= size <= 100_000:
+                        self.close_connection = True
                         return self.reply(413, {"error": "too large"})
-                    body = json.loads(self.rfile.read(size) or b"{}")
+                    q = json.loads(self.rfile.read(size) or b"{}")
+                action = (dash.post if post else dash.get)(url.path, name, q)
+                if action is None:
+                    return self.reply(404, {"error": "no such page"})
                 with dash.lock:
-                    if call == (False, "/api/state"):
-                        out = dash.state(name)
-                    elif call == (False, "/api/batch"):
-                        out = dash.batch(name, int(q["shard"]), int(q["round"]))
-                    elif call == (False, "/api/consents"):
-                        out = dash.consents(name, q.get("q", ""), q.get("only") == "withdrawn")
-                    elif call == (False, "/api/person"):
-                        out = dash.person(name, q["id"])
-                    elif call == (False, "/api/export"):
-                        return self.reply(200, dash.export(name, q["file"]),
-                                          "application/octet-stream")
-                    elif call == (True, "/api/withdraw"):
-                        out = (dash.withdraw_random(name, min(500, max(1, int(body["random"]))))
-                               if "random" in body else dash.withdraw(name, body["ids"]))
-                    elif call == (True, "/api/rebuild"):
-                        out = dash.runs[name].coordinator.remediate()
-                    elif call == (True, "/api/check"):
-                        out = dash.check(name)
-                    elif call == (True, "/api/drill"):
-                        out = dash.drill(name)
-                    elif call == (True, "/api/recompute"):
-                        out = dash.recompute(name, int(body["shard"]), int(body["round"]))
-                    else:
-                        return self.reply(404, {"error": "no such page"})
-                self.reply(200, out)
+                    out = action()
+                self.reply(200, out, "application/octet-stream" if isinstance(out, bytes)
+                           else "application/json")
             except NotFound as error:
                 self.reply(404, {"error": str(error)})
-            except TrainingError as error:
+            except (TrainingError, NotPossible, RightsError, ConsentError, ProviderError) as error:
                 self.reply(409, {"error": str(error)})
-            except (KeyError, ValueError, TypeError, AttributeError):
+            except Offline as error:
+                self.reply(503, {"error": str(error)})
+            except (KeyError, ValueError, TypeError, AttributeError, StopIteration):
                 self.reply(400, {"error": "that request does not make sense"})
 
         def do_GET(self):
@@ -268,8 +293,10 @@ def make_server(runs, port, token=None):
     return server, f"http://127.0.0.1:{server.server_address[1]}/#{token}"
 
 
-def serve(runs, port):
+def serve(runs, port, show=False):
     server, url = make_server(runs, port)
+    if show:
+        webbrowser.open(url)
     print(f"\nDashboard: {url}\nPress Ctrl+C to stop.", flush=True)
     try:
         server.serve_forever()

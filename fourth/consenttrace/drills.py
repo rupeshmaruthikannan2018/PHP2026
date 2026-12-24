@@ -39,6 +39,12 @@ def swap_model(b):
     b["served"] = {**b["served"], shard: [w[0] + 0.01, *w[1:]]}
 
 
+def forge_inspection(b):
+    first = b["inspections"][0]
+    b["inspections"] = [{**first, "correct": {**first["correct"], "9/9/9": "0"}},
+                        *b["inspections"][1:]]
+
+
 def delete_entry(b):
     b["log"] = b["log"][:5] + b["log"][6:]
 
@@ -48,6 +54,7 @@ DRILLS = [
     ("Extend a consent by one day", extend_consent),
     ("Change one bit of a logged update", change_update),
     ("Serve slightly different model weights", swap_model),
+    ("Edit the auditor's inspection report", forge_inspection),
     ("Delete one entry from the training log", delete_entry),
 ]
 

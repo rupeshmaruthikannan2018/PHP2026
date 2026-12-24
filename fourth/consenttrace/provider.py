@@ -10,24 +10,27 @@ import numpy as np
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .consent import check_head, is_revoked, refusal
-from .contract import check_contract, contract_hash, dimension
+from .contract import check_contract, contract_hash
 from .crypto import (
     MaskKey,
     Signer,
     b64,
     canonical,
     digest,
-    gaussian,
+    discrete_gaussian,
     leaf_hash,
+    lot,
     merkle_proof,
     merkle_root,
     prf,
+    seal,
     sha,
     unb64,
     uniform64,
     verify,
     weights_hash,
 )
+from .models import feature_count, gradients, predict
 from .redact import redact, residue
 
 HOLDOUT_SHARE = 0.2
@@ -91,11 +94,23 @@ class Provider:
         self._last_seq = store.get("meta", "lastSeq", -1)
         self._cache = None
 
+    @property
+    def public(self):
+        return self.signer.public
+
     def identity(self):
-        return {"id": self.name, "key": self.signer.public, "maskKey": self.mask.public}
+        return {"id": self.name, "key": self.signer.public, "maskKey": self.mask.public,
+                "noiseCommitment": prf(self._noise, "commitment").hex()}
+
+    def sign_terms(self, terms):
+        if self.contract or self.identity() not in terms["providers"]:
+            raise ProviderError("these terms do not name us, or we already have a contract")
+        return self.signer.sign_detached(terms)
 
     def accept(self, contract):
         check_contract(contract)
+        if self.contract and self.contract_hash != contract_hash(contract):
+            raise ProviderError("we already work under another contract")
         if self.identity() not in contract["providers"]:
             raise ProviderError("this contract does not name us")
         self.contract = contract
@@ -109,8 +124,10 @@ class Provider:
 
         Nothing about a refused row is stored, only the reason count.
         """
+        report = self.store.get("meta", "intake", {
+            "received": 0, "admitted": 0, "refused": {}, "masked": {}})
         self._check_head(head, bits)
-        report = {"received": len(rows), "admitted": 0, "refused": {}, "masked": {}}
+        report["received"] += len(rows)
         vault, artefacts = [], []
         for row in rows:
             reason = self._consent_refusal(row["consent"], bits, "federated")
@@ -128,7 +145,7 @@ class Provider:
         self.store.put_many("artefact", artefacts)
         self._artefacts.update(artefacts)
         self._cache = None
-        report["admitted"] = len(vault)
+        report["admitted"] += len(vault)
         self.store.put("meta", "intake", report)
         return report
 
@@ -167,10 +184,14 @@ class Provider:
             "commitment": prf(key, "record", record).hex(),
         }
 
+    def _record_key(self, unit, row):
+        wrapped = unb64(row["key"])
+        return self._wrap.decrypt(
+            wrapped[:12], wrapped[12:], canonical([self.name, unit, row["consentId"]]))
+
     def _open(self, unit, row):
         aad = canonical([self.name, unit, row["consentId"]])
-        wrapped, data = unb64(row["key"]), unb64(row["data"])
-        key = self._wrap.decrypt(wrapped[:12], wrapped[12:], aad)
+        key, data = self._record_key(unit, row), unb64(row["data"])
         return json.loads(AESGCM(key).decrypt(data[:12], data[12:], aad))
 
     def _load(self):
@@ -191,7 +212,7 @@ class Provider:
                                 for u in units])
             self._cache = {
                 "units": units, "records": records, "leaves": leaves,
-                "x": np.array(rows, dtype=np.float64).reshape(-1, dimension(c)),
+                "x": np.array(rows, dtype=np.float64).reshape(-1, feature_count(c)),
                 "y": np.array(labels, dtype=np.float64), "shard": shards, "holdout": holdout,
                 "index": {u: i for i, u in enumerate(units)},
             }
@@ -220,44 +241,54 @@ class Provider:
                 keep.append(int(i))
         return keep
 
-    def contribute(self, shard, round_no, gen, weights, head, bits):
+    def contribute(self, shard, round_no, gen, weights, head, bits, participants):
         """One differentially private, masked update and the signed receipt for its batch."""
         self._check_head(head, bits)
         key = f"{shard}/{round_no}/{gen}"
-        if key in self._leaves:
-            raise ProviderError("this step already ran; its noise must not be used twice")
+        self._claim(key, participants)
         data = self._load()
-        members = np.flatnonzero((data["shard"] == shard) & ~data["holdout"])
-        draw = uniform64(prf(self._noise, "sample", self.contract["id"], shard, round_no, gen),
-                         len(data["units"]))[members]
+        seed = prf(self._noise, "sample", self.contract["id"], shard, round_no, gen)
         threshold = int(self.contract["privacy"]["sampleRate"] * 2.0**64)
-        batch = self._allowed(members[draw < np.uint64(threshold)], bits, "federated")
-        masked = self._update(batch, shard, round_no, gen, weights)
+        drawn = [i for i in np.flatnonzero((data["shard"] == shard) & ~data["holdout"])
+                 if lot(seed, data["units"][i]) < threshold]
+        batch = self._allowed(drawn, bits, "federated")
+        masked = self._mask(self._update(batch, shard, round_no, gen, weights),
+                            ["round", shard, round_no, gen], participants)
         return self._receipt("BatchReceipt", key, [data["leaves"][i] for i in batch], masked, head,
                              {"shard": shard, "round": round_no, "gen": gen,
+                              "participants": participants,
                               "weightsIn": weights_hash(weights)}), masked
 
-    def _update(self, batch, shard, round_no, gen, weights):
-        data, p = self._load(), self.contract["privacy"]
-        x, y = data["x"][batch], data["y"][batch]
-        w = np.asarray(weights, dtype=np.float64)
-        error = 1 / (1 + np.exp(-(x @ w))) - y
-        grads = error[:, None] * x
-        norms = np.linalg.norm(grads, axis=1)
-        grads *= np.minimum(1.0, p["clip"] / np.maximum(norms, 1e-12))[:, None]
-        noise = gaussian(prf(self._noise, "noise", self.contract["id"], shard, round_no, gen),
-                         len(w), p["noiseMultiplier"] * p["clip"])
-        return self._mask(grads.sum(axis=0) + noise, ["round", shard, round_no, gen])
+    def _claim(self, key, participants):
+        if key in self._leaves:
+            raise ProviderError("this step already ran; its noise must not be used twice")
+        if self.name not in participants or participants != sorted(set(participants)):
+            raise ProviderError("the list of participants is wrong")
+        if len(participants) < self.contract["training"]["minProviders"]:
+            raise ProviderError("too few providers to hide each one's update")
+        self._leaves[key] = []  # used up from here on, even if the step fails
+        self.store.put("leaves", key, [])
 
-    def _mask(self, values, context):
-        """Fixed point plus pairwise masks that cancel only when every provider is summed."""
-        total = np.rint(values * self.contract["training"]["fixedPoint"]).astype(np.int64)
-        total = total.astype(np.uint64)
+    def _update(self, batch, shard, round_no, gen, weights):
+        data, p, scale = self._load(), self.contract["privacy"], self.contract["training"]["fixedPoint"]
+        grads = gradients(self.contract["model"], weights, data["x"][batch], data["y"][batch])
+        norms = np.linalg.norm(grads, axis=1)
+        grads = grads * np.minimum(1.0, p["clip"] / np.maximum(norms, 1e-12))[:, None]
+        # Cutting towards zero keeps each person's whole-number vector within the clip.
+        whole = np.trunc(grads * scale).astype(np.int64).sum(axis=0)
+        noise = discrete_gaussian(
+            prf(self._noise, "noise", self.contract["id"], shard, round_no, gen),
+            len(weights), p["noiseMultiplier"] * p["clip"] * scale)
+        return whole + noise
+
+    def _mask(self, whole, context, participants):
+        """Pairwise masks that cancel only when every participant is summed."""
+        total = whole.astype(np.uint64)
         for other in self.contract["providers"]:
-            if other["id"] == self.name:
+            if other["id"] == self.name or other["id"] not in participants:
                 continue
-            seed = prf(self.mask.shared(other["maskKey"]), self.contract_hash, *context)
-            pad = uniform64(seed, len(values))
+            pad = pair_pad(self.mask.shared(other["maskKey"]), self.contract_hash, context,
+                           participants, len(whole))
             total = total + pad if self.name < other["id"] else total - pad
         return total.astype("<u8").tobytes()
 
@@ -272,78 +303,167 @@ class Provider:
         self._leaves[key] = leaves
         return receipt
 
-    def recompute(self, receipt, weights):
-        """Redo a past step from the sealed records and compare it with its receipt.
-
-        Runs inside the provider. Returns None if any of the records has been erased.
-        """
-        shard, round_no, gen = receipt["shard"], receipt["round"], receipt["gen"]
-        data = self._load()
-        leaves = self._leaves[f"{shard}/{round_no}/{gen}"]
-        batch = [data["index"].get(leaf["unit"]) for leaf in leaves]
-        if None in batch:
-            return None
-        same_records = [data["leaves"][i] for i in batch] == leaves
-        return same_records and sha(
-            self._update(batch, shard, round_no, gen, weights)) == receipt["update"]
-
-    def synthesise(self, run, head, bits):
+    def synthesise(self, run, head, bits, participants):
         """Noisy label-by-feature counts, from which synthetic rows are drawn.
 
         Each person adds one to one cell per table, so the L2 sensitivity is sqrt(tables).
         """
         self._check_head(head, bits)
         key = f"synthetic/{run}"
-        if key in self._leaves:
-            raise ProviderError("this release already ran; its noise must not be used twice")
-        data, c = self._load(), self.contract
-        bins = c["synthetic"]["bins"]
+        self._claim(key, participants)
+        data = self._load()
         batch = self._allowed(np.flatnonzero(~data["holdout"]), bits, "synthetic")
-        counts = []
+        whole = self._tables(batch) + discrete_gaussian(
+            prf(self._noise, "synthetic", self.contract["id"], run),
+            table_size(self.contract), synthetic_sigma(self.contract))
+        masked = self._mask(whole, ["synthetic", run], participants)
+        return self._receipt("SyntheticReceipt", key, [data["leaves"][i] for i in batch], masked,
+                             head, {"run": run, "participants": participants}), masked
+
+    def _tables(self, batch):
+        data, c = self._load(), self.contract
+        bins, label = c["synthetic"]["bins"], c["label"]["name"]
+        parts = [np.zeros(2, dtype=np.int64)]
+        for i in batch:
+            parts[0][data["records"][i][label]] += 1
         for f in c["features"]:
-            table = np.zeros((2, len(f.get("values", range(bins)))))
+            table = np.zeros((2, len(f.get("values", range(bins)))), dtype=np.int64)
             for i in batch:
                 b = bin_of(data["records"][i][f["name"]], f, bins)
                 if b is not None:
-                    table[int(data["y"][i]), b] += 1
-            counts.append(table.ravel())
-        labels = np.bincount(data["y"][batch].astype(int), minlength=2).astype(float)
-        flat = np.concatenate([labels, *counts])
-        sd = c["synthetic"]["noiseMultiplier"] * math.sqrt(len(counts) + 1)
-        flat += gaussian(prf(self._noise, "synthetic", c["id"], run), len(flat), sd)
-        masked = self._mask(flat, ["synthetic", run])
-        return self._receipt("SyntheticReceipt", key, [data["leaves"][i] for i in batch], masked,
-                             head, {"run": run}), masked
+                    table[data["records"][i][label], b] += 1
+            parts.append(table.ravel())
+        return np.concatenate(parts)
 
     def evaluate(self, models):
-        """AUC of the averaged model on held-out people. Only the score leaves."""
+        """Scores of the averaged model on held-out people, overall and by group."""
+        data, c = self._load(), self.contract
+        test = np.flatnonzero(data["holdout"])
+        scores, y = score(c["model"], models, data["x"][test]), data["y"][test]
+        out = {"all": [auc(scores, y), len(test)]}
+        for name in c["fairness"]["groups"]:
+            feature = next(f for f in c["features"] if f["name"] == name)
+            groups = [group_of(data["records"][i][name], feature) for i in test]
+            for g in sorted({str(v) for v in groups if v is not None}):
+                mine = np.array([str(v) == g for v in groups])
+                if mine.sum() >= c["fairness"]["minPeople"]:  # small groups would expose people
+                    out[f"{name}: {g}"] = [auc(scores[mine], y[mine]), int(mine.sum())]
+        return {k: v for k, v in out.items() if v[0] is not None}
+
+    # --- For the independent auditor, who works on the provider's premises
+
+    def open_steps(self, keys):
+        """Hand over what is needed to redo these steps. The records are already de-identified."""
         data = self._load()
-        test = data["holdout"]
-        y = data["y"][test]
-        if not 0 < y.sum() < len(y):
-            return None
-        return auc(score(models, data["x"][test]), y), int(test.sum())
+        rows = self.store.all("vault")
+        units, steps = {}, {}
+        for key in keys:
+            leaves = self._leaves.get(key, [])
+            steps[key] = leaves
+            for leaf in leaves:
+                i = data["index"].get(leaf["unit"])
+                if i is not None and leaf["unit"] not in units:
+                    row = rows[leaf["unit"]]
+                    units[leaf["unit"]] = {"record": data["records"][i],
+                                           "key": self._record_key(leaf["unit"], row).hex()}
+        shared = {o["id"]: self.mask.shared(o["maskKey"]).hex()
+                  for o in self.contract["providers"] if o["id"] != self.name}
+        return {"steps": steps, "units": units, "noiseKey": self._noise.hex(), "pairs": shared,
+                "eligible": [u for u, held in zip(data["units"], data["holdout"]) if not held]}
 
     # --- Revocation
 
     def erase_ended(self, head, bits):
-        """Erase the records behind every revoked or expired consent. Returns how many."""
+        """Take every revoked or expired record out of use. Returns how many.
+
+        Under rule 8(3) a sealed copy is kept for the contract's retention period. Only the
+        retention officer's key opens it, and training code never sees it again.
+        """
         self._check_head(head, bits)
-        now = self.clock()
-        gone = [u for u, row in self.store.all("vault").items()
+        now, keep = self.clock(), self.contract["retention"]
+        gone = [(u, row) for u, row in self.store.all("vault").items()
                 if is_revoked(bits, self._artefacts[u]["statusIndex"])
                 or now >= self._artefacts[u]["permission"]["expiresAt"]]
-        for unit in gone:
+        for unit, row in gone:
+            if keep["days"]:
+                self.store.put("held", unit, {
+                    "until": now + keep["days"] * 86400, "consentId": row["consentId"],
+                    "sealed": seal(keep["officerKey"], canonical(self._open(unit, row)),
+                                   [self.name, unit])})
             self.store.delete("vault", unit)  # the wrapped key goes with the ciphertext
         if gone:
             self._cache = None
+        self.purge()
         return len(gone)
+
+    def purge(self):
+        """Delete sealed copies whose retention period is over."""
+        due = [u for u, row in self.store.all("held").items() if self.clock() >= row["until"]]
+        for unit in due:
+            self.store.delete("held", unit)
+        return len(due)
+
+    def custody(self, unit):
+        """Where a person's record is now: in use, sealed until a date, or gone."""
+        if self.store.get("vault", unit):
+            return {"state": "in use"}
+        held = self.store.get("held", unit)
+        return {"state": "sealed", "until": held["until"]} if held else {"state": "erased"}
+
+    def sealed_copy(self, unit):
+        return self.store.get("held", unit)
+
+    # --- A person's own rights
+
+    def record_of(self, unit):
+        row = self.store.get("vault", unit)
+        return self._open(unit, row) if row else None
+
+    def correct(self, unit, changes):
+        """Replace wrong values (section 12). Later batches use the corrected record."""
+        record = self.record_of(unit)
+        if record is None:
+            raise ProviderError("this record is no longer in use")
+        allowed = {f["name"]: f for f in [*self.contract["features"], self.contract["label"]]}
+        for name, value in changes.items():
+            f = allowed.get(name)
+            if f is None or not valid_value(value, f):
+                raise ProviderError(f"{name} cannot take that value")
+        consent_id = self._artefacts[unit]["consentId"]
+        self.store.put("vault", unit, self._seal(unit, consent_id, {**record, **changes}))
+        self._cache = None
 
     def tainted(self, keys, bits):
         """Which of these steps used someone who has since revoked."""
         return [k for k in keys if any(
             is_revoked(bits, self._artefacts[leaf["unit"]]["statusIndex"])
             for leaf in self._leaves.get(k, []))]
+
+    def ping(self):
+        return self.name
+
+    def intake(self):
+        return self.store.get("meta", "intake")
+
+    def summary(self, bits):
+        gone = sum(is_revoked(bits, a["statusIndex"]) for a in self._artefacts.values())
+        return {"intake": self.intake(), "admitted": len(self._artefacts), "withdrawn": gone,
+                "inUse": len(self.store.all("vault")), "sealed": len(self.store.all("held")),
+                "participations": self.participations()}
+
+    def step_sizes(self, keys):
+        return {k: len(self._leaves.get(k, [])) for k in keys}
+
+    def evidence(self, keys):
+        """Batch lists for the audit file. Each distinct leaf is listed once."""
+        table, batches, index = {}, {}, {}
+        for key in keys:
+            batches[key] = []
+            for leaf in self._leaves.get(key, []):
+                name = index.setdefault((leaf["unit"], leaf["record"]), str(len(index)))
+                table[name] = leaf
+                batches[key].append(name)
+        return {"leaves": table, "batches": batches}
 
     def participations(self):
         """The most training batches any one person has been in, for the auditor's epsilon."""
@@ -367,19 +487,49 @@ class Provider:
     def batches_of(self, unit):
         return [k for k, leaves in self._leaves.items() if any(v["unit"] == unit for v in leaves)]
 
-    def artefacts(self):
-        return dict(self._artefacts)
-
-    def holds(self, unit):
-        return self.store.get("vault", unit) is not None
+    def consent_ids(self, held_only=False):
+        held = self.store.all("vault") if held_only else None
+        return [a["consentId"] for u, a in self._artefacts.items() if held is None or u in held]
 
 
-def score(models, x):
+def pair_pad(shared, contract, context, participants, n):
+    return uniform64(prf(shared, contract, *context, participants), n)
+
+
+def table_size(contract):
+    bins = contract["synthetic"]["bins"]
+    return 2 + sum(2 * len(f.get("values", range(bins))) for f in contract["features"])
+
+
+def synthetic_sigma(contract):
+    return contract["synthetic"]["noiseMultiplier"] * math.sqrt(len(contract["features"]) + 1)
+
+
+def valid_value(value, feature):
+    if "values" in feature:
+        return value in feature["values"]
+    if "min" not in feature:
+        return value in (0, 1)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value >= 0)
+
+
+def group_of(value, feature):
+    """The value itself, or the lower or upper half of a number's range."""
+    if value is None or "values" in feature:
+        return value
+    middle = (feature["min"] + feature["max"]) / 2
+    return f"under {middle:g}" if value < middle else f"{middle:g} and over"
+
+
+def score(model, models, x):
     """The served model is the mean probability of the shard models."""
-    return np.mean([1 / (1 + np.exp(-(x @ np.asarray(w)))) for w in models], axis=0)
+    return np.mean([predict(model, w, x) for w in models], axis=0)
 
 
 def auc(scores, y):
+    if not 0 < y.sum() < len(y):
+        return None
     order = np.argsort(scores, kind="stable")
     ranks = np.empty(len(scores))
     ranks[order] = np.arange(1, len(scores) + 1)

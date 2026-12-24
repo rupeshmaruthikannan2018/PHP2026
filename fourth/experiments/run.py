@@ -60,8 +60,8 @@ def model_quality(scenario):
         out["epsilon"] = {"model users": co.epsilon(), "receipt readers": co.auditor_epsilon()}
 
         start = time.time()
-        evidence = bundle.audit_bundle(co, run.manager)
-        report = verify.check(evidence, bundle.trust_file(co, run.manager))
+        evidence = bundle.audit_bundle(run)
+        report = verify.check(evidence, bundle.trust_file(run))
         assert report.ok
         out["audit"] = {"seconds": round(time.time() - start, 1), "batches": report.batches,
                         "traced": report.traced}
@@ -81,7 +81,7 @@ def model_quality(scenario):
             "epsilon after": co.epsilon()}
         # Then one percent of everyone, at once.
         everyone = [a["consentId"] for p in run.providers
-                    for u, a in p.artefacts().items() if p.holds(u)]
+                    for u, a in p._artefacts.items() if p.holds(u)]
         leaving = [str(v) for v in np.random.default_rng(3).choice(
             everyone, len(everyone) // 100, replace=False)]
         run.manager.revoke(leaving)
@@ -92,7 +92,7 @@ def model_quality(scenario):
             "rebuilt": done["rebuilt"], "retired": done["retired"],
             "synthetic": done["synthetic"], "epsilon after": co.epsilon(),
             "auc after": auc(score(list(co.model().values()), x_test), y_test)}
-        assert verify.check(bundle.audit_bundle(co, run.manager)).ok
+        assert verify.check(bundle.audit_bundle(run)).ok
         out["epsilon by full rebuilds"] = {
             n: round(model_epsilon(c, c["training"]["rounds"] * (n + 1), n + 1), 2)
             for n in (0, 1, 2, 4, 8, 16)}

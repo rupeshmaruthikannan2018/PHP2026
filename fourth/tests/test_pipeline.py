@@ -1,17 +1,18 @@
 import numpy as np
 import pytest
 from conftest import someone_trained
-
 from consenttrace import bundle, verify
 from consenttrace.consent import ConsentError, refusal
-from consenttrace.coordinator import TrainingError
-from consenttrace.crypto import prf, uniform64
+from consenttrace.coordinator import Offline, TrainingError, apply_update
+from consenttrace.crypto import b64, discrete_gaussian, lot, prf
+from consenttrace.models import gradients, initial, predict
 from consenttrace.privacy import epsilon
+from consenttrace.scenario import NETWORK
 
 
 def audit(run):
-    return verify.check(bundle.audit_bundle(run.coordinator, run.manager),
-                        bundle.trust_file(run.coordinator, run.manager))
+    return verify.check(bundle.audit_bundle(run),
+                        bundle.trust_file(run))
 
 
 def failing(report):
@@ -42,7 +43,7 @@ def test_only_consenting_people_are_stored(make_run):
         assert {"no consent", "purpose", "expired"} & set(intake["refused"])
         head, bits = run.manager.latest()
         assert all(p._consent_refusal(a, bits, "federated") is None
-                   for a in p.artefacts().values())
+                   for a in p._artefacts.values())
 
 
 def test_nothing_identifying_is_on_disk_or_in_evidence(make_run, monkeypatch):
@@ -52,7 +53,7 @@ def test_nothing_identifying_is_on_disk_or_in_evidence(make_run, monkeypatch):
     monkeypatch.setattr(scenario, "make_identity", lambda rng: people.append(real(rng)) or people[-1])
     run = make_run()
     disk = b"".join(f.read_bytes() for f in run.folder.iterdir())
-    evidence = verify.canonical(bundle.audit_bundle(run.coordinator, run.manager))
+    evidence = verify.canonical(bundle.audit_bundle(run))
     assert len(people) == 500
     for person in people:
         for field in ("aadhaar", "phone", "email", "address"):
@@ -63,13 +64,18 @@ def test_consent_rules(make_run):
     run = make_run(train=False)
     c = run.coordinator.contract
     provider = run.providers[0]
-    good = next(iter(provider.artefacts().values()))
+    good = next(iter(provider._artefacts.values()))
     now = run.clock()
+    open_to_children = {**c, "children": {"allowed": True}}
     assert refusal(good, c, provider.name, now) is None
     child = {**good, "principal": {**good["principal"], "adult": False}}
-    assert refusal(child, c, provider.name, now) == "guardian"
-    child["principal"]["guardian"] = {"ref": "g1"}
-    assert refusal(child, c, provider.name, now) is None
+    assert refusal(child, c, provider.name, now) == "child"
+    assert refusal(child, open_to_children, provider.name, now) == "guardian"
+    child["principal"]["guardian"] = {"ref": "g1", "adult": True, "verifiedBy": "they said so"}
+    assert refusal(child, open_to_children, provider.name, now) == "guardian"
+    child["principal"]["guardian"]["verifiedBy"] = "digital locker"
+    assert refusal(child, open_to_children, provider.name, now) is None
+    assert refusal(child, c, provider.name, now) == "child"
     assert refusal({**good, "purpose": "CAREMGT"}, c, provider.name, now) == "purpose"
     assert refusal(good, c, run.providers[1].name, now) == "parties"
     assert refusal(good, c, provider.name, good["permission"]["expiresAt"]) == "expired"
@@ -80,21 +86,20 @@ def test_consent_rules(make_run):
 def test_forged_consent_is_refused(make_run):
     run = make_run(train=False)
     provider = run.providers[0]
-    real = next(iter(provider.artefacts().values()))
+    real = next(iter(provider._artefacts.values()))
     _, bits = run.manager.latest()
     assert provider._consent_refusal({**real, "consentId": "x"}, bits, "federated") == "bad signature"
 
 
 def test_masks_cancel_and_hide(make_run):
     run = make_run(train=False)
-    context = ["test"]
-    values = [np.array([1.5, -2.25, 3.0]) * (i + 1) for i in range(3)]
-    masked = [p._mask(v, context) for p, v in zip(run.providers, values)]
-    scale = run.coordinator.contract["training"]["fixedPoint"]
-    total = sum(np.frombuffer(m, dtype="<u8") for m in masked).astype(np.int64)
-    assert np.allclose(total / scale, sum(values))
-    alone = np.frombuffer(masked[0], dtype="<u8").astype(np.int64) / scale
-    assert np.abs(alone).min() > 1e3
+    names = sorted(p.name for p in run.providers)
+    values = [np.array([1500, -2250, 3000]) * (i + 1) for i in range(3)]
+    for present in (names, names[:2]):
+        masked = [run.provider(n)._mask(v, ["test"], present) for n, v in zip(present, values)]
+        total = sum(np.frombuffer(m, dtype="<u8") for m in masked).astype(np.int64)
+        assert (total == sum(values[:len(present)])).all()
+        assert np.abs(np.frombuffer(masked[0], dtype="<u8").astype(np.int64)).min() > 2**40
 
 
 def test_revocation_blocks_then_remediation_clears(make_run):
@@ -105,7 +110,7 @@ def test_revocation_blocks_then_remediation_clears(make_run):
     assert list(run.coordinator.model()) == ["1"]  # even before anyone reacts
     with pytest.raises(TrainingError):
         run.coordinator.release()
-    assert run.coordinator.react()[0] == 1 and not provider.holds(unit)
+    assert run.coordinator.react()[0] == 1 and provider.custody(unit)["state"] == "sealed"
     assert audit(run).ok, failing(audit(run))
     assert run.coordinator.store.get("synthetic", "rows") is None
     report = run.coordinator.remediate()
@@ -114,40 +119,36 @@ def test_revocation_blocks_then_remediation_clears(make_run):
     assert result.ok, failing(result)
     assert list(run.coordinator.model()) == ["0", "1"]
     assert run.coordinator.store.get("synthetic", "rows")
-    mine = bundle.personal_receipt(run.coordinator, run.manager, consent_id)
+    mine = bundle.personal_receipt(run, consent_id)
     assert mine["uses"] and not any(u["inCurrentModel"] for u in mine["uses"])
-    checked = verify.check(mine, bundle.trust_file(run.coordinator, run.manager))
+    checked = verify.check(mine, bundle.trust_file(run))
     assert checked.ok, failing(checked)
 
 
 def test_rebuilt_model_equals_one_that_never_saw_the_person(make_run):
-    """Replay the same randomness with the person absent from the start."""
+    """Train from the start without the person, on the same random numbers."""
     run = make_run()
-    co = run.coordinator
+    co, c = run.coordinator, run.coordinator.contract
     provider, unit, consent_id = someone_trained(run)
-    run.manager.revoke([consent_id])
+    run.withdraw([consent_id])
     co.remediate()
-    rebuilt = co.weights(0, 6)
-    # From scratch, over the data as it stands now, with the same generation at each round.
     weights = co.weights(0, 0)
-    head, bits = run.manager.latest()
+    _, bits = run.manager.latest()
+    names = sorted(p.name for p in run.providers)
+    limit = int(c["privacy"]["sampleRate"] * 2.0**64)
     for round_no, entry in sorted(co.lineage()[0].items()):
-        payloads = {}
+        gen, payloads = entry["gen"], {}
         for p in run.providers:
             data = p._load()
-            draw = uniform64(prf(p._noise, "sample", co.contract["id"], 0, round_no, entry["gen"]),
-                             len(data["units"]) + (p is provider and entry["gen"] == 0))
-            if p is provider and entry["gen"] == 0:
-                order = list(p.artefacts())  # draws are positional: drop the erased person's
-                draw = np.delete(draw, order.index(unit))
-            members = np.flatnonzero((data["shard"] == 0) & ~data["holdout"])
-            threshold = np.uint64(int(co.contract["privacy"]["sampleRate"] * 2.0**64))
-            batch = p._allowed(members[draw[members] < threshold], bits, "federated")
-            from consenttrace.crypto import b64
-            payloads[p.name] = b64(p._update(batch, 0, round_no, entry["gen"], weights))
-        from consenttrace.coordinator import apply_update
-        weights = apply_update(weights, co._sum(payloads).tolist(), co.contract["training"])
-    assert weights == rebuilt
+            assert unit not in data["index"]
+            seed = prf(p._noise, "sample", c["id"], 0, round_no, gen)
+            batch = p._allowed([i for i, u in enumerate(data["units"]) if data["shard"][i] == 0
+                                and not data["holdout"][i] and lot(seed, u) < limit],
+                               bits, "federated")
+            payloads[p.name] = b64(p._mask(p._update(batch, 0, round_no, gen, weights),
+                                           ["round", 0, round_no, gen], names))
+        weights = apply_update(weights, co._sum(payloads).tolist(), c["training"])
+    assert weights == co.weights(0, 6)
 
 
 def test_noise_is_fresh_after_a_rebuild(make_run):
@@ -169,7 +170,8 @@ def test_a_step_cannot_run_twice(make_run):
     run = make_run()
     head, bits = run.manager.latest()
     with pytest.raises(Exception, match="twice"):
-        run.providers[0].contribute(0, 1, 0, run.coordinator.weights(0, 0), head, bits)
+        run.providers[0].contribute(0, 1, 0, run.coordinator.weights(0, 0), head, bits,
+                                    sorted(p.name for p in run.providers))
 
 
 def test_revocation_during_a_batch_discards_it(make_run):
@@ -181,7 +183,7 @@ def test_revocation_during_a_batch_discards_it(make_run):
         out = real(*args)
         if not state:
             state["done"] = True
-            run.manager.revoke([next(iter(run.providers[0].artefacts().values()))["consentId"]])
+            run.manager.revoke([next(iter(run.providers[0]._artefacts.values()))["consentId"]])
         return out
 
     last.contribute = slow
@@ -194,7 +196,7 @@ def test_revocation_during_a_batch_discards_it(make_run):
 def test_stale_and_rolled_back_lists_are_refused(make_run):
     run = make_run(train=False)
     old = run.manager.latest()
-    run.manager.revoke([next(iter(run.providers[0].artefacts().values()))["consentId"]])
+    run.manager.revoke([next(iter(run.providers[0]._artefacts.values()))["consentId"]])
     run.providers[0]._check_head(*run.manager.latest())
     with pytest.raises(Exception, match="backwards"):
         run.providers[0]._check_head(*old)
@@ -210,7 +212,7 @@ def test_expired_consent_stops_new_batches_and_is_erased(make_run):
     head, bits = run.manager.latest()
     p = run.providers[0]
     assert p._allowed(range(len(p._load()["units"])), bits, "federated") == []
-    assert run.coordinator.remediate()["erased"] == sum(len(q.artefacts()) for q in run.providers)
+    assert run.coordinator.remediate()["erased"] == sum(len(q._artefacts) for q in run.providers)
 
 
 def test_shard_is_retired_when_the_budget_cannot_pay(make_run):
@@ -226,15 +228,6 @@ def test_shard_is_retired_when_the_budget_cannot_pay(make_run):
     assert co.epsilon() <= cap
 
 
-def test_provider_can_recompute_a_batch(make_run):
-    run = make_run()
-    entry = run.coordinator.lineage()[0][3]
-    for receipt in entry["receipts"]:
-        p = run.coordinator.providers[receipt["provider"]]
-        assert p.recompute(receipt, run.coordinator.weights(0, 2)) is True
-        assert p.recompute(receipt, run.coordinator.weights(0, 1)) is False
-
-
 def test_state_survives_a_restart(make_run):
     from consenttrace.scenario import Run
     run = make_run()
@@ -244,4 +237,164 @@ def test_state_survives_a_restart(make_run):
     assert again.coordinator.blockers() == run.coordinator.blockers()
     again.coordinator.remediate()
     assert audit(again).ok
+    again.close()
+
+
+# --- The independent auditor
+
+
+def test_auditor_catches_a_provider_that_makes_up_updates(make_run):
+    run = make_run(train=False)
+    cheat = run.providers[0]
+    honest = cheat._update
+    cheat._update = lambda batch, *rest: honest(batch[1:], *rest)  # quietly skips one person
+    run.coordinator.train()
+    with pytest.raises(TrainingError, match="hospital-a.*not computed from the listed records"):
+        run.coordinator.release()
+    assert run.coordinator.last_release() is None
+
+
+def test_auditor_catches_poisoned_data_and_swapped_keys(make_run):
+    run = make_run(train=False)
+    provider = run.providers[0]
+    provider._load()["y"] = 1 - provider._load()["y"]  # trains on flipped outcomes
+    run.coordinator.train()
+    with pytest.raises(TrainingError, match="not computed from the listed records"):
+        run.coordinator.release()
+    provider._noise = b"x" * 32
+    with pytest.raises(TrainingError, match="noise key"):
+        run.coordinator.release()
+
+
+def test_auditor_catches_choosing_who_is_sampled(make_run):
+    run = make_run(train=False)
+    provider = run.providers[0]
+    real = provider._allowed
+    provider._allowed = lambda drawn, *rest: real(drawn, *rest)[1:]
+    run.coordinator.train()
+    with pytest.raises(TrainingError, match="left out"):
+        run.coordinator.release()
+
+
+def test_release_without_the_auditor_fails_the_check(make_run):
+    run = make_run(train=False)
+    run.coordinator.train()
+    run.auditor.inspect, real = lambda *a: [], run.auditor.inspect
+    run.coordinator.release()
+    assert failing(audit(run)) == ["An independent auditor redid every step in use"]
+    run.auditor.inspect = real
+
+
+# --- A neural network
+
+
+def test_network_gradients_match_finite_differences():
+    rng = np.random.default_rng(0)
+    model = {"kind": "network", "hidden": 3, "seed": "s"}
+    x, y = rng.normal(size=(4, 5)), np.array([0.0, 1, 1, 0])
+    w = rng.normal(size=(5 + 1) * 3 + 1)
+
+    def loss(v):
+        p = predict(model, v, x)
+        return -(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+    slow = np.array([(loss(w + d) - loss(w - d)) / 2e-6 for d in np.eye(len(w)) * 1e-6]).T
+    assert np.allclose(gradients(model, w, x, y), slow, atol=1e-6)
+
+
+def test_network_runs_end_to_end(make_run):
+    run = make_run(overrides=NETWORK)
+    c = run.coordinator.contract
+    assert c["model"]["hidden"] and initial(c) == verify.starting_weights(c)
+    _, _, consent_id = someone_trained(run)
+    run.withdraw([consent_id])
+    run.coordinator.remediate()
+    assert audit(run).ok, failing(audit(run))
+
+
+# --- Noise
+
+
+def test_discrete_noise_has_the_right_shape():
+    for sigma in (3.0, 4096.0):
+        v = discrete_gaussian(b"k" * 32, 200_000, sigma)
+        assert v.dtype == np.int64
+        assert abs(v.mean()) < 4 * sigma / 200_000**0.5
+        assert v.std() == pytest.approx(sigma, rel=0.01)
+    assert np.mean(np.abs(v) <= sigma) == pytest.approx(0.6827, abs=0.005)
+
+
+# --- Someone goes offline
+
+
+def go_offline(provider, *methods):
+    def gone(*args):
+        raise Offline(provider.name)
+    for m in methods or ("ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted"):
+        setattr(provider, m, gone)
+
+
+def test_training_goes_on_without_one_provider(make_run):
+    run = make_run(train=False)
+    real, calls = run.providers[2].contribute, []
+
+    def flaky(*args):
+        calls.append(1)
+        if len(calls) > 3:
+            go_offline(run.providers[2], "ping", "contribute", "evaluate")
+            raise Offline("hospital-c")
+        return real(*args)
+
+    run.providers[2].contribute = flaky
+    run.coordinator.train()
+    run.coordinator.release()
+    sizes = [len(e["receipts"]) for e in run.coordinator.log if e["type"] == "Round"]
+    assert sizes[:3] == [3, 3, 3] and set(sizes[3:]) == {2}
+    assert audit(run).ok, failing(audit(run))
+
+
+def test_two_providers_down_stops_training(make_run):
+    run = make_run(train=False)
+    for p in run.providers[1:]:
+        go_offline(p)
+    with pytest.raises(TrainingError, match="too few providers"):
+        run.coordinator.train()
+
+
+def test_withdrawal_while_a_provider_is_offline_pauses_everything(make_run):
+    run = make_run()
+    _, _, consent_id = someone_trained(run)
+    gone = run.providers[2]
+    go_offline(gone)
+    assert run.coordinator.model()  # nothing changed, so the last answer still holds
+    with pytest.raises(TrainingError, match="offline"):
+        run.withdraw([consent_id])
+    with pytest.raises(TrainingError):
+        run.coordinator.model()
+    for m in ("ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted"):
+        delattr(gone, m)
+    run.coordinator.remediate()
+    assert len(run.coordinator.model()) == 2 and audit(run).ok
+
+
+def test_consent_manager_refuses_a_forked_or_late_log(make_run):
+    run = make_run(train=False)
+    with pytest.raises(ConsentError, match="does not continue"):
+        run.manager.record(1, "0" * 64)
+    seq = run.manager.latest()[0]["seq"]
+    run.manager.publish()
+    assert run.manager.record(2, "0" * 64, seq) is False
+
+
+def test_a_stop_between_registering_and_saving_is_repaired(make_run):
+    from consenttrace.scenario import Run
+    run = make_run(train=False)
+    co = run.coordinator
+    real = co.store.put
+    co.store.put = lambda kind, *a: (_ for _ in ()).throw(KeyboardInterrupt()) if kind == "log" else real(kind, *a)
+    with pytest.raises(KeyboardInterrupt):
+        co._append({"type": "Start", "contract": "again"})
+    co.store.put = real
+    again = Run(run.folder.parent, "health", run.test_clock)
+    assert again.coordinator.log[-1]["contract"] == "again" and len(again.coordinator.log) == 2
     again.close()

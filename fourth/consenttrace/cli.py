@@ -1,4 +1,4 @@
-"""Command line: python -m consenttrace <demo|serve|export>"""
+"""Command line: python -m consenttrace <demo|serve|export|party>"""
 
 import argparse
 import json
@@ -7,78 +7,109 @@ import sys
 import time
 from pathlib import Path
 
-from . import bundle, verify
+from . import bundle, compliance, verify
 from .demo_data import SCENARIOS
-from .scenario import Run
+from .remote import run_party
+from .scenario import NETWORK, Run
 
 
-def build(folder, name, limit=None, quiet=False):
-    say = (lambda *a: None) if quiet else print
-    run = Run(folder, name)
+def build(folder, name, limit=None, separate=False, network=False):
+    run = Run(folder, name, separate=separate)
     if run.ready:
         return run
     if run.coordinator.log:
         run.close()  # a half-finished set-up: start that scenario again
         shutil.rmtree(Path(folder) / name)
-        run = Run(folder, name)
+        run = Run(folder, name, separate=separate)
     started = time.time()
-    say(f"[{name}] rows: {run.set_up(limit)}")
+    print(f"[{name}] rows: {run.set_up(limit, NETWORK if network else None)}", flush=True)
     for p in run.providers:
-        say(f"[{name}] {p.name}: {json.dumps(p.store.get('meta', 'intake'))}")
+        counts = p.summary(run.manager.latest()[1])["intake"]
+        print(f"[{name}] {p.name}: {counts['admitted']} of {counts['received']} records let in")
     run.coordinator.train()
     run.coordinator.synthesise()
     release = run.coordinator.release()
-    say(f"[{name}] released in {time.time() - started:.1f}s: AUC {release['auc']}, "
-        f"epsilon {release['epsilon']:.2f}")
+    print(f"[{name}] released in {time.time() - started:.1f}s: AUC {release['auc']}, "
+          f"epsilon {release['epsilon']:.2f}", flush=True)
     return run
 
 
 def export(run, out):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    bundle.write(out / "audit.json.gz", bundle.audit_bundle(run.coordinator, run.manager))
-    bundle.write(out / "trust.json", bundle.trust_file(run.coordinator, run.manager))
+    bundle.write(out / "audit.json.gz", bundle.audit_bundle(run))
+    bundle.write(out / "trust.json", bundle.trust_file(run))
+    (out / "compliance.md").write_text(compliance.markdown(run), encoding="utf-8")
     return out
 
 
+def demo(run, out):
+    def check():
+        export(run, out)
+        return verify.main([str(out / "audit.json.gz"), "--trust", str(out / "trust.json")])
+
+    print("\n--- An auditor checks the evidence ---")
+    check()
+    provider = run.providers[0]
+    entry = run.coordinator.lineage()[0][5]
+    unit = provider.evidence([bundle.step_key(entry)])["leaves"]["0"]
+    print("\n--- One person withdraws, and the trainer does nothing. The check fails ---")
+    run.manager.revoke([unit["consentId"]])
+    check()
+    print("\n--- The trainer takes the touched parts out of use. The rest keeps serving ---")
+    run.coordinator.react()
+    check()
+    print("\n--- The touched part is rebuilt without that person ---")
+    print(json.dumps(run.coordinator.remediate()))
+    return check()
+
+
 def main(argv=None):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # older Windows consoles
     parser = argparse.ArgumentParser(prog="consenttrace")
-    parser.add_argument("command", choices=["demo", "serve", "export"])
+    parser.add_argument("command", choices=["demo", "serve", "export", "party"])
     parser.add_argument("--data", default="workspace", help="folder for the parties' stores")
     parser.add_argument("--scenario", choices=list(SCENARIOS), default="health")
     parser.add_argument("--limit", type=int, help="use fewer people")
-    parser.add_argument("--port", type=int, default=8740)
     parser.add_argument("--out", default="evidence")
+    parser.add_argument("--network", action="store_true", help="train a small neural network")
+    parser.add_argument("--one-process", action="store_true",
+                        help="run every party inside one program")
+    parser.add_argument("--open", action="store_true", help="open the dashboard in a browser")
+    parser.add_argument("--port", type=int, default=8740)
+    party = parser.add_argument_group("party", "run one provider or the consent manager alone")
+    party.add_argument("--kind", choices=["provider", "manager"])
+    party.add_argument("--name")
+    party.add_argument("--store")
+    party.add_argument("--peers", help="JSON file: the public key allowed for each role")
+    party.add_argument("--host", default="127.0.0.1")
+    party.add_argument("--cert")
+    party.add_argument("--key")
+    party.add_argument("--follow-parent", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
-    if args.command == "serve":
-        from .server import serve
-        runs = {name: build(args.data, name, args.limit) for name in SCENARIOS}
-        return serve(runs, args.port)
+    if args.command == "party":
+        if not (args.kind and args.name and args.store and args.peers):
+            parser.error("party needs --kind, --name, --store and --peers")
+        return run_party(args)
 
-    run = build(args.data, args.scenario, args.limit)
-    if args.command == "export":
-        out = export(run, args.out)
-        print(f"wrote {out}/audit.json.gz and {out}/trust.json")
+    names = list(SCENARIOS) if args.command == "serve" else [args.scenario]
+    runs = {}
+    try:
+        for name in names:
+            runs[name] = build(args.data, name, args.limit, not args.one_process, args.network)
+        run = runs[names[0]]
+        if args.command == "serve":
+            from .server import serve
+            return serve(runs, args.port, args.open)
+        if args.command == "demo":
+            return demo(run, Path(args.out))
+        print(f"wrote the evidence to {export(run, args.out)}")
         return 0
-
-    out = export(run, args.out)
-    print("\n--- An auditor checks the evidence ---")
-    verify.main([str(out / "audit.json.gz"), "--trust", str(out / "trust.json")])
-    provider = run.providers[0]
-    unit = provider.leaves("0/5/0")[0]["unit"]
-    print("\n--- One person withdraws, and the trainer does nothing. The check fails ---")
-    run.manager.revoke([provider.artefacts()[unit]["consentId"]])
-    export(run, out)
-    verify.main([str(out / "audit.json.gz"), "--trust", str(out / "trust.json")])
-    print("\n--- The trainer takes the touched parts out of use. The rest keeps serving ---")
-    run.coordinator.react()
-    export(run, out)
-    verify.main([str(out / "audit.json.gz"), "--trust", str(out / "trust.json")])
-    print("\n--- The touched part is rebuilt without that person ---")
-    print(json.dumps(run.coordinator.remediate()))
-    export(run, out)
-    return verify.main([str(out / "audit.json.gz"), "--trust", str(out / "trust.json")])
+    finally:
+        for run in runs.values():
+            run.close()
 
 
 if __name__ == "__main__":

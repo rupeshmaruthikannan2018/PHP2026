@@ -1,50 +1,134 @@
 """Sets up a complete run: the parties, their contract, the consents and the data."""
 
+import json
 import random
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .auditor import Auditor
 from .consent import TRAINING_PURPOSE, ConsentManager
 from .contract import sign_contract
-from .coordinator import Coordinator
-from .crypto import sha
+from .coordinator import Coordinator, Offline
+from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
-from .provider import Provider
+from .notice import TEXT, build_notice
+from .provider import Provider, valid_value
+from .remote import LocalParty, Remote, role_signer
+from .rights import RightsDesk
 from .store import Store
 
 DAY = 86400
+IST = timezone(timedelta(hours=5, minutes=30))
+CONSENT_DAYS = 365
 
 DEFAULTS = {
+    "model": {"kind": "logistic"},
     "training": {"shards": 4, "rounds": 60, "learningRate": 2.0, "l2": 0.0005,
-                 "fixedPoint": 2**24},
+                 "fixedPoint": 1024, "minProviders": 2},
     "privacy": {"unit": "one person's consent at one provider", "clip": 1.0,
                 "noiseMultiplier": 4.0, "sampleRate": 0.1, "delta": 1e-5, "epsilonCap": 3.0},
     "synthetic": {"bins": 12, "rows": 2000, "noiseMultiplier": 8.0},
-    "consent": {"maxListAgeSeconds": 300, "clockSkewSeconds": 2},
+    "consent": {"maxListAgeSeconds": 300, "clockSkewSeconds": 2, "rebuildWithinDays": 30},
+    # Rule 8(3) of the DPDP Rules: keep data and logs for a year. Zero days means erase at once.
+    "retention": {"days": 365, "basis": "DPDP Rules 2025, rule 8(3)"},
+    # Section 9 of the Act. The health exemption covers a child's treatment, not AI training.
+    "children": {"allowed": False},
+    "rights": {"answerWithinDays": 90, "contact": "privacy-officer@example.com"},
+    "fairness": {"minPeople": 40, "maxGap": 0.1},
+    "dataLocation": "India",
 }
+# A small network has far more weights than the logistic model, so it needs bigger batches.
+NETWORK = {"model": {"kind": "network", "hidden": 6, "seed": "consenttrace"},
+           "training": {"learningRate": 1.5}}
+
+
+class NotPossible(Exception):
+    pass
 
 
 class Run:
-    """One scenario on disk. Every party keeps its own store."""
+    """One project on disk. Every party keeps its own store.
 
-    def __init__(self, folder, scenario, clock=time.time):
+    With `separate`, the consent manager and each provider run as their own process and are
+    reached only by signed messages. `parties` instead points to ones on other computers:
+    {name: {"url": ..., "key": ..., "ca": ...}}.
+    """
+
+    def __init__(self, folder, scenario, clock=time.time, separate=False, parties=None):
         self.scenario = scenario
         self.spec = SCENARIOS[scenario]
         self.folder = Path(folder) / scenario
         self.folder.mkdir(parents=True, exist_ok=True)
         self.clock = lambda: round(clock(), 3)
-        self.stores = {}
-        self.manager = ConsentManager("consent-manager", self._store("consent-manager"), self.clock)
-        self.providers = [Provider(n, self._store(n), self.clock) for n in self.spec["providers"]]
+        self.stores, self.processes = {}, {}
         self.coordinator = Coordinator(self.spec["consumer"], self._store("consumer"), self.clock)
-        self.coordinator.connect(self.manager, self.providers)
+        self.auditor = Auditor("data-auditor", self._store("data-auditor"), self.clock)
+        self.custodian = Custodian(self._store("retention-officer"), self.clock)
+        self.desk = RightsDesk(self._store("rights-desk"), self.clock)
+        if separate or parties:
+            self._join(parties)
+        else:
+            self.manager = ConsentManager(
+                "consent-manager", self._store("consent-manager"), self.clock)
+            self.providers = [Provider(n, self._store(n), self.clock)
+                              for n in self.spec["providers"]]
+            self.auditor.providers = {p.name: p for p in self.providers}
+            self.coordinator.connect(self.manager, self.providers, self.auditor)
 
     def _store(self, name):
         self.stores[name] = Store(self.folder / f"{name}.db")
         return self.stores[name]
 
+    def _join(self, parties):
+        store = self._store("operator")
+        signers = {"trainer": self.coordinator.signer, "auditor": self.auditor.signer,
+                   "desk": role_signer(store, "desk"), "officer": role_signer(store, "officer")}
+        self.peers = self.folder / "peers.json"
+        self.peers.write_text(json.dumps({r: s.public for r, s in signers.items()}),
+                              encoding="utf-8")
+        self._where = {}
+        for name in ["consent-manager", *self.spec["providers"]]:
+            kind = "manager" if name == "consent-manager" else "provider"
+            if parties:
+                self._where[name] = (kind, parties[name]["url"], parties[name]["key"],
+                                     parties[name].get("ca"))
+            else:
+                self.start_party(name)
+        self._check_keys()
+
+        def reach(name, roles):
+            kind, url, key, ca = self._where[name]
+            return Remote(kind, name, url, key, {r: signers[r] for r in roles}, ca)
+
+        names = self.spec["providers"]
+        self.manager = reach("consent-manager", ("auditor", "desk"))
+        self.providers = [reach(n, ("auditor", "desk", "officer")) for n in names]
+        self.auditor.providers = {n: reach(n, ("auditor",)) for n in names}
+        self.coordinator.connect(reach("consent-manager", ("trainer",)),
+                                 [reach(n, ("trainer",)) for n in names], self.auditor)
+
+    def start_party(self, name):
+        kind = "manager" if name == "consent-manager" else "provider"
+        port = self.processes[name].port if name in self.processes else 0  # keep its address
+        party = LocalParty(kind, name, self.folder / f"{name}.db", self.peers, port)
+        self.processes[name] = party
+        self._where[name] = (kind, party.url, party.key, None)
+
+    def _check_keys(self):
+        """After a restart, every party must still hold the key named in the contract."""
+        contract = self.coordinator.contract
+        if contract:
+            keys = {p["id"]: p["key"] for p in contract["providers"]}
+            keys["consent-manager"] = contract["consentManager"]["key"]
+            for name, (_, _, key, _) in self._where.items():
+                if keys[name] != key:
+                    raise NotPossible(f"{name} no longer has the key in the contract")
+
     def close(self):
+        for party in self.processes.values():
+            party.stop()
         for store in self.stores.values():
             store.close()
 
@@ -52,44 +136,72 @@ class Run:
     def ready(self):
         return self.coordinator.last_release() is not None
 
+    def provider(self, name):
+        return next(p for p in self.providers if p.name == name)
+
+    def fresh_list(self):
+        """The current withdrawal list, signed again if it is getting old."""
+        head, bits = self.manager.latest()
+        if self.clock() - head["issuedAt"] > self.coordinator.contract["consent"][
+                "maxListAgeSeconds"] / 2:
+            self.manager.publish()
+            head, bits = self.manager.latest()
+        return head, bits
+
+    # --- Setting up
+
     def terms(self, people, overrides=None):
         s, overrides = self.spec, overrides or {}
-        parts = {k: {**v, **overrides.get(k, {})} for k, v in DEFAULTS.items()}
+        parts = {k: {**v, **overrides.get(k, {})} if isinstance(v, dict) else overrides.get(k, v)
+                 for k, v in DEFAULTS.items()}
         # Set from the agreed size of the project, not from a count of the data.
         parts["training"].setdefault("lotSize", round(
             people * 0.7 * parts["privacy"]["sampleRate"] / parts["training"]["shards"], 3))
+        parts["retention"]["officerKey"] = self.custodian.public
+        parts["fairness"]["groups"] = s["groups"]
         fields = [f["name"] for f in s["features"]] + [s["label"]["name"], "note"]
         return {
-            "type": "ElectronicContract", "version": "1.0",
+            "type": "ElectronicContract", "version": "2.0",
             "id": f"{self.scenario}-{secrets.token_hex(4)}", "createdAt": self.clock(),
             "title": s["title"],
             "purpose": {"code": TRAINING_PURPOSE, "text": s["purpose"]},
             "consumer": {"id": s["consumer"], "key": self.coordinator.signer.public},
             "providers": [p.identity() for p in self.providers],
-            "consentManager": {"id": self.manager.name, "key": self.manager.public},
+            "consentManager": {"id": "consent-manager", "key": self.manager.public},
+            "auditor": {"id": self.auditor.name, "key": self.auditor.signer.public},
             "features": s["features"], "label": s["label"], "consentFields": sorted(fields),
-            "model": "logistic regression, mean of the shard models", **parts,
+            **parts,
         }
 
     def set_up(self, limit=None, overrides=None, seed=7):
         """Sign the contract, collect consents, and ingest. Returns where the rows came from."""
         rows, origin = load_rows(self.scenario, limit, seed)
-        terms = self.terms(len(rows), overrides)
-        signers = {p.name: p.signer for p in self.providers}
-        signers[self.spec["consumer"]] = self.coordinator.signer
-        contract = sign_contract(terms, signers)
+        contract = self._sign(self.terms(len(rows), overrides))
         for provider in self.providers:
             provider.accept(contract)
+        self.manager.publish()
         self.coordinator.start(contract)
         self._ingest(rows, contract, random.Random(seed))
         self.coordinator.store.put("meta", "origin", {"rows": origin, "people": len(rows)})
         return origin
 
+    def _sign(self, terms):
+        contract = sign_contract(terms, {self.spec["consumer"]: self.coordinator.signer,
+                                         self.auditor.name: self.auditor.signer})
+        for provider in self.providers:
+            contract["signatures"][provider.name] = provider.sign_terms(terms)
+        return contract
+
+    def notice(self, provider, language):
+        contract = self.coordinator.contract
+        until = datetime.fromtimestamp(self.clock() + CONSENT_DAYS * DAY, IST)
+        return build_notice(self.spec, contract, provider, language, until.strftime("%d-%m-%Y"))
+
     def _ingest(self, rows, contract, rng):
         now = self.clock()
         requests, slots, revoke = [], [], []
-        notice = {"id": "notice-1", "language": "en", "hash": sha(
-            f"We ask to use these fields to: {contract['purpose']['text']}".encode())}
+        notices = {(p.name, lang): self.manager.add_notice(self.notice(p.name, lang))
+                   for p in self.providers for lang in TEXT}
         intake = {p.name: [] for p in self.providers}
         for i, record in enumerate(rows):
             person = make_identity(rng)
@@ -104,14 +216,15 @@ class Run:
             request = {
                 "provider": name, "consumer": contract["consumer"]["id"],
                 "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
-                "fields": contract["consentFields"], "created_at": now - 30 * DAY,
-                "expires_at": now + 335 * DAY, "notice": notice, "adult": age >= 18}
+                "fields": contract["consentFields"], "created_at": now - DAY,
+                "expires_at": now + CONSENT_DAYS * DAY,
+                "notice": notices[name, rng.choice(list(TEXT))], "adult": age >= 18}
             if kind < 0.08:
                 request["purpose"] = "CAREMGT" if self.scenario == "health" else "LOANSERVICE"
             elif kind < 0.11:
                 request["fields"] = contract["consentFields"][1:]
             elif kind < 0.13:
-                request["expires_at"] = now - DAY
+                request["expires_at"] = now - 60
             elif kind < 0.15:
                 revoke.append(len(requests))
             requests.append(request)
@@ -123,3 +236,84 @@ class Run:
         head, bits = self.manager.latest()
         for provider in self.providers:
             provider.ingest(intake[provider.name], head, bits)
+
+    # --- What people can do
+
+    def enrol(self, provider, language, agree, values, name, note, adult):
+        """One person's answer to the notice. Returns the consent ID, or None if they said no."""
+        contract = self.coordinator.contract
+        known = {p.name for p in self.providers}
+        if provider not in known or language not in TEXT or not name.strip():
+            raise NotPossible("please fill in every field")
+        shown = self.manager.add_notice(self.notice(provider, language))
+        if not agree:
+            self.manager.refuse(provider, shown)
+            return None
+        if not adult:
+            raise NotPossible("only adults can take part in this project")
+        for f in [*contract["features"], contract["label"]]:
+            if "fromNote" not in f and not valid_value(values.get(f["name"]), f):
+                raise NotPossible(f"please check the value for {f['name']}")
+        age = values.get("age", values.get("Age"))
+        if age is not None and age < 18:
+            raise NotPossible("only adults can take part in this project")
+        now = self.clock()
+        consent = self.manager.issue_many([{
+            "provider": provider, "consumer": contract["consumer"]["id"],
+            "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
+            "fields": contract["consentFields"], "created_at": now,
+            "expires_at": now + CONSENT_DAYS * DAY, "notice": shown, "adult": True}])[0]
+        row = {"identity": {"name": name}, "record": values, "note": note, "consent": consent}
+        report = self.provider(provider).ingest([row], *self.fresh_list())
+        if consent["consentId"] not in self.provider(provider).consent_ids():
+            self.manager.revoke([consent["consentId"]])
+            self.coordinator.react()
+            why = "the note looks like it holds an ID number" if report else "it was refused"
+            raise NotPossible(f"the record was not taken in: {why}")
+        return consent["consentId"]
+
+    def withdraw(self, consent_ids):
+        self.manager.revoke(consent_ids)
+        return self.coordinator.react()
+
+    def request(self, kind, consent_id, text="", changes=None):
+        """Handle a rights request. What can be done by the system is done at once."""
+        consent = self.manager.artefact(consent_id)
+        if consent is None:
+            raise NotPossible("no such consent")
+        provider, unit = self.provider(consent["dataProvider"]), consent["principal"]["ref"]
+        answer = None
+        if kind == "access":
+            answer = "Shown on this page."
+        elif kind == "correction":
+            provider.correct(unit, changes or {})
+            text = "Changed: " + ", ".join(sorted(changes or {}))
+            answer = "Corrected. New training uses the corrected record."
+        elif kind == "erasure":
+            self.withdraw([consent_id])
+            answer = "Withdrawn. The record is out of use."
+        days = self.coordinator.contract["rights"]["answerWithinDays"]
+        return self.desk.open(kind, consent_id, text, days, answer)
+
+    def access(self, consent_id):
+        """Section 11: a person's data, what was done with it, and who received what."""
+        consent = self.manager.artefact(consent_id)
+        contract = self.coordinator.contract
+        provider, unit = self.provider(consent["dataProvider"]), consent["principal"]["ref"]
+        return {
+            "record": provider.record_of(unit), "custody": provider.custody(unit),
+            "requests": self.desk.requests(consent_id),
+            "sharedWith": [
+                {"who": contract["consumer"]["id"],
+                 "what": "Combined and blurred model updates. Never the record."},
+                {"who": contract["auditor"]["id"],
+                 "what": "The de-identified record, at the provider, to check the training."},
+                {"who": "consent-manager", "what": "The consent. Never the record."}]}
+
+    def breach(self, provider, facts):
+        held = self.provider(provider).consent_ids()
+        return self.desk.report_breach(
+            provider, facts, held, self.coordinator.contract["rights"]["contact"])
+
+
+__all__ = ["Offline", "Run", "NotPossible", "DEFAULTS", "NETWORK"]

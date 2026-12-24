@@ -74,6 +74,16 @@ code { font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhe
 .bad-t { color: var(--bad); font-weight: 600; }
 .pair { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; margin: 10px 0; }
 .pair dt { color: var(--muted); } .pair dd { margin: 0; overflow-wrap: anywhere; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px 18px; margin: 12px 0; }
+.form label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); align-content: start; }
+.form input, .form select, textarea { color: var(--ink); width: 100%; }
+textarea { font: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-height: 76px; }
+.wide { grid-column: 1 / -1; }
+.tick { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; }
+.tick input { margin-top: 5px; }
+.notice { border-left: 3px solid var(--blue); padding-left: 16px; margin: 14px 0; }
+.notice h3 { margin-top: 0; font-size: 16px; }
+pre { white-space: pre-wrap; font: inherit; font-size: 14px; background: var(--bg); padding: 12px; border-radius: 6px; margin: 8px 0; }
 #error { background: var(--bad-tint); }
 @media (max-width: 560px) {
   main, header > div { padding-inline: 14px; }
@@ -90,6 +100,7 @@ code { font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhe
   <select id="run" aria-label="Project"></select>
   <nav id="nav">
     <button data-tab="overview">Overview</button><button data-tab="consents">Consents</button>
+    <button data-tab="join">Take part</button><button data-tab="duties">Duties</button>
     <button data-tab="evidence">Evidence</button><button data-tab="rules">Rules</button>
   </nav>
 </div></header>
@@ -104,7 +115,7 @@ sessionStorage.setItem("token", token);
 history.replaceState(null, "", location.pathname);
 const view = document.getElementById("view"), runBox = document.getElementById("run");
 let S = null, run = "health", tab = "overview", picked = null, person = null, found = null,
-    query = "", onlyGone = false, report = null, drills = null, note = "";
+    lang = "en", at = "", notice = null, joined = "", duties = null, rules = null, query = "", onlyGone = false, report = null, drills = null, note = "";
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -145,12 +156,16 @@ async function load() { S = await api("/api/state"); draw(); }
 
 // ---- Overview
 function statusCard() {
+  const away = S.parties.filter(p => !p.online);
+  if (!S.known) return h("section", { class: "status bad" },
+    h("div", {}, h("strong", {}, "No model is in use"),
+      `${away.map(p => p.name).join(" and ")} is offline, so the consents behind the model cannot be confirmed.`), startAgain(away));
   const waiting = S.shards.filter(s => s.cells.some(c => c.bad)), used = S.shards.filter(s => s.inUse);
-  const total = S.shards.length;
+  const total = S.shards.length, due = S.rebuildBy ? ` Rebuild by ${day(S.rebuildBy)}.` : "";
   if (waiting.length) return h("section", { class: "status bad" },
     h("div", {}, h("strong", {}, `Withdrawn consent found in ${plural(waiting.length, "model part")}`),
-      used.length ? `${waiting.length > 1 ? "The records are erased and those parts are" : "The record is erased and that part is"} out of use. The other ${used.length} of ${total} still answer.`
-                  : "The records are erased. No model is in use until it is rebuilt."),
+      used.length ? `${waiting.length > 1 ? "The records and those parts are" : "The record and that part are"} out of use. The other ${used.length} of ${total} still answer.${due}`
+                  : "The records are out of use. No model is in use until it is rebuilt."),
     h("button", { class: "act", onclick: e => busy(e.target, "Rebuilding…", async () => {
       const r = await api("/api/rebuild", {}, {});
       const parts = Object.keys(r.rebuilt).length;
@@ -164,8 +179,23 @@ function statusCard() {
       note || (missing ? `${missing} of ${total} parts were dropped when the privacy budget ran out.`
                        : `Checked against revocation list ${S.list.seq}, signed ${when(S.list.at)}.`)),
     h("button", { class: "plain", onclick: e => busy(e.target, "Withdrawing…", async () => {
-      note = ""; report = null; await api("/api/withdraw", {}, { random: 1 }); await load();
+      note = ""; report = null; await api("/api/try", {}, {}); await load();
     }) }, "Try it: one random person withdraws"));
+}
+function startAgain(away) {
+  return S.separate && away.length > 0 && h("button", { class: "act", onclick: e => busy(e.target, "Starting…", async () => {
+    for (const p of away) await api("/api/restart", {}, { party: p.name });
+    await load();
+  }) }, "Start again");
+}
+function partyList() {
+  const away = S.parties.filter(p => !p.online);
+  return h("section", {}, h("div", { class: "row", style: "justify-content:space-between" },
+    h("h2", {}, "Who is connected"), startAgain(away)),
+    h("p", { class: "muted" }, S.separate ? "Each one runs as its own program with its own keys and storage. If one stops, training goes on with the rest." :
+      "All of them run inside one program in this mode."),
+    h("div", { class: "row", style: "gap:8px 22px" }, S.parties.map(p =>
+      h("span", { class: p.online ? "" : "bad-t" }, p.online ? h("span", { class: "ok-t" }, "✓ ") : "✕ ", p.name, p.online ? "" : " is offline"))));
 }
 function stats() {
   const people = S.shards.flatMap(s => s.cells).reduce((a, c) => a + c.people, 0);
@@ -174,7 +204,7 @@ function stats() {
   return h("div", { class: "stats" },
     stat(n(batches), "training steps behind the model"),
     stat(n(people), "uses of a record, each tied to a consent"),
-    stat(`${n(S.consents.admitted - S.consents.withdrawn)}`, `live consents, ${n(S.consents.withdrawn)} withdrawn since`),
+    stat(n(S.consents.inUse), `records in use, ${n(S.consents.withdrawn)} withdrawn since`),
     stat(S.release && S.release.auc != null ? S.release.auc.toFixed(3) : "–", "AUC on held-out people at the last release"));
 }
 function batchMap() {
@@ -202,18 +232,12 @@ function batchMap() {
 }
 function batchDetail() {
   if (!picked) return null;
-  const b = picked, all = b.parts.flatMap(p => p.people.map(x => ({ ...x, provider: p.receipt.provider })));
+  const b = picked, all = b.parts.flatMap(p => p.people);
   all.sort((x, y) => y.withdrawn - x.withdrawn);
-  const out = h("span", { class: "small", role: "status" });
+  const ok = b.parts.every(p => p.confirmed);
   return h("section", { id: "batch" },
-    h("div", { class: "row", style: "justify-content:space-between" },
-      h("h2", {}, `Part ${b.shard}, step ${b.round}`),
-      h("div", { class: "row" }, out, h("button", { class: "plain", onclick: e => busy(e.target, "Recomputing…", async () => {
-        const r = Object.values(await api("/api/recompute", {}, { shard: b.shard, round: b.round }));
-        out.className = "small " + (r.includes(false) ? "bad-t" : r.includes(null) ? "muted" : "ok-t");
-        out.textContent = r.includes(false) ? "✕ Does not match the receipt" :
-          r.includes(null) ? "A record in this step has been erased" : "✓ Same result from the sealed records";
-      }) }, "Recompute from sealed records"))),
+    h("h2", {}, `Part ${b.shard}, step ${b.round}`),
+    h("p", { class: ok ? "ok-t" : "muted" }, ok ? "✓ The independent auditor redid this step and got the same result" : "The auditor has not checked this step yet. It must before the next release."),
     h("dl", { class: "pair small" },
       h("dt", {}, "Ran"), h("dd", {}, `${when(b.at)}, log entry ${b.index}`),
       h("dt", {}, "Weights before"), h("dd", {}, h("code", {}, b.weightsIn)),
@@ -263,6 +287,14 @@ function budget() {
     h("p", { class: "muted", style: "margin-top:10px" },
       `Each rebuild spends more. When the budget cannot pay, the part is dropped instead. An auditor who reads these batch lists learns more than a model user: for them epsilon is ${S.auditorEpsilon.toFixed(2)}. So give the full evidence only to auditors.`));
 }
+function fairness() {
+  const groups = Object.entries(S.release.groups);
+  if (!groups.length) return null;
+  return h("section", {}, h("h2", {}, "Is it fair?"),
+    h("p", { class: S.release.fair ? "ok-t" : "bad-t" }, S.release.fair ? "✓ No group is scored much worse than another" : "✕ The gap between groups is wider than the contract allows"),
+    h("p", { class: "muted" }, `AUC on held-out people at the last release. The contract allows a gap of ${S.contract.fairness.maxGap} within a feature.`),
+    groups.map(([k, v]) => h("div", { class: "bar", title: `${k}: ${v}` }, h("span", {}, k), h("span", {}, h("i", { style: `width:${100 * v}%` })), h("span", {}, v.toFixed(3)))));
+}
 function history_() {
   return h("section", {}, h("h2", {}, "Recent events"),
     h("div", { class: "scroll" }, h("table", {}, S.log.map(e => h("tr", {}, h("td", { class: "muted" }, e.index),
@@ -290,26 +322,128 @@ function consents() {
 }
 function personCard() {
   const r = person.receipt, c = r.consent, live = r.uses.filter(u => u.inCurrentModel).length;
-  const gone = r.revokedAt != null;
-  return h("section", {}, h("div", { class: "row", style: "justify-content:space-between" },
+  const gone = r.revokedAt != null, own = person.access, where = own.custody;
+  const refresh = async () => { S = await api("/api/state"); person = await api("/api/person", { id: c.consentId }); await search(); draw(); };
+  const ask = (kind, extra) => async () => { note = ""; report = null; picked = null; await api("/api/request", {}, { kind, id: c.consentId, ...extra() }); await refresh(); };
+  const words = h("textarea", { "aria-label": "Your message", placeholder: "Write your grievance, or the name and contact of the person who may act for you" });
+  const send = kind => e => busy(e.target, "Sending…", ask(kind, () => ({ text: words.value })));
+  return [h("section", {}, h("div", { class: "row", style: "justify-content:space-between" },
       h("h2", {}, `Consent ${short(c.consentId)}`),
       h("div", { class: "row" },
         h("button", { class: "plain", onclick: () => save(new Blob([JSON.stringify(r)]), "my-receipt.json") }, "Download receipt"),
-        !gone && h("button", { class: "act", onclick: e => busy(e.target, "Withdrawing…", async () => {
-          note = ""; report = null; picked = null;
-          await api("/api/withdraw", {}, { ids: [c.consentId] }); S = await api("/api/state");
-          person = await api("/api/person", { id: c.consentId }); await search(); draw();
-        }) }, "Withdraw consent"))),
+        !gone && h("button", { class: "act", onclick: e => busy(e.target, "Withdrawing…", ask("erasure", () => ({}))) }, "Withdraw consent"))),
     h("p", { class: gone ? "bad-t" : "" }, gone ? `✕ Withdrawn ${when(r.revokedAt)}` : `Live until ${day(c.permission.expiresAt)}`),
     h("dl", { class: "pair" },
-      h("dt", {}, "Purpose"), h("dd", {}, `${S.contract.purpose.text} (${c.purpose})`),
-      h("dt", {}, "Shared by"), h("dd", {}, c.dataProvider), h("dt", {}, "Used by"), h("dd", {}, c.dataConsumer),
-      h("dt", {}, "Fields"), h("dd", {}, c.fields.join(", ")),
-      h("dt", {}, "Record"), h("dd", {}, r.recordHeld ? "Encrypted at the provider" : "Erased"),
-      h("dt", {}, "Training batches"), h("dd", {}, r.uses.length ? `${r.uses.length} in all, ${live} behind the current model or synthetic data` : "Never used in a batch")),
+      h("dt", {}, "Purpose"), h("dd", {}, S.contract.purpose.text),
+      h("dt", {}, "Notice shown"), h("dd", {}, `${r.notice.title} (${S.languages[r.notice.language]})`),
+      h("dt", {}, "Shared by"), h("dd", {}, c.dataProvider),
+      h("dt", {}, "Record"), h("dd", {}, where.state === "in use" ? "In use, encrypted at the provider" :
+        where.state === "sealed" ? `Out of use. A sealed copy is kept until ${day(where.until)} because the law requires it.` : "Erased"),
+      own.record && [h("dt", {}, "What it says"), h("dd", {}, Object.entries(own.record).map(([k, v]) => `${k} ${v ?? "not given"}`).join(", "))],
+      own.sharedWith.map(x => [h("dt", {}, x.who), h("dd", {}, x.what)]),
+      h("dt", {}, "Training batches"), h("dd", {}, r.uses.length ? `${r.uses.length} in all, ${live} behind the current model or synthetic data` : "Not used in a batch yet")),
     gone && live > 0 && h("p", {}, "The part that used this record is out of use. Open the overview to rebuild it without this person."),
-    h("p", { class: person.check.ok ? "ok-t" : "bad-t" }, person.check.ok ? "✓ This person's receipt checks out" : live && gone ? "Not finished: the old training steps are still on file until the rebuild" :
-      "✕ " + person.check.checks.flatMap(x => x.problems)[0]));
+    h("p", { class: person.check.ok ? "ok-t" : "bad-t" }, person.check.ok ? "✓ This person's receipt checks out" :
+      live && gone ? "Not finished: the old training steps are still on file until the rebuild" : "✕ " + person.check.checks.flatMap(x => x.problems)[0])),
+  h("section", {}, h("h2", {}, "This person's rights"),
+    own.record && correction(ask), h("h3", {}, "Raise a grievance or name someone to act for you"), words,
+    h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "plain", onclick: send("grievance") }, "Send grievance"),
+      h("button", { class: "plain", onclick: send("nomination") }, "Name this person")),
+    own.requests.length > 0 && requestTable(own.requests))];
+}
+function field(f, value) {
+  const choices = f.values || (f.min == null ? [0, 1] : null);
+  const label = v => f.values ? String(v) : v ? "Yes" : "No";
+  return choices ? h("select", { "data-name": f.name }, choices.map((v, i) => h("option", { value: i, selected: v === value }, label(v))))
+    : h("input", { "data-name": f.name, inputmode: "decimal", value: value ?? "" });
+}
+function readFields(box, fields) {
+  return Object.fromEntries([...box.querySelectorAll("[data-name]")].map(el => {
+    const f = fields.find(x => x.name === el.dataset.name), choices = f.values || (f.min == null ? [0, 1] : null);
+    return [f.name, choices ? choices[Number(el.value)] : el.value.trim() === "" ? null : Number(el.value)];
+  }));
+}
+function correction(ask) {
+  const fields = S.contract.features, pick = h("select", { "aria-label": "What is wrong" }, fields.map(f => h("option", { value: f.name }, f.name)));
+  const box = h("span", {}), show = () => box.replaceChildren(field(fields.find(f => f.name === pick.value), person.access.record[pick.value]));
+  pick.addEventListener("change", show); show();
+  return [h("h3", {}, "Correct a value"), h("div", { class: "row" }, pick, box,
+    h("button", { class: "plain", onclick: e => busy(e.target, "Saving…", ask("correction", () => ({ changes: readFields(box, fields) }))) }, "Correct"))];
+}
+function requestTable(items, desk) {
+  return h("div", { class: "scroll", style: "margin-top:14px" }, h("table", {},
+    h("tr", {}, ["Request", "Consent", "Answer by", "Answer"].map(t => h("th", {}, t))),
+    items.map(r => {
+      const words = h("input", { placeholder: "Write an answer", "aria-label": "Answer" });
+      return h("tr", {}, h("td", {}, r.kind[0].toUpperCase() + r.kind.slice(1), r.text && h("div", { class: "small muted" }, r.text)),
+        h("td", {}, h("code", {}, short(r.consentId))),
+        h("td", { class: r.late ? "bad-t" : "" }, r.answeredAt ? "Done" : day(r.due) + (r.late ? ", late" : "")),
+        h("td", {}, r.answer || (desk ? h("div", { class: "row" }, words, h("button", { class: "plain", onclick: e => busy(e.target, "Sending…", async () => {
+          await api("/api/answer", {}, { id: r.id, text: words.value }); await loadDuties(); draw(); }) }, "Answer")) : "Waiting")));
+    })));
+}
+
+// ---- Take part
+async function loadNotice() {
+  at = S.parties.some(p => p.name === at) ? at : S.parties[0].name;
+  notice = await api("/api/notice", { provider: at, language: lang });
+}
+function join() {
+  const fields = [...S.contract.features.filter(f => !f.fromNote), S.contract.label];
+  const pick = (value, items, set) => h("select", { onchange: e => busy(null, "", async () => { set(e.target.value); joined = ""; await loadNotice(); draw(); }) },
+    items.map(([k, v]) => h("option", { value: k, selected: k === value }, v)));
+  const name = h("input", {}), words = h("textarea", { placeholder: S.scenario === "health" ? "For example: Creatinine 1.1 mg/dL" : "For example: Monthly expenses 60" });
+  const adult = h("input", { type: "checkbox" }), agree = h("input", { type: "checkbox" });
+  const form = h("div", { class: "form" }, h("label", {}, "Name (used only to mask the note)", name),
+    fields.map(f => h("label", {}, f.meaning || f.name, field(f))), h("label", { class: "wide" }, "Note", words));
+  const send = yes => e => busy(e.target, "Saving…", async () => {
+    if (yes && !agree.checked) throw new Error("tick the box to agree, or choose No");
+    const r = await api("/api/enrol", {}, { provider: at, language: lang, agree: yes, adult: adult.checked,
+      name: yes ? name.value : "-", note: words.value, values: yes ? readFields(form, fields) : {} });
+    if (yes) { await load(); return openPerson(r.consentId); }
+    joined = "Your answer was recorded. Nothing about you was stored."; draw(); scrollTo(0, 0);
+  });
+  return [joined && h("section", { class: "status ok" }, joined), h("section", {}, h("h2", {}, "Take part in this project"),
+    h("p", { class: "muted" }, "This is what a person sees before deciding. Use made-up values here."),
+    h("div", { class: "row" }, h("label", { class: "row" }, "Language", pick(lang, Object.entries(S.languages), v => lang = v)),
+      h("label", { class: "row" }, "Asked by", pick(at, S.parties.map(p => [p.name, p.name]), v => at = v))),
+    notice && h("div", { class: "notice", lang }, h("h3", {}, notice.title), h("p", {}, notice.who),
+      h("b", {}, notice.itemsTitle), h("ul", {}, notice.items.map(i => h("li", {}, i))),
+      h("p", {}, h("b", {}, notice.useTitle), h("br"), notice.use),
+      [notice.how, notice.keep, notice.none, notice.rights, notice.contact, notice.board].map(t => h("p", {}, t))),
+    form, h("label", { class: "tick" }, adult, "I am 18 or older"),
+    h("label", { class: "tick" }, agree, "I have read the notice and agree to this use of my data"),
+    h("div", { class: "row" }, h("button", { class: "act", onclick: send(true) }, "Give consent"),
+      h("button", { class: "plain", onclick: send(false) }, "No, I do not agree")))];
+}
+
+// ---- Duties
+async function loadDuties() { duties = await api("/api/duties"); }
+function dutiesPage() {
+  const ask = { nature: "What happened, and when", extent: "How much data", place: "Where", consequences: "What it could mean for people",
+    measures: "What is being done", advice: "What people can do", cause: "Cause (can be added later)" };
+  const who = h("select", {}, S.parties.map(p => h("option", {}, p.name)));
+  const boxes = Object.fromEntries(Object.keys(ask).map(k => [k, h("textarea", {})]));
+  return [h("section", {}, h("h2", {}, "Requests from people"),
+      duties.requests.length ? requestTable(duties.requests, true) : h("p", { class: "muted" }, `None yet. Each one is due within ${S.contract.rights.answerWithinDays} days.`)),
+    duties.breaches.map(breachCard),
+    h("section", {}, h("h2", {}, "Report a data breach"),
+      h("p", { class: "muted" }, "Finds everyone affected, drafts the notices the law asks for, and tracks the deadlines. It does not send anything."),
+      h("div", { class: "form" }, h("label", {}, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
+      h("button", { class: "act", onclick: e => busy(e.target, "Preparing…", async () => {
+        await api("/api/breach", {}, { provider: who.value, facts: Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value])) });
+        await loadDuties(); draw(); scrollTo(0, 0);
+      }) }, "Prepare the notices"))];
+}
+function breachCard(b) {
+  return h("section", {}, h("h2", {}, `Breach at ${b.provider}`),
+    h("p", {}, `${plural(b.affected, "person", "people")} affected. Known since ${when(b.awareAt)}.`),
+    Object.entries(b.duties).map(([k, d]) => h("details", { style: "margin:10px 0" },
+      h("summary", {}, d.to, " · ", d.doneAt ? h("span", { class: "ok-t" }, `✓ Sent ${when(d.doneAt)}`) :
+        h("span", { class: b.late.includes(k) ? "bad-t" : "" }, d.within === "without delay" ? "Due now" : `Due ${when(d.due)}`), h("span", { class: "muted small" }, ` (${d.rule})`)),
+      h("pre", {}, b.letters[k]),
+      !d.doneAt && h("button", { class: "plain", onclick: e => busy(e.target, "Saving…", async () => {
+        await api("/api/duty", {}, { id: b.id, duty: k }); await loadDuties(); draw(); }) }, "I have sent this"))));
 }
 
 // ---- Evidence
@@ -333,7 +467,7 @@ function evidence() {
           h("td", {}, c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))),
           h("td", { class: "muted", style: "white-space:nowrap" }, n(c.count) + " checks"))))))),
     h("section", {}, h("h2", {}, "Try to cheat"),
-      h("p", { class: "muted" }, "Runs five kinds of tampering on a copy of the evidence. Your data is not changed."),
+      h("p", { class: "muted" }, "Runs six kinds of tampering on a copy of the evidence. Your data is not changed."),
       h("button", { class: "plain", onclick: e => busy(e.target, "Tampering…", async () => { drills = await api("/api/drill", {}, {}); draw(); }) }, "Run tamper tests"),
       drills && h("div", { class: "scroll", style: "margin-top:12px" }, h("table", {}, drills.map(d => h("tr", {},
         h("td", {}, d.title), h("td", { class: d.caught ? "ok-t" : "bad-t", style: "white-space:nowrap" }, d.caught ? "✓ Caught" : d.caught === null ? "Skipped" : "✕ Missed"),
@@ -341,23 +475,14 @@ function evidence() {
 }
 
 // ---- Rules
-const RULES = [
-  ["DPDP Act s.6(1), consent for a specified purpose", "Purpose, parties, fields and dates are checked at intake and again for every batch."],
-  ["DPDP Act s.6(4) and 6(6), withdrawal", "The next batch and the next answer already exclude the person's part. One action, no form."],
-  ["DPDP Act s.6(10), burden of proof", "Signed consent, notice hash and batch receipts, checkable offline."],
-  ["DPDP Act s.8(7), erasure", "The record and its key are deleted, and the model part is retrained without it."],
-  ["DPDP Act s.9, children", "A child's consent is refused unless a guardian is recorded. How the guardian was verified is not checked."],
-  ["DPDP Rules, rule 6, security", "Records are encrypted, each with its own key. Notes are masked, then discarded."],
-  ["DPDP Rules, rule 8(3), one year of logs", "Receipts hold no personal record, so they can stay after erasure. The rule also asks to keep the personal data itself for a year. How that fits with erasure on withdrawal needs a lawyer."],
-  ["DPDP Rules, First Schedule, consent manager", "Signs, tracks and revokes consent without seeing any record. Registration with the Board is outside this software."],
-  ["DEPA for AI Training (MeitY draft, October 2026)", "Signed electronic contract, data stays with the provider, differential privacy with a tracked budget, tamper-evident log. Secure hardware rooms are not included."],
-  ["RBI Account Aggregator directions", "The consent carries parties, purpose, dates and a signature, and can be logged, audited and revoked. Today's Account Aggregator consents do not have a purpose for AI training."],
-];
-function rules() {
-  return h("section", {}, h("h2", {}, "How this maps to the rules"),
+function rulesPage() {
+  const look = { "Built in": "ok-t", "Partly": "", "Yours to do": "bad-t" };
+  return h("section", {}, h("div", { class: "row", style: "justify-content:space-between" }, h("h2", {}, "How this maps to the rules"),
+      h("button", { class: "plain", onclick: e => busy(e.target, "Preparing…", async () => save(await api("/api/export", { file: "compliance.md" }), "compliance.md")) }, "Download report")),
     h("p", { class: "muted" }, "Evidence to support a compliance review. It is not legal advice or a certificate."),
-    h("div", { class: "scroll" }, h("table", {}, h("tr", {}, h("th", {}, "Rule"), h("th", {}, "What the system does, and what it leaves open")),
-      RULES.map(([a, b]) => h("tr", {}, h("td", { style: "min-width:190px" }, a), h("td", {}, b))))));
+    rules.map(([source, asks, status, text]) => h("div", { style: "border-top:1px solid var(--line);padding:12px 0" },
+      h("div", { class: "row", style: "justify-content:space-between" }, h("b", {}, source), h("span", { class: look[status] }, status === "Built in" ? "✓ " + status : status)),
+      h("div", { class: "muted small" }, asks), h("div", { style: "margin-top:4px;max-width:85ch" }, text))));
 }
 
 function draw() {
@@ -366,19 +491,24 @@ function draw() {
     if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
   const pages = {
-    overview: () => [statusCard(), stats(), batchMap(), batchDetail(), intake(), budget(),
+    overview: () => [statusCard(), stats(), batchMap(), batchDetail(), partyList(), intake(), h("div", { class: "two" }, budget(), fairness()),
       h("p", { class: "small muted" }, `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)],
-    consents, evidence, rules };
+    consents, join, evidence, duties: dutiesPage, rules: rulesPage };
   view.replaceChildren(...[pages[tab]()].flat(9).filter(Boolean));
 }
 runBox.addEventListener("change", () => busy(null, "", async () => {
-  run = runBox.value; picked = person = found = report = drills = null; note = query = "";
-  if (tab === "consents") await search();
-  await load();
+  run = runBox.value; picked = person = found = report = drills = notice = duties = rules = null; note = query = joined = "";
+  S = await api("/api/state"); await prepare(); draw();
 }));
+async function prepare() {
+  if (tab === "consents" && !found) await search();
+  if (tab === "join") await loadNotice();
+  if (tab === "duties") await loadDuties();
+  if (tab === "rules") rules = await api("/api/rules");
+}
 document.getElementById("nav").addEventListener("click", e => {
   const next = e.target.dataset.tab;
-  if (next) busy(null, "", async () => { tab = next; if (tab === "consents" && !found) await search(); draw(); });
+  if (next) busy(null, "", async () => { tab = next; await prepare(); draw(); });
 });
 busy(null, "", load);
 </script>

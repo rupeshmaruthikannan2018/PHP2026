@@ -6,6 +6,7 @@ specifications define no purpose for model training, so `AITRAIN` below is our e
 """
 
 import secrets
+import threading
 
 from .crypto import Signer, b64, digest, sha, verify
 
@@ -55,11 +56,23 @@ def refusal(artefact, contract, provider, now, use="federated"):
         return "fields"
     if use not in artefact["permission"]["uses"]:
         return "use"
-    if not artefact["principal"]["adult"] and not artefact["principal"]["guardian"]:
-        return "guardian"
+    if not artefact["principal"]["adult"]:
+        if not contract["children"]["allowed"]:
+            return "child"
+        if not guardian_verified(artefact["principal"]["guardian"]):
+            return "guardian"
     if not artefact["permission"]["validFrom"] <= now < artefact["permission"]["expiresAt"]:
         return "expired"
     return None
+
+
+# The ways rule 10 of the DPDP Rules 2025 allows a parent's identity and age to be checked.
+GUARDIAN_CHECKS = ("details already held", "details provided", "authorised token", "digital locker")
+
+
+def guardian_verified(guardian):
+    return bool(guardian and guardian.get("ref") and guardian.get("adult") is True
+                and guardian.get("verifiedBy") in GUARDIAN_CHECKS)
 
 
 def is_revoked(bits, index):
@@ -69,8 +82,9 @@ def is_revoked(bits, index):
 class ConsentManager:
     """Signs consent artefacts and publishes one signed revocation list for everybody.
 
-    Each new list head also signs the current length and hash of the training log. That
-    fixes the order of batches and revocations without trusting the trainer's clock.
+    The trainer must register every log entry here before it counts. That fixes the order
+    of batches and withdrawals: an entry is refused if the list it relies on has been
+    replaced, and each new list signs the log as it stood.
     """
 
     def __init__(self, name, store, clock, capacity=MIN_LIST_BITS):
@@ -89,15 +103,26 @@ class ConsentManager:
         self._artefacts = store.all("artefact")
         self._used = {a["statusIndex"] for a in self._artefacts.values()}
         self._heads = sorted(store.all("head").values(), key=lambda h: h["seq"])
-        self._anchor = lambda: None
+        self._anchor = store.get("meta", "anchor")
+        self._lock = threading.RLock()
 
     @property
     def public(self):
         return self.signer.public
 
-    def anchor_to(self, log_head):
-        """`log_head` returns the training log's {length, hash}, signed into each head."""
-        self._anchor = log_head
+    def record(self, length, entry_hash, seq=None):
+        """Register one log entry. False means a newer withdrawal list came first."""
+        with self._lock:
+            last = self._anchor
+            if last and last == {"length": length, "hash": entry_hash}:
+                return True  # a repeat after a lost reply
+            if length != (last["length"] if last else 0) + 1:
+                raise ConsentError("the training log does not continue from the last entry")
+            if seq is not None and seq != self._heads[-1]["seq"]:
+                return False
+            self._anchor = {"length": length, "hash": entry_hash}
+            self.store.put("meta", "anchor", self._anchor)
+            return True
 
     def _free_index(self):
         if len(self._used) >= self.capacity:
@@ -108,11 +133,32 @@ class ConsentManager:
                 self._used.add(index)
                 return index
 
+    def ping(self):
+        return self.name
+
+    def add_notice(self, notice):
+        """Keep the exact notice shown, under its hash."""
+        key = digest(notice)
+        self.store.put("notice", key, notice)
+        return {"id": notice["id"], "language": notice["language"], "hash": key}
+
+    def notices(self):
+        return self.store.all("notice")
+
+    def refuse(self, provider, notice):
+        """Record that someone said no. Consent managers must keep refusals too."""
+        self.store.put("refusal", secrets.token_hex(16),
+                       {"at": self.clock(), "provider": provider, "notice": notice})
+
+    def counts(self):
+        return {"given": len(self._artefacts), "refused": len(self.store.all("refusal")),
+                "withdrawn": len(self.revocations())}
+
     def issue_many(self, requests):
         """Sign a batch of consents. Each request is build_artefact's per-person arguments."""
-        out = []
+        out, shown = [], self.notices()
         for request in requests:
-            if not request.get("notice", {}).get("hash"):
+            if request.get("notice", {}).get("hash") not in shown:
                 raise ConsentError("a consent needs the notice that was shown")
             artefact = build_artefact(
                 manager=self.name, status_index=self._free_index(), **request)
@@ -123,6 +169,10 @@ class ConsentManager:
 
     def revoke(self, consent_ids):
         """Withdraw consents and publish a new head at once. Withdrawal is never undone."""
+        with self._lock:
+            return self._revoke(consent_ids)
+
+    def _revoke(self, consent_ids):
         unknown = [c for c in consent_ids if c not in self._artefacts]
         if unknown:
             raise ConsentError(f"unknown consent {unknown[0]}")
@@ -137,6 +187,10 @@ class ConsentManager:
         return self.publish()
 
     def publish(self):
+        with self._lock:
+            return self._publish()
+
+    def _publish(self):
         bits = bytes(self._bits)
         previous = self._heads[-1] if self._heads else None
         head = self.signer.sign({
@@ -146,7 +200,7 @@ class ConsentManager:
             "issuedAt": self.clock(),
             "listHash": sha(bits),
             "listBits": self.capacity,
-            "logAnchor": self._anchor(),
+            "logAnchor": self._anchor,
         })
         if not previous or previous["listHash"] != head["listHash"]:
             self.store.put("snapshot", head["listHash"], b64(bits))
@@ -157,7 +211,8 @@ class ConsentManager:
     def latest(self):
         """The newest head with its list. Everyone gets the same answer, so asking
         does not tell the consent manager whose data is being trained on."""
-        return self._heads[-1], bytes(self._bits)
+        with self._lock:
+            return self._heads[-1], bytes(self._bits)
 
     def heads(self):
         return list(self._heads)
@@ -167,6 +222,15 @@ class ConsentManager:
 
     def artefact(self, consent_id):
         return self._artefacts.get(consent_id)
+
+    def artefacts(self, consent_ids):
+        return {c: self._artefacts[c] for c in consent_ids if c in self._artefacts}
+
+    def withdrawn_ids(self):
+        return list(self.revocations())
+
+    def revoked_at(self, consent_id):
+        return (self.store.get("revocation", consent_id) or {}).get("at")
 
     def revocations(self):
         return self.store.all("revocation")

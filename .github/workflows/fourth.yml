@@ -1,0 +1,46 @@
+name: ConsentTrace (fourth)
+on:
+  push:
+    paths: ["fourth/**", ".github/workflows/fourth.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, python: "3.11"}
+          - {os: windows-latest, python: "3.13"}
+          - {os: ubuntu-latest, python: "3.13"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: fourth
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest tests
+      - name: Start file, whole story in the terminal
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          CONSENTTRACE_NO_PAUSE: "1"
+        run: call start.bat demo --limit 1500
+      - name: Dashboard in Microsoft Edge
+        if: runner.os == 'Windows'
+        env:
+          CONSENTTRACE_NO_PAUSE: "1"
+          PYTHONIOENCODING: utf-8
+        run: |
+          pip install playwright
+          python tests/browser_check.py --channel msedge -- cmd /c start.bat serve
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: windows-${{ matrix.python }}
+          path: fourth/shots

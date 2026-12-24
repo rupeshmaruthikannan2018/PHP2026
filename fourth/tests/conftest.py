@@ -47,8 +47,8 @@ def make_run(tmp_path, monkeypatch):
 @pytest.fixture
 def evidence(make_run):
     run = make_run()
-    return run, copy.deepcopy(bundle.audit_bundle(run.coordinator, run.manager)), \
-        bundle.trust_file(run.coordinator, run.manager)
+    return run, copy.deepcopy(bundle.audit_bundle(run)), \
+        bundle.trust_file(run)
 
 
 def someone_trained(run, shard=0):

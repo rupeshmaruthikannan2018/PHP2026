@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from conftest import someone_trained
-
 from consenttrace import bundle, verify
 from consenttrace.crypto import Signer, b64, digest, leaf_hash, merkle_root, unb64
 
@@ -73,25 +72,26 @@ def test_un_revoking(evidence):
 def test_training_after_revocation_and_citing_the_old_list(make_run):
     """Trainer and provider collude: they ignore a revocation and backdate the batch."""
     run = make_run(train=False)
+    victim = next(iter(run.providers[0]._artefacts.values()))
     old = run.manager.latest()
-    victim = next(iter(run.providers[0].artefacts().values()))
     stamp = old[0]["issuedAt"] + 0.001
     run.manager.revoke([victim["consentId"]])
-    co, real_latest = run.coordinator, run.manager.latest
+    co, real = run.coordinator, (run.manager.latest, run.manager.record)
     run.manager.latest = lambda: old
+    # The consent manager would refuse these entries. Suppose the trainer hides that.
+    run.manager.record = lambda *args: True
     for p in run.providers:
         p.clock = lambda: stamp
     co.train()
-    run.manager.latest = real_latest
-    b = bundle.audit_bundle(co, run.manager)
+    run.manager.latest, run.manager.record = real
     assert "Batches ran after the revocation list they cite, and before the next" in problems(
-        b, bundle.trust_file(co, run.manager))
+        bundle.audit_bundle(run), bundle.trust_file(run))
 
 
 def test_rewriting_history_after_the_fact(evidence):
     run, b, trust = evidence
     run.manager.publish()
-    b = copy.deepcopy(bundle.audit_bundle(run.coordinator, run.manager))
+    b = copy.deepcopy(bundle.audit_bundle(run))
     b["log"][3]["at"] += 0.001
     resign_log(run, b, 3)
     assert problems(b, trust) == [
@@ -101,9 +101,21 @@ def test_rewriting_history_after_the_fact(evidence):
 def test_dropping_the_end_of_the_log(evidence):
     run, _, trust = evidence
     run.manager.publish()
-    b = copy.deepcopy(bundle.audit_bundle(run.coordinator, run.manager))
+    b = copy.deepcopy(bundle.audit_bundle(run))
     del b["log"][-2:]
     assert problems(b, trust)
+
+
+def test_changing_a_notice(evidence):
+    _, b, trust = evidence
+    next(iter(b["notices"].values()))["use"] = "Something else"
+    assert problems(b, trust) == ["Every consent names the notice that was shown"]
+
+
+def test_one_party_playing_two_roles(evidence):
+    _, b, trust = evidence
+    b["contract"]["auditor"]["key"] = b["contract"]["providers"][0]["key"]
+    assert "Contract is signed by every party" in problems(b, trust)
 
 
 def test_swapping_an_update(evidence):
@@ -126,8 +138,8 @@ def test_unconsented_person_added_by_a_dishonest_provider(evidence):
     run, b, trust = evidence
     i, j, provider, key = first_batch(b)
     leaf = {"unit": "f" * 32, "consentId": "e" * 32, "consentHash": "0" * 64, "record": "0" * 64}
-    b["leaves"][provider][leaf["unit"]] = leaf
-    b["batches"][provider][key].append(leaf["unit"])
+    b["leaves"][provider]["new"] = leaf
+    b["batches"][provider][key].append("new")
     leaves = [b["leaves"][provider][u] for u in b["batches"][provider][key]]
     receipt = b["log"][i]["receipts"][j]
     receipt["batchRoot"] = merkle_root([leaf_hash(v) for v in leaves]).hex()
@@ -139,7 +151,7 @@ def test_unconsented_person_added_by_a_dishonest_provider(evidence):
 def test_personal_receipt_with_someone_elses_batch(evidence):
     run, _, trust = evidence
     _, _, consent_id = someone_trained(run)
-    mine = bundle.personal_receipt(run.coordinator, run.manager, consent_id)
+    mine = bundle.personal_receipt(run, consent_id)
     assert problems(mine, trust) == []
     mine["uses"][0]["leaf"] = {**mine["uses"][0]["leaf"], "record": "0" * 64}
     assert problems(mine, trust) == ["Each listed batch really contains this consent"]
@@ -148,13 +160,13 @@ def test_personal_receipt_with_someone_elses_batch(evidence):
 def test_personal_receipt_names_nobody_else(evidence):
     run, _, _ = evidence
     provider, unit, consent_id = someone_trained(run)
-    text = verify.canonical(bundle.personal_receipt(run.coordinator, run.manager, consent_id)).decode()
-    others = [u for p in run.providers for u in p.artefacts() if u != unit]
+    text = verify.canonical(bundle.personal_receipt(run, consent_id)).decode()
+    others = [u for p in run.providers for u in p._artefacts if u != unit]
     assert not any(u in text for u in others)
 
 
-@pytest.mark.parametrize("junk", [{}, {"format": "consenttrace-audit/1"},
-                                  {"format": "consenttrace-audit/1", "contract": 5, "keys": {}}])
+@pytest.mark.parametrize("junk", [{}, {"format": "consenttrace-audit/2"},
+                                  {"format": "consenttrace-audit/2", "contract": 5, "keys": {}}])
 def test_junk_is_a_failure_not_a_crash(junk):
     assert not verify.check(junk).ok
 

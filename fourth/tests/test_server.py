@@ -5,7 +5,6 @@ import urllib.request
 
 import pytest
 from conftest import someone_trained
-
 from consenttrace.server import make_server
 
 
@@ -17,6 +16,8 @@ def client(make_run):
     base = url.split("/#")[0]
 
     def call(path, body=None, headers=None):
+        if body and "run" in body:
+            path, body = f"{path}?run={body['run']}", {k: v for k, v in body.items() if k != "run"}
         request = urllib.request.Request(
             base + path, None if body is None else json.dumps(body).encode(),
             {"X-Token": "secret", **(headers or {})})
@@ -37,33 +38,83 @@ def test_access_rules(client):
     assert call("/api/state?run=health")[0] == 200
     assert call("/api/state?run=health", headers={"X-Token": "x"})[0] == 401
     assert call("/api/state?run=health", headers={"Host": "evil.example"})[0] == 403
-    assert call("/api/withdraw?run=health", {"ids": []}, {"X-Token": ""})[0] == 401
+    assert call("/api/try", {"run": "health"}, {"X-Token": ""})[0] == 401
     assert call("/api/state?run=../x")[0] == 404
     assert call("/api/batch?run=health&shard=a&round=1")[0] == 400
-    assert call("/api/withdraw?run=health", {"ids": ["nope"]})[0] == 404
+    assert call("/api/request", {"run": "health", "kind": "erasure", "id": "nope"})[0] == 409
 
 
 def test_withdraw_then_rebuild(client):
     call, run = client
     _, _, consent_id = someone_trained(run)
-    assert call("/api/withdraw?run=health", {"ids": [consent_id]})[0] == 200
+    assert call("/api/request", {"run": "health", "kind": "erasure", "id": consent_id})[0] == 200
     state = call("/api/state?run=health")[1]
-    assert "0" in state["blockers"] and not state["shards"][0]["inUse"] and state["shards"][1]["inUse"]
-    assert call("/api/check?run=health", {})[1]["ok"]
-    assert call("/api/rebuild?run=health", {})[1]["rebuilt"]
+    assert any(c["bad"] for c in state["shards"][0]["cells"]) and not state["shards"][0]["inUse"] and state["shards"][1]["inUse"]
+    assert call("/api/check", {"run": "health"})[1]["ok"]
+    assert call("/api/rebuild", {"run": "health"})[1]["rebuilt"]
     state = call("/api/state?run=health")[1]
-    assert state["blockers"] == {} and state["shards"][0]["inUse"] and state["synthetic"]["live"]
+    assert state["rebuildBy"] is None and state["shards"][0]["inUse"] and state["synthetic"]
     who = call(f"/api/person?run=health&id={consent_id}")[1]
-    assert who["check"]["ok"] and not who["receipt"]["recordHeld"]
+    assert who["check"]["ok"] and who["access"]["custody"]["state"] == "sealed"
 
 
 def test_every_tamper_test_is_caught(client):
     call, _ = client
-    assert all(d["caught"] for d in call("/api/drill?run=health", {})[1])
-    assert call("/api/check?run=health", {})[1]["ok"]  # the original was not touched
+    assert all(d["caught"] for d in call("/api/drill", {"run": "health"})[1])
+    assert call("/api/check", {"run": "health"})[1]["ok"]  # the original was not touched
 
 
-def test_recompute_and_export(client):
+def test_batch_and_export(client):
     call, _ = client
-    assert set(call("/api/recompute?run=health", {"shard": 0, "round": 2})[1].values()) == {True}
+    batch = call("/api/batch?run=health&shard=0&round=2")[1]
+    assert all(p["confirmed"] for p in batch["parts"])
     assert call("/api/export?run=health&file=audit.json.gz")[1][:2] == b"\x1f\x8b"
+    assert b"impact assessment" in call("/api/export?run=health&file=compliance.md")[1]
+    assert call("/api/export?run=health&file=other")[0] == 404
+    assert len(call("/api/rules?run=health")[1]) > 10
+
+
+def test_joining_and_using_rights(client):
+    call, run = client
+    notice = call("/api/notice?run=health&provider=hospital-b&language=ta")[1]
+    assert "hospital-b" in notice["who"] and len(notice["items"]) == 7
+    values = {"age": 61, "sex": "F", "kappa": 1.2, "lambda": 1.4, "mgus": 0, "death": 0}
+    form = {"run": "health", "provider": "hospital-b", "language": "ta", "agree": True, "adult": True,
+            "values": values, "name": "Meena Iyer", "note": "Meena Iyer: creatinine 1.1"}
+    assert call("/api/enrol", {**form, "agree": False})[1] == {"consentId": None}
+    assert run.manager.counts()["refused"] == 1
+    assert call("/api/enrol", {**form, "adult": False})[0] == 409
+    assert call("/api/enrol", {**form, "values": {**values, "age": 15}})[0] == 409
+    assert call("/api/enrol", {**form, "values": {**values, "sex": "Q"}})[0] == 409
+    assert call("/api/enrol", {**form, "note": "id 1 2 3 4 5 6 7 8 9 9 9 9 9 9 9 9 9"})[0] == 409
+    consent_id = call("/api/enrol", form)[1]["consentId"]
+    who = call(f"/api/person?run=health&id={consent_id}")[1]
+    assert who["access"]["record"] == {**values, "creatinine": 1.1} and who["check"]["ok"]
+
+    def ask(kind, **extra):
+        return call("/api/request", {"run": "health", "kind": kind, "id": consent_id, **extra})
+
+    assert ask("correction", changes={"age": 62})[0] == 200
+    assert ask("correction", changes={"name": "x"})[0] == 409
+    assert ask("grievance", text=" ")[0] == 409
+    ticket = ask("grievance", text="Too slow")[1]
+    assert ticket["due"] - ticket["at"] == 90 * 86400
+    assert call("/api/answer", {"run": "health", "id": ticket["id"], "text": "Sorry"})[0] == 200
+    who = call(f"/api/person?run=health&id={consent_id}")[1]
+    assert who["access"]["record"]["age"] == 62 and len(who["access"]["requests"]) == 2
+    assert call("/api/check", {"run": "health"})[1]["ok"]
+
+
+def test_breach_duties(client):
+    call, run = client
+    facts = dict.fromkeys(["nature", "extent", "place", "consequences", "measures", "advice"], "words")
+    assert call("/api/breach", {"run": "health", "provider": "hospital-a",
+                                "facts": {**facts, "place": ""}})[0] == 409
+    made = call("/api/breach", {"run": "health", "provider": "hospital-a", "facts": facts})[1]
+    b = call("/api/duties?run=health")[1]["breaches"][0]
+    assert b["affected"] == len(run.providers[0].consent_ids())
+    due = {k: round(d["due"] - b["awareAt"]) for k, d in b["duties"].items()}
+    assert due == {"people": 0, "board": 0, "certin": 6 * 3600, "boardFull": 72 * 3600}
+    assert call("/api/duty", {"run": "health", "id": made["id"], "duty": "certin"})[0] == 200
+    run.test_clock.now += 80 * 3600
+    assert set(call("/api/duties?run=health")[1]["breaches"][0]["late"]) == {"people", "board", "boardFull"}

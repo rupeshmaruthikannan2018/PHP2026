@@ -7,40 +7,12 @@ from .contract import contract_hash
 from .crypto import digest
 
 
-def trust_file(coordinator, manager):
+def trust_file(run):
     """The public keys an auditor should obtain separately and pin."""
-    return {"consentManager": manager.public, "coordinator": coordinator.signer.public,
-            "contract": contract_hash(coordinator.contract)}
-
-
-def audit_bundle(coordinator, manager):
-    """Everything needed to check a run offline. Holds pseudonyms, but no personal records."""
-    leaves, batches, used = {}, {}, set()
-    for name, provider in coordinator.providers.items():
-        leaves[name], batches[name] = {}, {}
-        for entry in coordinator.log:
-            if entry["type"] not in ("Round", "Synthetic"):
-                continue
-            key = step_key(entry)
-            batches[name][key] = [v["unit"] for v in provider.leaves(key)]
-            for leaf in provider.leaves(key):
-                leaves[name][leaf["unit"]] = leaf
-                used.add(leaf["consentId"])
-    heads = manager.heads()
-    wanted = {h["listHash"] for h in heads}
-    return {
-        "format": "consenttrace-audit/1",
-        "contract": coordinator.contract,
-        "keys": trust_file(coordinator, manager),
-        "heads": heads,
-        "lists": {k: v for k, v in manager.snapshots().items() if k in wanted},
-        "log": coordinator.log,
-        "payloads": coordinator.store.all("payload"),
-        "served": coordinator.store.get("served", "models"),
-        "consents": {c: manager.artefact(c) for c in sorted(used)},
-        "leaves": leaves,
-        "batches": batches,
-    }
+    contract = run.coordinator.contract
+    return {"consentManager": contract["consentManager"]["key"],
+            "coordinator": contract["consumer"]["key"], "auditor": contract["auditor"]["key"],
+            "contract": contract_hash(contract)}
 
 
 def step_key(entry):
@@ -49,36 +21,67 @@ def step_key(entry):
     return f"{entry['shard']}/{entry['round']}/{entry['gen']}"
 
 
-def personal_receipt(coordinator, manager, consent_id):
+def audit_bundle(run):
+    """Everything needed to check a run offline. Holds pseudonyms, but no personal records."""
+    coordinator, manager = run.coordinator, run.manager
+    steps = [step_key(e) for e in coordinator.log if e["type"] in ("Round", "Synthetic")]
+    parts = {p.name: p.evidence(steps) for p in run.providers}
+    used = sorted({leaf["consentId"] for part in parts.values()
+                   for leaf in part["leaves"].values()})
+    heads, consents = manager.heads(), manager.artefacts(used)
+    shown = {c["notice"]["hash"] for c in consents.values()}
+    return {
+        "format": "consenttrace-audit/2",
+        "contract": coordinator.contract,
+        "keys": trust_file(run),
+        "heads": heads,
+        "lists": manager.snapshots(),
+        "log": coordinator.log,
+        "payloads": coordinator.store.all("payload"),
+        "served": coordinator.store.get("served", "models"),
+        "consents": consents,
+        "notices": {k: v for k, v in manager.notices().items() if k in shown},
+        "leaves": {n: part["leaves"] for n, part in parts.items()},
+        "batches": {n: part["batches"] for n, part in parts.items()},
+        "inspections": run.auditor.reports(),
+    }
+
+
+def personal_receipt(run, consent_id):
     """What one person can check alone: their batches, with no one else's identifiers."""
+    coordinator, manager = run.coordinator, run.manager
     artefact = manager.artefact(consent_id)
     provider = coordinator.providers.get(artefact["dataProvider"]) if artefact else None
     if provider is None:
         return None
+    provider = next(p for p in run.providers if p.name == provider.name)
     unit = artefact["principal"]["ref"]
     live = {step_key(e) for done in coordinator.lineage().values() for e in done.values()}
     synthetic = coordinator.live_synthetic()
     if synthetic:
         live.add(step_key(synthetic))
     head, _ = manager.latest()
-    uses = []
+    mine, uses = set(provider.batches_of(unit)), []
     for entry in coordinator.log:
-        if entry["type"] not in ("Round", "Synthetic"):
-            continue
-        found = provider.proof(step_key(entry), unit)
-        if found:
+        if entry["type"] in ("Round", "Synthetic") and step_key(entry) in mine:
+            leaf, proof = provider.proof(step_key(entry), unit)
             receipt = next(r for r in entry["receipts"] if r["provider"] == provider.name)
             uses.append({"step": step_key(entry), "inCurrentModel": step_key(entry) in live,
-                         "leaf": found[0], "proof": found[1], "receipt": receipt})
+                         "leaf": leaf, "proof": proof, "receipt": receipt})
     return {
-        "format": "consenttrace-person/1", "contract": coordinator.contract,
-        "keys": trust_file(coordinator, manager), "consent": artefact,
-        "revokedAt": (manager.revocations().get(consent_id) or {}).get("at"),
-        "recordHeld": provider.holds(unit), "latestHead": digest(head), "uses": uses,
+        "format": "consenttrace-person/2", "contract": coordinator.contract,
+        "keys": trust_file(run), "consent": artefact,
+        "notice": manager.notices().get(artefact["notice"]["hash"]),
+        "revokedAt": manager.revoked_at(consent_id),
+        "custody": provider.custody(unit), "latestHead": digest(head), "uses": uses,
     }
 
 
-def write(path, obj):
+def encode(obj, compress):
     data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+    return gzip.compress(data, 6) if compress else data
+
+
+def write(path, obj):
     with open(path, "wb") as f:
-        f.write(gzip.compress(data, 6) if str(path).endswith(".gz") else data)
+        f.write(encode(obj, str(path).endswith(".gz")))

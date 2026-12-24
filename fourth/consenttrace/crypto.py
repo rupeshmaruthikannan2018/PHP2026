@@ -1,9 +1,11 @@
 """Hashing, signing, Merkle trees and keyed randomness used by every party."""
 
 import base64
+import functools
 import hashlib
 import hmac
 import json
+import math
 import os
 import struct
 
@@ -19,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PublicKey,
 )
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 DOMAIN = b"consenttrace/v1\x00"
 _RAW = (serialization.Encoding.Raw, serialization.PublicFormat.Raw)
@@ -142,14 +145,47 @@ def uniform64(seed, n):
     return np.frombuffer(stream(seed, 8 * n), dtype="<u8").copy()
 
 
-def gaussian(seed, n, sd):
-    """Box-Muller over a ChaCha20 stream, so a provider can recompute its own noise."""
-    m = (n + 1) // 2
-    raw = uniform64(seed, 2 * m) >> np.uint64(11)
-    u = (raw.astype(np.float64) + 0.5) / 2.0**53
-    radius = np.sqrt(-2.0 * np.log(u[:m]))
-    angle = 2.0 * np.pi * u[m:]
-    return sd * np.concatenate([radius * np.cos(angle), radius * np.sin(angle)])[:n]
+@functools.lru_cache(maxsize=8)
+def _discrete_table(sigma):
+    reach = math.ceil(12 * sigma)
+    mass = [math.exp(-k * k / (2 * sigma * sigma)) for k in range(-reach, reach + 1)]
+    total, running, table = math.fsum(mass), 0, []
+    for m in mass:
+        running += int(m / total * 2**63)
+        table.append(min(running, 2**63 - 1))
+    return reach, np.array(table, dtype=np.uint64)
+
+
+def discrete_gaussian(seed, n, sigma):
+    """Whole-number Gaussian noise (Canonne, Kamath and Steinke 2020), drawn from a table.
+
+    Sampling on integers avoids the known leaks of floating-point noise. The table is within
+    about 1e-12 of the exact distribution, far below the contract's delta.
+    """
+    reach, table = _discrete_table(float(sigma))
+    draws = np.searchsorted(table, uniform64(seed, n) >> np.uint64(1), side="right")
+    return np.minimum(draws, 2 * reach).astype(np.int64) - reach
+
+
+def lot(seed, name):
+    """A 64-bit draw for one name, independent of who else is present."""
+    return int.from_bytes(hashlib.blake2b(name.encode(), key=seed, digest_size=8).digest(), "big")
+
+
+def seal(public, data, context):
+    """Encrypt so that only the holder of the matching X25519 private key can read it."""
+    once = X25519PrivateKey.generate()
+    shared = once.exchange(X25519PublicKey.from_public_bytes(unb64(public)))
+    # A new key each time, so a fixed nonce is never reused with the same key.
+    box = AESGCM(prf(shared, "seal", public)).encrypt(b"\x00" * 12, data, canonical(context))
+    return b64(once.public_key().public_bytes(*_RAW) + box)
+
+
+def unseal(private_bytes, public, sealed, context):
+    raw = unb64(sealed)
+    key = X25519PrivateKey.from_private_bytes(private_bytes)
+    shared = key.exchange(X25519PublicKey.from_public_bytes(raw[:32]))
+    return AESGCM(prf(shared, "seal", public)).decrypt(b"\x00" * 12, raw[32:], canonical(context))
 
 
 class MaskKey:

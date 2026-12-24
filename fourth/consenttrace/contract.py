@@ -24,12 +24,8 @@ def sign_contract(terms, signers):
 def check_contract(contract):
     terms = body(contract)
     parties = {contract["consumer"]["id"]: contract["consumer"]["key"]}
+    parties[contract["auditor"]["id"]] = contract["auditor"]["key"]
     parties.update((p["id"], p["key"]) for p in contract["providers"])
     for party, key in parties.items():
         if not verify_detached(key, terms, contract["signatures"].get(party, "")):
             raise ContractError(f"{party} has not signed these terms")
-
-
-def dimension(contract):
-    """Model weights: a bias, one per number, one per listed category."""
-    return 1 + sum(len(f["values"]) if "values" in f else 1 for f in contract["features"])
