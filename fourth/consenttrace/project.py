@@ -16,7 +16,7 @@ from .demo_data import SCENARIOS
 IST = timezone(timedelta(hours=5, minutes=30))
 FEWEST = 200  # people with consent. Fewer drown in the privacy noise.
 IDENTITY = ("name", "aadhaar", "phone", "email", "address")
-CONSENT = ("consent", "consent_date", "consent_expires", "language", "max_steps", "synthetic", "adult")
+CONSENT = ("person_id", "consent", "consent_date", "consent_expires", "language", "max_steps", "synthetic", "adult")
 YES, NO = ("yes", "y", "1", "true"), ("no", "n", "0", "false", "")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{1,30}")
 
@@ -122,10 +122,21 @@ def _value(text, feature, where):
     return value
 
 
-def rows(spec, now):
-    """Every row of every file, as {provider, identity, record, note, consent}."""
-    out = []
-    for provider, file in spec["files"].items():
+def _marks(line):
+    """What tells that two rows are the same person."""
+    v = {k: re.sub(r"[^\w@]", "", line.get(k, "")).lower() for k in ("person_id", *IDENTITY)}
+    v["phone"] = v["phone"][-10:]
+    return [(k, v[k]) for k in ("person_id", "aadhaar") if v[k]] + [
+        (k, v["name"], v[k]) for k in ("phone", "email") if v["name"] and v[k]]
+
+
+def rows(spec, now, files=None):
+    """Every row of every file, as {provider, identity, record, note, consent}.
+
+    `files` are extra ones, {provider: path}, with people who joined later.
+    """
+    out, seen = [], {}
+    for provider, file in (files or spec["files"]).items():
         try:
             with open(file, newline="", encoding="utf-8-sig") as f:
                 reader = csv.DictReader(f)
@@ -134,15 +145,22 @@ def rows(spec, now):
                 wanted |= {spec["label"]["name"], "consent", "consent_date"}
                 need(wanted <= columns, f"{file} has no column {', '.join(sorted(wanted - columns))}")
                 for i, line in enumerate(reader, 2):
-                    out.append(_row(spec, provider, f"{Path(file).name} line {i}", i, now,
-                                    {k: (v or "").strip() for k, v in line.items() if isinstance(k, str)
-                                     and not isinstance(v, list)}))
+                    where = f"{Path(file).name} line {i}"
+                    line = {k: (v or "").strip() for k, v in line.items() if isinstance(k, str)
+                            and not isinstance(v, list)}
+                    row = _row(spec, provider, where, i, now, line)
+                    for mark in _marks(line) if row["consent"] else ():
+                        first = seen.setdefault((provider, *mark), i)
+                        # Two consents for one person would let one stay after a withdrawal.
+                        need(first == i, f"{where} and line {first} are the same person ({mark[0]}). "
+                             "Keep one row per person")
+                    out.append({**row, "file": Path(file).name, "person": line.get("person_id", "")})
         except FileNotFoundError as error:
             raise ProjectError(f"{file} does not exist") from error
         except UnicodeDecodeError as error:
             raise ProjectError(f"{file} is not UTF-8. In Excel, save it as “CSV UTF-8”") from error
     agreed = sum(r["consent"] is not None for r in out)
-    need(agreed >= FEWEST, f"only {agreed} people have a consent. At least {FEWEST} are needed, "
+    need(files or agreed >= FEWEST, f"only {agreed} people have a consent. At least {FEWEST} are needed, "
          "and a few thousand for a useful model")
     return out
 
@@ -209,12 +227,12 @@ def template(folder, people=1500):
     for file in spec["providers"].values():
         with open(folder / file, "w", newline="", encoding="utf-8") as f:
             out = csv.writer(f)
-            out.writerow(["name", "age", "sex", "bmi", "sugar", "diabetes", "consent", "consent_date",
+            out.writerow(["person_id", "name", "age", "sex", "bmi", "sugar", "diabetes", "consent", "consent_date",
                           "language", "max_steps", "synthetic", "adult"])
             for i in range(people):
                 age, bmi, sugar = rng.randint(18, 90), rng.uniform(17, 42), rng.uniform(70, 220)
                 risk = 0.04 * (age - 50) + 0.1 * (bmi - 27) + 0.03 * (sugar - 125)
-                out.writerow([f"Person {i + 1}", age, rng.choice("FM"), f"{bmi:.1f}", f"{sugar:.0f}",
+                out.writerow([f"{file[-5].upper()}-{i + 1:05}", f"Person {i + 1}", age, rng.choice("FM"), f"{bmi:.1f}", f"{sugar:.0f}",
                               int(rng.random() < 1 / (1 + 2.718 ** -risk)), "yes" if rng.random() < 0.95 else "no",
                               day, "en", rng.choice(["", "", "", "5"]), rng.choice(["yes", "yes", "no"]), "yes"])
     return folder

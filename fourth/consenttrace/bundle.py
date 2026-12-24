@@ -4,7 +4,6 @@ import gzip
 import json
 
 from .contract import contract_hash
-from .crypto import digest
 
 
 def trust_file(run):
@@ -24,6 +23,9 @@ def step_key(entry):
 def audit_bundle(run):
     """Everything needed to check a run offline. Holds pseudonyms, but no personal records."""
     coordinator, manager = run.coordinator, run.manager
+    anchor = manager.latest()[0]["logAnchor"]
+    if (anchor or {}).get("length") != len(coordinator.log):
+        manager.publish()  # so the manager's signature covers the log up to its last entry
     steps = [step_key(e) for e in coordinator.log if e["type"] in ("Round", "Synthetic")]
     parts = {p.name: p.evidence(steps) for p in run.providers}
     used = sorted({leaf["consentId"] for part in parts.values()
@@ -61,7 +63,6 @@ def personal_receipt(run, consent_id):
     synthetic = coordinator.live_synthetic()
     if synthetic:
         live.add(step_key(synthetic))
-    head, _ = manager.latest()
     mine, uses = set(provider.batches_of(unit)), []
     for entry in coordinator.log:
         if entry["type"] in ("Round", "Synthetic") and step_key(entry) in mine:
@@ -69,13 +70,21 @@ def personal_receipt(run, consent_id):
             receipt = next(r for r in entry["receipts"] if r["provider"] == provider.name)
             uses.append({"step": step_key(entry), "inCurrentModel": step_key(entry) in live,
                          "leaf": leaf, "proof": proof, "receipt": receipt})
+    used = sorted(u["step"] for u in uses if u["inCurrentModel"])
     return {
-        "format": "consenttrace-person/3", "contract": coordinator.contract,
+        "format": "consenttrace-person/4", "contract": coordinator.contract,
         "keys": trust_file(run), "consent": artefact,
         "notice": manager.notices().get(artefact["notice"]["hash"]),
         "versions": versions, "removal": run.auditor.certificate(artefact["consentId"]),
         "revokedAt": manager.revoked_at(artefact["consentId"]),
-        "custody": provider.custody(unit), "latestHead": digest(head), "uses": uses,
+        "custody": provider.custody(unit), "uses": uses,
+        # Without these, a receipt could quietly leave a step out.
+        "statements": {
+            "provider": provider.statement(unit, artefact["consentId"]),
+            "consentManager": manager.statement(artefact["consentId"]),
+            "modelBuilder": coordinator.signer.sign({
+                "type": "ModelStatement", "contract": contract_hash(coordinator.contract),
+                "consentId": artefact["consentId"], "steps": used, "at": coordinator.clock()})},
     }
 
 

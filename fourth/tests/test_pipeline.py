@@ -250,6 +250,7 @@ def test_state_survives_a_restart(make_run):
     run = make_run()
     _, _, consent_id = someone_trained(run)
     run.manager.revoke([consent_id])
+    run.hold.release()  # as when the program is killed
     again = Run(run.folder.parent, "health", run.test_clock)
     assert again.coordinator.blockers() == run.coordinator.blockers()
     again.coordinator.remediate()
@@ -412,6 +413,7 @@ def test_a_stop_between_registering_and_saving_is_repaired(make_run):
     with pytest.raises(KeyboardInterrupt):
         co._append({"type": "Start", "contract": "again"})
     co.store.put = real
+    run.hold.release()  # as when the program is killed
     again = Run(run.folder.parent, "health", run.test_clock)
     assert again.coordinator.log[-1]["contract"] == "again" and len(again.coordinator.log) == 2
     again.close()

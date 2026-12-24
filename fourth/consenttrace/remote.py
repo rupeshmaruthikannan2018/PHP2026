@@ -29,7 +29,8 @@ ROLES = {
     "provider": {
         "trainer": {"ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted"},
         "auditor": {"open_steps", "people_in"},
-        "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody"},
+        "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody",
+                     "statement"},
         "desk": {"identity", "sign_terms", "accept", "ingest", "record_of", "correct", "consent_ids", "purge",
                  "replace_consent", "overdue", "current_consent"},
         "officer": {"sealed_copy"},
@@ -38,7 +39,7 @@ ROLES = {
         "trainer": {"ping", "record", "latest", "publish"},
         "evidence": {"heads", "snapshots", "artefact", "artefacts", "notices", "revoked_at",
                      "withdrawn_ids", "counts", "history", "ending", "ended",
-                     "versions"},
+                     "versions", "statement"},
         "desk": {"issue_many", "revoke", "refuse", "add_notice", "publish", "latest"},
     },
     "auditor": {
@@ -146,6 +147,8 @@ def make_party_server(kind, party, peers, host="127.0.0.1", port=0, cert=None, k
         def log_message(self, *args):
             pass
 
+        timeout = 60  # a caller that stalls does not hold a thread for ever
+
         def do_POST(self):
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= MAX_BODY:
@@ -168,7 +171,8 @@ def make_party_server(kind, party, peers, host="127.0.0.1", port=0, cert=None, k
     if cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        # The handshake runs in the caller's own thread, so a slow one keeps nobody else waiting.
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     return server
 
 

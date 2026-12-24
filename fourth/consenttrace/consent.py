@@ -281,6 +281,11 @@ class ConsentManager:
     def revoked_at(self, consent_id):
         return (self.store.get("revocation", consent_id) or {}).get("at")
 
+    def statement(self, consent_id):
+        """Our signed word on whether, and when, this consent was withdrawn."""
+        return self.signer.sign({"type": "ConsentStatement", "consentId": consent_id,
+                                 "revokedAt": self.revoked_at(consent_id), "at": self.clock()})
+
     def revocations(self):
         return self.store.all("revocation")
 

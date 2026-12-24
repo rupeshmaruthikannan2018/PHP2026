@@ -7,3 +7,6 @@ __pycache__/
 my-project/
 shots/
 own-evidence/
+*.backup
+late.csv
+restored/

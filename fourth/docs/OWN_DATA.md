@@ -30,6 +30,7 @@ One row per person, saved as UTF-8 ("CSV UTF-8" in Excel). Besides the features 
 
 | Column | Meaning |
 |---|---|
+| `person_id` | Your own number for the person. Optional, but needed to notice someone who is already in. |
 | `consent` | yes or no. A row without a yes is refused and not stored. |
 | `consent_date` | When they agreed, like 2026-05-31 or 31-05-2026. |
 | `consent_expires` | Optional. Otherwise one year after the date. |
@@ -41,9 +42,23 @@ One row per person, saved as UTF-8 ("CSV UTF-8" in Excel). Besides the features 
 Every cell is checked before anything is stored, and a problem names the file and line. At least 200
 people with a consent are needed, and a few thousand for a useful model.
 
+The same person twice in one file is refused, because one of the two consents could outlive a
+withdrawal. The program compares `person_id`, `aadhaar`, and `name` with `phone` or `email`. Without
+any of these it cannot tell. The same person at two organisations counts as two separate consents.
+
+## More people later
+
+Put only the new people in a CSV with the same columns, close the dashboard, and run:
+
+```
+start.bat add new-people.csv --provider clinic-a --project my-project
+```
+
+Then open the dashboard and choose "Train again with them".
+
 ## Good to know
 
-- `workspace/<name>/consent-ids/` holds one file per provider with the consent ID for each line. Each
+- `workspace/<name>/consent-ids/` holds one file per provider with the consent ID for each line and `person_id`. Each
   provider needs it to find its own people. Give it to nobody else.
 - Imported consents are marked as imported. The program cannot check that the file tells the truth.
 - For consents given earlier, the Act asks for a fresh notice as soon as you can (s.5(2)). Each

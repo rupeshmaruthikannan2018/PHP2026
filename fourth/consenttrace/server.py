@@ -1,7 +1,10 @@
 """Local dashboard. Binds to this computer only and needs the token printed at start."""
 
 import json
+import os
 import secrets
+import socket
+import ssl
 import sys
 import threading
 import time
@@ -16,6 +19,7 @@ from .coordinator import Offline, TrainingError
 from .notice import TEXT
 from .privacy import auditor_epsilon
 from .provider import ProviderError
+from .remote import LOOPBACK
 from .rights import RightsError
 from .scenario import DAY, REMIND_DAYS, USE_LIMITS, NotPossible
 from .systems import SystemsError, send
@@ -37,6 +41,7 @@ class Dashboard:
 
     def __init__(self, runs):
         self.runs = runs
+        self.public = False  # can other computers open this page?
         self.lock = threading.RLock()
         self.wake = threading.Event()  # set when there may be something to tell other systems
 
@@ -107,6 +112,7 @@ class Dashboard:
             "consents": totals,
             "release": {k: release[k] for k in ("index", "at", "auc", "epsilon", "groups", "fair")},
             "before": {k: releases[-2][k] for k in ("auc", "fair")} if len(releases) > 1 else None,
+            "joined": run.joined(totals["admitted"]) if all(p["online"] for p in parties) else 0, "canStartOver": co.can_start_over(), "public": self.public,
             "plan": plan, "useLimits": USE_LIMITS, "endingSoon": len(run.ending()),
             "rebuildBy": run.rebuild_by(),
             "synthetic": bool(live) and "synthetic" not in blockers,
@@ -249,8 +255,8 @@ class Dashboard:
             try:
                 with self.lock:
                     done = run.housekeep()
-            except (Offline, TrainingError) as error:
-                print(f"[{name}] a timed duty has to wait: {error}", flush=True)
+            except Exception as error:  # one failure must not end the timed duties for good
+                print(f"[{name}] a timed duty has to wait: {error or type(error).__name__}", flush=True)
             else:
                 if done:
                     print(f"[{name}] done on time: {', '.join(done)}", flush=True)
@@ -296,7 +302,7 @@ class Dashboard:
         run = self.runs[name]
         return {
             "/api/try": lambda: self.withdraw_random(name),
-            "/api/rebuild": lambda: run.rebuild(),
+            "/api/rebuild": lambda: run.rebuild(body.get("everyone") is True),
             "/api/link": lambda: {"token": run.personal_link(body["id"])},
             "/api/events": lambda: {"confirmed": run.systems.confirm(body["id"], list(body["events"]))},
             "/api/system": lambda: run.systems.add(str(body["name"]), str(body.get("url", ""))),
@@ -338,11 +344,14 @@ def about(entry):
             "Discard": "step discarded: " + entry.get("reason", "")}.get(kind, kind)
 
 
-def make_handler(dash, token, port):
+def make_handler(dash, token, port, public=None):
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    if public:
+        hosts |= {public, public.removesuffix(":443")}
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version = "consenttrace", ""
+        timeout = 60  # a visitor that stalls does not hold a thread for ever
 
         def log_message(self, *args):
             pass
@@ -419,22 +428,51 @@ def make_handler(dash, token, port):
 
 
 class QuietServer(ThreadingHTTPServer):
+    # On Windows, reusing an address would let two programs share one port.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def handle_error(self, request, client_address):
         """A browser that closes a page early is normal. Anything else is still shown."""
-        if not isinstance(sys.exc_info()[1], ConnectionError):
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError, ssl.SSLError)):
             super().handle_error(request, client_address)
 
 
-def make_server(runs, port, token=None):
+def make_server(runs, port, token=None, host="127.0.0.1", public=None, cert=None, key=None):
+    """`public` is the https address people use. TLS is done here, or by a proxy in front."""
+    if public:
+        parts = urlsplit(public if "://" in public else "https://" + public)
+        if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/"):
+            raise NotPossible("the public address must look like https://consent.example.org")
+        public = parts.netloc.lower()
+    if host not in LOOPBACK and not (public and cert and key):
+        raise NotPossible("to let other computers connect, give --public, --cert and --key")
     token = token or secrets.token_urlsafe(24)
-    server = QuietServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+    try:
+        server = QuietServer((host, port), BaseHTTPRequestHandler)
+    except OSError:
+        if public:
+            raise NotPossible(f"port {port} is not free") from None
+        server = QuietServer((host, 0), BaseHTTPRequestHandler)  # any free one: the link says which
+    if cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        # The handshake runs in the visitor's own thread, so a slow one keeps nobody else waiting.
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     server.dash = Dashboard(runs)
-    server.RequestHandlerClass = make_handler(server.dash, token, server.server_address[1])
-    return server, f"http://127.0.0.1:{server.server_address[1]}/#{token}"
+    server.dash.public = bool(public)
+    port = server.server_address[1]
+    server.RequestHandlerClass = make_handler(server.dash, token, port, public)
+    where = f"https://{public}" if public else f"http{'s' if cert else ''}://127.0.0.1:{port}"
+    return server, f"{where}/#{token}"
 
 
-def serve(runs, port, show=False):
-    server, url = make_server(runs, port)
+def serve(runs, port, show=False, **where):
+    server, url = make_server(runs, port, **where)
     if show:
         webbrowser.open(url)
     dash = server.dash

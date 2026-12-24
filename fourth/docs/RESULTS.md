@@ -63,6 +63,11 @@ serving a different model, changing a notice, one party playing two roles, using
 own limit, training under a consent that had been replaced, and asking for a proof of removal while
 hiding a step.
 
+We also changed every kind of field in an evidence file, one at a time, 676 changes in all. Three
+things went unnoticed that should not have: the synthetic data totals, a key list that differs from
+the one you were given, and a missing last log entry. All are now caught. The only other change that passes is dropping an inspection
+report that nothing in use depends on.
+
 The auditor also blocked the release each time a provider skipped a person, trained on flipped
 outcomes, changed its noise key, or left out someone who had been drawn.
 
@@ -84,6 +89,9 @@ On 32 hand-written notes that do not follow the demo's patterns, containing 42 i
 
 The first row is the fair estimate for new text, about 79% stopped. The second was measured on notes
 the fixes were made for. The two still missed are names with no title or cue, one of them in Tamil.
+A second set of 28 new notes on 25 December, written to be harder: 17 were fully masked, 6 were held back and 5
+still showed something (names in Hindi and Tamil script, an email spelled out, a GST number, a
+father's surname). All five are fixed, but the first figure is again the fair one: about 82% stopped.
 A missed name does not reach training, because only the contract's fields are taken from a note
 before it is discarded.
 

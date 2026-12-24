@@ -44,6 +44,7 @@ def normalise(text):
 _SEP = r"[\s.\-]?"
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
 _NAME = r"[A-Z\u0900-\u0dff][\w\u0900-\u0dff.'’]*"
+_KIN_NAMES = rf"(?:\[NAME\]|{_NAME})(?:\s+(?:\[NAME\]|{_NAME})){{0,3}}"
 _NAMES = rf"{_NAME}(?:\s+{_NAME}){{0,3}}"
 
 # Order matters: longer and more specific shapes come first.
@@ -51,6 +52,8 @@ PATTERNS = [
     ("EMAIL", re.compile(r"[\w.+\-]+\s?@\s?[\w\-]+(?:\.[\w\-]+)+")),
     ("UPI", re.compile(r"[\w.\-]{2,}@[a-z][a-z0-9]{1,}", re.I)),
     ("EMAIL", re.compile(r"[\w.+\-]+\s*[(\[]\s*at\s*[)\]]\s*[\w\-]+(?:\s*(?:\.|[(\[]\s*dot\s*[)\]])\s*[\w\-]+)*", re.I)),
+    ("EMAIL", re.compile(r"[\w.+\-]+(?:\s+dot\s+[\w+\-]+)*\s+at\s+[\w\-]+(?:\s+dot\s+\w+)+", re.I)),
+    ("GSTIN", re.compile(r"(?<![A-Za-z0-9])\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9](?![A-Za-z0-9])", re.I)),
     ("ABHA", re.compile(rf"(?<!\d)\d{{2}}{_SEP}\d{{4}}{_SEP}\d{{4}}{_SEP}\d{{4}}(?!\d)")),
     ("AADHAAR", re.compile(rf"(?<!\d)\d{{4}}{_SEP}\d{{4}}{_SEP}\d{{4}}(?!\d)")),
     ("AADHAAR", re.compile(r"(?<![A-Za-z0-9])[Xx*]{4}[\s\-]?[Xx*]{4}[\s\-]?\d{4}(?!\d)")),
@@ -74,9 +77,9 @@ PATTERNS = [
         rf"(?<!\w)(?i:mr|mrs|ms|dr|pt|shri|sri|smt|kumari|km|श्री|श्रीमती)\.?\s+(?P<v>{_NAMES})")),
     ("NAME", re.compile(
         rf"(?<![\w/])(?i:s/o|d/o|w/o|c/o|son of|daughter of|wife of|husband|father|mother|brother|"
-        rf"sister|son|daughter|wife|nominee|guarantor|attendant)\s*[:\-]?\s+(?P<v>{_NAMES})")),
+        rf"sister|son|daughter|wife|nominee|guarantor|attendant)(?i:'s)?(?:\s+(?i:name))?\s*[:\-]?\s+(?P<v>{_KIN_NAMES})")),
     ("NAME", re.compile(
-        rf"(?i:patient|customer|applicant|borrower|patient name|name|naam|नाम)\s*(?i:is)?\s*[:\-]?\s+(?P<v>{_NAMES})")),
+        rf"(?i:patient|customer|applicant|borrower|patient name|name|naam|नाम|मरीज़?|रोगी|நோயாளி|பெயர்)\s*(?i:is)?\s*[:\-]?\s+(?P<v>{_NAMES})")),
     ("ADDRESS", re.compile(
         r"(?i:address|residen(?:t of|ce)|resid(?:es|ing) at|lives (?:at|near|in)|h\.?\s?no|r/o)\s*[:\-]?\s*(?P<v>[^;\n]+?)(?=[;\n]|\.\s|\.?$)")),
 ]

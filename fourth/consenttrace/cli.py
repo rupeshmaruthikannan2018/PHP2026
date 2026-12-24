@@ -1,16 +1,19 @@
-"""Command line: python -m consenttrace <serve|demo|export|template|language|party>"""
+"""Command line: python -m consenttrace <serve|demo|export|template|add|language|backup|restore|party>"""
 
 import argparse
+import getpass
 import json
+import os
 import shutil
 import sys
 import time
 from pathlib import Path
 
-from . import bundle, compliance, languages, project, verify
+from . import backup, bundle, compliance, languages, project, verify
 from .demo_data import SCENARIOS
 from .remote import run_party
 from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run
+from .store import InUse
 
 
 def build(folder, name, limit=None, separate=False, network=False):
@@ -97,6 +100,26 @@ def write_example(args, parser):
     return 0
 
 
+def keep_safe(args):
+    def password(again=False):
+        given = os.environ.get("CONSENTTRACE_PASSWORD") or getpass.getpass("Password for the backup: ")
+        if again and "CONSENTTRACE_PASSWORD" not in os.environ and getpass.getpass("Again: ") != given:
+            raise backup.BackupError("the two passwords differ")
+        return given
+
+    if args.command == "restore":
+        names, at = backup.restore(args.code, args.data, password())
+        when = time.strftime("%d-%m-%Y %H:%M", time.localtime(at))
+        print(f"restored {', '.join(names)} as of {when}. Withdrawals, corrections and requests made after "
+              "that are NOT in it. Repeat them before you use the model")
+        return 0
+    names = sorted(p.parent.name for p in Path(args.data).glob("*/consumer.db"))
+    out = args.out or f"consenttrace-{time.strftime('%Y%m%d-%H%M%S')}.backup"
+    print(f"saved {', '.join(backup.save(args.data, names, out, password(True)))} to {out}. Without the "
+          "password nobody can open it, and that includes you")
+    return 0
+
+
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # older Windows consoles
@@ -104,8 +127,9 @@ def main(argv=None):
     if len(argv) == 1 and (Path(argv[0]).is_dir() or argv[0].endswith("project.json")):
         argv = ["serve", "--open", "--project", argv[0]]  # a folder dropped on start.bat
     parser = argparse.ArgumentParser(prog="consenttrace")
-    parser.add_argument("command", choices=["serve", "demo", "export", "template", "language", "party"])
-    parser.add_argument("code", nargs="?", help="for language: its two or three letters")
+    parser.add_argument("command", choices=["serve", "demo", "export", "template", "add", "language", "backup",
+                                            "restore", "party"])
+    parser.add_argument("code", nargs="?", help="for language: its letters. For add: the new CSV file. For restore: the backup")
     parser.add_argument("--data", default="workspace", help="folder for the parties' stores")
     parser.add_argument("--scenario", choices=list(SCENARIOS), default="health")
     parser.add_argument("--project", help="folder with your own project.json and data files")
@@ -116,6 +140,8 @@ def main(argv=None):
                         help="run every party inside one program")
     parser.add_argument("--open", action="store_true", help="open the dashboard in a browser")
     parser.add_argument("--port", type=int, default=8740)
+    parser.add_argument("--provider", help="for add: whose file it is")
+    parser.add_argument("--public", help="for serve: the https address that other people use")
     party = parser.add_argument_group("party", "run one provider, the consent manager or the auditor alone")
     party.add_argument("--kind", choices=["provider", "manager", "auditor"])
     party.add_argument("--name")
@@ -136,8 +162,15 @@ def main(argv=None):
     if args.project and args.command == "demo":
         parser.error("demo withdraws somebody's consent, so it does not run on your own data")
 
+    if args.command == "add" and not (args.project and args.provider and args.code):
+        parser.error("add needs --project, --provider and a CSV file")
+    if args.command == "restore" and not args.code:
+        parser.error("restore needs the backup file")
+
     runs = {}
     try:
+        if args.command in ("backup", "restore"):
+            return keep_safe(args)
         if args.command in ("template", "language"):
             return write_example(args, parser)
         languages.load_all()
@@ -148,13 +181,20 @@ def main(argv=None):
         run = runs[names[0]]
         if args.command == "serve":
             from .server import serve
-            return serve(runs, args.port, args.open)
+            return serve(runs, args.port, args.open, host=args.host, public=args.public,
+                         cert=args.cert, key=args.key)
+        if args.command == "add":
+            taken, refused = run.add_people(args.provider, args.code)
+            print(f"{taken} people let in, {refused} refused. They count from the next training: "
+                  "open the dashboard and choose “Train again with them”")
+            return 0
         if args.command == "demo":
             return demo(run, Path(args.out or "evidence"))
         print(f"wrote the evidence to {export(run, args.out or 'evidence')}")
         return 0
-    except (project.ProjectError, languages.LanguageError, NotPossible, FileExistsError) as error:
-        print(f"Cannot start: {error}", file=sys.stderr)
+    except (project.ProjectError, languages.LanguageError, NotPossible, InUse, backup.BackupError,
+            FileExistsError, FileNotFoundError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
         return 2
     finally:
         for run in runs.values():

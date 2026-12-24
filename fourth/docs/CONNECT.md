@@ -37,6 +37,7 @@ ok = hmac.compare_digest(expected, headers["X-Signature"])
 The same event can arrive twice, so use its `id` to skip repeats.
 
 Messages carry consent IDs only, never a name or a record. Confirming means the other system received
-the message. It does not prove that it stopped using the data. The dashboard answers only on its own
-computer, so asking and collecting work from there until you host it. Being told works across the
+the message. It does not prove that it stopped using the data. Asking and
+collecting work from the same computer, or from anywhere once the dashboard has a
+[public address](../README.md#open-it-from-a-phone-or-another-computer). Being told works across the
 network.

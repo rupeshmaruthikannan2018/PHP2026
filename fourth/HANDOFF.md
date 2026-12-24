@@ -31,6 +31,10 @@ renewal, proof of removal, rebuild plan, personal links in three languages, time
 demands, rights and breach duties, and the four-page dashboard. Then, after comparing with more
 products: your own data files (`project.py`, `docs/OWN_DATA.md`), connected systems (`systems.py`,
 `docs/CONNECT.md`), a preview before withdrawing, a printable page, and language files (`languages.py`).
+Then, after another search for gaps (`tests/test_gaps.py`): one window per data folder, a free port
+when the usual one is busy, repeated people refused, adding people later, training everyone again,
+locked backups (`backup.py`), a public https address, signed
+statements in each person's receipt, and stricter checks of the log's end and the synthetic totals.
 
 ## Left
 

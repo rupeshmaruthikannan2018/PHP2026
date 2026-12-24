@@ -6,6 +6,32 @@ import sqlite3
 import threading
 
 
+class InUse(Exception):
+    pass
+
+
+class Hold:
+    """Keeps a second program away from the same data. The system lets go if we are killed."""
+
+    def __init__(self, path):
+        self._file = open(path, "a+b")  # noqa: SIM115 (held open on purpose)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            self._file.close()
+            raise InUse("this data is already open in another ConsentTrace window. "
+                        "Use that window, or close it first") from error
+
+    def release(self):
+        self._file.close()
+
+
 class Store:
     def __init__(self, path):
         self.path = str(path)

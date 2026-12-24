@@ -399,17 +399,38 @@ class Coordinator:
         return {"steps": sum(v for s, v in steps.items() if s in kept), "drops": dropped,
                 "epsilonAfter": after[0] if after[0] <= cap else after[1]}
 
-    def remediate(self, progress=None):
+    def can_start_over(self):
+        rounds, cap = self.contract["training"]["rounds"], self.contract["privacy"]["epsilonCap"]
+        again = int(self.synthetic_runs() > 0)
+        return bool(self.lineage()) and all(self.epsilon(rounds, s, again) <= cap for s in self.lineage())
+
+    def _start_over(self, seq):
+        if not self.can_start_over():
+            raise TrainingError("the privacy limit does not allow training everyone again")
+        served = self.store.get("served", "models", {})
+        if served:  # says when it stopped, so an interrupted run is finished later
+            self._append({"type": "Pause", "shards": sorted(int(s) for s in served), "headSeq": seq})
+            self.store.put("served", "models", {})
+        if self.live_synthetic():
+            self._withdraw_synthetic(seq)
+        return {str(s): [1] for s, done in self.lineage().items() if done}
+
+    def remediate(self, progress=None, everyone=False):
         """React, then rebuild only what ended consents touched, and release again.
 
         A shard goes back to the checkpoint before the person's first batch and is trained
         again with fresh noise. Reusing the old noise would let anyone subtract the two
         models and read off that person's gradient. If the privacy budget cannot pay for
         the new steps, the shard is dropped instead.
+
+        With `everyone`, every shard starts again, so that people who joined and values that
+        were corrected since then count too. It is refused if the budget is too small.
         """
         erased, bad = self.react()
         head = self.manager.latest()[0]
         rounds = self.contract["training"]["rounds"]
+        if everyone:
+            bad = self._start_over(head["seq"])
         report = {"erased": erased, "rebuilt": {}, "retired": [], "synthetic": None}
         for shard in [int(s) for s in bad if s != "synthetic"]:
             first = min(bad[str(shard)])

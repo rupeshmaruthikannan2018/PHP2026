@@ -466,6 +466,13 @@ class Provider:
         held = self.store.get("held", unit)
         return {"state": "sealed", "until": held["until"]} if held else {"state": "erased"}
 
+    def statement(self, unit, consent_id):
+        """Our signed word on every step that used this person, and where the record is now."""
+        return self.signer.sign({
+            "type": "UseStatement", "contract": contract_hash(self.contract), "consentId": consent_id,
+            "person": unit, "steps": sorted(self.batches_of(unit)), "custody": self.custody(unit),
+            "at": self.clock()})
+
     def sealed_copy(self, unit):
         return self.store.get("held", unit)
 

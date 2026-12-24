@@ -341,7 +341,15 @@ function programs() {
     h("div", { class: "row", style: "gap:8px 24px" }, all.map(p => h("span", { class: p.online ? "" : "bad-t" },
       p.online ? h("span", { class: "ok-t" }, "✓ ") : "✕ ", p.name, !p.online && " is offline"))));
 }
-const overview = () => [hero(), journey(), batchMap(), quality(), programs(),
+function joined() {
+  if (!S.joined || !S.known || S.shards.some(s => !s.retired && !s.inUse)) return "";
+  return h("section", {}, h("div", { class: "row apart" }, h("h2", {}, `${plural(S.joined, "person", "people")} joined since the last full training`),
+      S.canStartOver && button("act", "Train again with them", "Training…", async () => {
+        await api("/api/rebuild", {}, { everyone: true }); changed(); await reload(); draw(); say("The new model is in use."); })),
+    muted(S.canStartOver ? "They count fully only after everyone is trained on again. That starts every part from zero, uses more of the privacy limit, and stops the model until it is done." :
+      "They count fully only after everyone is trained on again. The privacy limit does not allow another full training, so a new project is needed."));
+}
+const overview = () => [hero(), joined(), journey(), batchMap(), quality(), programs(),
   h("p", { class: "small muted" }, S.origin.own ? "This project uses your own files." :
     `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
 
@@ -412,7 +420,7 @@ function personPage() {
       button("plain", t("Download in standard format"), "…", async () =>
         save(new Blob([JSON.stringify(await api("/api/standard", { id: c.consentId }), null, 1)], { type: "application/ld+json" }), "consent-record.jsonld")),
       h("button", { class: "plain", onclick: () => print() }, t("Print or save as PDF"))),
-    !S.me && fold("link", "Personal link", muted("Opens this person's page only, in their language, with nobody else's data. Making a new link stops the old one. It works on this computer until you host the program."),
+    !S.me && fold("link", "Personal link", muted("Opens this person's page only, in their language, with nobody else's data. Making a new link stops the old one. " + (S.public ? "" : "It works on this computer until you host the program.")),
       button("plain", "Make a personal link", "…", async () => { held.link = { id: c.consentId, url: `${location.origin}/#${(await api("/api/link", {}, { id: c.consentId })).token}` }; draw(); }),
       held.link && held.link.id === c.consentId && h("input", { readonly: true, value: held.link.url, "aria-label": "Personal link", style: "width:100%;margin-top:12px", onfocus: e => e.target.select() }))),
   gone && !live && removal(r),

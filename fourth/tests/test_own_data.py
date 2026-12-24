@@ -50,7 +50,7 @@ def test_own_files_train_and_check_out(folder, tmp_path):
         assert report.ok, report.as_dict()
         refused = run.provider("clinic-a").summary(run.manager.latest()[1])["intake"]["refused"]
         assert refused["child"] >= 2 and refused["expired"] == 1 and refused["no consent"] >= 1
-        ids = dict(row.split(",")[:2] for row in (
+        ids = dict((row.split(",")[1], row.split(",")[3]) for row in (
             run.folder / "consent-ids" / "clinic-a.csv").read_text().splitlines()[1:])
         assert "2" not in ids
         consent = run.manager.history(ids["5"])[0]

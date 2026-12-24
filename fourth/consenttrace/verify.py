@@ -163,6 +163,7 @@ def check_contract(contract, keys, trust, report):
     report.section("Contract is signed by every party")
     terms = {k: v for k, v in contract.items() if k != "signatures"}
     pinned = trust or keys
+    report.test(keys == pinned, "the keys inside this file are not the ones you were given")
     report.test(digest(terms) == pinned["contract"], "contract is not the expected one")
     report.test(contract["consentManager"]["key"] == pinned["consentManager"],
                 "consent manager key is not the expected one")
@@ -224,6 +225,7 @@ def check_audit(b, trust=None):
         if a:
             report.test(0 < a["length"] <= len(log) and digest(log[a["length"] - 1]) == a["hash"],
                         f"the log was changed after list {h['seq']} was signed")
+    report.test(starts[-1] == len(log), "the end of the log is missing, or was never registered")
     steps = [e for e in log if e["type"] in ("Round", "Synthetic")]
     for e in steps:
         for r in e["receipts"]:
@@ -384,6 +386,10 @@ def check_audit(b, trust=None):
                 w = None
                 break
         final[str(shard)] = w
+    for r in live_synthetic["receipts"] if live_synthetic else ():
+        raw = b["payloads"].get(str(live_synthetic["index"]), {}).get(r["provider"], "")
+        report.test(sha(base64.b64decode(raw)) == r["update"],
+                    f"the synthetic data totals from {r['provider']} were changed")
     release = next((e for e in reversed(log) if e["type"] == "Release"), None)
     served = b.get("served") or {}
     report.test(served == {str(s): final.get(str(s)) for s in active}
@@ -475,6 +481,22 @@ def check_person(b, trust=None):
             report.test(limit is None or trained < limit,
                         f"step {use['step']} went over the limit of {limit} training steps")
             trained += 1
+    report.section("Each party signed that nothing is left out")
+    said, mine = b["statements"], consent["consentId"]
+    held, state, model = said["provider"], said["consentManager"], said["modelBuilder"]
+    report.test(signed_by(keys.get(consent["dataProvider"], ""), held) and held["type"] == "UseStatement"
+                and held["contract"] == chash and held["consentId"] == mine
+                and held["person"] == consent["principal"]["ref"]
+                and held["steps"] == sorted(u["step"] for u in b["uses"])
+                and held["custody"] == b["custody"],
+                "the provider did not sign this list of steps, or where the record is")
+    report.test(signed_by(contract["consentManager"]["key"], state) and state["type"] == "ConsentStatement"
+                and state["consentId"] == mine and state["revokedAt"] == b["revokedAt"],
+                "the consent manager did not sign this withdrawal state")
+    report.test(signed_by(contract["consumer"]["key"], model) and model["type"] == "ModelStatement"
+                and model["contract"] == chash and model["consentId"] == mine
+                and model["steps"] == sorted(u["step"] for u in b["uses"] if u["inCurrentModel"]),
+                "the model builder did not sign which steps are in today's model")
     if b["revokedAt"] is not None:
         report.section("After withdrawal, the data is out of use and out of the current model")
         report.test(b["custody"]["state"] != "in use", "the provider still uses the record")
@@ -503,7 +525,7 @@ def load(path):
 
 def check(bundle, trust=None):
     try:
-        if bundle.get("format") == "consenttrace-person/3":
+        if bundle.get("format") == "consenttrace-person/4":
             return check_person(bundle, trust)
         if bundle.get("format") == "consenttrace-audit/3":
             return check_audit(bundle, trust)

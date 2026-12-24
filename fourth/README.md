@@ -44,7 +44,14 @@ come in with their dates, languages and limits, and rows without one are refused
 |---|---|---|
 | Whole story in the terminal | `start.bat demo` | `python -m consenttrace demo` |
 | Train a neural network | add `--network` | add `--network` |
+| Save a locked backup | `start.bat backup` | `python -m consenttrace backup` |
+| Bring a backup back | `start.bat restore FILE --data new-folder` | `python -m consenttrace restore FILE --data new-folder` |
 | Save evidence files | `start.bat export --out evidence` | `python -m consenttrace export --out evidence` |
+
+Only one window can use the same data at a time. Close the dashboard before you make a backup.
+
+**A backup is a copy from one moment.** Withdrawals made after it are not in it. After restoring one,
+repeat them before you use the model. Without the password nobody can open it.
 
 An auditor needs only one file and the `cryptography` package to check the evidence:
 
@@ -78,7 +85,8 @@ python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json
 
 Each person can get a personal link. It opens only their own page, in English, Hindi or Tamil, and
 nothing about anyone else. To make one, open the person under People and choose "Personal link". It
-works only on this computer until you host the program.
+works only on this computer until you
+[give the program a public address](#open-it-from-a-phone-or-another-computer).
 
 On that page a person can:
 
@@ -86,7 +94,8 @@ On that page a person can:
 - **Say no to synthetic data** while still allowing training.
 - **Renew or change the consent.** The notice is shown again, and a reminder appears for the last 30 days.
 - **Withdraw**, after seeing what that will change, and then **get a proof of removal** that the auditor signs once the model is rebuilt.
-- **Download a receipt** that `verify.py` checks offline, or a record in a standard format.
+- **Download a receipt** that `verify.py` checks offline. Each party signs that no step is
+  left out. Or download a record in a standard format.
 - **Print the page** or save it as a PDF.
 - See the record, correct it, and send a grievance with a reference number.
 - Read a breach notice, once the organisation has released it.
@@ -103,6 +112,25 @@ The consent manager, the auditor and each provider run as separate programs with
 storage, and calls between them are signed.
 If one provider goes offline, training continues with the rest. If consents are withdrawn while a
 provider is unreachable, the whole model pauses, because nobody can say which parts are affected.
+
+## When more people join
+
+People can join through the form, or [by file](docs/OWN_DATA.md#more-people-later). The model was
+trained without them, so the overview offers "Train again with them". That starts every part from
+zero, uses more of the privacy limit, and is refused if the limit does not allow it.
+
+## Open it from a phone or another computer
+
+The dashboard answers only on its own computer, unless you give it a public https address:
+
+```
+python -m consenttrace serve --public https://consent.example.org --host 0.0.0.0 --port 443 --cert cert.pem --key key.pem
+```
+
+If a web server or tunnel in front already handles https, leave out `--host`, `--cert` and `--key`.
+Personal links and connected systems then work from anywhere. The link printed at start opens
+everything, so keep it to yourself. There is no login with a name and password, and no outside
+security review, so do not put real people's data on the internet with it yet.
 
 ## Your other software
 

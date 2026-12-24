@@ -20,7 +20,7 @@ from .project import shown_notice
 from .provider import Provider, valid_value
 from .remote import LocalParty, Remote, role_signer
 from .rights import RightsDesk
-from .store import Store
+from .store import Hold, Store
 from .systems import Systems
 
 DAY = 86400
@@ -70,6 +70,7 @@ class Run:
         self.spec = SCENARIOS[scenario]
         self.folder = Path(folder) / scenario
         self.folder.mkdir(parents=True, exist_ok=True)
+        self.hold = Hold(Path(folder) / f"{scenario}.lock")
         self.clock = lambda: round(clock(), 3)
         self.stores, self.processes = {}, {}
         self.coordinator = Coordinator(self.spec["consumer"], self._store("consumer"), self.clock)
@@ -148,6 +149,7 @@ class Run:
             party.stop()
         for store in self.stores.values():
             store.close()
+        self.hold.release()
 
     @property
     def languages(self):
@@ -225,6 +227,7 @@ class Run:
         else:
             self._ingest(rows, contract, random.Random(seed))
         self.coordinator.store.put("meta", "origin", {"rows": origin, "people": len(rows), "own": own})
+        self._count_in()
         return origin
 
     def _sign(self, terms):
@@ -261,18 +264,61 @@ class Run:
         head, bits = self.manager.latest()
         for provider in self.providers:
             mine = [r for r in rows if r["provider"] == provider.name]
+            if not mine:
+                continue
             provider.ingest([{k: r[k] for k in ("identity", "record", "note", "consent")}
                              for r in mine], head, bits)
             self._write_ids(provider, mine)
 
+    def _count_in(self):
+        self.coordinator.store.put("meta", "countedIn", self._admitted())
+
+    def _admitted(self):
+        return sum(len(p.consent_ids()) for p in self.providers)
+
+    def joined(self, admitted):
+        """How many people came in since everyone was last trained on."""
+        counted = self.coordinator.store.get("meta", "countedIn")
+        if counted is None:  # data from before this was counted
+            self._count_in()
+            return 0
+        return max(0, admitted - counted)
+
+    def add_people(self, provider, file):
+        """Take in one more file for one provider. Returns (let in, refused)."""
+        if "files" not in self.spec:
+            raise NotPossible("people can be added by file only in your own project")
+        if provider not in self.spec["providers"]:
+            raise NotPossible(f"{provider} is not a provider in this project")
+        rows = own_rows(self.spec, self.clock(), {provider: file})
+        known = {}
+        with open(self._ids(provider), newline="", encoding="utf-8") as f:
+            for line in csv.DictReader(f):
+                if line.get("person_id") and line["taken_in"] == "yes":
+                    known[line["person_id"]] = line["consent_id"]
+        for row in rows:
+            old = known.get(row["person"]) if row["consent"] else None
+            if old and self.consent_status(old)["live"]:
+                raise NotPossible(f"{row['file']} line {row['line']}: {row['person']} already has a live consent")
+        before = self._admitted()
+        self.fresh_list()
+        self._ingest_own(rows, self.coordinator.contract)
+        taken = self._admitted() - before
+        return taken, len(rows) - taken
+
+    def _ids(self, provider):
+        return self.folder / "consent-ids" / f"{provider}.csv"
+
     def _write_ids(self, provider, rows):
         """For the provider alone: which consent belongs to which line of its own file."""
-        folder, kept = self.folder / "consent-ids", set(provider.consent_ids())
-        folder.mkdir(exist_ok=True)
-        with open(folder / f"{provider.name}.csv", "w", newline="", encoding="utf-8") as f:
+        path, kept = self._ids(provider.name), set(provider.consent_ids())
+        path.parent.mkdir(exist_ok=True)
+        new = not path.exists()
+        with open(path, "a", newline="", encoding="utf-8") as f:
             out = csv.writer(f)
-            out.writerow(["line", "consent_id", "taken_in"])
-            out.writerows([r["line"], c["consentId"], "yes" if c["consentId"] in kept else "no"]
+            if new:
+                out.writerow(["file", "line", "person_id", "consent_id", "taken_in"])
+            out.writerows([r["file"], r["line"], r["person"], c["consentId"], "yes" if c["consentId"] in kept else "no"]
                           for r in rows if (c := r["consent"]))
 
     def _ingest(self, rows, contract, rng):
@@ -424,9 +470,12 @@ class Run:
             for unit in waiting:
                 self.desk.store.delete("renewal", unit)
 
-    def rebuild(self):
+    def rebuild(self, everyone=False):
         self.finish_renewals()  # so that no step runs under a consent that was replaced
-        return self.coordinator.remediate()
+        report = self.coordinator.remediate(everyone=everyone)
+        if everyone:
+            self._count_in()
+        return report
 
     def rebuild_by(self):
         """When the oldest pause since the last release must be over, or None."""
