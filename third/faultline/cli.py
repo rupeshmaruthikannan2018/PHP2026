@@ -53,9 +53,15 @@ def load_tasks(args) -> list:
 def cmd_record(args) -> int:
     harness, model, store = load_object(args.harness), make_model(args), Store(args.db)
     tasks = load_tasks(args)
+
+    def one(item):
+        number, task = item
+        run = record(harness, task, model, seed=args.seed + number)
+        store.add(run)  # saved straight away, so an outage later loses nothing
+        return run
+
     with ThreadPoolExecutor(args.workers) as pool:
-        runs = list(pool.map(lambda pair: record(harness, pair[1], model, seed=args.seed + pair[0]), enumerate(tasks)))
-    store.add(*runs)
+        runs = list(pool.map(one, enumerate(tasks)))
     print(f"{sum(r.passed for r in runs)} of {len(runs)} runs passed")
     for run in runs:
         if not run.passed:
@@ -67,6 +73,8 @@ def cmd_diagnose(args) -> int:
     harness, model, store = load_object(args.harness), make_model(args), Store(args.db)
     settings = Settings(samples=args.samples, confirm=args.confirm, max_replays=args.max_replays, workers=args.workers)
     ids = args.runs or [r["id"] for r in store.list(verdict="none", limit=args.count)]
+    if not ids:
+        print("no failed runs are waiting to be diagnosed")
     for run_id in ids:
         run = store.get(run_id)
         if run is None:

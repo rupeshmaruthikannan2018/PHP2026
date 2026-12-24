@@ -4,6 +4,8 @@ Finds the decision that broke an AI agent run, proves it by replaying the run, a
 
 An agent that fails at step 7 often went wrong at step 2. Faultline restarts the recorded run from different steps, sees where the chance of success falls, and then runs a controlled check: the same run with that one decision replaced, against the same run with it kept. Only causes that pass the check can be saved as a test or used for training.
 
+![The page showing where a run broke and the proof](docs/finding.png)
+
 ## Try it
 
 Python 3.10 or newer, no other packages needed.
@@ -23,7 +25,7 @@ faultline diagnose --harness examples.shop_desk:harness --url http://127.0.0.1:8
 faultline ui --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model
 
 # 4. use them
-faultline export --format dpo --out pairs.jsonl     # or sft, openai-dpo
+faultline export --out train.jsonl       # whole repaired runs; or --format dpo, sft, openai-dpo
 faultline export --tests cases/
 faultline test cases/ --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model
 ```
@@ -68,24 +70,49 @@ Agents written for the OpenAI client can use `ctx.openai.chat.completions.create
 3. **Search.** The agent is restarted 8 times from several steps. The success rate falls at the damaging decision. Long runs are narrowed down in rounds.
 4. **Find a better decision.** Restarts that succeeded contain one. If the agent never finds one, an optional stronger model (`--helper`) or you, in the browser, can suggest one.
 5. **Prove it.** 12 to 36 fresh replays with the decision replaced, and as many with it kept. The difference must be at least 20 points and pass a one-sided Fisher exact test at 5%, shared across all suspects.
-6. **Learn.** A proven cause becomes a test (put the agent back in that spot and count) and a chosen/rejected training pair.
+6. **Learn.** A proven cause becomes a test (put the agent back in that spot and count) and a training example: the whole repaired run, or a chosen/rejected pair.
 
 It can also answer "no single decision can be proven", "the agent cannot do this task yet", "the check is unstable" or "this run cannot be repeated".
 
-## Measured so far
+## Does it work?
 
-The test agent is SmolLM2-135M, a small language model taught the shop desk from 1,440 worked tickets. It passes 167 of 400 unseen tickets.
+Tested on SmolLM2-135M, a small language model taught the example shop desk from 1,440 worked tickets. It passes 167 of 400 unseen tickets, so it makes plenty of its own mistakes. Scripts and raw results are in `bench/`.
 
-**Planted mistakes.** One wrong decision was put into runs that had passed, so the right answer is known (60 runs).
+**Finding the step: yes.** One wrong decision was put into runs that had passed, so the right answer is known.
 
-| Method | Right step |
+| Method | Right step, 60 runs |
 |---|---|
-| Faultline | 58 of 60 |
-| Retry once from each step, blame the last one a retry fixed | 41 of 60 |
-| Always blame the last step | 23 of 60 |
-| Pick a step at random (expected) | 17 of 60 |
+| Faultline | 58 |
+| Retry once from each step, blame the last one a retry fixed | 41 |
+| Always blame the last step | 23 |
+| Pick at random (expected) | 17 |
 
-Faultline used 64 replays per run on average. Results on natural failures and on training are not in yet; see `HANDOFF.md`.
+**Real failures: about half get a proven cause.** Of 300 failures, 156 got a proven cause, 49 had no single provable step, and in 95 the agent did not recover from any point. The first 80 were re-checked with 64 fresh replays per claim. Faultline made 40 claims and all 40 held up. The single-retry method made 25 and 24 held up, so its claims are mostly sound too, but it finds fewer.
+
+**Training on the failures: not proven to add anything.** Every kind of training helped, but plain training on the agent's own successful runs did nearly all of the work.
+
+| Trained on | Unseen tickets passed, set A | Set B |
+|---|---|---|
+| Nothing more | 167 of 400 | |
+| Own successes + good/bad pairs (DPO) | 192 of 400 | |
+| Own successes, similar number of steps | 234 of 400 | |
+| Own successes + whole repaired runs | 250 of 400 | 248 of 400 |
+| Own successes, matched to the row above | 240 of 400 | 246 of 400 |
+
+Repaired runs beat the matched control by 498 to 486 out of 800, which chance could explain (paired test, p = 0.24). The pairs did worse than training on successes alone. `repaired` is therefore the default export, and you should compare against a control on your own agent.
+
+## Does it scale?
+
+| Run length | Replays per failure | Model calls per failure |
+|---|---|---|
+| 5 steps | 66 | 151 |
+| 25 steps | 103 | 1,471 |
+| 100 steps | 139 | 7,460 |
+| 200 steps | 155 | 15,283 |
+
+(From a scripted agent with one planted mistake; the right step was found 10 out of 10 times at each length.)
+
+The number of replays grows slowly, but each replay of a long run is itself long, so model calls grow roughly in line with run length. Diagnosing every failure of a long-running agent on a paid model would be expensive: pick a sample, or lower `--samples` and `--max-replays`. Storage is not the limit: 20,000 runs of 12 steps took 3.3 KB each against 20 KB as plain JSON, and a page of the list opens in about a millisecond.
 
 ## How it differs from what exists
 
@@ -100,13 +127,13 @@ The first idea for this project was that nobody finds root causes automatically.
 | [tracefork](https://pypi.org/project/tracefork/1.0.0/) | Open source. Exact replay, forks, blame ranking with intervals. | Training data |
 | [CSO](https://arxiv.org/html/2602.03412v1) | Research method: trains on verified critical steps. | It is a training recipe, not a debugging tool |
 
-None of the parts here is new on its own. What Faultline adds is the join: one small open-source loop in which **nothing becomes a test or a training example until it beats a control**, and which says "no single step" when that is the honest answer. The table reflects the pages linked, read on 24 December 2026.
+AgentDebugX is the closest. None of the parts here is new on its own. What Faultline adds is the join: one small open-source loop in which **nothing becomes a test or a training example until it beats a control**, and which says "no single step" when that is the honest answer. The table reflects the pages linked, read on 24 December 2026.
 
 ## Limits
 
 - The agent must be repeatable in a sandbox and success must be checkable by code.
-- Replays cost model calls, about 64 replays per failure in the test above.
-- Tested on one example agent with one small model. Large hosted models have not been tried with it.
+- Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above.
+- Accuracy was measured on one example agent with one small model, taught by the same project. The command line was also run end to end on three tickets with an unmodified Qwen3-0.6B server, only to check that the parts connect. Large hosted models have not been tried.
 - When the agent fails from every starting point, there is nothing to compare; a helper model or a person has to suggest the better decision.
 
 ## Folders

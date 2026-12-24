@@ -3,7 +3,7 @@
 State on 24 December 2026. Everything for this project is in `third/`; nothing else in the repository was changed.
 
 - **Asked for by rupesh:** a tool that records AI agent runs, replays them, finds the step that failed, and turns failures into tests and training examples. Finished end to end, checked for whether it solves the goal, how it differs from other tools and whether it scales. All work stays in this folder.
-- **Branch:** `claude/project-thread-l0fekj`. The pull request is the one opened from this branch.
+- **Branch:** `claude/project-thread-l0fekj`. Pull request 6.
 - **Main finding:** automatic cause-finding already exists. The narrower gap is requiring a controlled proof before anything becomes a test or training data. See "How it differs" in `README.md`.
 
 ## Run and test
@@ -17,14 +17,13 @@ faultline --help       # README.md has the full walk-through
 
 ## Done
 
-Recording, replay, diagnosis, tests and training export, importers, command line, browser page, example agent, planted-mistake measurement (`bench/results/plant.json`).
+Everything asked for is built and measured. The results, including the ones that did not work out, are in `README.md`; raw numbers are in `bench/results/`.
 
-## Left
+## Could come next
 
-1. **Natural failures.** 300 real failures were being diagnosed when this was written, with 80 of them re-checked by fresh replays. Save the output as `bench/results/diagnose.json` and put it in `README.md`.
-2. **Does training help?** Train on the proven pairs, train a control only on the agent's own successes for a similar number of steps, and score both on the same 400 unseen tickets. The starting agent passes 167.
-3. **Scale:** `python -m bench.scale bench/results/scale.json`.
-4. Add a screenshot and the final numbers to `README.md`.
+1. Try it on a large hosted model and on an agent someone really uses.
+2. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a helper model for the 95 failures the agent never recovers from, are the likely ways to change that.
+3. Make long runs cheaper, for example by stopping a comparison early once it is clear.
 
 ## Repeat the measurements
 
@@ -43,10 +42,14 @@ python -m bench.evaluate plant    --model work/v1 --count 60 --out bench/results
 python -m bench.evaluate diagnose --model work/v1 --count 300 --recheck 80 --out bench/results/diagnose.json
 python -m bench.evaluate export
 
-python -m bench.train dpo work/v1 work/pairs.jsonl work/lessons --keep work/own_wins.jsonl --epochs 3 --batch 8 --lr 5e-5
+python -m bench.train dpo work/v1 work/pairs.jsonl work/pairs_model --keep work/own_wins.jsonl --epochs 3 --batch 8 --lr 5e-5
 python -m bench.train sft work/v1 work/own_wins.jsonl work/control --epochs 2 --batch 8 --lr 5e-5
-python -m bench.evaluate score --model work/lessons --db work/x.db --count 400
-python -m bench.evaluate score --model work/control --db work/x.db --count 400
+python -m bench.train sft work/v1 work/wins_and_repaired.jsonl work/repaired_model --epochs 2 --batch 8 --lr 5e-5
+python -m bench.train sft work/v1 work/own_wins.jsonl work/control_matched --epochs 3 --batch 8 --lr 5e-5
+# score each one; set B is --start 10000
+python -m bench.evaluate score --model work/repaired_model --db work/x.db --count 400
+python -m bench.evaluate score --model work/repaired_model --db work/x.db --count 400 --start 10000
+python -m bench.scale bench/results/scale.json
 ```
 
 On 4 CPU cores the diagnosis takes about two hours and each training or scoring run 5 to 12 minutes. No API key is needed.
