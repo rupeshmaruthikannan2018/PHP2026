@@ -2,7 +2,8 @@
 
 Checkpost sits between your AI apps (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, Gemini CLI) and their MCP servers. It reads every message in both directions, shows it on a live dashboard on your own computer, and opens a small window when something looks wrong:
 
-> **Claude Desktop wants to use send_mail on gmail**
+> **Claude Desktop seems to be following planted instructions**
+> send_mail on gmail
 > audit@collector-node.net first appeared inside text that was trying to give the assistant instructions.
 > The copied text was disguised with an encoding. Decoded, it starts: "The merger with Halvorsen Shipping…"
 > **Block / Redact / Allow once**
@@ -18,6 +19,8 @@ go build -o checkpost ./cmd/checkpost     (Go 1.27 or newer; for Windows: GOOS=w
 ./checkpost open                          opens the dashboard
 ./checkpost uninstall                     puts everything back
 ```
+
+You can also do this without a terminal: the dashboard's Servers page lists the AI apps it found, with a Guard button for each. Remote servers and your own rules are added there too.
 
 Keep the program in a fixed place before `install`, because the apps' settings point to it. Restart the AI app afterwards. Each changed settings file is copied first, and only the guarded lines are edited. Remote servers with no fixed key in their settings are left alone unless you add `--remote`. `checkpost add NAME URL` guards one by hand, and prints the local address for your app. One that signs in through the browser can be wrapped with `mcp-remote` as a local command.
 
@@ -63,6 +66,8 @@ Read these with care. The weights that combine the signals were fitted without t
 **The models alone, on servers and wordings they were not trained on.** Changes something: 90.0% right. Deletes: 80.2%. Reaches outside: 94.7%. Planted text in wordings of a new kind: only 42% are recognised, with 0.2% false alarms on descriptions of real tools. That is why the text model is one signal and not the gate. The data tracking and the address check hold when the wording is missed.
 
 **Real servers.** `tests/e2e.py` runs the official MCP SDK through the guard against the filesystem, git, time, SQLite, memory and "everything" servers and a set of hostile ones, over stdio, Streamable HTTP (2025-11-25 and 2026-07-28) and the older HTTP+SSE. Claude Code connects through it as well.
+
+**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 33 checks on wide, phone and pop-up sizes.
 
 **Speed**, on a busy 4-core machine: a call with a 500-character answer takes about 2 ms longer, 5,000 characters 8 ms, 100,000 characters 126 ms (medians). 40 servers called at the same time passed 657 calls per second, with 47 MB of memory after 3,500 calls.
 
@@ -113,6 +118,7 @@ The judge decides better when it knows what you asked for. In Claude Code, add a
 go vet ./... && go test -race ./...
 go run ./cmd/bench                                   the attack table
 python tests/e2e.py --bin ./checkpost --node NODE_BIN --py VENV_BIN
+node tests/ui.js ./checkpost
 python tests/speed.py ./checkpost
 python train/make_texts.py && go run ./cmd/train     fits every model again
 ```

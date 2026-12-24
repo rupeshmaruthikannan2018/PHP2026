@@ -47,6 +47,9 @@ func Targets(home, cwd string) []Target {
 	return t
 }
 
+// Already is the note on a server that needs no change.
+const Already = "already guarded"
+
 // Change is one server that was or would be changed.
 type Change struct {
 	Client, Path, Server, Note string
@@ -72,7 +75,7 @@ func wrapped(e entry) bool {
 func Add(t Target, exe string, port int, all, dry bool, remote func(name, addr string) error) ([]Change, error) {
 	return walk(t, dry, func(name string, e entry, ms []member) ([]edit, string, error) {
 		if wrapped(e) || strings.Contains(e.URL+e.SURL+e.HURL, fmt.Sprintf("127.0.0.1:%d/mcp/", port)) {
-			return nil, "already guarded", nil
+			return nil, Already, nil
 		}
 		if e.Command != "" {
 			args := append([]string{"run", "--name", name, "--client", t.Client, "--", e.Command}, e.Args...)

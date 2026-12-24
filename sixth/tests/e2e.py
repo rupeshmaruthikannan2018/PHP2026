@@ -51,7 +51,9 @@ class Person:
         seen = set()
         while True:
             await asyncio.sleep(.05)
-            for c in (await asyncio.to_thread(api, "GET", "/api/state"))["cards"] or []:
+            try: cards = (await asyncio.to_thread(api, "GET", "/api/state"))["cards"]
+            except OSError: continue  # the guard starts with the first server, so it may not be up yet
+            for c in cards or []:
                 if c["id"] in seen: continue
                 seen.add(c["id"]); self.cards.append(c)
                 a = self.say(c) if callable(self.say) else self.say

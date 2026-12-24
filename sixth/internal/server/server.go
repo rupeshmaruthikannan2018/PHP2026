@@ -288,6 +288,14 @@ func (s *Server) routes() http.Handler {
 			done(w, s.E.SetConfig(c))
 		}
 	})
+	a("GET /api/apps", s.apps)
+	a("POST /api/apps", s.guard)
+	a("POST /api/upstream", func(w http.ResponseWriter, r *http.Request) {
+		var v struct{ Name, URL string }
+		if body(w, r, &v) {
+			done(w, s.upstream(strings.TrimSpace(v.Name), strings.TrimSpace(v.URL)))
+		}
+	})
 	a("POST /api/forget", func(w http.ResponseWriter, _ *http.Request) { s.E.Forget(); w.WriteHeader(204) })
 	a("POST /api/goal", func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ Client, Text string }

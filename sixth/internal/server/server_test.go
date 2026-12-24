@@ -192,3 +192,24 @@ func TestStreamShowsNews(t *testing.T) {
 	}
 	wait(`"kind":"server"`)
 }
+
+func TestAddresses(t *testing.T) {
+	in := start(t)
+	for _, c := range []struct {
+		name, url string
+		ok        bool
+	}{
+		{"docs", "https://docs.example/mcp", true}, {"docs", "https://docs.example/mcp", true}, {"docs", "https://other.example/mcp", false},
+		{"a/../b", "https://x.example", false}, {"", "https://x.example", false}, {"file", "file:///etc/passwd", false}, {"script", "javascript:alert(1)", false},
+	} {
+		if err := Call(in, "POST", "/api/upstream", map[string]string{"name": c.name, "url": c.url}, nil); (err == nil) != c.ok {
+			t.Errorf("%s %s: %v", c.name, c.url, err)
+		}
+	}
+	if n, _, _ := do(t, in, "POST", "/api/apps", `{"path":"/etc/passwd","on":true}`, map[string]string{"X-Checkpost-Token": in.Token}); n != 404 {
+		t.Errorf("a file that is no app's settings gave %d", n)
+	}
+	if n, _, _ := do(t, in, "GET", "/api/apps", "", nil); n != 401 {
+		t.Errorf("without a token: %d", n)
+	}
+}
