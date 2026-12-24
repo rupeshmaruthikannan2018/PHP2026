@@ -46,8 +46,8 @@ def test_full_run_with_separate_programs(tmp_path, monkeypatch):
         # Kill one provider for real. The model pauses on a withdrawal, then recovers.
         run.processes["hospital-c"].process.kill()
         run.processes["hospital-c"].process.wait()
-        entry = next(iter(co.lineage()[0].values()))
-        leaf = run.provider("hospital-a").evidence([bundle.step_key(entry)])["leaves"]["0"]
+        steps = [bundle.step_key(e) for e in co.lineage()[0].values()]
+        leaf = run.provider("hospital-a").evidence(steps)["leaves"]["0"]
         with pytest.raises(Exception, match="offline"):
             run.withdraw([leaf["consentId"]])
         run.start_party("hospital-c")
