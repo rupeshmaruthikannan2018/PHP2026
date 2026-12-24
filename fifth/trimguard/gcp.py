@@ -157,7 +157,8 @@ def consume(usage: Usage, entry: dict):
     if project:
         usage.regions.add(project[1])  # the projects this log covers
     if log == "activity":
-        usage.shown_since["activity"] = min(usage.shown_since.get("activity", "9999"), when)
+        for key in ("activity", *([f"activity in {project[1]}"] if project else [])):
+            usage.shown_since[key] = min(usage.shown_since.get(key, "9999"), when)
     svc = (p.get("serviceName") or "").removesuffix(".googleapis.com")
     checks = [c for c in p.get("authorizationInfo") or [] if isinstance(c, dict) and c.get("permission")]
     for c in checks:
@@ -209,16 +210,20 @@ def main_project(usage: Usage) -> str:
 # ---- what the logs can show ----------------------------------------------------
 @dataclass
 class Coverage:
-    """Data Access logs that are on: [(service or allServices, log type, exempted members)]."""
+    """Data Access logs that are on: [(service or allServices, log type, exempted members, project or "" for all)]."""
     on: list = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     insights: dict = field(default_factory=dict)  # principal -> [(role's permissions, exercised, inferred, days)]
     enabled: set | None = None  # APIs that are switched on in the project
     unsupported: set = field(default_factory=set)  # permissions Google refuses in a custom role
     source: str = "assumed: Admin Activity only (the Google Cloud default)"
+    main: str = ""  # the project that evidence files are about; they do not name it themselves
+    places: tuple = ()  # projects the grant at hand works in; "" is one the code does not tell
     settle: str = "Google's own policy insights would settle it: pass them with --evidence"
 
     def told(self, name: str, principals) -> tuple | None:
+        if set(self.places) - {self.main, ""}:
+            return None  # these files say nothing about another project
         records = [i for p in principals for i in self.insights.get(p, []) if name in i[0]]
         covered = {p for p in principals if any(name in i[0] for i in self.insights.get(p, []))}
         if any(name in i[1] for i in records):
@@ -250,17 +255,19 @@ class Coverage:
         if k == UNSURE:
             return False, f"it is not confirmed how Google records this {name.split('.')[0]} permission"
         if k == ALWAYS:
-            if "activity" in self.usage.shown_since:
+            missing = [p for p in self.places if p and f"activity in {p}" not in self.usage.shown_since]
+            if "activity" in self.usage.shown_since and not missing:
                 return True, ""
-            return False, "the logs given hold no Admin Activity entries"
+            return False, f"the logs given hold no Admin Activity entries{' from ' + missing[0] if missing else ''}"
         if name in ALWAYS_ON:
             if f"bigquery {k}" in self.usage.shown_since:
                 return True, ""
             return False, "the logs given hold no BigQuery data access entries"
         svc = {"resourcemanager": "cloudresourcemanager"}.get(name.split(".")[0], name.split(".")[0])
-        for service, types, exempt in self.on:
-            if service in ("allServices", svc + ".googleapis.com") and types == k and not set(principals) & exempt:
-                return True, ""
+        on = {place for service, types, exempt, place in self.on if types == k and not set(principals) & exempt
+              and service in ("allServices", svc + ".googleapis.com")}
+        if "" in on or (on and all((p or self.main) in on for p in self.places or ("",))):
+            return True, ""
         return False, f"{k} logs are not switched on for {name.split('.')[0]}"
 
     @staticmethod
@@ -288,11 +295,12 @@ class Coverage:
 
 
 def coverage(model: "GcpModel", usage: Usage, evidence) -> Coverage:
-    c = Coverage(usage=usage)
+    c = Coverage(usage=usage, main=model.project.gcp_project)
     for r in model.rows["google_project_iam_audit_config"] + model.rows["google_organization_iam_audit_config"]:
         v = r["values"]
+        where = "" if "organization" in r["type"] else model.place(r)[0] or "a project the code does not tell"
         for item in v.get("audit_log_config") or []:
-            c.on.append((str(v.get("service")), item.get("log_type"), _members(item.get("exempted_members"))))
+            c.on.append((str(v.get("service")), item.get("log_type"), _members(item.get("exempted_members")), where))
         c.source = r["address"]
     for path, doc in evidence:
         _evidence(c, path, doc)
@@ -309,7 +317,7 @@ def _evidence(c: Coverage, path, doc):
     if "auditConfigs" in first or "bindings" in first:  # gcloud projects get-iam-policy
         for conf in first.get("auditConfigs") or []:
             for item in conf.get("auditLogConfigs") or []:
-                c.on.append((conf.get("service"), item.get("logType"), _members(item.get("exemptedMembers"))))
+                c.on.append((conf.get("service"), item.get("logType"), _members(item.get("exemptedMembers")), c.main))
         c.source = str(path)
     elif "content" in first:  # gcloud recommender insights list
         for i in items:
@@ -348,7 +356,7 @@ def _lower(member: str) -> str:
 
 
 class GcpModel(Model):
-    cloud, title = NAME, TITLE
+    cloud, title, unit = NAME, TITLE, "project"
     is_write = staticmethod(is_write)
 
     @staticmethod
@@ -435,6 +443,42 @@ class GcpModel(Model):
             return kind_, ""
         return kind_, str(g.rows[0]["values"].get(_TARGET.get(kind_, "name")))
 
+    def place(self, row) -> tuple[str, str]:
+        found = re.match(r"google_(folder|organization)_iam_", row["type"])
+        if found:
+            return "", f"it covers every project in the {found[1]}. Make sure the logs do too"
+        v = row["values"]
+        named = v.get("project")
+        if "project" in row["block"].attrs:
+            if isinstance(named, str) and not is_unknown(named):
+                return named.removeprefix("projects/"), ""
+            return "", "the project it works in is only known to Terraform. Make sure the logs cover it"
+        kind_ = _GRANT.match(row["type"])
+        key = _TARGET.get(kind_[1], "name") if kind_ else "project"
+        if kind_ and kind_[1] != "project":
+            value = str(v.get(key))
+            inside = re.match(r"projects/([^/]+)/", value) or re.search(r"@([a-z0-9-]+)\.iam\.gserviceaccount\.com$", value)
+            if inside and inside[1] not in ("-", "unknown-project"):
+                return inside[1], ""
+            target = self._target(row)
+            if target:
+                return self.place(target)
+        own, where = self.provider_place(row, ("google", "google-beta"))
+        if own:
+            return where, "" if where else "its provider's project is not written out. Make sure the logs cover it"
+        if kind_ and kind_[1] != "project":
+            return self.project.gcp_project, f"the code does not say which project {v.get(key)} is in, so " \
+                                             f"{self.project.gcp_project} is assumed"
+        return self.project.gcp_project, ""
+
+    def _target(self, row) -> dict | None:
+        """The bucket, secret or other resource a grant is on, when this module creates it."""
+        a = row["block"].attrs.get(_TARGET.get(_GRANT.match(row["type"])[1], "name"))
+        text = self.project.texts[row["block"].file][a.expr.start:a.expr.end] if a else ""
+        ref = re.match(r"(google_\w+)\.(\w+)(\[[^\]]*\])?\.\w+$", text)
+        return next((r for r in self.rows.get(ref[1], []) if r["name"] == ref[2] and r["module"] is row["module"]),
+                    None) if ref else None
+
     # ---- writing ----------------------------------------------------------
     def smaller(self, role: Role, planes, kept) -> Role | None:
         want, have = kept[0], planes[0]
@@ -490,6 +534,9 @@ class GcpModel(Model):
         args = [("role_id", hcl.quote(role_id)), ("title", hcl.quote(f"Least privilege for {row['name']}"[:100]))]
         for key in ("org_id",) if org else ("project",):
             value = copied(self.project, g.block, key)
+            if not value and key == "project":  # a role must live in the same project as the bucket it is used on
+                target = self._target(row)
+                value = copied(self.project, target["block"], key) if target else ""
             if value:
                 args.insert(0, (key, value))
         provider = copied(self.project, g.block, "provider")
@@ -500,6 +547,9 @@ class GcpModel(Model):
         listed = "".join(f"    {hcl.quote(n)},\n" for n in names)
         text = f'\n\nresource "{rtype}" "{name}" {{\n{body}  {"permissions":<{width}} = [\n{listed}  ]\n}}'
         notes = []
+        if drop:
+            notes.append(f"{', '.join(sorted(drop))} left out: on a project it has no effect, and Google refuses it in a "
+                         "project's custom role")
         if refused:
             notes.append(f"{len(refused)} permissions the logs cannot show were dropped, because Google does not allow "
                          f"them in a custom role: {', '.join(refused[:5])}")

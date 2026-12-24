@@ -28,6 +28,7 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
         changes.append({
             "owners": _owners(c), "principals": c.principals,
             "cloud": c.cloud, "originals": [] if c.kind in ("rbac", "harden") else [[s.to_json() for s in old] for old, _ in c.pairs],
+            **({"rules": c.before} if c.kind == "rbac" else {}),
             "title": c.title, "tier": c.tier, "kind": c.kind, "file": _rel(c.file, base), "line": c.line,
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
             "review": c.review, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
@@ -48,6 +49,8 @@ def _owners(c) -> list:
         return [c.lives_in]
     if c.kind == "role":
         return [c.source.row["address"]]
+    if c.kind == "rbac":  # cluster-admin is replaced by a role of its own
+        return [c.title if c.source.kind in ("Role", "ClusterRole") else f"ClusterRole/{c.source.name}-least-privilege"]
     if c.kind == "replace-managed":
         return [c.source.address.replace("_policy_attachment.", "_policy.")]
     return sorted(getattr(c.source, "owners", None) or [])

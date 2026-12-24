@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from . import hcl
 from .iam import Statement, match_action, severe
@@ -30,6 +30,7 @@ from .refine import (
 )
 from .tfmodel import is_unknown
 
+DATA = "data"  # marks a statement about the data inside resources
 EMPTY: tuple = ((), ())
 NOT_SEEN = "the logs would show it, and it never appears"
 
@@ -83,6 +84,7 @@ class Model:
     """The roles and grants of one cloud, as written in a Terraform project."""
     cloud = ""
     title = ""
+    unit = ""  # what one log covers
 
     def __init__(self, project):
         self.project = project
@@ -112,6 +114,18 @@ class Model:
     @staticmethod
     def is_write(name: str) -> bool:
         raise NotImplementedError
+
+    def place(self, row) -> tuple[str, str]:
+        """(project or subscription a grant works in, why that is doubtful). An empty place is an unknown one."""
+        raise NotImplementedError
+
+    def provider_place(self, row, kinds) -> tuple[bool, str]:
+        """(does the block name a provider of its own, where that provider works)"""
+        a = row["block"].attrs.get("provider")
+        if a is None or row["module"] is not self.project.main:
+            return a is not None, ""
+        kind, _, alias = self.project.texts[row["block"].file][a.expr.start:a.expr.end].partition(".")
+        return True, self.project.provider_place.get((kind.strip('"'), alias.strip('"')), "") if kind in kinds else ""
 
     def blocks(self, rows) -> list[list]:
         """Rows that come from the same block of code, such as the items of a for_each."""
@@ -147,6 +161,7 @@ class RoleRefiner:
         self.by_principal = {p: set(a) for p, a in usage.by_principal().items()}
         self.changes: list[Change] = []
         self.skipped: list[Skipped] = []
+        self.where: list[str] = []  # doubts about where the grant at hand works
 
     def run(self):
         custom = defaultdict(list)
@@ -158,7 +173,7 @@ class RoleRefiner:
                 custom[role.key].append((g, g.hold))
             elif reason:
                 self.skipped.append(Skipped(g.name, reason))
-            elif not self._gate(f"{g.name} ({role.title})", g.block, g.principals):
+            elif not self._gate(f"{g.name} ({role.title})", g.block, g.principals, [g]):
                 self._grant(g, role)
         for key, held in custom.items():
             self._custom(self.m.role(key), held)
@@ -168,7 +183,7 @@ class RoleRefiner:
         return self
 
     # ---- evidence ---------------------------------------------------------
-    def _gate(self, title, block, principals) -> bool:
+    def _gate(self, title, block, principals, held) -> bool:
         """True when there is a reason to leave it alone before looking at its permissions."""
         text = self.m.project.texts[block.file]
         above = text[text.rfind("\n", 0, max(0, text.rfind("\n", 0, block.start))) + 1:block.end]
@@ -186,6 +201,17 @@ class RoleRefiner:
             self.skipped.append(Skipped(title, f"{who} made no call the logs could show. Confirm it is not an "
                                         "emergency or yearly identity, then remove it by hand", "unused-principal"))
             return True
+        # An identity can be busy in one project and hold a role in another. Only that other log tells about the role.
+        found = [self.m.place(r) for g in held for r in g.rows]
+        dark = sorted({p for p, _ in found if p} - self.usage.regions)
+        if dark and self.usage.regions:
+            self.skipped.append(Skipped(title, f"it works in {', '.join(dark)}, and the logs given hold nothing from "
+                                               f"there. Add the logs of that {self.m.unit}"))
+            return True
+        self.coverage.places = tuple(sorted({p for p, _ in found}))
+        self.where = sorted({why for _, why in found if why})
+        if dark:
+            self.where.append(f"no logs were given, only other evidence. Make sure it is about {', '.join(dark)}")
         return False
 
     def judge(self, names, principals, broad: bool) -> list[Decision]:
@@ -275,7 +301,7 @@ class RoleRefiner:
             self.skipped.append(Skipped(title, reason))
             return
         principals = sorted({p for g, _ in held for p in g.principals})
-        if self._gate(title, role.row["block"], principals):
+        if self._gate(title, role.row["block"], principals, [g for g, _ in held]):
             return
         planes = self.m.names(role)
         decisions = [self.judge(n, principals, role.broad) for n in planes]
@@ -320,7 +346,11 @@ class RoleRefiner:
         if gap > QUIET_DAYS:
             change.review.append(f"the log holds nothing at all for {gap} days after {last}, until {back}. Logging may "
                                  "have been off, or files may be missing")
-        change.review += self.coverage.doubts(change, self.cfg.min_days)
+        change.review += self.where + self.coverage.doubts(change, self.cfg.min_days)
+        for p in self.coverage.places:
+            first = u.shown_since.get(f"activity in {p}")
+            if first and u.since(first) < min(self.cfg.min_days, u.days * 0.9):
+                change.review.append(f"entries from {p} only appear from {first[:10]}")
         assumed = {d.action for d in change.decisions if d.verdict == ASSUMED}
         if assumed:
             change.review.append(
@@ -331,10 +361,11 @@ class RoleRefiner:
 
 
 # ---- help for writing ----------------------------------------------------------
-def named_statement(names, subtract=()) -> list[Statement]:
-    """Permissions as statements, so that every cloud goes through the same proof."""
-    out = [Statement("Allow", tuple(names), (), ("*",))] if names else []
-    return out + ([Statement("Deny", tuple(subtract), (), ("*",))] if names and subtract else [])
+def named_statement(names, subtract=(), plane: int = 0) -> list[Statement]:
+    """Permissions as statements, so that every cloud goes through the same proof. Data work is marked as such."""
+    sid = DATA if plane else ""
+    out = [Statement("Allow", tuple(names), (), ("*",), sid=sid)] if names else []
+    return out + ([Statement("Deny", tuple(subtract), (), ("*",), sid=sid)] if names and subtract else [])
 
 
 def replace_list(project, attr, file: str, names: list[str]) -> Edit:
@@ -403,4 +434,4 @@ def check(again: Model, changes):
         if found is None or not all(same(a, b) for a, (_, b) in zip(found.planes, c.pairs)):
             c.blocked = "the edited file does not say what was planned"
             continue
-        c.pairs = [(old, [replace(s, sid="") for s in new]) for (old, _), new in zip(c.pairs, found.planes)]
+        c.pairs = [(old, list(new)) for (old, _), new in zip(c.pairs, found.planes)]

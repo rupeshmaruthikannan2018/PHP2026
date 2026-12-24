@@ -344,3 +344,41 @@ resource "google_project_iam_custom_role" "r" {
                  every("w", "compute.instances.start") + [gcp_event("w", "compute.instances.delete", granted=False)])
     v = verdicts(one(r))
     assert v["compute.instances.delete"] == "keep" and v["compute.instances.stop"] == "unused"
+
+
+def elsewhere(kind, body):
+    return PROJECT + f'resource "google_{kind}_iam_member" "m" {{\n{body}  member = "serviceAccount:app@shop-prod.iam.' \
+                     'gserviceaccount.com"\n}\n'
+
+
+BUCKET = 'resource "google_storage_bucket" "b" {\n  name    = "b"\n  project = "other"\n}\n'
+
+
+@pytest.mark.parametrize("tf", [
+    elsewhere("project", '  project = "other"\n  role = "roles/dns.admin"\n'),
+    elsewhere("project", '  provider = google.dev\n  role = "roles/dns.admin"\n')
+    + 'provider "google" {\n  alias = "dev"\n  project = "other"\n}\n',
+    BUCKET + elsewhere("storage_bucket", '  bucket = google_storage_bucket.b.name\n  role = "roles/storage.admin"\n')])
+def test_logs_of_one_project_say_nothing_about_another(cloud, tf):
+    """The account is busy in shop-prod. Its silence in `other` is only the silence of a log nobody passed."""
+    r, after = cloud("gcp", tf, every("app", "compute.instances.start"))
+    assert not r.changes and after == tf and any("works in other" in s.reason for s in r.skipped)
+
+
+def test_role_for_a_bucket_is_made_in_the_buckets_project(cloud):
+    tf = BUCKET + elsewhere("storage_bucket", '  bucket = google_storage_bucket.b.name\n  role = "roles/storage.admin"\n')
+    r, after = cloud("gcp", tf, every("app@shop-prod.iam.gserviceaccount.com", "storage.buckets.update", project="other"))
+    assert not one(r).blocked and after.count('"other"') == 2
+
+
+def test_audit_settings_of_one_project_do_not_count_in_another(cloud):
+    tf = audit() + elsewhere("project", '  project = "other"\n  role = "roles/storage.objectAdmin"\n')
+    r, _ = cloud("gcp", tf, every("app@shop-prod.iam.gserviceaccount.com", "storage.managedFolders.create", project="other"))
+    assert verdicts(one(r))["storage.objects.delete"] == "blind"
+
+
+def test_project_whose_log_starts_late_needs_a_person(cloud):
+    tf = elsewhere("project", '  project = "other"\n  role = "roles/dns.admin"\n')
+    r, _ = cloud("gcp", tf, [gcp_event("app@shop-prod.iam.gserviceaccount.com", "dns.managedZones.create", day=d,
+                                       project="other") for d in range(110, 120)])
+    assert any("entries from other only appear from" in x for x in one(r).review)

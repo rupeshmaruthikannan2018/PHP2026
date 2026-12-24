@@ -133,3 +133,34 @@ def test_odd_files_are_reported(tmp_path):
     (d / "other.yaml").write_text("just text")
     c = k8s.Cluster(d)
     assert len(c.notes) == 2 and not c.objects
+
+
+@pytest.mark.parametrize("kind,ref", [("Role", None), ("ClusterRole", "cluster-admin")])
+def test_a_refused_request_comes_back(tmp_path, kind, ref):
+    from trimguard.cli import main
+    src, log = tmp_path / "k8s", tmp_path / "audit.jsonl"
+    src.mkdir()
+    file = src / "app.yaml"
+    file.write_text(manifest('  - apiGroups: ["", "apps"]\n    resources: ["pods", "secrets", "deployments"]\n'
+                             '    verbs: ["get", "delete"]', kind, ref))
+    days = [call("get", "pods", "p", day=d) for d in range(0, 121, 5)]
+
+    def go(calls, *args, out="one"):
+        log.write_text("\n".join(map(json.dumps, calls)))
+        assert main(["--k8s", str(src), "--k8s-audit", str(log), "--out", str(tmp_path / out), "--apply", *args]) == 0
+        return file.read_text()
+    trimmed = go(days)
+    assert "delete" not in trimmed
+    no = {"code": 403, "day": 125, "annotations": {"authorization.k8s.io/decision": "forbid"}}
+    after = [call("delete", "secrets", "old", **no), call("create", "nodes", **no) if not ref else call("get", "pods", **no),
+             call("delete", "deployments", group="apps", user="system:serviceaccount:ns:stranger", **no)]
+    back = go(days + after, "--restore", str(tmp_path / "one/report.json"), out="two")
+    rules = [r for d in yaml.safe_load_all(back) if d["kind"] == kind for r in d["rules"]]
+    assert {"apiGroups": [""], "resources": ["secrets"], "verbs": ["delete"], "resourceNames": ["old"]} in rules
+    assert "nodes" not in back and "deployments" not in back
+    (change,) = json.loads((tmp_path / "two/report.json").read_text())["changes"]
+    assert change["tier"] == "review" and change["proof"]["proved"] and change["replayed"] == 1
+    # Asking again changes nothing, and neither does the next clean-up.
+    assert go(days + after, "--restore", str(tmp_path / "one/report.json"), out="three") == back
+    if not ref:
+        assert go(days + after, out="four") == back

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import hcl
 from .events import Usage, read_logs
-from .grants import NOT_SEEN, Grant, Model, Role, copied, fresh_name, named_statement, replace_list, same, string_list
+from .grants import DATA, NOT_SEEN, Grant, Model, Role, copied, fresh_name, named_statement, replace_list, same, string_list
 from .iam import covers, match_action
 from .refine import UNUSED, Edit, data_doubts
 from .tfmodel import is_unknown
@@ -61,7 +61,7 @@ def _load() -> dict:
 def _operations() -> tuple[dict, dict]:
     """({lower-case name: official name} of control operations, the same of data operations)."""
     ops = _load()["operations"]
-    return tuple({n.lower(): n for n in sorted(ops) if ops[n] == k} for k in (0, 1))
+    return tuple({n.lower(): n for n in sorted(ops) if ops[n] in (k, 2)} for k in (0, 1))
 
 
 @lru_cache(None)
@@ -95,6 +95,11 @@ def official(name: str) -> tuple[str, int] | None:
     return None
 
 
+def planes_of(name: str) -> tuple:
+    """(0,) for managing, (1,) for data. Some names, such as vaults/keys/read, exist in both."""
+    return tuple(plane for plane in (0, 1) if name.lower() in _operations()[plane])
+
+
 def is_write(name: str) -> bool:
     name = name.lower()
     return not (name.endswith("/read") or _ASKING.search(name) or name.endswith("/readmetadata/action"))
@@ -113,10 +118,15 @@ def consume(usage: Usage, e: dict):
     if category not in ("Administrative", "Write", "Delete", "Action"):
         return  # service health, alerts, autoscale, policy: nobody's call
     _note_time(usage, when)
-    usage.shown_since["activity"] = min(usage.shown_since.get("activity", "9999"), when)
-    claims = e.get("claims") or ident.get("claims") or {}
     auth = e.get("authorization") or ident.get("authorization") or {}
     auth = json.loads(auth) if isinstance(auth, str) else auth
+    where = re.match(r"/subscriptions/([0-9a-f-]{36})", str(e.get("resourceId") or auth.get("scope") or "").lower())
+    where = where[1] if where else str(e.get("subscriptionId") or "").lower()
+    for key in ("activity", *([f"activity in {where}"] if where else [])):
+        usage.shown_since[key] = min(usage.shown_since.get(key, "9999"), when)
+    if where:
+        usage.regions.add(where)
+    claims = e.get("claims") or ident.get("claims") or {}
     claims = json.loads(claims) if isinstance(claims, str) else claims
     oid = str(claims.get(_OID) or claims.get("oid") or "").lower()
     if not oid:
@@ -207,6 +217,7 @@ class Coverage:
     on: list = field(default_factory=list)  # [(resource id, log category)] sent somewhere by a diagnostic setting
     scopes: dict = field(default_factory=dict)  # principal -> scopes of its grants
     source: str = "assumed: Activity Log only (the Azure default)"
+    places: tuple = ()  # subscriptions the grant at hand works in
     settle: str = "Ask the owner, or watch the resource logs of those services for a while"
 
     def told(self, name, principals):
@@ -220,8 +231,10 @@ class Coverage:
         found = official(name)
         if found is None:
             return False, "this operation is not in the Azure list this tool ships with"
-        if found[1]:
-            return self._sees_data(name, principals)
+        if 1 in planes_of(name):
+            seen = self._sees_data(name, principals)
+            if found[1] or not seen[0]:
+                return seen
         if low.endswith("/read"):
             return False, "the Activity Log leaves out reads"
         if low.startswith(_ELSEWHERE):
@@ -258,7 +271,7 @@ class Coverage:
     def doubts(self, change, min_days: float) -> list[str]:
         types = set()
         for d in change.decisions:
-            if d.verdict == UNUSED and d.reason == NOT_SEEN and official(d.action) and official(d.action)[1]:
+            if d.verdict == UNUSED and d.reason == NOT_SEEN and 1 in planes_of(d.action):
                 types.add("KeyVault" if d.action.startswith(_VAULT) else STORAGE_LOGS[d.action.rsplit("/", 1)[-1]])
         out = [x.replace("the trail is set", "a diagnostic setting is there").replace(" data events", " entries")
                for x in data_doubts(self.usage, min_days, types)]
@@ -325,8 +338,8 @@ def _builtin() -> dict:
     """{lower-case name or id: role}"""
     out = {}
     for ident, (name, permissions) in sorted(_load()["roles"].items()):
-        planes = tuple(named_statement(p.get(k) or [], p.get(n) or []) for p in permissions[:1]
-                       for k, n in (("actions", "notActions"), ("dataActions", "notDataActions")))
+        planes = tuple(named_statement(p.get(k) or [], p.get(n) or [], i) for p in permissions[:1]
+                       for i, (k, n) in enumerate((("actions", "notActions"), ("dataActions", "notDataActions"))))
         role = Role(name, name, tuple(map(tuple, planes)) or ((), ()),
                     broad=any("*" in (p.get("actions") or []) for p in permissions))
         if len(permissions) > 1 or any(p.get("condition") for p in permissions):
@@ -337,7 +350,7 @@ def _builtin() -> dict:
 
 
 class AzureModel(Model):
-    cloud, title = NAME, TITLE
+    cloud, title, unit = NAME, TITLE, "subscription"
     is_write = staticmethod(is_write)
 
     @staticmethod
@@ -361,16 +374,9 @@ class AzureModel(Model):
         """Both planes at once, for counting and drawing. A subtraction holds within its own plane only."""
         out = set()
         for plane in (0, 1):
-            mine = [s for s in statements if any(self._plane(a) in (plane, None) for a in s.actions)]
-            out |= {n for n in self._allowed(mine, plane) if official(n) is None or official(n)[1] == plane}
+            mine = [s for s in statements if (s.sid == DATA) == bool(plane)]
+            out |= {n for n in self._allowed(mine, plane) if plane in (planes_of(n) or (0, 1))}
         return frozenset(out)
-
-    @staticmethod
-    def _plane(pattern: str) -> int | None:
-        for plane in (0, 1):
-            if matching(pattern, plane) - {pattern.lower()}:
-                return plane
-        return None
 
     def role(self, key: str) -> Role | None:
         return self.roles.get(key) or _builtin().get(key.lower())
@@ -411,7 +417,7 @@ class AzureModel(Model):
         elif len(rows) > 1 or self.shared(r):
             role.hold = "it is created several times from the same code; change it by hand"
         else:
-            role.planes = (tuple(named_statement(lists[0], lists[1])), tuple(named_statement(lists[2], lists[3])))
+            role.planes = (tuple(named_statement(lists[0], lists[1])), tuple(named_statement(lists[2], lists[3], 1)))
         self.roles[key] = role
         # A state file knows the role by its id. A name is only unique within the tenant.
         for other in (v.get("role_definition_id"), v.get("role_definition_resource_id"), v.get("name")):
@@ -451,6 +457,22 @@ class AzureModel(Model):
         if is_unknown(g.role):
             g.hold = "the role is only known to Terraform; supply a state file"
         return g
+
+    def place(self, row) -> tuple[str, str]:
+        scope = str(row["values"].get("scope"))
+        named = re.match(r"/subscriptions/([0-9a-f-]{36})(/|$)", scope, re.I)
+        if named:
+            return named[1].lower(), ""
+        if "managementgroup" in scope.lower() or "management_group" in copied_text(self.project, row["block"], "scope"):
+            return "", "it covers every subscription in the management group. Make sure the logs do too"
+        own, where = self.provider_place(row, ("azurerm",))
+        where = where if own else self.project.provider_place.get(("azurerm", ""), "")
+        if where:
+            return where.lower(), ""
+        seen = self.coverage.usage.regions if self.coverage else set()
+        if len(seen) == 1 and not own:
+            return min(seen), ""  # one subscription in the logs, one provider in the code
+        return "", "the code does not say which subscription it works in. Make sure the logs cover it"
 
     # ---- writing ----------------------------------------------------------
     def smaller(self, role: Role, planes, kept) -> Role | None:
@@ -499,7 +521,7 @@ class AzureModel(Model):
         near = [m for m in minus if any(matching(m, plane) & matching(p, plane) or match_action(p, m) for p in out)]
         if same(named_statement(out, near), statements):
             return tuple(statements)
-        return tuple(named_statement(out, near))
+        return tuple(named_statement(out, near, plane))
 
     def write_new(self, g: Grant, role: Role, kept, used) -> tuple:
         row, after = g.rows[0], self.shrink(role, kept)
@@ -555,6 +577,11 @@ class AzureModel(Model):
                 if names[0] != names[1]:
                     out.append(replace_list(self.project, block.attrs[key], file, names[1]))
         return out
+
+
+def copied_text(project, block, name: str) -> str:
+    a = block.attrs.get(name)
+    return project.texts[block.file][a.expr.start:a.expr.end] if a else ""
 
 
 def within(new, old) -> bool:

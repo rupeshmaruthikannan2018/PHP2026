@@ -46,12 +46,14 @@ def gcp(read):
 
 
 def azure(read):
-    """Every operation, whether it touches data, and the built-in roles."""
-    ops = {}
+    """Every operation, its plane (0 managing, 1 data, 2 a name that exists in both), and the built-in roles."""
+    ops, spelled = {}, {}
 
     def walk(node):
         for o in node.get("operations") or []:
-            ops[o["name"]] = int(bool(o.get("isDataAction")))
+            plane = int(bool(o.get("isDataAction")))
+            name = spelled.setdefault(o["name"].lower(), o["name"])  # spelled in more than one way here and there
+            ops[name] = plane if ops.get(name, plane) == plane else 2
         for t in node.get("resourceTypes") or []:
             walk(t)
     for provider in read("azure/provider-operations.json"):
@@ -60,6 +62,14 @@ def azure(read):
     for r in read("azure/built-in-roles-raw.json"):
         roles[r["name"]] = [r["roleName"], [{k: p[k] for k in ("actions", "notActions", "dataActions", "notDataActions",
                                                               "condition") if p.get(k)} for p in r["permissions"]]]
+    # A role that names an operation as data work proves that it is, whatever the list of operations says.
+    for _, permissions in roles.values():
+        for p in permissions:
+            for plane, key in enumerate(("actions", "dataActions")):
+                for name in p.get(key) or []:
+                    if "*" not in name:
+                        name = spelled.setdefault(name.lower(), name)
+                        ops[name] = plane if ops.get(name, plane) == plane else 2
     write("azure.json.gz", {"operations": ops, "roles": roles})
 
 

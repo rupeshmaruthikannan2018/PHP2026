@@ -92,5 +92,11 @@ What that changed in the code:
 * Google's own insights count as evidence when supplied; a permission it only infers is kept, not called used.
 * The audit pages of Compute Engine, BigQuery and Resource Manager could not be read in full, so their unclear
   permissions count as "the logs cannot show it" and are kept.
+* A log speaks for one project or subscription. An identity can be busy in one and hold a role in another, so each
+  grant is now judged only by logs from where it works. The first version missed this and called such changes verified.
+* Some Azure names, such as `vaults/keys/read`, mean one thing for managing and another for data. Both have to be visible.
+* With only the Logs Viewer role Google leaves Data Access entries out of an export without a word. When the settings say
+  they are on and the log holds none, the change goes to a person.
+* In Kubernetes a 403 can come from an admission check. Only the audit log's own `forbid` counts as a missing permission.
 * A few unused permissions in a small role used to be left as "close enough". The lab showed that one of them can be
   the delete that wipes a file store, so deletes and rights over access now always count.

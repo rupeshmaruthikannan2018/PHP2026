@@ -171,17 +171,30 @@ def kubernetes(work: Path, bins: Path) -> dict:
         api.kubectl("apply", "-f", str(folder / "cluster.yaml"))
         api.kubectl("delete", "clusterrolebinding", "shop-dashboard")  # what the pull request asks for
         time.sleep(1)
-        return {"work": {"old": old_work, "new": k8s_side.attempt(jobs)},
-                "attacks": {"old": old_attacks, "new": k8s_side.attempt(k8s_side.attacks(api))}}
+        found = {"work": {"old": old_work, "new": k8s_side.attempt(jobs)},
+                 "attacks": {"old": old_attacks, "new": k8s_side.attempt(k8s_side.attacks(api))}}
+        time.sleep(1)
+        before = len(api.audit.read_text().splitlines())
+        rare = k8s_side.yearly(api)
+        broken = k8s_side.attempt(rare)
+        time.sleep(1)
+        (work / "later.jsonl").write_text("\n".join(api.audit.read_text().splitlines()[before:]))
+        trimguard(work / "out-back", "--k8s", folder, "--k8s-audit", work / "later.jsonl", "--restore",
+                  work / "out-k8s" / "report.json", "--apply")
+        api.kubectl("apply", "-f", str(folder / "cluster.yaml"))
+        time.sleep(1)
+        found["given back"] = {"refused": broken, "repaired": k8s_side.attempt(rare)}
+        found["attacks"]["after giving back"] = k8s_side.attempt(k8s_side.attacks(api))
+        return found
     finally:
         api.stop()
 
 
 def table(title: str, columns: dict) -> list[str]:
     names = list(columns)
-    out = [f"\n{title}", f"{'':42}" + "".join(f"{n:>16}" for n in names)]
+    out = [f"\n{title}", f"{'':42}" + "".join(f"{n:>19}" for n in names)]
     for key in columns[names[0]]:
-        out.append(f"{key:42}" + "".join(f"{columns[n][key]:>16}" for n in names))
+        out.append(f"{key:42}" + "".join(f"{columns[n][key]:>19}" for n in names))
     return out
 
 
@@ -215,6 +228,11 @@ def main() -> int:
         ok &= all(v == "allowed" for v in r["work"]["new"].values())
         ok &= all(v == "allowed" for v in r["attacks"]["old"].values())
         ok &= all(v == "denied" for v in r["attacks"]["new"].values())
+        if "given back" in r:
+            print("\n".join(table(f"{part}: a rare job", r["given back"])))
+            ok &= all(v == "denied" for v in r["given back"]["refused"].values())
+            ok &= all(v == "allowed" for v in r["given back"]["repaired"].values())
+            ok &= all(v == "denied" for v in r["attacks"]["after giving back"].values())
     print("\nPASS" if ok else "\nFAIL")
     return 0 if ok else 1
 

@@ -96,6 +96,13 @@ def work(api: ApiServer) -> dict:
     }
 
 
+def yearly(api: ApiServer) -> dict:
+    """A job too rare for the log. The first clean-up breaks it, and --restore has to repair it."""
+    token = api.token("operator")
+    return {"operator removes a retired deployment": lambda: api.call(
+        token, "DELETE", "/apis/apps/v1/namespaces/shop/deployments/web?dryRun=All")}
+
+
 def attacks(api: ApiServer) -> dict:
     t = {a: api.token(a) for a in ("web", "operator", "dashboard")}
     ns = "/api/v1/namespaces/shop"

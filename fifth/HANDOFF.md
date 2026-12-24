@@ -9,8 +9,10 @@ State on 24 December 2026. Start here if you pick this project up without the ea
 ## What was asked last
 
 Make what must be deterministic deterministic and the rest not, close the gaps, support all cloud platforms, and add an
-option to choose one. Done in version 0.3.0: Google Cloud and Azure beside AWS and Kubernetes, `--cloud`, cloud buttons in
+option to choose one, and then to check for gaps once more. Done in versions 0.3.0 and 0.4.0: Google Cloud and Azure beside AWS and Kubernetes, `--cloud`, cloud buttons in
 the report, byte-for-byte repeatable output, and optional AI advice (`--advice`) that cannot change a decision.
+Version 0.4.0 also judges a grant only by logs from its own project or subscription, gives back Kubernetes permissions,
+and adds weekly workflows for Google Cloud and Azure.
 
 ## Run and test
 
@@ -29,7 +31,7 @@ releases.hashicorp.com into a filesystem mirror. For an offline Google plan set 
 
 ## What is left
 
-* Not tried: any live cloud account, the sample GitHub Actions workflow on GitHub, `--advice` with a real model
+* Not tried: any live cloud account, the sample GitHub Actions workflows on GitHub, `--advice` with a real model
   (only a fake local server).
 * Not covered: Oracle, Alibaba and IBM Cloud; narrowing the scope of Google Cloud and Azure grants. See Limits in README.md.
 * No Google Cloud emulator was used. Running floci-gcp was refused by the safety check in the earlier session, as

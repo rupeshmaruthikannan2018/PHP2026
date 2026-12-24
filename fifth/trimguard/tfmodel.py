@@ -423,6 +423,15 @@ class Project:
             if not gcp_project and p.labels[:1] == ["google"] and "project" in p.attrs and "alias" not in p.attrs:
                 v = self.main.eval(p.attrs["project"].expr, Scope(self.main))
                 self.gcp_project = v if isinstance(v, str) and not is_unknown(v) else self.gcp_project
+        # Where each provider block works: {("google", alias or ""): project, ("azurerm", ...): subscription}
+        self.provider_place = {}
+        for p in self.main.providers:
+            key = {"google": "project", "google-beta": "project", "azurerm": "subscription_id"}.get(next(iter(p.labels), ""))
+            alias = p.attrs.get("alias")
+            if key and key in p.attrs:
+                v = self.main.eval(p.attrs[key].expr, Scope(self.main))
+                name = self.main.eval(alias.expr, Scope(self.main)) if alias else ""
+                self.provider_place[p.labels[0], name] = v if isinstance(v, str) and not is_unknown(v) else ""
         self.modules = [self.main]
         self._load_children(self.main, depth=0)
         self.principals: dict[str, Principal] = {}

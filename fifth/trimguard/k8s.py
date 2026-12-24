@@ -13,6 +13,7 @@ from .refine import ASSUMED, BLIND, KEEP, UNUSED, USED, Change, Decision, Edit, 
 
 WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
 # Resource names worth remembering. Pod names change on every rollout, these do not.
+RESTORED = "restored"
 NAMED = {"secrets", "configmaps", "serviceaccounts", "roles", "clusterroles", "leases"}
 CLUSTER_ADMIN = [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]},
                  {"nonResourceURLs": ["*"], "verbs": ["*"]}]
@@ -53,6 +54,7 @@ class AuditUsage:
     last: dict = field(default_factory=dict)
     first: dict = field(default_factory=dict)
     events: int = 0
+    refused: dict = field(default_factory=dict)  # Access -> last time it was refused
     denied: int = 0
     malformed: int = 0
     start: str = "9999"
@@ -60,6 +62,7 @@ class AuditUsage:
 
     def before(self, cutoff):
         out = AuditUsage(events=self.events, start=self.start, end=cutoff)
+        out.refused = {a: when for a, when in self.refused.items() if when < cutoff}
         for k, v in self.first.items():
             if v < cutoff:
                 out.seen[k], out.first[k], out.last[k] = self.seen[k], v, min(self.last[k], cutoff)
@@ -173,7 +176,8 @@ def _audit_event(u: AuditUsage, e: dict):
         decision = (item.get("annotations") or {}).get("authorization.k8s.io/decision")
         if decision == "forbid" or (item.get("responseStatus") or {}).get("code") == 403:
             u.denied += 1
-            continue
+            if decision != "forbid" or item.get("impersonatedUser") or not (item.get("user") or {}).get("username"):
+                continue  # refused by something other than RBAC, or it does not tell which of two users was refused
         who = item.get("impersonatedUser") or item["user"]
         ref = item.get("objectRef")
         if ref:
@@ -184,6 +188,9 @@ def _audit_event(u: AuditUsage, e: dict):
         else:
             a = Access(who["username"], frozenset(who.get("groups") or ()), item["verb"], "", "", "", "",
                        item.get("requestURI", "").split("?")[0])
+        if decision == "forbid":
+            u.refused[a] = max(u.refused.get(a, ""), when)
+            continue
         _note(u, a, when)
         if item.get("impersonatedUser"):
             _note(u, Access(item["user"]["username"], frozenset(item["user"].get("groups") or ()), "impersonate", "",
@@ -278,7 +285,8 @@ class RbacRefiner:
         self.skipped: list[Skipped] = []
 
     def _uses(self, subjects, scope):
-        for a, n in self.usage.seen.items():
+        """[(call, how often)]. A refused call counts 0 times: if the role allows it now, it was just given back."""
+        for a, n in [*self.usage.seen.items(), *((a, 0) for a in self.usage.refused if a not in self.usage.seen)]:
             if scope is not None and a.namespace != scope:
                 continue
             if any((k == "User" and a.user == name) or (k == "Group" and name in a.groups) for k, name in subjects):
@@ -306,7 +314,7 @@ class RbacRefiner:
             if rule_allows(rule, a):
                 key = (a.verb, a.group, a.resource, a.url)
                 hits[key] += n
-                last[key] = max(last.get(key, ""), self.usage.last[a])
+                last[key] = max(last.get(key, ""), self.usage.last.get(a, ""))
         if rule.get("nonResourceURLs"):
             combos = {(v, "", "", u) for v in rule["verbs"] for u in rule["nonResourceURLs"]}
         else:
@@ -317,7 +325,9 @@ class RbacRefiner:
             verb, group, res, url = key
             label = f"{verb} {res or url}" + (f".{group}" if group else "")
             pair = {"list": "watch", "watch": "list"}.get(verb)
-            if key in hits:
+            if key in hits and not hits[key]:
+                out.append(Decision(label, KEEP, "it was refused at some point in this log, so somebody needs it"))
+            elif key in hits:
                 out.append(Decision(label, USED, "seen in the audit log", hits[key], last[key]))
             elif pair and (pair, group, res, url) in hits:
                 out.append(Decision(label, KEEP, f"clients need it together with {pair}"))
@@ -392,7 +402,7 @@ class RbacRefiner:
         uses = list({a: (a, n) for _, subs, scope in grants for a, n in self._uses(subs, scope)}.values())
         if self._keep(role.title, users):
             return
-        if not uses:
+        if not any(n for _, n in uses):
             self.skipped.append(Skipped(role.title, f"{', '.join(n for _, n in subjects)} made no recorded call. "
                                                     "Confirm it is not needed, then remove it by hand",
                                         "unused-principal"))
@@ -444,7 +454,7 @@ class RbacRefiner:
         users = [n for k, n in subjects if k == "User"]
         if self._keep(b.title, users):
             return
-        if not uses:
+        if not any(n for _, n in uses):
             self.skipped.append(Skipped(b.title, "bound to cluster-admin and made no recorded call. Confirm it is not "
                                                  "an emergency identity, then remove it by hand", "unused-principal"))
             return
@@ -498,3 +508,69 @@ def _leaf_end(node) -> int:
 def _dump_rule(rule: dict, indent: str) -> str:
     lines = [f"{k}: {json.dumps(v)}" for k, v in rule.items()]
     return "\n".join(f"{indent}{'- ' if i == 0 else '  '}{line}" for i, line in enumerate(lines))
+
+
+# ---- giving back -----------------------------------------------------------------
+def give_back(cluster: Cluster, usage: AuditUsage, removed: list) -> tuple[list[Change], list[Skipped]]:
+    """`removed`: [(role title, title once the change is in, rules before, identities, end of that log)]."""
+    changes, skipped, roles = [], [], {o.title: o for o in cluster.of("Role", "ClusterRole")}
+    bound = defaultdict(list)  # role title -> [(kind and name of who holds it, namespace or None)]
+    allowed = []  # everything these files allow today
+    for _, role, _, subjects, scope in cluster.grants():
+        if role:
+            bound[role.title] += [(s, scope) for s in subjects]
+            allowed.append((subjects, scope, role.raw.get("rules") or []))
+
+    def reaches(a, held):
+        return any((scope is None or a.namespace == scope) and
+                   ((kind == "User" and a.user == name) or (kind == "Group" and name in a.groups))
+                   for (kind, name), scope in held)
+    groups = defaultdict(list)
+    for item in removed:
+        groups[item[1]].append(item)
+    for title, runs in sorted(groups.items()):
+        wanted = {}
+        for a, when in sorted(usage.refused.items(), key=lambda x: (x[0].verb, x[0].resource, x[0].url, x[0].name)):
+            rule = next((r for _, _, rules, who, until in runs if when > until and (a.user in who or a.groups & set(who))
+                         for r in rules if rule_allows(r, a)), None)
+            if rule and not any(reaches(a, [(s, scope) for s in subjects]) and any(rule_allows(r, a) for r in rules)
+                                for subjects, scope, rules in allowed):
+                wanted[a] = (rule, when)
+        role = roles.get(title)
+        if role:
+            wanted = {a: x for a, x in wanted.items() if reaches(a, bound[title])}
+        if not wanted:
+            continue
+        decisions = [Decision(f"{a.verb} {a.resource or a.url}" + (f".{a.group}" if a.group else "")
+                              + (f" named {a.name}" if a.name else "") + (f" in {a.namespace}" if a.namespace else ""),
+                              RESTORED, "refused after the change", 1, when) for a, (_, when) in wanted.items()]
+        node = role and next((v for k, v in role.node.value if k.value == "rules"), None)
+        if node is None or node.flow_style or not node.value:
+            why = "it is not in these files any more" if role is None else "its rules are not written as a list of lines"
+            skipped.append(Skipped(title, f"{', '.join(d.action for d in decisions)} is refused now, but {why}. Add it by "
+                                          "hand", cloud="kubernetes"))
+            continue
+        new = []
+        for a, (rule, _) in wanted.items():
+            if a.url:
+                made = {"nonResourceURLs": [a.url], "verbs": [a.verb]}
+            else:
+                made = {"apiGroups": [a.group], "resources": [a.resource], "verbs": [a.verb]}
+                # create, list and watch do not name one object; a name would make the rule useless
+                names = [a.name] if a.name and a.verb not in ("create", "list", "watch", "deletecollection") else \
+                    rule.get("resourceNames")
+                if names:
+                    made["resourceNames"] = list(names)
+            if made not in new:
+                new.append(made)
+        end = _leaf_end(node)
+        indent = " " * (node.value[0].start_mark.column - 2)
+        before = role.raw.get("rules") or []
+        c = Change(role.title, role.file, role.line, sorted({a.user for a in wanted}), before, before + new,
+                   [Edit(role.file, end, end, "".join("\n" + _dump_rule(r, indent) for r in new))], decisions, 0,
+                   kind="rbac", cloud="kubernetes", source=role,
+                   review=["make sure this was your own job. A stolen key trying doors looks the same in the logs"])
+        c.added, c.within = [], [rules for _, _, rules, _, _ in runs]
+        c.refused = list(wanted)
+        changes.append(c)
+    return changes, skipped

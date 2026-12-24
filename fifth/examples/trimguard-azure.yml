@@ -1,0 +1,65 @@
+# Copy to .github/workflows/trimguard-azure.yml in the repository that holds your Azure Terraform.
+# Every Monday it reads the Activity Log and opens or refreshes up to two draft pull requests:
+# one removes unused permissions, the other gives back what turned out to be needed.
+# Azure logs a refused request only for blob and vault work, so other mistakes have to be given back by hand.
+# `pytest tests/test_examples.py` runs the `run` steps below for two weeks with stand-ins for az and terraform.
+#
+# Set these repository variables: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, STATE_ACCOUNT, STATE_CONTAINER.
+# The identity needs Reader on the subscription, read access to the Terraform state, and Storage Blob Data
+# Contributor on STATE_CONTAINER, a private container for the usage history and the reports.
+# One run covers one subscription. Grants in others are left alone until their logs are added.
+name: Trim unused Azure permissions
+on:
+  schedule: [{ cron: "0 3 * * 1" }]
+  workflow_dispatch:
+concurrency: trimguard-azure
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+jobs:
+  trim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: open-policy-agent/setup-opa@v2
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Install
+        run: pip install ./tools/trimguard # wherever you keep this folder
+      - name: Fetch the evidence
+        run: |
+          mkdir -p /tmp/tg/logs /tmp/tg/keep
+          az storage blob download-batch --auth-mode login --account-name "${{ vars.STATE_ACCOUNT }}" \
+            --source "${{ vars.STATE_CONTAINER }}" --destination /tmp/tg/keep
+          # Without --max-events the command stops at 50 entries.
+          az monitor activity-log list --subscription "${{ vars.AZURE_SUBSCRIPTION_ID }}" --offset 89d \
+            --max-events 1000000 --output json > /tmp/tg/logs/activity.json
+          terraform -chdir=infra init -input=false
+          terraform -chdir=infra show -json > /tmp/tg/state.json
+      - name: Give back what is refused since an earlier clean-up
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -d /tmp/tg/keep/reports ]; then
+            trimguard --cloud azure --restore /tmp/tg/keep/reports --terraform infra --logs /tmp/tg/logs \
+              --state /tmp/tg/state.json --out /tmp/tg/restore --open-pr "${{ github.repository }}" --base main
+          fi
+      - name: Trim
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          trimguard --cloud azure --terraform infra --logs /tmp/tg/logs \
+            --state /tmp/tg/state.json --history /tmp/tg/keep/usage.json.gz --terraform-plan \
+            --out /tmp/tg/out --open-pr "${{ github.repository }}" --base main
+          mkdir -p /tmp/tg/keep/reports
+          cp /tmp/tg/out/report.json "/tmp/tg/keep/reports/$(date -u +%F).json"
+          az storage blob upload-batch --auth-mode login --account-name "${{ vars.STATE_ACCOUNT }}" --overwrite \
+            --source /tmp/tg/keep --destination "${{ vars.STATE_CONTAINER }}"

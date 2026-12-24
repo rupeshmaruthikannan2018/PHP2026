@@ -409,7 +409,7 @@ def _role_cases(c, part) -> list[dict]:
             calls[a] += n
     out = []
     for i, (old, new) in enumerate(c.pairs):
-        mine = [a for a in sorted(calls) if c.cloud == "gcp" or (azure.official(a) or ("", 0))[1] == i]
+        mine = [a for a in sorted(calls) if c.cloud == "gcp" or i in (azure.planes_of(a) or (0,))]
         out.append({"before": split(old), "after": split(new),
                     "requests": [{"action": a, "key": a.lower(), "count": calls[a]} for a in mine] if old else []})
     return out

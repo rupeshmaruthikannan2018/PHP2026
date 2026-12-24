@@ -216,3 +216,44 @@ def test_one_unused_delete_in_a_small_role_is_worth_a_change(cloud):
     events = every("app", VM + "start/action") + [blob("app", k, d) for d in DAYS for k in ("read", "write")]
     r, after = cloud("azure", tf, events)
     assert verdicts(one(r))[BLOB + "delete"] == "unused" and not one(r).blocked and "Data Owner" not in after
+
+
+OTHER = "22222222-2222-2222-2222-222222222222"
+
+
+@pytest.mark.parametrize("scope,extra", [(f'"/subscriptions/{OTHER}"', ""),
+                                         ("azurerm_resource_group.shop.id", "  provider = azurerm.dev\n")])
+def test_logs_of_one_subscription_say_nothing_about_another(cloud, scope, extra):
+    tf = GROUP + identity("app", scope=scope, extra=extra) + \
+        f'provider "azurerm" {{\n  alias = "dev"\n  subscription_id = "{OTHER}"\n}}\n'
+    r, after = cloud("azure", tf, every("app", VM + "write"))
+    assert not r.changes and after == tf and any(OTHER in s.reason for s in r.skipped)
+
+
+def test_name_that_exists_in_both_planes(cloud):
+    """vaults/keys/read is both managing and data work. Seeing one of the two logs must not settle the other."""
+    name = "Microsoft.KeyVault/vaults/keys/read"
+    assert azure.planes_of(name) == (0, 1)
+    both = [n for n, plane in azure._load()["operations"].items() if plane == 2]
+    c = azure.Coverage()
+    c.usage.shown_since["activity"] = "2026-01-01T00:00:00Z"
+    assert both and not any(c.sees(n, ["x"], {VM + "write"})[0] for n in both)
+
+
+def test_data_half_of_a_wildcard_is_counted():
+    """Microsoft.CognitiveServices/* means other things for managing and for data."""
+    model = azure.AzureModel.__new__(azure.AzureModel)
+    for role in {id(r): r for r in azure._builtin().values() if not r.hold}.values():
+        control, data = model.names(role)
+        assert model.expand(role.statements) == control | data, role.title
+
+
+def test_refused_blob_work_comes_back(cloud, tmp_path):
+    from test_gcp import again
+    tf = GROUP + ACCOUNT + LOGGED + identity("app", "Storage Blob Data Owner", "azurerm_storage_account.files.id")
+    first, after = cloud("azure", tf, every("app", VM + "start/action") + [blob("app", "read", d) for d in DAYS])
+    assert f'"{BLOB}delete"' not in after and not one(first).blocked
+    r, back = again(tmp_path, first, after, every("app", VM + "start/action")
+                    + [blob("app", "delete", 125, 403, "Denied")], "azure")
+    assert not one(r).blocked, one(r).blocked
+    assert [d.action for d in one(r).decisions] == [BLOB + "delete"] and f'"{BLOB}delete"' in back

@@ -22,7 +22,7 @@ The lab runs its normal work, trims it, then runs the work and a set of attacks 
 | | Normal work after the change | Attacks before | Attacks after |
 |---|---|---|---|
 | AWS shop (built on LocalStack, IAM enforced by Moto) | 15 of 15 still work | 12 of 12 succeed | 12 of 12 refused |
-| Kubernetes (a real API server with real RBAC and audit log) | 7 of 7 still work | 7 of 7 succeed | 7 of 7 refused |
+| Kubernetes (a real API server with real RBAC and audit log) | 7 of 7 still work, and a rare job is repaired by `--restore` | 7 of 7 succeed | 7 of 7 refused |
 | Google Cloud shop (simulated, see Limits) | 6 of 6 still work | 7 of 7 succeed | 7 of 7 refused |
 | Azure shop (simulated, see Limits) | 5 of 5 still work | 7 of 7 succeed | 7 of 7 refused |
 
@@ -110,8 +110,8 @@ pip install ./fifth
 | `--trail` | `aws cloudtrail get-event-selectors --trail-name NAME`, ideally joined with `get-trail` as in the sample workflow. Without it, only management events count as visible |
 | `--state` | `terraform show -json`. Gives real names for values only Terraform knows |
 | `--last-accessed` | optional: IAM service last-accessed details, by role ARN |
-| `--logs` | any mix of the logs here. For Google Cloud `gcloud logging read 'logName:cloudaudit.googleapis.com' --freshness=90d --format=json` or a log bucket export; for Azure `az monitor activity-log list --offset 90d --max-events 100000`, or what a diagnostic setting writes to storage |
-| `--evidence` | optional, Google Cloud: `gcloud services list --enabled`, policy insights (`gcloud recommender insights list --insight-type=google.iam.policy.Insight`), `gcloud iam list-testable-permissions`; Azure: `az monitor diagnostic-settings list`. All as JSON |
+| `--logs` | any mix of the logs here. For Google Cloud `gcloud logging read 'logName:cloudaudit.googleapis.com' --freshness=400d --format=json` or a log bucket export; for Azure `az monitor activity-log list --offset 90d --max-events 100000`, or what a diagnostic setting writes to storage |
+| `--evidence` | optional, about the project named by `--project`. Google Cloud: `gcloud services list --enabled`, policy insights (`gcloud recommender insights list --insight-type=google.iam.policy.Insight`), `gcloud iam list-testable-permissions`; Azure: `az monitor diagnostic-settings list`. All as JSON |
 | `--project` | the Google Cloud project, when neither the code nor the logs say it |
 | `--k8s`, `--k8s-audit`, `--audit-policy` | rendered YAML, the audit log and the API server's audit policy |
 
@@ -122,7 +122,7 @@ A job that runs once a year is the classic way such clean-ups go wrong. Three th
 * `--history FILE` remembers who used what between runs, so evidence can be older than your log retention.
   Calls are forgotten after 400 days (`forget_days`). The file names identities and resources, so keep it as
   private as the logs.
-* `trimguard --restore REPORT --terraform infra --cloudtrail logs` gives back what is refused since that
+* `trimguard --restore REPORT --terraform infra --logs logs` (or `--k8s DIR`) gives back what is refused since that
   report. `REPORT` is one `report.json` or a folder of them. A restored statement carries a `trimguard:keep`
   comment, so the next run leaves it alone. Always check that you know the job: a stolen key trying doors
   leaves the same trace, so these changes are never marked as verified.
@@ -130,7 +130,8 @@ A job that runs once a year is the classic way such clean-ups go wrong. Three th
 
 To protect something, put `trimguard:keep` in a comment on a policy, or list actions and identities
 in a `--config` file (`keep_actions`, `keep_principals`, `min_days`, `sensitive`).
-[examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job that does all of this. Its shell
+[examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job that does all of this for AWS, with
+[one for Google Cloud](examples/trimguard-gcp.yml) and [one for Azure](examples/trimguard-azure.yml). Its shell
 steps pass a two-week run against emulators (`lab/weekly.py`): the clean-up is merged, a yearly job is
 refused, and the next run proposes giving back that one permission. It has not run on GitHub itself.
 
@@ -150,6 +151,8 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
 
 * No Oracle, Alibaba or IBM Cloud. A cloud with roles needs one module like `trimguard/azure.py` and a list of its
   permissions; the judging, proving, graph and report are shared.
+* One log usually covers one project or subscription. A grant that works in another one is left alone until those logs are
+  added too; when the code does not say where it works, the change needs a person.
 * The Google Cloud and Azure labs are simulations: `lab/clouds.py` enforces roles and leaves out of the log what
   the providers' documentation says is left out. Google's Terraform provider planned the result and Azure's validated
   it (its plan needs a sign-in). Neither has run on a live account.
@@ -163,9 +166,9 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
   since the free emulators have no CloudTrail. It has not been run on a live AWS account.
 * Moto passes "*" as the resource for most services, so `lab/moto_server.py` hands it the real name.
   Moto's own policy check is unchanged.
-* `--restore` works for AWS policies and custom roles written in Terraform. Azure's Activity Log does not record requests
-  refused for lack of permission, so there it only helps for blob and vault work. A policy that was deleted whole, and Kubernetes roles,
-  are not given back automatically.
+* `--restore` works for AWS policies, custom roles written in Terraform and Kubernetes roles. Azure's Activity Log does not record requests
+  refused for lack of permission, so there it only helps for blob and vault work. A policy or role that is no longer in the
+  code is not given back automatically.
 * Service control policies, permission boundaries and bucket policies are not trimmed.
 * Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
   knows need `--state`; otherwise they are skipped and listed.

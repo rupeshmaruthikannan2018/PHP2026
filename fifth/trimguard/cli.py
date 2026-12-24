@@ -111,8 +111,8 @@ def main(argv=None) -> int:
     if not args.terraform and not args.k8s:
         print("Give at least --terraform or --k8s. See trimguard --help.", file=sys.stderr)
         return 2
-    if args.restore and not (args.terraform and (args.cloudtrail or args.logs)):
-        print("--restore needs --terraform and logs.", file=sys.stderr)
+    if args.restore and not (args.cloudtrail or args.logs or args.k8s_audit):
+        print("--restore needs the code and logs.", file=sys.stderr)
         return 2
     if args.advice and not args.advice_model:
         print("--advice needs --advice-model.", file=sys.stderr)

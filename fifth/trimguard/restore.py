@@ -8,20 +8,20 @@ from __future__ import annotations
 import json
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import catalog, gcp, opa
+from . import catalog, gcp, k8s, opa
 from .engine import ROLE_CLOUDS, Inputs, Result, model_of, read_usage, reread, usage_of
 from .events import Usage
 from .grants import named_statement
 from .iam import Statement, allows, parse_policy, parse_statement
-from .prove import never_wider
+from .prove import never_wider, rbac_never_wider
 from .refine import Change, Decision, Refiner, Skipped, add_statements, apply_edits
 from .tfmodel import Project
 
 RESTORED = "restored"
-KINDS = ("edit", "delete", "replace-managed", "grant", "role", "delete-grant")
+KINDS = ("rbac", "edit", "delete", "replace-managed", "grant", "role", "delete-grant")
 
 
 @dataclass
@@ -33,6 +33,7 @@ class Removed:
     originals: list = field(default_factory=list)  # list[list[Statement]], one per distinct instance
     until: str = ""  # end of the log that run had
     cloud: str = "aws"
+    rules: list = field(default_factory=list)  # Kubernetes rules, as they were
 
 
 def read_reports(path: Path) -> list[Removed]:
@@ -48,7 +49,8 @@ def _read_report(path: Path) -> list[Removed]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         gone = [Removed(c["title"], c["owners"], c["principals"],
-                        [[parse_statement(s) for s in o] for o in c["originals"]], data["until"], c.get("cloud", "aws"))
+                        [[parse_statement(s) for s in o] for o in c["originals"]], data["until"],
+                        c.get("cloud", "aws"), c.get("rules") or [])
                 for c in data["changes"] if not c["blocked"] and c["kind"] in KINDS]
         return gone
     except (KeyError, TypeError, AttributeError, ValueError) as err:
@@ -67,7 +69,10 @@ def _held(project: Project, arn: str) -> list[Statement]:
 
 def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
     started = time.perf_counter()
-    removed = read_reports(report)
+    removed = [r for r in read_reports(report) if r.cloud in inputs.clouds]
+    if not inputs.terraform:
+        removed = [r for r in removed if r.cloud == "kubernetes"]
+        inputs = replace(inputs, terraform=inputs.manifests, clouds=("kubernetes",))
     usage = read_usage(inputs) if "aws" in inputs.clouds else Usage()
     parts = {n: usage_of(n, inputs) for n in ROLE_CLOUDS if n in inputs.clouds}
     state = json.loads(inputs.state.read_text()) if inputs.state else None
@@ -123,19 +128,29 @@ def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
         more, held = _roles(model, [r for r in removed if r.cloud == name], parts[name])
         changes += more
         skipped += held
-    reread(inputs, project, None, changes, dict(project.texts))
+    cluster, audit = None, k8s.AuditUsage()
+    if inputs.manifests and inputs.k8s_audit and "kubernetes" in inputs.clouds:
+        cluster, audit = k8s.Cluster(inputs.manifests), k8s.read_audit(inputs.k8s_audit)
+        more, held = k8s.give_back(cluster, audit, [(r.title, r.owners[0], r.rules, r.principals, r.until)
+                                                    for r in removed if r.cloud == "kubernetes" and r.rules and r.owners])
+        changes += more
+        skipped += held
+    texts = {**project.texts, **(cluster.texts if cluster else {})}
+    reread(inputs, project, cluster, changes, texts)
     for c in changes:
         if not c.blocked and c.cloud == "aws":
             _verify(c, late)
+        elif not c.blocked and c.cloud == "kubernetes":
+            _verify_rbac(c)
         elif not c.blocked:
             _verify_role(c, models[c.cloud])
-    files = apply_edits(project.texts, [e for c in changes if not c.blocked for e in c.edits])
-    log(f"{sum(not c.blocked for c in changes)} policies need something back, "
-        f"{len(late) - len(matched)} refused AWS calls have nothing to do with the earlier change")
-    stats = {"events": usage.events + sum(u.events for u in parts.values()),
-             "days": round(max(u.days for u in [usage, *parts.values()]), 1), "refused": len(late), "matched": len(matched)}
+    files = apply_edits(texts, [e for c in changes if not c.blocked for e in c.edits])
+    log(f"{sum(not c.blocked for c in changes)} policies need something back" + (
+        f", {len(late) - len(matched)} refused AWS calls have nothing to do with the earlier change" if usage.events else ""))
+    stats = {"events": usage.events + audit.events + sum(u.events for u in parts.values()),
+             "days": round(max(u.days for u in [usage, audit, *parts.values()]), 1), "refused": len(late), "matched": len(matched)}
     result = Result(Path(inputs.terraform).resolve(), changes, skipped, [], [], [], files,
-                    {f: project.texts[f] for f in files}, [], [], stats, kind="restore",
+                    {f: texts[f] for f in files}, [], [], stats, kind="restore",
                     timing={"all": round(time.perf_counter() - started, 2)})
     return result
 
@@ -190,6 +205,20 @@ def _verify(c: Change, late: dict):
         c.blocked = c.blocked or f"{len(c.broken)} of the refused calls would still be refused"
 
 
+def _verify_rbac(c: Change):
+    """Nothing beyond the role as it was before the clean-up and as it is today, and every refused call works."""
+    c.proof = rbac_never_wider([r for rules in c.within for r in rules] + c.before, c.after)
+    if not c.proof["proved"]:
+        c.blocked = "it could not be proved that this was allowed before"
+    requests = [{"verb": a.verb, "group": a.group, "resource": a.resource, "name": a.name, "url": a.url}
+                for a in c.refused]
+    answer = opa.evaluate("data.trimguard.replay", {"cases": [], "rbac": [
+        {"before": [r for rules in c.within for r in rules], "after": c.after, "requests": requests}]})
+    c.replayed, c.broken = len(requests), answer["broken_rbac"]
+    if c.broken:
+        c.blocked = c.blocked or f"{len(c.broken)} of the refused calls would still be refused"
+
+
 # ---- Google Cloud and Azure ----------------------------------------------------
 def _roles(model, removed: list[Removed], usage) -> tuple[list[Change], list[Skipped]]:
     """Add refused permissions back to the custom role an earlier run wrote."""
@@ -219,10 +248,11 @@ def _roles(model, removed: list[Removed], usage) -> tuple[list[Change], list[Ski
             continue
         after = []
         for i, plane in enumerate(role.planes):
-            mine = [a for a in sorted(wanted) if _plane_of(model, a) == i]
+            mine = [a for a in sorted(wanted) if i in _planes_of(model, a) and any(
+                i < len(o) and a in model.expand(o[i]) for r in runs for o in [r.originals])]
             allow = [a for s in plane if s.effect == "Allow" for a in s.actions]
             minus = [a for s in plane if s.effect == "Deny" for a in s.actions]
-            after.append(tuple(named_statement([*allow, *mine], minus)) if mine else plane)
+            after.append(tuple(named_statement([*allow, *mine], minus, i)) if mine else plane)
         block = role.row["block"]
         c = Change(f"{role.row['address']} ({role.title})", block.file, role.row["line"], sorted(who), [], [], [],
                    [Decision(a, RESTORED, "refused after the change", 1, w) for a, w in sorted(wanted.items())], 0,
@@ -239,9 +269,9 @@ def _roles(model, removed: list[Removed], usage) -> tuple[list[Change], list[Ski
     return changes, skipped
 
 
-def _plane_of(model, name: str) -> int:
+def _planes_of(model, name: str) -> tuple:
     from . import azure
-    return (azure.official(name) or ("", 0))[1] if model.cloud == "azure" else 0
+    return azure.planes_of(name) if model.cloud == "azure" else (0,)
 
 
 def _verify_role(c: Change, model):
