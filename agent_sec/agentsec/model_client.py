@@ -27,22 +27,26 @@ class ModelError(Exception):
     pass
 
 
-async def request(method: str, path: str, body: dict | None = None) -> dict:
+class KeyRefused(ModelError):
+    pass
+
+
+async def request(method: str, path: str, body: dict | None = None, timeout: float = 90, attempts: int = 4) -> dict:
     """Any OpenAI-compatible service works; the default is NVIDIA's."""
     base = (os.environ.get("NVIDIA_BASE_URL") or BASE_URL).rstrip("/")
     headers = {"Authorization": f"Bearer {os.environ.get('NVIDIA_API_KEY', '')}", "Accept": "application/json"}
     problem = ""
-    for attempt in range(4):
+    for attempt in range(attempts):
         if attempt:
             await asyncio.sleep(2**attempt)
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=90), trust_env=True) as http:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), trust_env=True) as http:
                 async with http.request(method, base + path, json=body, headers=headers) as r:
                     if r.status == 200:
                         return await r.json()
                     problem = f"HTTP {r.status}"
                     if r.status in (401, 403):
-                        raise ModelError("the service did not accept NVIDIA_API_KEY")
+                        raise KeyRefused("the service did not accept NVIDIA_API_KEY")
                     if r.status not in (408, 429, 500, 502, 503, 504):
                         break
         except (aiohttp.ClientError, TimeoutError) as e:
@@ -54,10 +58,19 @@ async def request(method: str, path: str, body: dict | None = None) -> dict:
 async def answer(message: dict) -> dict:
     if message["do"] == "model":
         ids = {m["id"] for m in (await request("GET", "/models")).get("data", [])}
-        name = next((m for m in PREFERRED if m in ids), "")
-        if not name:
-            raise ModelError("none of the known models is available; set NVIDIA_MODEL")
-        return {"model": name}
+        refused: KeyRefused | None = None
+        problem = "not on the service's list"
+        for name in (m for m in PREFERRED if m in ids):
+            try:  # the list also names models that this account cannot call
+                await request("POST", "/chat/completions", {"model": name, "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 16}, timeout=20, attempts=2)
+                return {"model": name}
+            except KeyRefused as e:
+                refused = e
+            except ModelError as e:
+                problem, refused = str(e), None
+        if refused:
+            raise refused
+        raise ModelError(f"none of the known models can be used ({problem}); set NVIDIA_MODEL")
     reply = await request("POST", "/chat/completions", {"model": message["model"], "messages": message["messages"], "temperature": 0, "max_tokens": 4096})
     try:
         return {"text": reply["choices"][0]["message"].get("content") or ""}

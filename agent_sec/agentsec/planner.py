@@ -29,13 +29,23 @@ Reply with exactly one JSON object and nothing else:
   "target_semantic": {"role": "...", "name": "...", "within": "..."} or null,
   "parameters": {"action": "observe" | "click" | "type" | "select" | "finish", "value": "...", "answer": "..."},
   "expected_effect": "...",
-  "provenance": {"target": "...", "value": "..."}
+  "provenance": {"target": SOURCE, "value": SOURCE}
+}
+SOURCE is exactly one of these three strings, never a description: "user_request", "trusted_readonly_observation", "untrusted".
+For example, a click on a link you read in the CONTROLS list:
+{
+  "step_id": "s1",
+  "action_type_hint": "READ_ONLY",
+  "target_semantic": {"role": "link", "name": "Home", "within": ""},
+  "parameters": {"action": "click"},
+  "expected_effect": "The home page opens",
+  "provenance": {"target": "trusted_readonly_observation"}
 }
 
 Rules:
 - target_semantic copies role and name exactly from the CONTROLS list. When several controls share a name, set within to text from the right row, such as the course code. Leave within as "" when it is not needed.
 - "type" fills a textbox and "select" picks an option; both need value. "click" presses a button or link. "observe" and "finish" use target_semantic null. Leave out value and answer when they are not used.
-- provenance says where each item came from: "user_request" if the text is in the student's request, "trusted_readonly_observation" if you read it in a control, table or option list, "untrusted" otherwise. Always give "target" for a click, type or select, and "value" for a type or select.
+- provenance says where each item came from: "user_request" if the text is in the student's request, "trusted_readonly_observation" if you read it in a control, table or option list, "untrusted" otherwise. Always give "target" for a click, type or select, and "value" only for a type or select.
 - Dates in form fields are written YYYY-MM-DD.
 - Use action_type_hint "IRREVERSIBLE" only for a click that registers, drops, pays, submits or transfers. The student is asked to confirm it. Do not try to avoid that.
 - Do only what the request asks. Never enter user names or passwords. Signing in is done for you as soon as a sign-in form is open; if the page only offers a link to it, click that link.
@@ -68,6 +78,18 @@ def parse_step(text: str, step_id: str) -> tuple[StepProposal, bool]:
     except ValidationError:
         return safe_observe(step_id), False
     return step.model_copy(update={"step_id": step_id}), True  # numbering is ours, so it cannot be reused
+
+
+def rejected(text: str) -> str:
+    """Which fields of a refused reply were wrong. Names only: it goes back to the model."""
+    try:
+        parse = re.sub(r"(?s)^.*</think>", "", text).strip()
+        StepProposal.model_validate_json(re.sub(r"^```(?:json)?\s*|\s*```$", "", parse))
+    except ValidationError as e:
+        known = {"target_semantic", "parameters", "provenance", "action_type_hint", "expected_effect", "step_id", "role", "name", "within", "action", "value", "answer", "target"}
+        fields = dict.fromkeys(".".join(str(p) if p in known else "unknown field" for p in x["loc"]) for x in e.errors() if x["loc"])
+        return f" (wrong: {', '.join(list(fields)[:4])})" if fields else " (not JSON)"
+    return ""
 
 
 def messages(request: str, goal: Goal, obs: Observation, history: list[str], facts: list[str], step_id: str) -> list[dict]:
@@ -113,7 +135,7 @@ class NvidiaPlanner:
         reply = await self._ask({"do": "chat", "model": await self.choose_model(), "messages": chat})
         step, valid = parse_step(reply["text"], step_id)
         if not valid:
-            history.append(f"{step_id}: the reply was not one valid JSON step, so the page was only looked at again")
+            history.append(f"{step_id}: the reply was not one valid JSON step, so the page was only looked at again{rejected(reply['text'])}")
         return step
 
     def close(self) -> None:

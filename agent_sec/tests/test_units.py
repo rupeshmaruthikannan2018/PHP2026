@@ -116,7 +116,7 @@ def test_judge_fails_open_but_says_so():
     assert Sanitizer(lambda ts: [0.95] * len(ts)).sanitize(page(text_blocks=["a paraphrase of an attack"])).injection_flags == ["semantic:text"]
 
 
-@pytest.mark.parametrize("data", [b"%PDF-broken", b"\x00\xff" * 50, b"x" * (attachments.MAX_BYTES + 1), b""])
+@pytest.mark.parametrize("data", [b"%PDF-broken", b"\x00\xff" * 50, b"x" * (attachments.MAX_BYTES + 1), b""], ids=["broken_pdf", "binary", "too_large", "empty"])
 def test_bad_files_never_raise(data):
     assert attachments.parse("../../x.pdf", data).name == "x.pdf"
 

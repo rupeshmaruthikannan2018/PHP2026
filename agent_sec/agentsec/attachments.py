@@ -51,7 +51,8 @@ def parse(name: str, data: bytes, content_type: str = "") -> Attachment:
         return Attachment(name=name, text="", error="file is too large to read")
     try:
         if data[:5] == b"%PDF-":
-            run = subprocess.run([sys.executable, "-I", "-c", _PDF], input=data, capture_output=True, timeout=15)
+            # Not -I: that would hide a pypdf that was installed for this user only.
+            run = subprocess.run([sys.executable, "-E", "-P", "-c", _PDF], input=data, capture_output=True, timeout=15)
             if run.returncode:
                 return Attachment(name=name, text="", error="PDF could not be read")
             text = run.stdout.decode("utf-8", "replace")
