@@ -73,7 +73,7 @@ Optional parts:
 - `SECOND_LLM_URL`, `SECOND_LLM_MODEL` and `SECOND_LLM_KEY` connect any OpenAI-style model to `POST /api/answer`.
   Sentences that cite no memory or change a value are left out. A model can also pick what a forget request
   means, mark older notes that a new one makes outdated, and find facts in other languages. Tested live with
-  Qwen3 4B on a laptop-class processor.
+  Qwen3 4B on an ordinary 4-core processor.
 - `second-memory serve --per-user DIR` keeps one database file per user.
 
 ## How it works
