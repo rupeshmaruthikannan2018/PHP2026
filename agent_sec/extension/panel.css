@@ -45,6 +45,8 @@ button.primary { background: var(--act); border-color: var(--act); color: var(--
 button.quiet { background: none; border-color: transparent; padding: 6px 8px; color: var(--soft); text-decoration: underline; }
 button:disabled { opacity: 0.45; cursor: default; }
 :focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
+.tick { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.tick input { width: 18px; height: 18px; accent-color: var(--act); }
 #start { width: 100%; margin-top: 14px; }
 .hint { color: var(--soft); font-size: 13px; margin-top: 6px; }
 .problem { color: var(--stop); border: 1px solid currentColor; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; }

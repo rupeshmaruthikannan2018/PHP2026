@@ -205,3 +205,25 @@ def test_the_extension_id_matches_its_key():
     key = json.loads((native_host.ROOT / "extension" / "manifest.json").read_text())["key"]
     digest = hashlib.sha256(base64.b64decode(key)).hexdigest()[:32]
     assert "".join(chr(97 + int(c, 16)) for c in digest) == native_host.CHROMIUM_ID
+
+
+def test_the_next_model_carries_on_when_one_stops_answering(monkeypatch):
+    from agentsec import model_client as mc
+
+    asked = []
+
+    async def request(method, path, body=None, **_):
+        if path == "/models":
+            return {"data": [{"id": m} for m in mc.PREFERRED]}
+        asked.append(body["model"])
+        if body["model"] == mc.PREFERRED[0]:
+            raise mc.ModelError("the model service failed (TimeoutError)")
+        return {"choices": [{"message": {"content": "{}"}}]}
+
+    monkeypatch.setattr(mc, "request", request)
+    ask = {"do": "chat", "model": mc.PREFERRED[0], "messages": []}
+    assert asyncio.run(mc.answer({**ask, "may_switch": True})) == {"text": "{}", "model": mc.PREFERRED[1]}
+    asked.clear()
+    with pytest.raises(mc.ModelError):  # a model that the user named is never swapped for another
+        asyncio.run(mc.answer(ask))
+    assert asked == [mc.PREFERRED[0]]

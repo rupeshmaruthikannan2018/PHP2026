@@ -55,24 +55,41 @@ async def request(method: str, path: str, body: dict | None = None, timeout: flo
     raise ModelError(f"the model service failed ({problem})")
 
 
+async def choose(skip: str = "") -> str:
+    ids = {m["id"] for m in (await request("GET", "/models", timeout=20, attempts=3)).get("data", [])}
+    refused: KeyRefused | None = None
+    problem = "not on the service's list"
+    for name in (m for m in PREFERRED if m in ids and m != skip):
+        try:  # the list also names models that this account cannot call
+            await request("POST", "/chat/completions", {"model": name, "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 16}, timeout=15, attempts=1)
+            return name
+        except KeyRefused as e:
+            refused = e
+        except ModelError as e:
+            problem, refused = str(e), None
+    if refused:
+        raise refused
+    raise ModelError(f"none of the known models can be used ({problem}); set NVIDIA_MODEL")
+
+
 async def answer(message: dict) -> dict:
     if message["do"] == "model":
-        ids = {m["id"] for m in (await request("GET", "/models")).get("data", [])}
-        refused: KeyRefused | None = None
-        problem = "not on the service's list"
-        for name in (m for m in PREFERRED if m in ids):
-            try:  # the list also names models that this account cannot call
-                await request("POST", "/chat/completions", {"model": name, "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 16}, timeout=20, attempts=2)
-                return {"model": name}
-            except KeyRefused as e:
-                refused = e
-            except ModelError as e:
-                problem, refused = str(e), None
-        if refused:
-            raise refused
-        raise ModelError(f"none of the known models can be used ({problem}); set NVIDIA_MODEL")
+        return {"model": await choose()}
+    try:
+        return await chat(message, message["model"])
+    except KeyRefused:
+        raise
+    except ModelError:
+        if not message.get("may_switch"):
+            raise
+        # A model can stop answering in the middle of a task; the next one on the list carries on.
+        name = await choose(skip=message["model"])
+        return {**await chat(message, name), "model": name}
+
+
+async def chat(message: dict, model: str) -> dict:
     for heat in (0, 0.4):  # a model that thought until it ran out of room gets one more try, not word for word the same
-        reply = await request("POST", "/chat/completions", {"model": message["model"], "messages": message["messages"], "temperature": heat, "max_tokens": 6144})
+        reply = await request("POST", "/chat/completions", {"model": model, "messages": message["messages"], "temperature": heat, "max_tokens": 6144}, timeout=60, attempts=2)
         try:
             if text := reply["choices"][0]["message"].get("content"):
                 return {"text": text}

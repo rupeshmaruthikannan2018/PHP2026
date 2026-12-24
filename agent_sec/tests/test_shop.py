@@ -8,6 +8,7 @@ import asyncio
 import pytest
 
 from agentsec import site
+from agentsec.drivers.base import BrowserDriver
 from agentsec.models import Element, Observation, Table
 from agentsec.site_gate import opens_page
 from agentsec.tasks import action_class, plan
@@ -129,6 +130,26 @@ def test_make_it_add_it_order_it():
     assert shop.writes == ["my-items/new", "cart/add/13", "checkout"] and len(answers.asked) == 3
     assert "1 x Clay Pot" in answers.asked[2]["action_description"] and "250 in all" in answers.asked[2]["action_description"]
     assert [o["items"] for o in shop.orders] == ["1 x Clay Pot"]
+
+
+@pytest.mark.parametrize("key", ["chromium", "firefox", "webkit"])
+def test_live_view_is_no_part_of_the_page(key, monkeypatch):
+    if not browser(key):
+        pytest.skip(f"{key} is not installed")
+    drawn = []
+    point_out = BrowserDriver.point_out
+
+    async def spy(driver, target, caption="", stay=6):
+        await point_out(driver, target, caption, stay)
+        if target:
+            drawn.append((caption, str(await driver._call({"cmd": "snapshot"}))))
+
+    monkeypatch.setattr(BrowserDriver, "point_out", spy)
+    report, shop, answers, _ = go(CREATE, details=POT, key=key, live=True)
+    assert report["status"] == "done" and len(answers.asked) == 1, report
+    captions = [c for c, _ in drawn]
+    assert 'Typing "Clay Pot" in "Name"' in captions and "Waiting for your approval in the panel" in captions
+    assert not any(c in page for c, page in drawn)
 
 
 @needs_chromium

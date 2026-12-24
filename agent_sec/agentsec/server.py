@@ -322,6 +322,7 @@ class Sidecar:
                 await driver.attach(m["url"])
             else:
                 driver = await open_driver(m["browser"], m["url"], downloads, confirmer, lambda t: emit({"type": "note", "text": t}), self.headless, log=AuditLog(self.folder / "audit" / "attach.jsonl", "attach"))
+            driver.live = m.get("live") is True
             run = start(
                 request=m["request"], portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
                 vault=self.vault, folder=self.folder, on_event=emit,

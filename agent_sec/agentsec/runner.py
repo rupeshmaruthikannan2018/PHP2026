@@ -116,6 +116,7 @@ class Run:
             done, summary = False, self._uncertain(f"The run stopped because of an internal error ({type(e).__name__}).")
         finally:
             work.close()
+            await self.driver.point_out(None)
             self.vault.revoke(self.creds)
         report = {"task_id": self.task_id, "status": "done" if done else "not_done", "summary": redact_pii(summary)}
         self._log("report", "READ_ONLY", report["status"], summary=report["summary"])
@@ -328,6 +329,7 @@ class Run:
                 continue
             # The records are read in the second tab while the model thinks, before its step is used.
             watch = asyncio.create_task(self._watch()) if look else None
+            await self.driver.point_out(None, "Reading the page and choosing the next step")
             try:
                 step = await self.planner.propose(self.request, self.goal, obs, self.history, self._facts(), step_id)
                 if watch:
@@ -451,7 +453,7 @@ class Run:
             self._log(sid, "READ_ONLY", "failed", policy_decision="allow", reasons=[str(e)], **base)
             self.history.append(f"{sid}: {_echo(step)} -> failed, the browser reported a problem")
             return False
-        self._log(sid, "READ_ONLY", result, policy_decision="allow", **base)
+        self._log(sid, "READ_ONLY", result, policy_decision="allow", **({"value": step.parameters.value} if step.parameters.value else {}), **base)
         if result.startswith("saved:") and self.goal.kind == "download":
             path = self.driver.downloads / result.removeprefix("saved:")  # type: ignore[attr-defined]
             if path.is_file() and path.stat().st_size > 0:
@@ -469,6 +471,7 @@ class Run:
             self._log(sid, "IRREVERSIBLE", "blocked", policy_decision="deny", reasons=["read-only driver"], **base)
             raise Stop(False, READ_ONLY_MODE)
 
+        await self.driver.point_out(target, "Waiting for your approval in the panel", stay=310)
         approved = await self.confirmer.ask(
             run_id=self.run_id, step_id=sid, action_hash=decision.action_hash,
             action_description=decision.description, warnings=decision.warnings,
@@ -487,6 +490,7 @@ class Run:
                 raise Stop(False, f"The portal's confirmation said no, so it was not done: {decision.description}.")
         self.gate.record_approval(decision.action_hash)
         self._note_target(clean, obs)
+        await self.driver.point_out(target, f'You approved this: "{target.name}"')  # before the last check, so that nothing comes between it and the click
         problem = ""
         already = self.sent
         try:

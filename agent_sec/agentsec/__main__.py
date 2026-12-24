@@ -52,6 +52,7 @@ async def run_once(a: argparse.Namespace, folder: Path) -> int:
     confirmer = TerminalConfirmer()
     driver = await open_driver(a.browser, a.url, folder / "downloads", confirmer, print, a.headless, log=AuditLog(folder / "audit" / "attach.jsonl", "attach"))
     try:
+        driver.live = not a.headless
         run = start(request=a.request, portal_url=a.url, driver=driver, planner=planner, confirmer=confirmer, vault=Vault(folder / "vault"), folder=folder, on_event=show, portal_api=a.portal_api or settings.report_to, judge=shield)
         report = await run.run()
     finally:

@@ -40,6 +40,7 @@ class Driver(abc.ABC):
         self.verify_token: VerifyToken = _no_gate
         self.portal_url = ""
         self.origin = ""
+        self.live = False  # show each step on the page while it happens
         self.linger = 0.0  # seconds that a page's scripts get to send an approved change
         self.base = ""  # every page of the portal starts with this
 
@@ -81,6 +82,9 @@ class Driver(abc.ABC):
     @abc.abstractmethod
     async def verifier_view(self) -> "Driver":
         """A second, separate view of the same session, so checks never disturb the work."""
+
+    async def point_out(self, target: Element | None, caption: str = "", stay: float = 6) -> None:
+        """Show the person watching what is about to happen. Drivers without a visible page do nothing."""
 
     @abc.abstractmethod
     async def close(self) -> None: ...
@@ -231,6 +235,14 @@ class BrowserDriver(Driver):
         at = self._check(await self._call({"cmd": "point", "target": self._target(target)}))
         await self.page.click(at["x"], at["y"])
 
+    async def point_out(self, target: Element | None, caption: str = "", stay: float = 6) -> None:
+        if not self.live:
+            return
+        try:
+            await self._call({"cmd": "show", "target": target and self._target(target), "caption": caption, "stay": int(stay * 1000)})
+        except DriverError:
+            pass  # only a drawing: never a reason to stop
+
     async def _press(self, target: Element) -> None:
         if target.enter:
             self._check(await self._call({"cmd": "enter", "target": self._target(target)}))
@@ -240,8 +252,10 @@ class BrowserDriver(Driver):
     async def execute_read_only(self, action: str, target: Element | None, value: str | None) -> str:
         if action == "observe" or target is None:
             return "ok"
+        verb = {"type": f'Typing "{value}" in', "select": f'Choosing "{value}" in', "enter": "Pressing Enter in"}.get(action, "Opening" if target.role == "link" else "Pressing")
+        await self.point_out(target, f'{verb} "{target.name}"')
         if action == "type":
-            self._check(await self._call({"cmd": "fill", "target": self._target(target), "value": value}))
+            self._check(await self._call({"cmd": "fill", "target": self._target(target), "value": value, "slow": self.live}))
             return "ok"
         if action == "select":
             self._check(await self._call({"cmd": "choose", "target": self._target(target), "value": value}))

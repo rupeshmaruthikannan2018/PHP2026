@@ -141,6 +141,7 @@ class NvidiaPlanner:
         if not os.environ.get("NVIDIA_API_KEY"):
             raise PlannerError("NVIDIA_API_KEY is not set")
         self.name = model or os.environ.get("NVIDIA_MODEL", "")
+        self.chosen_by_user = bool(self.name)
         self._workers: queue.SimpleQueue[Worker] = queue.SimpleQueue()
 
     async def _ask(self, message: dict) -> dict:
@@ -163,7 +164,8 @@ class NvidiaPlanner:
 
     async def propose(self, request, goal, obs, history, facts, step_id) -> StepProposal:
         chat = messages(request, goal, obs, history, facts, step_id)
-        reply = await self._ask({"do": "chat", "model": await self.choose_model(), "messages": chat})
+        reply = await self._ask({"do": "chat", "model": await self.choose_model(), "messages": chat, "may_switch": not self.chosen_by_user})
+        self.name = reply.get("model") or self.name
         step, valid = parse_step(reply["text"], step_id)
         if not valid:
             history.append(f"{step_id}: the reply was not one valid JSON step, so the page was only looked at again{rejected(reply['text'])}")

@@ -208,7 +208,8 @@
 
   async function begin(what) {
     problem("");
-    const start = { type: "start", browser: $("browser").value, ...what };
+    const start = { type: "start", browser: $("browser").value, live: $("live").checked, ...what };
+    localStorage.setItem("live", $("live").checked ? "yes" : "no");
     if (!start.request) return problem("Say what you want done first.");
     if (start.browser === "tab") {
       const tab = await currentTab();
@@ -281,7 +282,7 @@
     }
     if (e.result === "failed") return addStep(`Could not ${e.action} ${name}`, e.reasons.join("; "), "blocked");
     if (e.result === "no_step") return;
-    const words = { click: `Opened ${name}`, type: `Filled in ${name}`, select: `Chose an option in ${name}`, enter: `Pressed Enter in ${name}`, observe: "Looked at the page" };
+    const words = { click: `Opened ${name}`, type: `Typed "${e.value}" in ${name}`, select: `Chose "${e.value}" in ${name}`, enter: `Pressed Enter in ${name}`, observe: "Looked at the page" };
     addStep(words[e.action] || "Checked the answer against the site", flagged, "look");
   }
 
@@ -459,6 +460,8 @@
     send({ type: "save_login", url: $("login-url").value.trim(), username: $("login-user").value, password: $("login-pass").value });
     $("login-pass").value = "";
   });
+
+  $("live").checked = localStorage.getItem("live") !== "no";
 
   (async () => {
     if (installed) {

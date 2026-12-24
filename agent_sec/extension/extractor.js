@@ -473,8 +473,83 @@
     node.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  // ----------------------------------------------------------------- live view
+
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  function div(parent, css) {
+    const d = document.createElement("div");
+    Object.assign(d.style, css);
+    parent.append(d);
+    return d;
+  }
+
+  /**
+   * Where the agent draws what it is doing: a ring, a pointer and a caption. It is a closed shadow root that
+   * takes no clicks, outside the body, so it is never read or pressed as a part of the page.
+   */
+  function stage() {
+    if (globalThis.__agentsecStage?.host.isConnected) return globalThis.__agentsecStage;
+    const host = div(document.documentElement, { all: "initial", position: "fixed", inset: "0", zIndex: "2147483647", pointerEvents: "none" });
+    host.setAttribute("aria-hidden", "true");
+    const root = host.attachShadow({ mode: "closed" });
+    const glide = matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "left .35s, top .35s, width .35s, height .35s";
+    const ring = div(root, { position: "fixed", boxSizing: "border-box", border: "3px solid #1f5c4d", borderRadius: "8px", boxShadow: "0 0 0 3px #fff, 0 0 0 9999px rgb(0 0 0 / .12)", transition: glide });
+    const caption = div(root, {
+      position: "fixed", left: "50%", bottom: "20px", transform: "translateX(-50%)", maxWidth: "min(620px, 90vw)", padding: "10px 16px", borderRadius: "8px",
+      background: "#1f5c4d", color: "#fff", font: "600 15px/1.4 system-ui, sans-serif", boxShadow: "0 2px 12px rgb(0 0 0 / .3)", overflowWrap: "anywhere",
+    });
+    const pointer = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    pointer.setAttribute("viewBox", "0 0 24 24");
+    const arrow = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    for (const [k, v] of [["d", "M4 2v17l4.6-4.1 3 6.6 3-1.3-3-6.5H18z"], ["fill", "#1d2126"], ["stroke", "#fff"], ["stroke-width", "1.5"]]) arrow.setAttribute(k, v);
+    pointer.append(arrow);
+    Object.assign(pointer.style, { position: "fixed", width: "30px", height: "30px", left: "50%", top: "50%", transition: glide });
+    root.append(pointer);
+    globalThis.__agentsecStage = { host, ring, caption, pointer, timer: 0 };
+    return globalThis.__agentsecStage;
+  }
+
+  /** Text that goes in letter by letter. Dates and other special fields refuse half a value. */
+  async function typeSlowly(node, value) {
+    if (document.hidden || !(node.tagName === "TEXTAREA" || /^(text|search|email|url|tel|number)$/.test(node.type))) return;
+    const pause = Math.min(70, 1800 / Math.max(value.length, 1));
+    const proto = node.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement;
+    for (let i = 1; i < value.length && node.isConnected; i++) {
+      Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(node, value.slice(0, i));
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+      await wait(pause);
+    }
+  }
+
   const commands = {
     snapshot,
+
+    /** Points at a control and says what happens next. Without a target, takes the drawing away. */
+    async show(c) {
+      if (!c.target) {
+        if (c.caption) {
+          const s = stage();
+          s.caption.textContent = c.caption;
+          s.ring.style.visibility = "hidden";
+          s.pointer.style.visibility = "hidden";
+        } else globalThis.__agentsecStage?.host.remove();
+        return { ok: true };
+      }
+      const f = only(c.target);
+      if (f.error || document.hidden) return { ok: false };
+      const node = f.hit.hand || f.hit.node;
+      node.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const r = node.getBoundingClientRect();
+      const s = stage();
+      clearTimeout(s.timer);
+      s.caption.textContent = cut(c.caption, 200);
+      Object.assign(s.ring.style, { visibility: "visible", left: `${r.left - 6}px`, top: `${r.top - 6}px`, width: `${r.width + 12}px`, height: `${r.height + 12}px` });
+      Object.assign(s.pointer.style, { visibility: "visible", left: `${r.left + Math.min(r.width / 2, 60)}px`, top: `${r.top + r.height / 2}px` });
+      s.timer = setTimeout(() => s.host.remove(), c.stay || 6000);
+      await wait(c.pause ?? 700);
+      return { ok: true };
+    },
     ready: () => ({ state: document.readyState, url: location.href, born: performance.timeOrigin }),
 
     inspect(c) {
@@ -499,12 +574,13 @@
       return { ok: true };
     },
 
-    fill(c) {
+    async fill(c) {
       const f = only(c.target);
       if (f.error) return f;
       if (f.hit.node.type === "password") return { error: "password" };
       if (f.hit.role !== "textbox") return { error: "not_a_textbox" };
       f.hit.node.focus();
+      if (c.slow) await typeSlowly(f.hit.node, c.value);
       setValue(f.hit.node, c.value);
       return f.hit.node.value === c.value ? { ok: true } : { error: "value_rejected" };
     },

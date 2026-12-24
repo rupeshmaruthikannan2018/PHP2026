@@ -144,9 +144,9 @@ class PolicyGate:
             if source == "untrusted":
                 problems.append("provenance for `value` is missing or untrusted")
             elif source == "user_request" and not self._in_request(value):
-                problems.append("`value` is not in the student's request, so it cannot be user_request")
-            elif source == "trusted_readonly_observation" and not self._in_trusted_observation(value, obs, tables):
-                problems.append("`value` was not read from a table or an option list on the portal")
+                problems.append("`value` is not in the request, so it cannot be user_request")
+            elif source == "trusted_readonly_observation" and not (self._in_request(value) or self._in_trusted_observation(value, obs, tables)):
+                problems.append("`value` was not read from a table or an option list on the site")
         if strict and step.provenance.get("target", "untrusted") == "untrusted":
             problems.append("provenance for `target` is missing or untrusted")
         return problems

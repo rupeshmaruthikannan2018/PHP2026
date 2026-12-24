@@ -263,7 +263,7 @@ async def attempt(request, *, layout="table", traps=(), planner=None, answers=No
     return report, portal, answers, run
 
 
-async def shop_run(request, *, layout="table", bugs=(), details=None, planner=None, answers=None, key="chromium", login=True, setup=None):
+async def shop_run(request, *, layout="table", bugs=(), details=None, planner=None, answers=None, key="chromium", login=True, setup=None, live=False):
     """One full run on the practice shop. Returns (report, shop, answers, run)."""
     shop = practice.Shop(layout, set(bugs))
     if setup:
@@ -277,6 +277,7 @@ async def shop_run(request, *, layout="table", bugs=(), details=None, planner=No
         driver = create(browser(key), folder / "downloads", headless=True)
         try:
             await driver.attach(url + "/")
+            driver.live = live
             run = start(request=request, portal_url=url + "/", driver=driver, planner=planner or ShopPlanner(details), confirmer=answers, vault=vault, folder=folder)
             report = await run.run()
         finally:

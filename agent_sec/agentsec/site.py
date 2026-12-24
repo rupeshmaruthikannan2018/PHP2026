@@ -72,13 +72,14 @@ def entries(obs: Observation) -> list[Entry]:
     """Every row or card on the page, with the amounts the page gives for it."""
     out = []
     fields = [e for e in obs.elements if e.state != "hidden" and e.value is not None and re.search(QTY_COL, e.name.lower())]
+    pressed = {e.name for e in obs.elements if e.role in ("link", "button")}
     removers = [e for e in obs.elements if e.state != "hidden" and action_class(e.name) in ("delete", "cart_remove")]
     for t in obs.tables:
         if _IDEAS.search(t.title):
             continue
         for row in t.rows:
             name, text = row_name(t, row), " | ".join(c for c in row if c)
-            if not name or REDACTED in name or (action_class(name) and norm(name) == norm(text.split(" | ")[-1])):
+            if not name or REDACTED in name or (name in pressed and action_class(name)):  # a "Remove" link is no entry
                 continue
             count, price, stock = _cell(row, column(t, QTY_COL)), _cell(row, column(t, PRICE_COL)), _cell(row, column(t, STOCK_COL))
             typed = next((e.value for e in fields if norm(name) in norm(f"{e.item} {e.scope}")), "") or ""
@@ -148,16 +149,18 @@ class State:
         return cls({url: Page(p["kind"], p["title"], [Entry(**e) for e in p["entries"]], []) for url, p in data.items()})
 
 
-async def read_state(view: Driver, sanitizer: Sanitizer, places: dict[str, str]) -> State:
-    """Open each known list in the second tab and read it."""
+async def read_state(view: Driver, sanitizer: Sanitizer, places: dict[str, str], empty: set[str], patient: bool = False) -> State:
+    """Open each known list in the second tab and read it. `empty` holds pages that had no list even after a wait."""
     state = State()
     for url, kind in list(places.items())[:MAX_PLACES]:
         try:
             await view.goto(url)
             raw = await view.snapshot()
-            if not raw.tables and not raw.login_required:
+            if not raw.tables and not raw.login_required and (patient or url not in empty):
                 await asyncio.sleep(1.5)  # lists that a script fills in
                 raw = await view.snapshot()
+                if not raw.tables:
+                    empty.add(url)
         except DriverError:
             continue
         if raw.login_required or raw.status in (401, 440):

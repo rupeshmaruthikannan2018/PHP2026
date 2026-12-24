@@ -1,9 +1,21 @@
-# Safe Portal Agent
+# Safe Web Agent
 
-A browser agent for college portals. You say what you want in plain words, for example
-*"Register me for an open elective that doesn't clash with my timetable, and tell me if none is available."*
+A browser extension that does tasks for you on any website. You say what you want in plain words, for example
+*"List the products, then add the cheapest kettle to my cart"* or *"Create an item called "Clay Pot" with price 250 and stock 10"*.
 An NVIDIA-hosted model proposes each step. Ordinary code decides whether the step is allowed, asks you
-before anything that cannot be undone, and checks the portal's own records before it says "done".
+before every change, and checks the website's own lists before it says "done".
+
+| You can ask it to | It says "done" only when |
+| :--- | :--- |
+| List, find, compare or look something up | every line of the answer matches an entry it read |
+| Add to, change or empty a cart | the cart itself shows the right item, number and price, and nothing else changed |
+| Place an order | your orders show exactly one new order |
+| Create, edit or delete an entry | the list shows it with the details you gave, once |
+| Send a form, message, review or note | the site shows it afterwards. If the site keeps no record, it says "sent, but not confirmed" |
+| Do college portal tasks (register, drop, pay, leave, transfer, download) | the portal's records show it, after checking seats and clashes |
+
+One request can hold several of these: *"Create an item called …, add it to my cart and place the order to 12 Lake Road"*.
+The parts are done in order, and you approve each change. If you do not say which item you mean, it asks.
 
 ## Start it
 
@@ -31,7 +43,14 @@ so set it as a user environment variable and restart the browser.
 
 **Safari.** On a Mac with Xcode, run `python extension/build.py`, then `xcrun safari-web-extension-converter dist/chromium`.
 
-**Try it safely first** on the practice portal, in a second terminal:
+**Try it safely first** on the practice shop, in a second terminal. `--help` lists its bugs, such as a false "Added to cart",
+a doubled order, a wrong price, or being signed out while a form is filled in:
+
+```bash
+python -m portal.shop --layout tiles --bug double_add --bug inject        # http://127.0.0.1:8950
+```
+
+There is a practice college portal too:
 
 ```bash
 python -m portal.app --layout random --trap inject_visible --trap logout_after_apply
@@ -76,6 +95,10 @@ working, runs go on and the pages are marked `judge_unavailable`.
 | **Chrome / Edge / Firefox / WebKit, separate window** | The agent opens a fresh browser profile and deletes it afterwards. It signs in with the login you saved. |
 | **No browser** | Reads pages and downloads files. It refuses every action. |
 
+**Watch it work.** With "Show me each step on the page" on (the default), a pointer moves to each control, a ring marks it,
+text is typed letter by letter, and a line at the bottom says what is happening. The panel lists the same steps beside it.
+These marks are drawn over the page and are not part of what the agent reads. Turn the option off to go faster.
+
 If the chosen browser cannot be used, the agent asks before it uses another one.
 
 ## How a request flows
@@ -94,6 +117,8 @@ your request -> goal -> planner (model) -> policy gate -> your yes or no -> exec
 | An action you did not approve | `POST /api/confirm` for one action, then a single-use signed token, recorded on disk before it is used | `confirm.py`, `executor.py`, `journal.py` |
 | A button that does more than it says | Writes are blocked in the browser itself except during an approved action | `drivers/base.py`, `extension/panel.js` |
 | The page changing while you decide | The control and its form are read again just before the click and must match exactly | `executor.py` |
+| A shop that adds the wrong item, number, price or an extra | The cart is compared with what you approved, and the run stops before it orders anything | `site.py`, `site_gate.py` |
+| Being signed out while a form is filled in | Signs in, fills the form in again and asks again. An old approval is never reused | `site_run.py`, `runner.py` |
 | A false "success" message | The enrolled list, seat count, leave list or receipts are read again in a second tab | `verifier.py` |
 | A change you did not approve, for example by a plain link | The records are read again after each click, and the run stops if they differ | `verifier.py`, `runner.py` |
 | A crash right after an action was sent | The panel offers to check the records. Nothing is sent again | `runner.py`, `server.py` |
@@ -125,19 +150,24 @@ so a real portal is never sent your log.
 ```bash
 python -m pytest tests                 # code, attacks, and full runs in each installed browser
 node tests/extension_e2e.cjs           # the real extension in Chromium (needs the playwright package)
+python tests/live_shop.py              # the real model on the practice shop (needs NVIDIA_API_KEY)
 python tests/live_nvidia.py            # the real model on the practice portal (needs NVIDIA_API_KEY)
 ```
 
-The first two use a scripted planner (set `AGENTSEC_TEST_LIVE=1` to run the extension test with the real model). They show what the surrounding code guarantees, not how well a model plans.
+`python -m pytest tests -n 4` is faster if `pytest-xdist` is installed. The first two use a scripted planner (set `AGENTSEC_TEST_LIVE=1` to run the extension test with the real model). They show what the surrounding code guarantees, not how well a model plans.
 
 Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 
 ## Known limits
 
+- **It works on one site address at a time.** A shop that sends its cart to another address (such as `api.shop.com`), or a payment page on another site, is blocked and reported as "not done".
+- **Card payments** are not filled in. It never types into password fields.
+- **It needs a list to check against.** If a site shows no cart, orders or list that it can read, it reports "not done" with the reason, even when the action worked.
+- **The extension needs the agent program running** on the same computer, and phone browsers cannot use it.
 - **PromptShield misses some politely worded attacks**, and sometimes removes a harmless sentence such as "Forgot your password? Contact the system administrator." Very short texts (under four words) are not sent to it, because it flags the bare word "Register". The policy gate does not depend on it.
 - **A plain link that changes something** cannot be blocked in advance. The agent notices it in the records and stops.
 - **The model sees your page.** Names, marks and other page text go to NVIDIA. Only e-mail addresses, phone numbers, roll numbers and secrets are masked.
-- **Real portals vary.** The verifier recognises tables and cards by English titles such as "My courses" and "Leave applications". On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
+- **Real portals vary.** For college tasks, the verifier recognises tables and cards by English titles such as "My courses". Carts and lists on other sites are found by English link names such as "Cart" or "My orders". On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
 - **Safari and WebKit cannot block writes** through their automation protocol, so the agent asks before every unrecognised button there. It has been tested with WebKitGTK on Linux, not with Safari.
 - **In "This tab" mode** the agent uses your own profile, not an isolated one. During a run, other tabs cannot submit forms to the portal either.
 - **Frames and closed shadow DOM** are not read, so controls inside them are not found.

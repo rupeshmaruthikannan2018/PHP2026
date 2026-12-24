@@ -44,6 +44,7 @@ class SiteRun(Run):
         self.base = State()  # the records when the current part of the request began
         self.places: dict[str, str] = {}
         self.locked: set[str] = set()
+        self.empty: set[str] = set()
         self.unclear: list[Task] = []
         self.item = ""
         self.price: float | None = None
@@ -133,7 +134,7 @@ class SiteRun(Run):
         """The cart and the orders first, because they are what may never change on its own."""
         return dict(sorted(((u, k) for u, k in self.places.items() if u not in self.locked), key=lambda x: x[1] == "list"))
 
-    async def _state(self) -> State:  # type: ignore[override]
+    async def _state(self, patient: bool = False) -> State:  # type: ignore[override]
         if self.view is None:
             self.view = await self.driver.verifier_view()
         if not self.seen:
@@ -141,7 +142,7 @@ class SiteRun(Run):
             if not raw.login_required:
                 self._note_places(await self.sanitizer.run(raw))
         while True:
-            state = await site.read_state(self.view, self.sanitizer, self._readable())
+            state = await site.read_state(self.view, self.sanitizer, self._readable(), self.empty, patient)
             if not state.locked:
                 return state
             if self.creds is None:
@@ -205,7 +206,7 @@ class SiteRun(Run):
 
     async def _watch(self) -> None:
         assert self.view is not None
-        now = await self._state() if not self.locked else await site.read_state(self.view, self.sanitizer, self._readable())
+        now = await self._state() if not self.locked else await site.read_state(self.view, self.sanitizer, self._readable(), self.empty)
         what = site.changed(self.before, now)
         self._log("records", "READ_ONLY", "changed" if what else "unchanged", verified=what)
         if what:
@@ -310,7 +311,7 @@ class SiteRun(Run):
         result = Result("none", "")
         for wait in (0, 1.5, 3):
             await asyncio.sleep(wait)  # some sites need a moment to save
-            now = await self._state()
+            now = await self._state(patient=wait > 0)
             result = site.check(self.doing, wanted, self.item, self.values, self.base, now, self.price)
             self.before = now
             if result.verdict not in ("none", "unknown"):
@@ -359,8 +360,7 @@ class SiteRun(Run):
                 raise Stop(not self.unclear, self._done_so_far().strip() + (f" {self._ask_which()}" if self.unclear else ""))
             return
         again = self.doing in ("create", "edit", "submit") and any(e.name == clean.name and e.submits == "post" and e.scope == clean.scope for e in self.seen[-1].elements)
-        if again and any(v for _, v in self.values):
-            self.gate.release(clean, obs)
+        if not (lost or problem) and again and any(v for _, v in self.values):  # the same details are not sent twice, corrected ones may be
             self.history.append(f"{said} -> the site did not accept the form, which is open again ({result.evidence}). Read what the page says is missing or wrong. Correct it with what the user gave and press again, or finish and say what is missing")
         elif lost or problem:
             self.gate.release(clean, obs)
