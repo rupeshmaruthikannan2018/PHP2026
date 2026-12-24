@@ -132,7 +132,9 @@ pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--b
   .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 10px; }
   .bar { grid-template-columns: 116px 1fr 46px; }
 }
+.onpaper { display: none; } .ask ul { padding-left: 20px; }
 @media print {
+  .onpaper { display: block; }
   :root { color-scheme: light; } body { background: #fff; color: #000; }
   header, button, form, textarea, input, select, details, .tabs, .noprint, #message { display: none !important; }
   section { border: 0; padding: 0; margin: 0 0 18px; box-shadow: none; break-inside: avoid; } a { color: inherit; text-decoration: none; }
@@ -384,7 +386,7 @@ function personPage() {
     own.breaches.map(b => h("section", { class: "ask" }, h("h2", {}, t("Notice of a data breach")), muted(when(b.at)), h("pre", {}, b.text))),
     h("section", {}, h("div", { class: "row apart" }, h("div", {}, h("h2", {}, S.me ? t("Your consent") : `Consent ${short(c.consentId)}`),
         h("p", { class: "muted", style: "margin:0" }, gone ? t("Withdrawn {0}", when(r.revokedAt)) : t("Until {0}", day(c.permission.expiresAt))),
-        h("p", { class: "muted small", style: "margin:0;overflow-wrap:anywhere" }, t("Reference {0}", c.consentId))),
+        h("p", { class: "muted small onpaper" }, t("Reference {0}", c.consentId))),
       h("span", { class: "tag" + (state === "Live" ? "" : " gone") }, t(state))),
     held.person.endsSoon && h("div", { class: "notice", style: "padding-bottom:18px", lang: tongue }, words.ends.replace("{date}", day(c.permission.expiresAt))),
     !gone && (held.sure ? h("div", { class: "ask" }, h("b", {}, t("Withdraw this consent?")),
