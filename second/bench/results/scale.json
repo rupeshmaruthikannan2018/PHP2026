@@ -1,0 +1,50 @@
+[
+  {
+    "memories": 1000,
+    "spaces": 1,
+    "write_ms_p50": 0.4,
+    "write_ms_p95": 0.86,
+    "recall_ms_p50": 1.95,
+    "recall_ms_p95": 2.61,
+    "right_memory_found": "200/200",
+    "full_check_s": 0.03,
+    "erase_with_proof_s": 0.03,
+    "file_mb": 1.7
+  },
+  {
+    "memories": 10000,
+    "spaces": 1,
+    "write_ms_p50": 0.38,
+    "write_ms_p95": 1.35,
+    "recall_ms_p50": 3.98,
+    "recall_ms_p95": 5.85,
+    "right_memory_found": "200/200",
+    "full_check_s": 0.51,
+    "erase_with_proof_s": 0.26,
+    "file_mb": 15.4
+  },
+  {
+    "memories": 100000,
+    "spaces": 1,
+    "write_ms_p50": 0.44,
+    "write_ms_p95": 3.1,
+    "recall_ms_p50": 22.9,
+    "recall_ms_p95": 40.11,
+    "right_memory_found": "200/200",
+    "full_check_s": 5.51,
+    "erase_with_proof_s": 2.47,
+    "file_mb": 153.2
+  },
+  {
+    "memories": 100000,
+    "spaces": 1000,
+    "write_ms_p50": 0.45,
+    "write_ms_p95": 1.15,
+    "recall_ms_p50": 12.46,
+    "recall_ms_p95": 26.87,
+    "right_memory_found": "200/200",
+    "full_check_s": 6.75,
+    "erase_with_proof_s": 0.5,
+    "file_mb": 154.1
+  }
+]

@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "second-memory"
+version = "0.1.0"
+description = "Long-term memory for AI agents that you can check, correct and really erase"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.3,<3"]
+dense = ["numpy>=1.26", "onnxruntime>=1.17", "tokenizers>=0.15,<1"]
+dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11", "numpy>=1.26"]
+
+[project.scripts]
+second-memory = "second_memory.cli:main"
+
+[tool.setuptools]
+packages = ["second_memory", "second_memory.web"]
+
+[tool.setuptools.package-data]
+"second_memory.web" = ["*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "I"]
+
+[tool.mypy]
+strict = true
+files = ["second_memory"]
+
+[[tool.mypy.overrides]]
+module = ["onnxruntime.*", "tokenizers.*"]
+ignore_missing_imports = true
+follow_imports = "skip"

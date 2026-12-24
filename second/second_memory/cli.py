@@ -1,0 +1,153 @@
+"""The ``second-memory`` command."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from . import llm
+from .memory import Memory, NotFound
+from .server import Access, make_server, new_token
+from .trust import Origin
+
+
+def _show(value: Any) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def _load_embedder(folder: str | None) -> Any:
+    if not folder:
+        return None
+    from .dense import MiniLM, download
+
+    return MiniLM(download(Path(folder)))
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="second-memory", description="Memory for AI agents that you can check, correct and erase.")
+    home = Path(os.environ.get("SECOND_HOME", Path.home() / ".second_memory"))
+    p.add_argument("--db", type=Path, default=home / "memory.db", help="database file (default: %(default)s)")
+    p.add_argument("--key-file", type=Path, default=home / "key", help="signing key; keep it apart from backups of the database")
+    p.add_argument("--space", default="me", help="whose memory to use (default: %(default)s)")
+    p.add_argument("--model-folder", help="turn on meaning-based search; the model is downloaded here if missing")
+    s = p.add_subparsers(dest="command", required=True)
+    c = s.add_parser("add", help="remember a text")
+    c.add_argument("text")
+    c.add_argument("--origin", choices=[o.value for o in Origin], default="user")
+    c.add_argument("--source", default="")
+    c.add_argument("--at", help="when it was said, such as 2026-05-01")
+    c = s.add_parser("ask", help="find memories")
+    c.add_argument("query")
+    c.add_argument("--as-of", help="answer from what was true at this date")
+    c.add_argument("--action", action="store_true", help="only memories trusted enough to act on")
+    c = s.add_parser("history", help="every value a fact has had")
+    c.add_argument("attribute")
+    c.add_argument("--entity", default="user")
+    s.add_parser("facts", help="current trusted facts")
+    s.add_parser("waiting", help="memories held for your decision")
+    for name in ("approve", "reject"):
+        s.add_parser(name, help=f"{name} a held memory").add_argument("id")
+    c = s.add_parser("forget", help="erase for good and check it is gone")
+    c.add_argument("ids", nargs="*")
+    c.add_argument("--attribute")
+    c.add_argument("--entity")
+    c.add_argument("--contains")
+    c.add_argument("--everything", action="store_true")
+    c = s.add_parser("rollback", help="return to how things stood after an event")
+    c.add_argument("event", type=int)
+    c = s.add_parser("verify", help="check that nothing was changed from outside")
+    c.add_argument("--head", help="a saved head, as seq:hash")
+    s.add_parser("rebuild", help="recreate the tables from the signed ledger")
+    s.add_parser("export", help="print everything in this space")
+    c = s.add_parser("serve", help="start the page and the API")
+    c.add_argument("--host", default="127.0.0.1")
+    c.add_argument("--port", type=int, default=8765)
+    c.add_argument("--tokens", type=Path, help='JSON file: {"token": {"space": "me", "role": "owner"}}')
+    s.add_parser("mcp", help="serve MCP tools over standard input and output")
+    return p
+
+
+def run(a: argparse.Namespace) -> int:
+    with Memory(a.db, key_file=a.key_file, embedder=_load_embedder(a.model_folder)) as m:
+        if a.command == "add":
+            result = m.remember(a.space, a.text, origin=a.origin, source=a.source, at=a.at)
+            _show(asdict(result))
+            return 0 if result.status != "rejected" else 1
+        if a.command == "ask":
+            _show(m.recall(a.space, a.query, as_of=a.as_of, purpose="action" if a.action else "answer").to_dict())
+        elif a.command == "history":
+            _show([i.to_dict() for i in m.history(a.space, a.entity, a.attribute)])
+        elif a.command == "facts":
+            _show(m.profile(a.space))
+        elif a.command == "waiting":
+            _show([i.to_dict() for s in ("quarantined", "contested") for i in m.items(a.space, status=s)])
+        elif a.command in ("approve", "reject"):
+            _show(m.review(a.space, a.id, a.command == "approve").to_dict())
+        elif a.command == "forget":
+            if not (a.ids or a.attribute or a.contains or a.everything):
+                raise ValueError("say what to forget")
+            report = m.forget(a.space, a.ids, entity=a.entity, attribute=a.attribute, contains=a.contains,
+                              everything=a.everything)
+            _show(asdict(report))
+            return 0 if report.verified else 1
+        elif a.command == "rollback":
+            _show(m.rollback(a.space, a.event))
+        elif a.command == "verify":
+            head = None
+            if a.head:
+                seq, _, digest = a.head.partition(":")
+                head = {"seq": int(seq), "hash": digest}
+            found = m.verify(head)
+            _show(asdict(found))
+            return 0 if found.ok else 1
+        elif a.command == "rebuild":
+            m.rebuild()
+            _show({"ok": m.verify().ok})
+        elif a.command == "export":
+            _show(m.export(a.space))
+        elif a.command == "serve":
+            _serve(m, a)
+        elif a.command == "mcp":
+            from .mcp_server import make_mcp
+
+            make_mcp(m, a.space).run("stdio")
+    return 0
+
+
+def _serve(m: Memory, a: argparse.Namespace) -> None:
+    if a.tokens:
+        tokens = {t: Access(v["space"], v["role"]) for t, v in json.loads(a.tokens.read_text()).items()}
+        if any(v.role not in ("owner", "agent") for v in tokens.values()):
+            raise ValueError("a role must be 'owner' or 'agent'")
+        link = ""
+    else:
+        token = os.environ.get("SECOND_TOKEN") or new_token()
+        tokens = {token: Access(a.space, "owner")}
+        link = f"/#token={token}"
+    server = make_server(m, tokens, a.host, a.port, llm.from_env())
+    print(f"Open http://{a.host}:{server.server_address[1]}{link}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        return run(parser().parse_args(argv))
+    except NotFound as e:
+        print(f"error: there is no memory {e.args[0]} in this space", file=sys.stderr)
+    except (ValueError, PermissionError) as e:
+        print(f"error: {e}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

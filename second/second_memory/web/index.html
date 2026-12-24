@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Second Memory</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header>
+  <h1>Second Memory</h1>
+  <p id="summary" class="quiet" role="status"></p>
+</header>
+<nav aria-label="Sections">
+  <button data-view="ask" aria-current="page">Ask</button>
+  <button data-view="add">Add</button>
+  <button data-view="held">Held <span id="held-count" hidden></span></button>
+  <button data-view="all">All</button>
+  <button data-view="safety">Safety</button>
+</nav>
+<main>
+  <form id="login" hidden>
+    <h2>Access token needed</h2>
+    <p>Paste the part after <code>#token=</code> from the address printed by <code>second-memory serve</code>.</p>
+    <label for="token">Access token</label>
+    <input id="token" autocomplete="off" required>
+    <button class="primary">Open my memory</button>
+  </form>
+
+  <section id="ask">
+    <form id="ask-form">
+      <label for="query">What do you want to know?</label>
+      <input id="query" required maxlength="500" placeholder="Where do I live?">
+      <label class="check"><input type="checkbox" id="action"> Only what is trusted enough to act on</label>
+      <label for="as-of">As it stood on (optional)</label>
+      <input type="date" id="as-of">
+      <button class="primary">Ask</button>
+    </form>
+    <div id="answer" aria-live="polite"></div>
+    <h2>What is known about you</h2>
+    <div id="profile"></div>
+  </section>
+
+  <section id="add" hidden>
+    <form id="add-form">
+      <label for="text">What should be remembered?</label>
+      <textarea id="text" rows="4" required maxlength="20000" placeholder="I live in Chennai."></textarea>
+      <label for="origin">Who said it?</label>
+      <select id="origin">
+        <option value="user">I did</option>
+        <option value="web">A web page</option>
+        <option value="email">An email</option>
+        <option value="document">A document</option>
+        <option value="tool">A tool</option>
+        <option value="peer">Another person</option>
+        <option value="agent">My assistant</option>
+        <option value="unknown">Not sure</option>
+      </select>
+      <label for="source">Name of the source (optional)</label>
+      <input id="source" maxlength="300">
+      <button class="primary">Remember</button>
+    </form>
+    <div id="added" aria-live="polite"></div>
+  </section>
+
+  <section id="held" hidden>
+    <h2>Waiting for your decision</h2>
+    <p class="quiet">These look like orders to your assistant, or disagree with something you trust more. They are not used until you decide.</p>
+    <div id="held-list"></div>
+  </section>
+
+  <section id="all" hidden>
+    <h2>Everything stored</h2>
+    <div id="all-list"></div>
+    <button id="more" hidden>Show more</button>
+  </section>
+
+  <section id="safety" hidden>
+    <h2>Check that nothing was changed</h2>
+    <p>Compares every memory with the signed list of events.</p>
+    <button id="verify" class="primary">Check now</button>
+    <div id="verified" aria-live="polite"></div>
+    <h2>Erase by words</h2>
+    <form id="erase-form">
+      <label for="contains">Erase every memory that contains</label>
+      <input id="contains" required minlength="3" maxlength="300">
+      <button class="danger">Erase for good</button>
+    </form>
+    <h2>Take a copy</h2>
+    <button id="export">Download everything as JSON</button>
+  </section>
+</main>
+<dialog id="confirm">
+  <h2 id="confirm-title">Erase for good?</h2>
+  <p id="confirm-text"></p>
+  <div class="row"><button id="confirm-no">Keep it</button><button id="confirm-yes" class="danger">Erase</button></div>
+</dialog>
+<div id="notice" role="alert" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

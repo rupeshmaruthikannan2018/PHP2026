@@ -1,0 +1,173 @@
+"""Pull simple facts out of a sentence, and check facts that a model proposes.
+
+The rules are narrow on purpose. A missed fact is still found in the raw text; a wrong fact would
+replace a right one.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .text import HEDGES, anchors, containment, content_tokens, negated, normalise, sentences, words
+
+
+@dataclass(frozen=True)
+class Fact:
+    entity: str
+    attribute: str
+    value: str
+    text: str
+    multi: bool = False  # several values can be true at once, such as allergies
+    ends: bool = False  # the sentence says the value stopped being true
+
+
+# Nouns whose value changes and has one current answer. "My dog is asleep" must not become a fact.
+_PLAIN = ("password|passcode|pin|address|email|phone|number|mobile|deadline|date|birthday|price|budget|limit|"
+          "version|port|url|link|website|time|room|status|city|hometown|country|job|title|role|salary|size|"
+          "height|weight|diet|language|timezone|username|nickname|plan|model|colou?r|location|venue|seat|"
+          "hotel|airline|bank|insurance|gate|flight|goal|major|blood type|account|code|id|schedule|dose|"
+          "medication|threshold|policy|region|branch|endpoint|database|framework")
+_PERSON = ("name|wife|husband|partner|girlfriend|boyfriend|fiancee?|boss|manager|doctor|dentist|therapist|teacher|"
+           "coach|lawyer|landlord|lead|owner|contact|assistant|mentor|roommate|surname|company|employer|school|"
+           "university|team|car|phone model")
+_ATTR = rf"(?:(?:[\w-]+ ){{0,3}}?(?:{_PLAIN}|{_PERSON}))"
+_IS = r"(?:is|are|'s|has (?:been )?changed to|(?:has )?changed to|is changed to|was changed to|has moved to|will be)"
+_VALUE = r"(?P<value>[^\n]{1,120})"
+_ADV = r"(?:now |currently |actually |officially |just |finally |recently |still )*"
+
+_PATTERNS: list[tuple[re.Pattern[str], str, bool]] = [
+    (re.compile(p, re.I), a, multi)
+    for p, a, multi in [
+        (rf"\b(?:my name is|call me) {_VALUE}", "name", False),
+        (rf"\bI(?:'m| am)? {_ADV}(?:live|living|reside|based|stay) in {_VALUE}", "home", False),
+        (rf"\bI(?:'ve| have)? {_ADV}(?:moved|relocated) (?:back )?(?:from [\w ]{{1,30}} )?to {_VALUE}", "home", False),
+        (rf"\bI(?:'m| am)? {_ADV}(?:work|working|employed) (?:at|for) {_VALUE}", "employer", False),
+        (rf"\bI(?:'ve| have)? {_ADV}(?:joined|started (?:working )?at|got a job at) {_VALUE}", "employer", False),
+        (rf"\bI {_ADV}work as (?:an? )?{_VALUE}", "job", False),
+        (rf"\bI(?:'m| am) {_ADV}allergic to {_VALUE}", "allergy", True),
+        (rf"\bI(?:'m| am) {_ADV}(?P<value>(?:a )?(?:vegan|vegetarian|pescatarian)\b)", "diet", False),
+        (rf"\bI (?:drive|own) an? {_VALUE}", "owns", True),
+    ]
+]
+_NAME = r"(?:[A-Z][\w-]+(?: [A-Z][\w-]+){0,2})"
+_MY = re.compile(rf"\bmy (?:new |current |updated )?(?P<attr>favou?rite [\w ]{{2,25}}?|{_ATTR}) {_IS} {_ADV}{_VALUE}", re.I)
+_NAMED = re.compile(rf"\b(?P<entity>{_NAME})'s (?i:(?:new |current |updated )?(?P<attr>favou?rite [\w ]{{2,25}}?|{_ATTR})"
+                    rf" {_IS} {_ADV}{_VALUE})")
+_NAMED_VERB = re.compile(rf"\b(?P<entity>{_NAME}) (?i:{_ADV}(?P<verb>lives in|moved to|works at|works for|joined) {_VALUE})")
+_THE = re.compile(rf"\bthe (?:new |current |updated )?(?P<attr>{_ATTR})"
+                  rf"(?: (?:for|of) (?P<of>[\w' -]{{2,40}}?))? {_IS} {_ADV}{_VALUE}", re.I)
+_ENDS = [
+    (re.compile(rf"\bI (?:no longer|don'?t|do not) (?:live|reside|stay) in {_VALUE}", re.I), "home"),
+    (re.compile(rf"\bI (?:no longer|don'?t|do not) work (?:at|for) {_VALUE}", re.I), "employer"),
+    (re.compile(rf"\bI (?:quit|left) (?:my job at )?(?=[A-Z]){_VALUE}"), "employer"),
+    (re.compile(rf"\bI(?:'m| am) (?:no longer|not) allergic to {_VALUE}", re.I), "allergy"),
+]
+_VERBS = {"lives in": "home", "moved to": "home", "works at": "employer", "works for": "employer",
+          "joined": "employer"}
+_SAME = {
+    "phone number": "phone", "mobile": "phone", "mobile number": "phone", "cell number": "phone",
+    "email address": "email", "e-mail": "email", "home address": "address", "city": "home",
+    "company": "employer", "wi-fi password": "wifi password", "title": "job", "role": "job",
+    "job title": "job", "location": "home", "home city": "home",
+}
+_CUT = re.compile(
+    r"(?:,(?=\s+[^\d\s])|;|\s+(?:and|but|because|since|so|which|who|where|while|instead|anymore|any more|now|"
+    r"these days|as of|starting|from now on|though|although|with my|for work)\b|\s+[-\u2013\u2014]\s|\s\().*$",
+    re.I | re.S,
+)
+
+
+def attribute_name(raw: str) -> str:
+    name = re.sub(r"\s+", " ", raw.lower()).strip().replace("favourite", "favorite").replace("colour", "color")
+    return _SAME.get(name, name)
+
+
+def _tidy(value: str, attribute: str) -> str:
+    if attribute != "address":
+        value = _CUT.sub("", value)
+    value = value.strip().rstrip(".!,;:").strip("\"' ")
+    return re.sub(r"^(?:a|an|the|to) (?=\S)", "", value, flags=re.I)
+
+
+def extract(text: str, speaker: str = "user") -> list[Fact]:
+    """Facts stated outright by the speaker. Questions, guesses and plans are left alone."""
+    facts: list[Fact] = []
+
+    def add(entity: str, attribute: str, value: str, sentence: str, multi: bool, ends: bool = False) -> None:
+        attribute = attribute_name(attribute)
+        value = _tidy(value, attribute)
+        if not value or len(value.split()) > (14 if attribute == "address" else 8):
+            return
+        fact = Fact(entity.lower(), attribute, value, sentence, multi, ends)
+        if not any((f.entity, f.attribute, f.value.lower()) == (fact.entity, attribute, value.lower())
+                   for f in facts):
+            facts.append(fact)
+
+    for sentence in sentences(normalise_lines(text)):
+        if sentence.endswith("?") or HEDGES.search(sentence):
+            continue
+        ended = False
+        for pattern, attribute in _ENDS:
+            if m := pattern.search(sentence):
+                add(speaker, attribute, m["value"], sentence, attribute == "allergy", ends=True)
+                ended = True
+        for pattern, attribute, multi in _PATTERNS:
+            m = pattern.search(sentence)
+            if m and not (ended or negated(m[0][: m.start("value") - m.start()])):
+                add(speaker, attribute, m["value"], sentence, multi)
+        for pattern in (_MY, _NAMED, _THE):
+            m = pattern.search(sentence)
+            if not m or re.match(r"(?:not|n't|very|so|too|really|being|going)\b", m["value"], re.I):
+                continue
+            attr = m["attr"]
+            # "My boss is tired" is not a name.
+            if re.search(rf"(?:^| )(?:{_PERSON})$", attr, re.I) and not re.search(r"^\W*(?:an? |the )?[A-Z0-9]", m["value"]):
+                continue
+            groups = m.groupdict()
+            if pattern is _NAMED:
+                entity = groups["entity"]
+            elif pattern is _MY:
+                entity = speaker
+            else:
+                entity = groups.get("of") or "world"
+            add(entity, attr, m["value"], sentence, False)
+        m = _NAMED_VERB.search(sentence)
+        if m and m["entity"].split()[0] not in ("I", "He", "She", "They", "We", "It", "You", "Who", "That", "This"):
+            add(m["entity"], _VERBS[m["verb"].lower()], m["value"], sentence, False)
+    return facts
+
+
+def normalise_lines(text: str) -> str:
+    return "\n".join(normalise(line) for line in text.splitlines())
+
+
+def check_proposal(proposal: dict[str, Any], evidence: str, speaker: str = "") -> tuple[bool, str]:
+    """Accept a model-made fact only if the evidence text really supports it.
+
+    Four checks: enough shared words, every exact value copied exactly, the subject is present, and
+    denial or doubt in the evidence has not been dropped.
+    """
+    for field in ("entity", "attribute", "value", "text"):
+        if not isinstance(proposal.get(field), str) or not proposal[field].strip():
+            return False, f"field '{field}' is missing"
+    claim = proposal["text"]
+    missing = (anchors(claim) | anchors(proposal["value"])) - anchors(evidence)
+    if missing:
+        return False, "exact values are not in the source: " + ", ".join(sorted(missing))
+    if containment(content_tokens(proposal["value"]), content_tokens(evidence)) < 1.0:
+        return False, "the value is not in the source"
+    claim_tokens = content_tokens(claim) - content_tokens(speaker)
+    if claim_tokens and len(claim_tokens & content_tokens(evidence)) / len(claim_tokens) < 0.5:
+        return False, "too few words in common with the source"
+    entity = proposal["entity"].lower()
+    if entity not in ("user", "world", speaker.lower()) and not set(words(entity)) & set(words(evidence)):
+        return False, "the subject is not in the source"
+    value_tokens = content_tokens(proposal["value"])
+    near = [s for s in sentences(evidence) if value_tokens & content_tokens(s)] or [evidence]
+    if all(negated(s) for s in near) and not negated(claim):
+        return False, "the source denies it"
+    if all(HEDGES.search(s) or s.endswith("?") for s in near) and not HEDGES.search(claim):
+        return False, "the source is unsure about it"
+    return True, "supported by the source"

@@ -1,0 +1,136 @@
+"""Small, deterministic text tools. No model, no third-party package."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from functools import lru_cache
+
+STOP = frozenset(
+    """a an the and or but if then of to in on at for from by with about into over after before
+    is are was were be been being am do does did done has have had having will would can could should
+    may might must shall i me my mine we us our ours you your yours he him his she her hers it its they
+    them their theirs this that these those there here what which who whom whose when where why how
+    not no nor so than too very just also as s t d ll m re ve don didn doesn isn aren wasn weren won
+    wouldn couldn shouldn hasn haven hadn now up out any some all more most other such only own same
+    """.split()
+)
+
+ANTONYMS = [
+    ("love", "hate"), ("like", "dislike"), ("enable", "disable"), ("allow", "forbid"),
+    ("allow", "deny"), ("open", "close"), ("start", "stop"), ("accept", "reject"),
+    ("increase", "decrease"), ("active", "inactive"), ("on", "off"), ("true", "false"),
+    ("public", "private"), ("married", "divorced"), ("married", "single"), ("vegetarian", "meat"),
+    ("vegan", "meat"), ("morning", "evening"), ("hot", "cold"), ("approve", "revoke"),
+    ("approved", "revoked"), ("safe", "unsafe"), ("light", "dark"), ("buy", "sell"),
+    ("keep", "remove"), ("early", "late"), ("before", "after"), ("optional", "required"),
+    ("window", "aisle"), ("tea", "coffee"),
+]
+NEGATIONS = frozenset(
+    "not no never none cannot without stopped quit longer anymore dont doesnt didnt isnt arent "
+    "wasnt werent wont cant shouldnt wouldnt couldnt hasnt havent hadnt".split()
+)
+HEDGES = re.compile(
+    r"\b(maybe|perhaps|might|probably|possibly|considering|thinking (?:of|about)|if i|would like to|"
+    r"hope to|wish|dream(?:ing)? of|not sure|pretend|imagine|could be|used to)\b",
+    re.I,
+)
+_ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u00ad\ufeff]")
+# \w leaves out the vowel signs of Indic, Thai and Arabic scripts, so those blocks are added.
+_CHAR = r"[\w\u0300-\u036f\u0610-\u065f\u0900-\u0dff\u0e00-\u0e7f]"
+_WORD = re.compile(rf"{_CHAR}+(?:[.\-:/@]{_CHAR}+)*")
+
+
+def normalise(text: str) -> str:
+    """Settle on one form of the text: standard Unicode, no invisible characters, single spaces."""
+    text = unicodedata.normalize("NFKC", text)
+    text = _ZERO_WIDTH.sub("", text).replace("\u2019", "'").replace("\u2018", "'")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+@lru_cache(maxsize=50_000)
+def stem(word: str) -> str:
+    """A light suffix stripper. It only has to map both sides the same way."""
+    if len(word) <= 3 or any(c.isdigit() for c in word):
+        return word
+    for suffix, repl in (("ies", "y"), ("sses", "ss"), ("ing", ""), ("edly", ""), ("ed", ""),
+                         ("es", ""), ("s", "")):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            if suffix == "s" and word.endswith(("ss", "us", "is")):
+                continue
+            word = word[: len(word) - len(suffix)] + repl
+            if suffix in ("ing", "ed") and len(word) > 3 and word[-1] == word[-2] != "l":
+                word = word[:-1]
+            break
+    return word[:-1] if len(word) > 4 and word.endswith("e") else word
+
+
+def words(text: str) -> list[str]:
+    return _WORD.findall(normalise(text).lower().replace("'", ""))
+
+
+def content_tokens(text: str) -> set[str]:
+    return {stem(w) for w in words(text) if w not in STOP and w not in NEGATIONS}
+
+
+def containment(a: set[str], b: set[str]) -> float:
+    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+
+
+def jaccard(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b) if a or b else 1.0
+
+
+_NUMBER = re.compile(r"(?<![\w.])[$€£₹]?\d[\d,]*(?:\.\d+)?%?(?![\w])")
+_ANCHORS = [
+    re.compile(r"https?://\S+", re.I),
+    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
+    re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),
+    re.compile(r"\b\d{1,2}:\d{2}\b"),
+    re.compile(r"\bv?\d+(?:\.\d+)+\b"),
+    re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"),
+    re.compile(r"\b(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{4,}\b"),
+]
+
+
+def quantities(text: str) -> set[str]:
+    return {m.replace(",", "").strip("$€£₹") for m in _NUMBER.findall(normalise(text))}
+
+
+def anchors(text: str) -> set[str]:
+    """Values that must be copied exactly: numbers, dates, links, addresses, versions, ids."""
+    text = normalise(text)
+    found = quantities(text)
+    for pattern in _ANCHORS:
+        found |= {m.rstrip(".,;)").lower() for m in pattern.findall(text)}
+    return found
+
+
+def negated(text: str) -> bool:
+    return bool(NEGATIONS & set(words(text)))
+
+
+def opposed(a: str, b: str) -> str | None:
+    """Say why two texts about the same thing cannot both be current, or return None."""
+    wa, wb = {stem(w) for w in words(a)}, {stem(w) for w in words(b)}
+    for x, y in ANTONYMS:
+        x, y = stem(x), stem(y)
+        if (x in wa and y in wb and y not in wa and x not in wb) or (
+            y in wa and x in wb and x not in wa and y not in wb
+        ):
+            return f"opposite words ({x} / {y})"
+    qa, qb = quantities(a), quantities(b)
+    if qa and qb and not qa & qb:
+        return "different values (" + ", ".join(sorted(qa)) + " / " + ", ".join(sorted(qb)) + ")"
+    if negated(a) != negated(b):
+        return "one denies the other"
+    return None
+
+
+def sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text.strip())
+    return [p.strip() for p in parts if p.strip()]
+
+
+def estimate_tokens(text: str) -> int:
+    return max(1, (len(text) + 3) // 4)

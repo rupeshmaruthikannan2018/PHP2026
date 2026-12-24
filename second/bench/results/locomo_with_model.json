@@ -1,0 +1,60 @@
+{
+  "questions": 1486,
+  "conversations": 7,
+  "recall": {
+    "BM25 alone": {
+      "5": 0.5481,
+      "10": 0.6316,
+      "20": 0.685
+    },
+    "Second Memory": {
+      "5": 0.6371,
+      "10": 0.7215,
+      "20": 0.7827
+    },
+    "MiniLM alone": {
+      "5": 0.2947,
+      "10": 0.3768,
+      "20": 0.4661
+    }
+  },
+  "by_category": {
+    "multi-hop": {
+      "BM25 alone": 0.3283,
+      "Second Memory": 0.3938,
+      "MiniLM alone": 0.2092
+    },
+    "temporal": {
+      "BM25 alone": 0.6293,
+      "Second Memory": 0.6652,
+      "MiniLM alone": 0.4355
+    },
+    "open-domain": {
+      "BM25 alone": 0.3118,
+      "Second Memory": 0.319,
+      "MiniLM alone": 0.1972
+    },
+    "single-hop": {
+      "BM25 alone": 0.7119,
+      "Second Memory": 0.8456,
+      "MiniLM alone": 0.46
+    },
+    "adversarial": {
+      "BM25 alone": 0.738,
+      "Second Memory": 0.8144,
+      "MiniLM alone": 0.3204
+    }
+  },
+  "gain_at_10_over_bm25": {
+    "mean": 0.0899,
+    "ci95": [
+      0.0694,
+      0.1098
+    ]
+  },
+  "recall_ms": {
+    "p50": 10.0,
+    "p95": 12.0
+  },
+  "write_ms": 8.51
+}

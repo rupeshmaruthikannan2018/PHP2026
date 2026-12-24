@@ -1,0 +1,50 @@
+{
+  "questions": 1486,
+  "conversations": 7,
+  "recall": {
+    "BM25 alone": {
+      "5": 0.5481,
+      "10": 0.6316,
+      "20": 0.685
+    },
+    "Second Memory": {
+      "5": 0.6432,
+      "10": 0.7187,
+      "20": 0.7774
+    }
+  },
+  "by_category": {
+    "multi-hop": {
+      "BM25 alone": 0.3283,
+      "Second Memory": 0.3871
+    },
+    "temporal": {
+      "BM25 alone": 0.6293,
+      "Second Memory": 0.6529
+    },
+    "open-domain": {
+      "BM25 alone": 0.3118,
+      "Second Memory": 0.3292
+    },
+    "single-hop": {
+      "BM25 alone": 0.7119,
+      "Second Memory": 0.8375
+    },
+    "adversarial": {
+      "BM25 alone": 0.738,
+      "Second Memory": 0.8278
+    }
+  },
+  "gain_at_10_over_bm25": {
+    "mean": 0.0871,
+    "ci95": [
+      0.0677,
+      0.1036
+    ]
+  },
+  "recall_ms": {
+    "p50": 5.4,
+    "p95": 6.3
+  },
+  "write_ms": 0.26
+}
