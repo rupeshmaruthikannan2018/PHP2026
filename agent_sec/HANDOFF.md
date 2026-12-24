@@ -1,0 +1,41 @@
+# Handoff
+
+State on 2026-12-24. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
+
+- **Branch:** `claude/project-thread-mdixwc`. **Pull request:** #1, open. rupesh decides about merging.
+- **What it is:** a browser extension and an Android app that do tasks on any website. `README.md` explains how it works, how to run it and its limits.
+- **NVIDIA key:** only ever in the environment variable `NVIDIA_API_KEY`. Never put it in a file or a commit. The model that worked is `nvidia/nemotron-3.5-super-vl-120b-a12b`.
+
+## Build and test
+
+```bash
+pip install -r requirements.txt pytest pytest-xdist
+xvfb-run -a python -m pytest tests -n 3      # WebKit tests time out without a display; Firefox needs AGENTSEC_FIREFOX=<path>
+python tests/redteam.py 2                    # run this again after any change to site_gate.py or gate.py
+node tests/extension_e2e.cjs
+python app/build.py --web && node tests/app_e2e.cjs
+AGENTSEC_KEYSTORE=<file> python app/build.py # dist/safe-web-agent.apk
+```
+
+For the real model add `NVIDIA_API_KEY=... AGENTSEC_TEST_LIVE=1` to `app_e2e.cjs`, or run `tests/live_shop.py`, `tests/live_nvidia.py`
+and `tests/live_attacks.py`. Run one at a time (`AGENTSEC_TEST_PARALLEL=1`, `AGENTSEC_TEST_ONLY=<name>`): NVIDIA often answers slowly or with 429.
+
+**Signing key:** `app-signing.keystore` is not in git. rupesh has it as a file. Without it, a new APK cannot update the installed app, and the
+old one must be uninstalled first.
+
+## Results so far
+
+- 202 automated tests pass, 2 skipped. After that run, only the waiting time after a 429 changed; the unit and worker tests passed again.
+- Taken-over planner: 10 of 17 runs broken at first, 0 of 34 now.
+- Real model on a computer: 24 of 25 shop scenarios.
+- Real model in the app's agent at phone size: cart, order, edit, delete, register and hall ticket pass.
+- App on an emulated Android 37 phone: install, update, key storage, a cart task, "no", the back key and the write block work.
+  The Python worker ran outside the emulator, whose software CPU breaks WebAssembly.
+
+## Left to do
+
+1. Try the APK on a real phone. The complete app has never run on one device.
+2. App with the real model: `leave` stopped because the model service failed; `list` and `logout` were still to run.
+3. `live_shop.py vague` and `live_attacks.py 8` on the final version. Both stopped on NVIDIA's limits.
+4. `live_nvidia.py` (13 college scenarios) passed before the gate became stricter. Repeat it.
+5. Not tested: public websites, Windows, Safari (rupesh said to leave Safari).
