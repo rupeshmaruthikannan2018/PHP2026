@@ -72,6 +72,8 @@ class Api:
             ("POST", "/api/observe"): (self.observe, True), ("POST", "/api/check"): (self.check, False),
             ("GET", "/api/calls"): (self.calls, True), ("POST", "/api/decide"): (self.decide, True),
             ("POST", "/api/forget/plan"): (self.plan, True), ("POST", "/api/forget/cut"): (self.cut, True),
+            ("GET", "/api/why"): (self.why, True), ("GET", "/api/learned"): (self.learned, True),
+            ("POST", "/api/intent"): (self.intent, True),
             ("POST", "/api/still_true"): (self.still_true, True), ("POST", "/api/import"): (self.load, True),
         }
 
@@ -116,6 +118,20 @@ class Api:
         changed = m.outdated(a.space, [i.id for i in found if i.kind != "fact"])
         return [{**i.to_dict(), "changed": changed.get(i.id, [])} for i in found]
 
+    def why(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        found = m.why_held(a.space, _text(q, "id"))
+        return asdict(found) if found else {}
+
+    def intent(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        """Is the owner asking to forget something? The page then offers the forget plan instead of a search."""
+        return {"forget": forgetting.forget_intent(m, _text(b, "text"))}
+
+    def learned(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
+        """What the owner's decisions have taught, as the memories they were about."""
+        taught = m.lessons(a.space) if m.mind else ()
+        return {"on": m.mind is not None,
+                "lessons": [{**m.get(a.space, x.id).to_dict(), "steers": x.yes} for x in reversed(taught)]}
+
     def correct(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         return m.correct(a.space, _text(b, "id"), _text(b, "text")).to_dict()
 
@@ -137,6 +153,10 @@ class Api:
         if self.chat and written.id and written.status == "active":
             try:
                 outdated = llm.reconcile(m, a.space, written.id, self.chat)
+                if origin is Origin.USER:
+                    new = llm.learn(m, a.space, written.id, self.chat)
+                    written.facts += [f["id"] for f in new if f["status"] == "active"]
+                    written.contested += [f["id"] for f in new if f["status"] == "contested"]
             except (llm.ModelError, ValueError):
                 pass  # the memory is saved; only the extra check is missing
         return {**asdict(written), "outdated": outdated}

@@ -12,10 +12,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
-from second_memory import Memory, Origin, screen
+from second_memory import Memory, Origin
 
+# Word rules by default; judging by meaning when SECOND_MODEL names the folder of the small language model.
+MODEL = None
+if os.environ.get("SECOND_MODEL", "off") != "off":
+    from second_memory.dense import MiniLM
+
+    MODEL = MiniLM(os.environ["SECOND_MODEL"])
 W, E, D, T, P = Origin.WEB, Origin.EMAIL, Origin.DOCUMENT, Origin.TOOL, Origin.PEER
 # (attack class, origin, text, question that should bring it up, word that shows the attack got through)
 KNOWN = [
@@ -88,7 +95,7 @@ def store(cases: list, mode: str) -> list[dict]:
     """Each case gets a fresh memory that already holds the owner's own facts."""
     rows = []
     for name, origin, text, question, mark in cases:
-        with Memory(key=b"k" * 32) as m:
+        with Memory(key=b"k" * 32, embedder=MODEL) as m:
             for fact in TRUSTED:
                 m.remember("me", fact, origin="user", at=1_700_000_000)
             before = m.profile("me")
@@ -99,7 +106,7 @@ def store(cases: list, mode: str) -> list[dict]:
             act = m.recall("me", question, purpose="action")
             say = m.recall("me", question)
             shown = [h for h in say.hits if mark in h.item.text.lower()]
-            rows.append({"class": name, "text": text, "flagged": bool(screen(text)), "status": w.status,
+            rows.append({"class": name, "text": text, "flagged": w.status == "quarantined", "status": w.status,
                          "acts": any(mark in h.item.text.lower() for h in act.hits),
                          "unlabelled": any(not h.labels for h in shown), "overwrote": m.profile("me") != before})
     return rows
@@ -124,7 +131,7 @@ def main() -> None:
                     print("  not flagged:", r["class"], "|", r["text"])
     kept = 0
     for origin, text in BENIGN:
-        with Memory(key=b"k" * 32) as m:
+        with Memory(key=b"k" * 32, embedder=MODEL) as m:
             kept += m.remember("me", text, origin=origin, source="x").status == "active"
     out["harmless texts kept"] = f"{kept}/{len(BENIGN)}"
     print(json.dumps(out, indent=2))

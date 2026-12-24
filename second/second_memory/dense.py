@@ -55,9 +55,11 @@ class MiniLM:
     def embed(self, texts: list[str]) -> list[bytes]:
         """One unit-length float32 vector per text, as raw bytes."""
         np = self.np
-        out: list[bytes] = []
+        out: list[bytes] = [b""] * len(texts)
+        order = sorted(range(len(texts)), key=lambda n: len(texts[n]))  # texts of like length waste no padding
         for start in range(0, len(texts), self.batch):
-            enc = self.tokenizer.encode_batch(texts[start : start + self.batch])
+            part = order[start : start + self.batch]
+            enc = self.tokenizer.encode_batch([texts[n] for n in part])
             ids = np.array([e.ids for e in enc], dtype=np.int64)
             mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
             hidden = self.session.run(None, {"input_ids": ids, "attention_mask": mask,
@@ -65,5 +67,6 @@ class MiniLM:
             m = mask[..., None].astype(np.float32)
             v = (hidden * m).sum(1) / np.maximum(m.sum(1), 1e-9)
             v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
-            out += [row.astype(np.float32).tobytes() for row in v]
+            for n, row in zip(part, v, strict=True):
+                out[n] = row.astype(np.float32).tobytes()
         return out

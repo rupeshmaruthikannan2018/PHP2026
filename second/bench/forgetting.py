@@ -34,12 +34,24 @@ def states(text: str, fact: dict) -> bool:
     return bool(value) and any(len(value & content_tokens(s)) / len(value) >= 0.7 for s in re.split(r"(?<=[.!?])\s+|\n+", text))
 
 
+def mind():
+    """The small language model, if SECOND_MODEL names its folder. Only the judging part, to save time."""
+    folder = os.environ.get("SECOND_MODEL", "off")
+    if folder == "off":
+        return None
+    from second_memory.dense import MiniLM
+    from second_memory.understand import Understanding
+
+    return Understanding(MiniLM(folder, threads=1))
+
+
 def run(job: tuple[dict, dict, bool, str]) -> list[dict]:
     dialogue, facts, use_model, only = job
     env = os.environ
     chat = llm.http_chat(env["SECOND_LLM_URL"], env.get("SECOND_LLM_MODEL", "x"), timeout=600) if use_model else None
     rows = []
     with Memory(key=b"k" * 32) as m:
+        m.mind = mind()
         turn_facts = defaultdict(set)
         for s, session in enumerate(dialogue["sessions"]):
             for t, turn in enumerate(session["turns"]):

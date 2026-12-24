@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -22,12 +23,19 @@ def _show(value: Any) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False))
 
 
-def _load_embedder(folder: str | None) -> Any:
-    if not folder:
+def _load_embedder(folder: str) -> Any:
+    """The small language model. Without it everything still works, with word rules in place of learned judgement."""
+    if folder == "off":
         return None
-    from .dense import MiniLM, download
+    try:
+        from .dense import MiniLM, download
 
-    return MiniLM(download(Path(folder)))
+        if not (Path(folder) / "model.onnx").exists():
+            print("Fetching the small language model once (about 80 MB) ...", file=sys.stderr, flush=True)
+        return MiniLM(download(Path(folder)))
+    except (ImportError, OSError, ValueError) as e:
+        print(f"Going on without the small language model, so judging by word rules only: {e}", file=sys.stderr, flush=True)
+        return None
 
 
 def parser() -> argparse.ArgumentParser:
@@ -36,7 +44,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--db", type=Path, default=home / "memory.db", help="database file (default: %(default)s)")
     p.add_argument("--key-file", type=Path, default=home / "key", help="signing key; keep it apart from backups of the database")
     p.add_argument("--space", default="me", help="whose memory to use (default: %(default)s)")
-    p.add_argument("--model-folder", help="turn on meaning-based search; the model is downloaded here if missing")
+    p.add_argument("--model-folder", default=os.environ.get("SECOND_MODEL", str(home / "model")),
+                   help="folder of the small language model, downloaded here if missing; 'off' uses word rules only")
     s = p.add_subparsers(dest="command", required=True)
     c = s.add_parser("add", help="remember a text")
     c.add_argument("text")
@@ -159,7 +168,10 @@ def _serve(m: Memory, a: argparse.Namespace) -> None:
         token = os.environ.get("SECOND_TOKEN") or new_token()
         tokens = {token: Access(a.space, "owner")}
         link = f"/#token={token}"
-    pool = MemoryPool(a.per_user, key=load_key(a.key_file)) if a.per_user else None
+    m.index_missing()
+    if m.mind:
+        threading.Thread(target=m.mind.warm_up, daemon=True).start()
+    pool = MemoryPool(a.per_user, key=load_key(a.key_file), embedder=m.embedder) if a.per_user else None
     server = make_server(pool or m, tokens, a.host, a.port, llm.from_env())
     print(f"Open http://{a.host}:{server.server_address[1]}{link}", flush=True)
     try:

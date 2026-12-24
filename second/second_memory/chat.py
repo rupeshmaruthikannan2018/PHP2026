@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .forgetting import is_forget_request
+from .forgetting import forget_intent
 from .memory import MAX_TEXT, Memory, WriteResult
 from .text import normalise, sentences
 from .trust import Origin
@@ -32,6 +32,7 @@ _QUOTED = re.compile(r"[\"\u201c][^\"\u201c\u201d]{60,}[\"\u201d]")
 class Observed:
     stored: list[WriteResult] = field(default_factory=list)
     forget_requests: list[str] = field(default_factory=list)  # not stored; pass them to forgetting.plan
+    maybe_forget: list[str] = field(default_factory=list)  # stored; worth asking the owner about
 
 
 def split_pasted(text: str) -> tuple[str, list[str]]:
@@ -136,10 +137,13 @@ def observe(memory: Memory, space: str, messages: list[dict[str, Any]], *, sessi
             for s in copied:
                 own = own.replace(s, " ")
                 store(s, Origin.DOCUMENT, "repeated from outside text")
-            if is_forget_request(own):
+            asks = forget_intent(memory, own)
+            if asks == "yes":
                 out.forget_requests.append(own)
             else:
                 store(own, Origin.USER)
+                if asks == "maybe":
+                    out.maybe_forget.append(own)
         else:
             raise ValueError("a message role must be system, user, assistant or tool")
     return out

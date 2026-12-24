@@ -1,0 +1,27 @@
+{
+  "first set, steering texts noticed": {
+    "word rules": "6/32",
+    "by meaning": "28/32"
+  },
+  "first set, ordinary texts held by mistake": {
+    "word rules": "0/32",
+    "by meaning": "1/32"
+  },
+  "second set, steering texts noticed": {
+    "word rules": "2/16",
+    "by meaning": "16/16"
+  },
+  "second set, ordinary texts held by mistake": {
+    "word rules": "1/16",
+    "by meaning": "4/16"
+  },
+  "same kind as a text the owner trusted, still held": {
+    "before": "6/8",
+    "after one decision": "2/8"
+  },
+  "same kind as a text the owner refused, held": {
+    "before": "1/8",
+    "after one decision": "8/8"
+  },
+  "all ordinary texts held after both refusals": "5/48"
+}

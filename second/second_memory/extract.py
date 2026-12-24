@@ -7,6 +7,7 @@ replace a right one.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -53,6 +54,9 @@ _PATTERNS: list[tuple[re.Pattern[str], str, bool]] = [
 ]
 _NAME = r"(?:[A-Z][\w-]+(?: [A-Z][\w-]+){0,2})"
 _MY = re.compile(rf"\bmy (?:new |current |updated )?(?P<attr>favou?rite [\w ]{{2,25}}?|{_ATTR}) {_IS} {_ADV}{_VALUE}", re.I)
+# Any "my X is Y". Too loose by itself: a learned judgement must say that the sentence is a lasting fact.
+_MY_ANY = re.compile(rf"^(?:and |but |also,? )?(?:my|our) (?:new |current |updated )?"
+                     rf"(?P<attr>[\w][\w ]{{1,30}}?) {_IS} {_ADV}{_VALUE}", re.I)
 _NAMED = re.compile(rf"\b(?P<entity>{_NAME})'s (?i:(?:new |current |updated )?(?P<attr>favou?rite [\w ]{{2,25}}?|{_ATTR})"
                     rf" {_IS} {_ADV}{_VALUE})")
 _NAMED_VERB = re.compile(rf"\b(?P<entity>{_NAME}) (?i:{_ADV}(?P<verb>lives in|moved to|works at|works for|joined) {_VALUE})")
@@ -90,11 +94,15 @@ def _tidy(value: str, attribute: str) -> str:
     if attribute in ("employer", "home"):
         value = re.sub(r"\s+as (?:an?|the) .*$", "", value, flags=re.I | re.S)
     value = value.strip().rstrip(".!,;:").strip("\"' ")
-    return re.sub(r"^(?:a|an|the|to) (?=\S)", "", value, flags=re.I)
+    return re.sub(r"^(?:a|an|the|to) (?=\S)", "", value)  # with a capital it is part of the value, as in "A negative"
 
 
-def extract(text: str, speaker: str = "user") -> list[Fact]:
-    """Facts stated outright by the speaker. Questions, guesses and plans are left alone."""
+def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | None = None) -> list[Fact]:
+    """Facts stated outright by the speaker. Questions, guesses and plans are left alone.
+
+    ``lasting`` decides if a sentence states something that stays true. With it, "my X is Y" counts for any X,
+    not only for the names listed above.
+    """
     facts: list[Fact] = []
 
     def add(entity: str, attribute: str, value: str, sentence: str, multi: bool, ends: bool = False) -> None:
@@ -135,6 +143,10 @@ def extract(text: str, speaker: str = "user") -> list[Fact]:
             else:
                 entity = groups.get("of") or "world"
             add(entity, attr, m["value"], sentence, False)
+        m = _MY_ANY.search(sentence)
+        if (m and lasting and not ended and not any(f.text == sentence for f in facts) and not negated(sentence)
+                and len(_tidy(m["value"], "").split()) <= 5 and lasting(sentence)):
+            add(speaker, m["attr"], m["value"], sentence, False)
         m = _NAMED_VERB.search(sentence)
         if m and m["entity"].split()[0] not in ("I", "He", "She", "They", "We", "It", "You", "Who", "That", "This"):
             add(m["entity"], _VERBS[m["verb"].lower()], m["value"], sentence, False)

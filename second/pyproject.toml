@@ -8,12 +8,11 @@ version = "0.1.0"
 description = "Long-term memory for AI agents that you can check, correct and really erase"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["numpy>=1.26", "onnxruntime>=1.17", "tokenizers>=0.15,<1"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3,<3"]
-dense = ["numpy>=1.26", "onnxruntime>=1.17", "tokenizers>=0.15,<1"]
-dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11", "numpy>=1.26"]
+dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11"]
 
 [project.scripts]
 second-memory = "second_memory.cli:main"
@@ -22,6 +21,7 @@ second-memory = "second_memory.cli:main"
 packages = ["second_memory", "second_memory.web"]
 
 [tool.setuptools.package-data]
+"second_memory" = ["examples.json"]
 "second_memory.web" = ["*"]
 
 [tool.pytest.ini_options]

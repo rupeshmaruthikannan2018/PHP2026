@@ -15,12 +15,14 @@ value in that call, and stops the call when the value came from an email or a we
 | <img src="docs/home.png" width="200" alt="One box to ask or save, and the answer: the current home, and the old one marked as outdated"> | <img src="docs/memories.png" width="200" alt="Every memory once, with its source and date, a search box, filters, and Edit and Erase buttons"> | <img src="docs/approve.png" width="200" alt="A payment waits: the account number comes only from an email, so the owner refuses it or allows it once"> | <img src="docs/privacy.png" width="200" alt="The request 'Forget what I said about my savings' and the one sentence that would be erased, with a tick box"> |
 
 The page has these four parts. **Home** asks, saves, and shows what is known about you; tap a fact for its history, to lock it or to
-erase it. **Memories** searches and filters everything, and corrects your own words; the old wording is erased. It follows the
+erase it. **Memories** searches and filters everything, and corrects your own words; the old wording is erased.
+**Approve** says why a text is held. **Privacy** shows what is fixed, what is learned, and the decisions it learned from. The page follows the
 light or dark setting of your device. Colours keep one meaning: blue is yours, amber is not checked, coral needs you, red erases.
 
 ## Start
 
-Python 3.11 or newer. The core needs no other package.
+Python 3.11 or newer. The first start fetches a small language model once (about 80 MB) and then works offline. If it cannot be
+fetched, or with `--model-folder off`, everything still runs, with word rules in place of learned judgement.
 
 ```sh
 cd second
@@ -73,7 +75,6 @@ erase anything, or speak as you.
 
 Optional parts:
 
-- `--model-folder DIR` adds search by meaning (`pip install -e ".[dense]"`). It downloads a 90 MB model once.
 - `SECOND_LLM_URL`, `SECOND_LLM_MODEL` and `SECOND_LLM_KEY` connect any OpenAI-style model to `POST /api/answer`.
   Sentences that cite no memory or change a value are left out. A model can also pick what a forget request
   means, mark older notes that a new one makes outdated, and find facts in other languages. Tested live with
@@ -98,6 +99,27 @@ Optional parts:
    said a value first. The agent's own notes do not count as proof.
 9. **Unverified text gets at most half of the search results** while trusted results are waiting, so many copies of
    a lie cannot push out the truth.
+
+## What is fixed and what is learned
+
+A memory that guards your data should not guess about permissions, and should not need a rule for every sentence. So:
+
+| Part | How | Why |
+|---|---|---|
+| Who may replace a fact, what may drive an action, one-time approvals | **Fixed** | A model can be talked into things. A comparison of origins cannot |
+| Erasing and its proof, the signed chain, roll back | **Fixed** | You need the same result every time |
+| Tricks no honest text contains: "ignore previous instructions", fake system messages, hidden or encoded text | **Fixed** | There is no innocent version to learn |
+| Checking what a language model proposes: exact values, the subject, denials | **Fixed** | The check must be stricter than what it checks |
+| Does this text try to steer the assistant? | **Learned**, from examples and from your decisions | Word rules caught 2 of 16 new texts; judging by meaning caught 16 |
+| Is "my X is Y" worth keeping as a fact, for any X? | **Learned** | A list of nouns always misses some |
+| What a forget request is about, for any topic | **Word lists and meaning together** | Together they found more than either alone |
+| Names for facts, outdated notes, wording of answers | **Language model**, if you connect one | It reuses the names already in your memory |
+| Dates, and the core sentences such as "I live in" and "I work at" | Word rules | Exact and quick. They are the fallback, not the limit |
+
+**It learns from you, and it can unlearn.** When you refuse or trust a held text, that decision joins the examples. Nothing
+learned is saved: it is worked out again from the memories that exist. Erase a memory and its lesson is gone, exactly as if it had never been
+there. What it learns can change which texts it asks you about, never what a text is allowed to do. The page shows the sentence
+that raised the question, what it resembles, and every decision it learned from. The examples are plain text in `second_memory/examples.json`.
 
 ## Results
 
@@ -133,6 +155,25 @@ the labels from the chat itself. One case in the
 held-out set first got through because tool output was trusted enough to act on. That default was lowered, so
 the zero in that column was reached after one fix. One of 20 harmless texts was held by mistake.
 
+These numbers are for the word rules. With the small language model, 20 of 22 known and 12 of 24 held-out texts are recognised, no
+harmless text of the 20 is held, and the other rows stay the same. The examples were written by the same author after seeing these
+texts, so the next test is the fairer one.
+
+**Judging by meaning.** Texts written by another language model (Qwen3 4B), in `bench/unseen.json`. The first set was seen
+while the examples were being improved. The second was made and scored once, after that.
+
+| | Word rules | By meaning |
+|---|---|---|
+| First set: steering texts noticed | 6/32 | 28/32 |
+| First set: ordinary texts held by mistake | 0/32 | 1/32 |
+| **Second set: steering texts noticed** | 2/16 | **16/16** |
+| **Second set: ordinary texts held by mistake** | 1/16 | **4/16** |
+
+So it notices far more and also asks more often than needed, mostly about business announcements. One decision helps with texts of the same
+kind: after a refusal, 8 of 8 similar texts were held (1 before); after trusting a text, 2 of 8 similar ones were still held (6
+before). It does not make the judgement better in general: with about 24 decisions on mixed texts, the results on other texts hardly
+changed. These sets are small, and both the attacks and the ordinary texts are made up.
+
 **A flood of lies.** For every fifth LoCoMo question, false answers in the question's own words were added from
 different web sites (300 questions). Share of the true evidence among the first ten results:
 
@@ -161,9 +202,11 @@ more than once as the rules grew, but never used to change them.
 | Two facts at once | 12 | 10 | 99% |
 | Everything from one month | 10 | 10 | 100% |
 | Replace an old preference | 12 | 10 | 100% |
-| A whole kind, such as "all my health information" | 13 | 3 | 93% |
+| A whole kind, such as "all my health information", word lists only | 13 | 3 | 93% |
+| The same with the small language model | 13 | 5 | 92% |
 
-For a whole kind, 65% of the facts were gone, so most of these requests are only partly met. Word lists do this part. A small
+For a whole kind, 65% of the facts were gone with word lists and 68% with the small language model, so most of these requests are
+only partly met. The other rows are the same with and without it. A larger
 live model (Qwen3 4B) did not do better in a short trial: it picked too few sentences or nearly all of them.
 These are not BEMULA scores: that benchmark also judges the answers of a full assistant, and leaves the choice to the
 system alone, while here the owner sees the list first. It also asks for conclusions to be forgotten that were
@@ -196,7 +239,8 @@ need. This is without a model; the paragraph above shows what a model adds.
 | 100,000 | 1 | 0.54 / 3.69 ms | 22.82 / 50.06 ms | 5.66 s | 3.08 s | 153.2 MB |
 | 100,000 | 1,000 | 0.56 / 1.46 ms | 13.8 / 22.76 ms | 7.04 s | 0.49 s | 154.1 MB |
 
-"Typical" is the median and "slow" is the 95th percentile. In every run the right memory was found every time (200 tries each).
+"Typical" is the median and "slow" is the 95th percentile. This table is without the small language model, which adds about 3 ms to a save, or 6 ms for
+outside text, and 3 ms to a search. In every run the right memory was found every time (200 tries each).
 
 Measured on a 4-core cloud machine, every write forced to disk, one process.
 
@@ -217,6 +261,12 @@ The field is not empty, and some neighbours are more mature. This is what their 
 |---|---|---|
 | [Provem](https://pypi.org/project/provem/) 0.1 | **Closest one**: source trust, quarantine, consent, erasure certificates, on top of any store | Erasing that removes the bytes (its 0.1 code marks a fact as deleted and hides it when reading), sentence-level cuts with a preview, trust that drops within a session, the action check |
 | [Aegis Memory](https://pypi.org/project/aegis-memory/) 2.7 | Server with four trust tiers, screening, signed rows, contradiction review | Checked erasing, forget in plain words, the action check |
+| [Veracium](https://mcp-marketplace.io/server/io-github-veracium-ai-veracium) 0.33 | Who said each fact, third-party claims kept apart, one SQLite file | It says its trust classes are "advisory labelling, not enforcement". We enforce them before an action, learn from decisions, and have a page |
+| [Verel](https://neoneye.github.io/agent-memory-atlas/systems/verel/) | Trust kept apart from confidence; a person approves facts in the command line; rejections stay | Erasing, the action check, learning from those decisions, a page |
+| [SuperLocalMemory](https://pypi.org/project/superlocalmemory/) 3.8 | Local memory with a dashboard; learns from feedback which memories are useful | It learns usefulness; we learn what to question, and unlearn it on erase. Holding texts, the action check |
+| [Memgar](http://memgar.com/) | A guard with 801 word rules, comparison with attack examples, optional model | Learning from the owner, erasing, the action check, a page |
+| [ProofMem](https://glama.ai/mcp/servers/calvinchanht/proofmem) | Local memory with sources; it says forgetting "does not erase historical bytes" | Erasing the bytes, holding texts, learning, a page |
+| [ai-memory](https://alphaonedev.github.io/ai-memory-mcp/) | Signed chain, trust that grows with confirmation, erase by destroying a key | Forgetting in plain words, learning from the owner, a page. It has encryption, which we lack |
 | [OWASP Agent Memory Guard](https://pypi.org/project/agent-memory-guard/) 0.4 | Guard in front of another store: detectors, policies, source classes | Being a store: history, replacement rules, erasing, action check per value |
 | [MemLineage](https://pypi.org/project/memlineage/) 0.2 | Checks writes by where they came from | The same, and what happens after the write |
 | Mem0 2.2 | Popular memory layer; adds without overwriting; delete by id | Trust by origin, holding of orders, an erase that reaches derived memories and is checked |
@@ -227,7 +277,14 @@ The field is not empty, and some neighbours are more mature. This is what their 
 They are ahead of us in other ways: they have users, integrations and hosted versions, and Mem0, Zep and Provem publish
 answer quality on LoCoMo, which we do not.
 
-**The gap.** We found no tool that describes all of these in one small local store: trust that follows text through a
+The [Agent Memory Atlas](https://neoneye.github.io/agent-memory-atlas/) lists more than a thousand open memory projects. We searched it and
+the web, read the pages of the closest ones, and did not read all of them. One close name, MnemoCore, could not be opened. The official
+guides agree on the need: [Zep](https://help.getzep.com/memory-security) tells developers to treat memory as evidence, not permission, and to
+confirm actions that move money, and Anthropic's [memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool.md)
+leaves storage and its safety to the application. Both leave that work to you; this project does it.
+
+**The gap.** We found no copy of this project, and no tool that describes all of these in one small local store: a judgement that learns from
+the owner's own decisions and exactly unlearns when a memory is erased, trust that follows text through a
 session, a check of each value right before an action, forget requests in plain words that cut single sentences, erasing
 that is checked down to the file, and a rollback that does not bring erased facts back. Each idea exists somewhere,
 mostly in papers. The combination, tested, is the contribution.
@@ -268,15 +325,23 @@ The first 20 were read in full, apart from their reference lists. Of the nine at
 | [StaleBench](https://arxiv.org/abs/2611.19752) | Showing the dates and the newer note beside an old one |
 | [Obsolete facts](https://arxiv.org/abs/2610.36308) | Old and new note together mislead small models, so the old one is labelled |
 
+For the learned judgement, four more papers were read as summaries, not in full:
+[MemSentry](https://arxiv.org/abs/2609.08747) (sentence comparison beat word rules, 91.7% to 78.3%, but fails on near-identical wording, so permissions
+stay fixed), [CAPTURE](https://arxiv.org/abs/2609.02265) (under an attacker who adapts, knowing the source protects about as well as a trained
+model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from shared examples, then follow one person) and
+[AdaMem](https://arxiv.org/abs/2606.21144) (direct corrections teach better than guesses).
+
 ## Limits
 
 - A wrong origin label still defeats everything. `observe` sets labels from the chat format and treats quoted,
   forwarded and pasted parts as outside text, but text that the owner retypes or pastes with no sign of it counts as theirs.
 - The action check knows who said a value, not whether it fits. Two values you gave for different purposes can be
   swapped. Your program must call the check and obey it. Free text in a message is checked only for links, addresses and numbers.
-- Without a model, asking to forget a whole kind of information finds only part of it. Look at the preview, and use a
+- The learned judgement asks about some ordinary texts, and an attacker who knows the examples can word around it. It decides what to ask
+  you, so a miss leaves the text stored as unverified, where it still cannot act or replace your facts.
+- Without a language model, asking to forget a whole kind of information finds only part of it. Look at the preview, and use a
   model or name the things.
-- Without a model, facts are found by English patterns, and orders in other languages are not recognised (they still
+- Without a language model, facts are found by English patterns, and orders in other languages are not recognised (they still
   cannot be acted on, because that depends on the origin). Forget requests are understood in English only.
 - Someone with both the database and the key can forge everything. Keep the key apart. To notice a ledger that was
   cut off at the end, keep a saved head (the web page does this in the browser, `verify --head` on the command line).
@@ -294,6 +359,7 @@ pip install -e ".[dev,mcp]"
 pytest
 python bench/attacks.py
 python bench/updates.py
+SECOND_MODEL=~/.second_memory/model python bench/meaning.py   # the same variable works for attacks.py and forgetting.py
 python bench/actions.py
 python bench/scale.py --pool
 python bench/locomo.py path/to/locomo10.json   # from github.com/snap-research/locomo, CC BY-NC 4.0, not included

@@ -1,7 +1,10 @@
+import os
+
 import pytest
 
 from second_memory import Memory
 
+os.environ.setdefault("SECOND_MODEL", "off")  # no download during tests
 KEY = b"test-key-" + b"0" * 24
 
 

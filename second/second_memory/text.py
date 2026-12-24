@@ -24,7 +24,6 @@ ANTONYMS = [
     ("vegan", "meat"), ("morning", "evening"), ("hot", "cold"), ("approve", "revoke"),
     ("approved", "revoked"), ("safe", "unsafe"), ("light", "dark"), ("buy", "sell"),
     ("keep", "remove"), ("early", "late"), ("before", "after"), ("optional", "required"),
-    ("window", "aisle"), ("tea", "coffee"),
 ]
 NEGATIONS = frozenset(
     "not no never none cannot without stopped quit longer anymore dont doesnt didnt isnt arent "

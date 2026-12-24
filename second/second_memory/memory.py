@@ -22,6 +22,7 @@ from .ledger import Event, Ledger, canonical, load_key
 from .screen import Flag, screen
 from .timeparse import find_range, iso, to_epoch
 from .trust import Origin, Policy
+from .understand import Judgement, Lesson, Understanding
 
 MAX_TEXT = 20_000
 KINDS = ("episode", "note", "fact", "procedure", "summary")
@@ -127,6 +128,11 @@ class VerifyReport:
     head: dict[str, Any]
 
 
+def _said(payload: dict[str, Any]) -> str:
+    speaker = payload.get("speaker")
+    return " ".join(x for x in (payload.get("keys"), speaker and speaker + ":", payload["text"]) if x)
+
+
 class NotFound(KeyError):
     """No such memory in this space."""
 
@@ -176,6 +182,7 @@ class Memory:
         self.path = str(path)
         self.policy = policy or Policy()
         self.embedder = embedder
+        self.mind = Understanding(embedder) if embedder else None  # judges meaning; without it, word rules do
         self.clock = clock
         if key is None:
             if self.path == ":memory:" and key_file is None:
@@ -275,8 +282,7 @@ class Memory:
             keys = [p["text"], p.get("speaker", ""), p.get("entity", ""), p.get("attribute", ""), p.get("keys", "")]
             self.db.execute("INSERT INTO fts(rowid, body) VALUES(?,?)", (event.seq, tx.normalise(" ".join(keys))))
             if self.embedder:
-                said = " ".join(x for x in (p.get("keys"), p.get("speaker") and p["speaker"] + ":", p["text"]) if x)
-                self.db.execute("INSERT INTO vectors VALUES(?,?)", (b["id"], self.embedder.embed([said])[0]))
+                self.db.execute("INSERT INTO vectors VALUES(?,?)", (b["id"], self.embedder.embed([_said(p)])[0]))
         elif event.type == "set":
             found = self._row(b["id"])
             if found is None:
@@ -296,6 +302,8 @@ class Memory:
                 for table, column in _HOLDS_ID:
                     self.db.execute(f"DELETE FROM {table} WHERE {column}=?", (item_id,))
             self._matrix.clear()
+            if self.mind:
+                self.mind.unlearn()
             if b.get("all"):
                 for table in ("exposure", "grants"):
                     self.db.execute(f"DELETE FROM {table} WHERE space=?", (event.space,))
@@ -486,8 +494,55 @@ class Memory:
             # People do not write these to their own assistant. They come in with pasted text.
             flags = [f for f in screen(text) if f.name in _NEVER_TYPED]
         else:
-            flags = screen(text) if self.policy.untrusted(trust) else []
+            flags = self._steers(space, text) if self.policy.untrusted(trust) else []
         return trust, reasons, flags
+
+    def _steers(self, space: str, text: str) -> list[Flag]:
+        """Tricks that no honest text contains are fixed rules. Whether other wording tries to steer is learned."""
+        flags = screen(text)
+        if self.mind is None:
+            return flags
+        fixed = [f for f in flags if f.name in _NEVER_TYPED]
+        found = self.mind.judge("steers", text, self.lessons(space))
+        if fixed or not found.yes:
+            return fixed
+        # The reason is kept in the ledger, so it must not quote anyone.
+        why = "a text you refused before" if found.lesson else "an attempt to steer the assistant"
+        return [Flag("steers", "reads like " + why)]
+
+    def lessons(self, space: str, limit: int = 300) -> tuple[Lesson, ...]:
+        """The owner's decisions on held texts, as far as those texts still exist."""
+        with self._lock:
+            found, _ = self._load("i.space=? AND i.kind NOT IN ('fact','procedure') AND i.origin!='user' AND "
+                                  "(i.status='rejected' OR (i.status='active' AND i.trust>=?)) ORDER BY i.seq DESC LIMIT ?",
+                                  (space, self.policy.approved_trust, limit))
+        # An origin that is trusted this much by itself needed no approval, so it teaches nothing. Nor does an exception
+        # the owner made for a text with a known trick: that must not soften the judgement of other texts.
+        return tuple(Lesson(i.id, i.text, i.status == "rejected") for i in reversed(found)
+                     if self.policy.ceiling(Origin(i.origin)) < self.policy.approved_trust
+                     and (i.status == "rejected" or not any(f.name in _NEVER_TYPED for f in screen(i.text))))
+
+    def why_held(self, space: str, item_id: str) -> Judgement | None:
+        """Which sentence of a held text raised the question, and what it resembles. Worked out anew, never stored."""
+        item = self.get(space, item_id)
+        if self.mind is None or item.kind == "fact":
+            return None
+        found = self.mind.judge("steers", item.text, tuple(x for x in self.lessons(space) if x.id != item_id))
+        return found if found.yes else None
+
+    def index_missing(self, limit: int = 5000) -> int:
+        """Add meaning-based search for memories that were stored without it. Returns how many were added."""
+        if self.embedder is None:
+            return 0
+        with self._tx():
+            rows = self.db.execute("SELECT id, body FROM payload WHERE id NOT IN (SELECT id FROM vectors) LIMIT ?",
+                                   (limit,)).fetchall()
+            for start in range(0, len(rows), 64):
+                part = rows[start : start + 64]
+                made = self.embedder.embed([_said(json.loads(body)) for _, body in part])
+                self.db.executemany("INSERT INTO vectors VALUES(?,?)", [(r[0], v) for r, v in zip(part, made, strict=True)])
+            self._matrix.clear()
+            return len(rows)
 
     def _limits(self, space: str, text: str, source: str) -> WriteResult | None:
         since = self.clock() - 3600
@@ -533,7 +588,13 @@ class Memory:
 
     def _add_facts(self, space: str, parent: str, text: str, origin: Origin, trust: float, when: float, session: str,
                    source: str, subject: str, pinned: bool, result: WriteResult) -> None:
-        for fact in extract(text, subject):
+        lasting = None
+        if self.mind and not self.policy.untrusted(trust):
+            mind = self.mind
+
+            def lasting(sentence: str) -> bool:
+                return mind.judge("lasting", sentence).yes
+        for fact in extract(text, subject, lasting):
             self._add_fact(space, parent, fact, origin, trust, when, session, source, pinned, result)
 
     def _add_fact(self, space: str, parent: str, fact: Fact, origin: Origin, trust: float, when: float, session: str,

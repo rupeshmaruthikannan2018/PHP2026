@@ -96,6 +96,15 @@
       <div id="verified" aria-live="polite"></div>
     </div>
     <div class="card">
+      <h2>How it decides</h2>
+      <dl class="how">
+        <dt>Fixed</dt><dd>Only you can change your facts. Outside text never acts without your yes. Erased means gone.</dd>
+        <dt>Learned</dt><dd id="how-learned"></dd>
+        <dt>From you</dt><dd id="how-you"></dd>
+      </dl>
+      <details id="lessons" hidden><summary>Your decisions it learned from</summary><div id="lesson-list"></div></details>
+    </div>
+    <div class="card">
       <h2>Your data</h2>
       <p>Take a copy, or bring memories from Mem0, Zep, Graphiti or a JSON list.</p>
       <div class="row">

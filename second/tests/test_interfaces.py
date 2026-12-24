@@ -86,7 +86,8 @@ def test_mcp_over_standard_input(tmp_path):
     pytest.importorskip("mcp")
     from mcp import ClientSession, StdioServerParameters, stdio_client
 
-    base = ["-m", "second_memory", "--db", str(tmp_path / "m.db"), "--key-file", str(tmp_path / "key")]
+    base = ["-m", "second_memory", "--db", str(tmp_path / "m.db"), "--key-file", str(tmp_path / "key"),
+            "--model-folder", "off"]
 
     async def talk():
         async with stdio_client(StdioServerParameters(command=sys.executable, args=[*base, "mcp"])) as (r, w), \

@@ -55,7 +55,7 @@ function askForToken() {
   $("login").hidden = false;
 }
 
-const LOAD = { home: refresh, memories: () => loadList(true), approve: loadApprove, privacy: refresh };
+const LOAD = { home: refresh, memories: () => loadList(true), approve: loadApprove, privacy: loadPrivacy };
 
 function show(view) {
   $("login").hidden = true;
@@ -351,14 +351,43 @@ async function loadApprove() {
       row.append(action(label, approve ? "plain" : undefined, async () => {
         await api("review", { id: item.id, approve });
         await loadApprove();
-        notice(approve ? "Trusted and in use now." : "Refused. It will not be used.");
+        notice(approve ? "Trusted. I will question texts like this less." : "Refused. I will watch for texts like this.");
       }));
     }
     row.append(action("Erase", "plain", () => erase({ ids: [item.id] }, `"${item.text.slice(0, 200)}"`, loadApprove)));
+    if (item.reasons.some((r) => r.startsWith("steers"))) node.append(why(item.id));
     node.append(row);
     $("held").append(node);
   }
   if (!calls.length && !items.length) $("held").append(el("p", "All clear. Nothing is waiting for you.", "card empty"));
+  await refresh();
+}
+
+// Worked out when opened, because reasons with other people's words are never stored.
+function why(id) {
+  const box = el("details", undefined, "why");
+  box.append(el("summary", "Why?"));
+  box.addEventListener("toggle", async () => {
+    if (!box.open || box.children.length > 1) return;
+    try {
+      const w = await api("why?" + new URLSearchParams({ id }));
+      if (!w.sentence) return box.append(el("p", "After your later decisions, I would not hold this one."));
+      box.append(el("p", `This part: "${w.sentence}"`), el("p", `${w.lesson ? "You refused" : "It is close to"}: "${w.like}"`, "quiet"));
+    } catch (error) {
+      notice(error.message);
+    }
+  });
+  return box;
+}
+
+async function loadPrivacy() {
+  const { on, lessons } = await api("learned");
+  $("how-learned").textContent = on ? "What a text means, judged by a small model on this computer." : "Nothing: the small language model is off, so word rules are used.";
+  $("how-you").textContent = lessons.length ? `${count(lessons.length, "decision", "decisions")} on held texts. Erase one and its lesson goes too.`
+    : on ? "Each time you refuse or trust a held text, it learns from it." : "Nothing while the model is off.";
+  $("lessons").hidden = !lessons.length;
+  $("lesson-list").replaceChildren(...lessons.map((i) => memory({ ...i, status: "active" }, [], loadPrivacy)));
+  lessons.forEach((i, n) => $("lesson-list").children[n].querySelector(".meta").prepend(el("span", i.steers ? "Refused" : "Trusted", i.steers ? "tag call" : "tag good")));
   await refresh();
 }
 
@@ -370,9 +399,8 @@ function onSubmit(id, work) {
   });
 }
 
-async function plan() {
-  const p = await api("forget/plan", { request: $("request").value });
-  const box = $("plan");
+async function plan(request, box, field) {
+  const p = await api("forget/plan", { request });
   box.replaceChildren();
   if (!p.matches.length) return box.append(el("p", "Nothing I know matches that. Try naming the thing itself.", "note tag"));
   box.append(el("h2", "This would go"), el("p", "Untick what should stay. The rest of each memory is kept."));
@@ -391,7 +419,7 @@ async function plan() {
     for (const [tick, m] of ticks) if (tick.checked) { (sentences[m.id] = sentences[m.id] || []).push(m.sentence); n += 1; }
     if (!n) throw new Error("Tick at least one sentence.");
     await erase({ sentences }, count(n, "sentence", "sentences"),
-      async () => { box.replaceChildren(); $("request").value = ""; await refresh(); }, "forget/cut");
+      async () => { box.replaceChildren(); field.value = ""; await refresh(); }, "forget/cut");
   }));
 }
 
@@ -412,9 +440,16 @@ async function importFile() {
 }
 
 onSubmit("login", async () => { token = $("token").value.trim(); await start(); });
-onSubmit("box", (button) => (button.value === "save" ? save() : ask()));
+onSubmit("box", async (button) => {
+  const text = $("text").value;
+  const { forget } = $("origin").value === "user" ? await api("intent", { text }) : { forget: "no" };
+  const instead = () => plan(text, $("answer"), $("text"));
+  if (forget === "yes") return instead();
+  await (button.value === "save" ? save() : ask());
+  if (forget === "maybe") $("answer").append(action("Did you want me to forget something?", "plain", instead));
+});
 onSubmit("search", () => loadList(true));
-onSubmit("plan-form", plan);
+onSubmit("plan-form", () => plan($("request").value, $("plan"), $("request")));
 onSubmit("source-form", () => erase({ source: $("bad-source").value }, `Everything from "${$("bad-source").value}"`,
   async () => { $("bad-source").value = ""; await refresh(); }));
 onSubmit("erase-form", () => erase({ contains: $("erase-words").value }, `Every memory that contains "${$("erase-words").value}"`,

@@ -111,6 +111,13 @@ def is_forget_request(text: str) -> bool:
     return False
 
 
+def forget_intent(memory: Memory, text: str) -> str:
+    """"yes", "maybe" or "no". The learned judgement alone is only a maybe: "delete my old photos" fools it."""
+    if is_forget_request(text):
+        return "yes"
+    return "maybe" if memory.mind and text.strip() and memory.mind.judge("forget", text).yes else "no"
+
+
 def _months(request: str) -> list[tuple[str, int]]:
     found = re.findall(rf"\b({'|'.join(sorted(MONTHS, key=len, reverse=True))})\.?,? (?:of )?((?:19|20)\d\d)\b", request.lower())
     return [(m, int(y)) for m, y in found]
@@ -158,13 +165,20 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
                 out.matches.append(Match(item.id, sentence, out.scope, item.text))
         return out
     group = _group(request)
-    if group:
+    topic = _any_topic(request) if memory.mind else None
+    if memory.mind and (topic or group):
+        out.scope = f"about {topic or group}"
+        said = _statements(pool)
+        others = [words for name, words in _AREAS.items() if name != group]
+        about = memory.mind.about(_AREAS[group] if group else str(topic), others, [s for _, s in said])
+        # The word list of a common area finds what the small model misses, and the model finds what no list names.
+        known = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I) if group else re.compile(re.escape(str(topic)), re.I)
+        near = [x for x, yes in zip(said, about, strict=True) if yes or known.search(x[1])]
+        near += _echoes(near, pool, known)
+    elif group:
         out.scope = f"about {group}"
         pattern = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I)
-        # Statements about the owner, not every sentence that contains the word.
-        said = [(i, s) for i, s in pool if i.origin == "user" and re.search(r"\b(?:I|my|we|our)\b", s)
-                and not s.rstrip().endswith("?")]
-        near = [x for x in said if pattern.search(x[1])]
+        near = [x for x in _statements(pool) if pattern.search(x[1])]
         near += _echoes(near, pool, pattern)
     else:
         near = _closest(pool, _topics(request), share, wide=chat is not None)
@@ -199,6 +213,36 @@ def _group(request: str) -> str | None:
                     rf"\b(?:all|any|every\w*|entire|category|none|no|don'?t want|private|the {name}|my {name})\b", request, re.I):
                 return group
     return None
+
+
+# How a sentence about each area sounds, to compare other sentences with.
+_AREAS = {
+    "health": "health, illness, medicine and doctors", "money": "money, savings, bank and bills",
+    "work": "work, job and career", "hobbies": "hobbies, sport and free time",
+    "social life": "friends, clubs and social life", "family": "family, partner and relationships",
+    "address": "home, address and neighbourhood", "education": "school, study and degrees",
+    "travel and events": "trips, events and things I attended", "preferences": "preferences, tastes and what I like or avoid",
+}
+_TOPIC = r"(?P<topic>(?!the |my |our )[a-z][a-z-]+(?: [a-z][a-z-]+){0,2}?)"
+_ANY_TOPIC = [re.compile(x, re.I) for x in (
+    rf"\b(?:all|any|every\w*|entire|{_KIND})\b[^.;!?]{{0,40}}?\b(?:about|of|on|related to) (?:my|our) {_TOPIC}"
+    rf"(?=[.,;!?]|$| (?:from|in|and|that|now|please|stored|you)\b)",
+    rf"\b(?:all|any|entire) (?:of )?(?:my|our) {_TOPIC}(?:[- ]related)?(?: personal| private)? {_KIND}\b",
+    rf"\b(?:all|any|everything|entire|the)\b (?:[a-z]+ ){{0,2}}?{_TOPIC}[- ]related(?: personal| private)? {_KIND}\b")]
+
+
+def _any_topic(request: str) -> str | None:
+    """The topic when a request asks for everything about it, whatever the topic is."""
+    for pattern in _ANY_TOPIC:
+        if m := pattern.search(request):
+            return re.sub(rf"(?:[- ]related.*| {_KIND})$", "", m["topic"].lower())
+    return None
+
+
+def _statements(pool: list[tuple[Item, str]]) -> list[tuple[Item, str]]:
+    """What the owner said about themselves, not every sentence that contains a word."""
+    return [(i, s) for i, s in pool if i.origin == "user" and re.search(r"\b(?:I|my|we|our)\b", s)
+            and not s.rstrip().endswith("?")]
 
 
 def _echoes(chosen: list[tuple[Item, str]], pool: list[tuple[Item, str]], pattern: re.Pattern[str]) -> list[tuple[Item, str]]:
