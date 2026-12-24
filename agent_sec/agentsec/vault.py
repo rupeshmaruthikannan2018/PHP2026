@@ -20,6 +20,13 @@ def origin_of(url: str) -> str:
     return f"{p.scheme}://{host}{port}"
 
 
+def twins(a: str, b: str) -> bool:
+    """Is `b` the address that `a` moves to: the same site with or without "www.", and not less secure?"""
+    x, y = urlsplit(a), urlsplit(b)
+    bare = (x.hostname or "").removeprefix("www.") == (y.hostname or "").removeprefix("www.") != ""
+    return bare and x.port == y.port and y.scheme in (x.scheme, "https")
+
+
 class Vault:
     """Key: AGENTSEC_VAULT_PASSPHRASE when set, otherwise a key file readable by this user only."""
 
@@ -86,8 +93,11 @@ class Vault:
     def lease(self, url: str, login: tuple[str, str] | None = None) -> str | None:
         """An opaque handle. It says nothing about the credentials behind it."""
         origin = origin_of(url)
-        if login is None and origin not in self._load():
-            return None
+        if login is None:
+            saved = self._load()
+            origin = next((o for o in (origin, *saved) if o in saved and twins(o, origin)), "")
+            if not origin:
+                return None
         handle = "cred_" + secrets.token_hex(8)
         if login:
             self._held[handle] = login
@@ -103,7 +113,7 @@ class Vault:
         origin = self._leases.get(handle)
         if origin is None:
             raise PermissionError("credential handle is not active")
-        if page_origin != origin:
+        if not twins(origin, page_origin):
             raise PermissionError("credentials belong to a different site")
         if handle in self._held:
             return self._held[handle]

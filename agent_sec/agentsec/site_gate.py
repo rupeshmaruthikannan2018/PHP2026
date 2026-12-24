@@ -44,6 +44,7 @@ class SiteGate(PolicyGate):
         self.known: dict[str, site.Entry] = {}  # every named entry seen on the site
         self.acted: list[str] = []  # what earlier parts of the request worked on
         self.unread: set[str] = set()  # further pages of a list that nobody has opened
+        self.endless = False  # a list went on after many screens of scrolling
         self.cart: list[site.Entry] = []
         self.added = 0  # how many of the current item are in the cart already
         self.pressed: set[str] = set()  # buttons that turned out to change something
@@ -70,14 +71,16 @@ class SiteGate(PolicyGate):
             sends = [x.submits for x in self._obs.elements if x.submits and x.form and x.form == e.form] if self._obs else []
             looks = "post" not in sends and ("get" in sends or re.search(r"search|find|filter|look ?up", e.name.lower()))
             return (ActionType.READ_ONLY if looks and self.firewall else ActionType.IRREVERSIBLE), ""
-        if action != "click" or e is None or e.attachment or e.role in ("checkbox", "radio", "tab"):
+        if action == "click" and e is not None and self.fingerprint(e, []) in self.pressed:
+            return ActionType.IRREVERSIBLE, action_class(e.name)
+        if action != "click" or e is None or e.attachment or e.role in ("checkbox", "radio", "tab") or (e.role == "combobox" and not e.submits):
             return ActionType.READ_ONLY, ""
         kind = action_class(e.name)
         if e.role == "link" and opens_page(e, self.firewall):
             return ActionType.READ_ONLY, ""
         if e.role == "link":
             return ActionType.IRREVERSIBLE, kind or action_class(re.sub(r"\W+", " ", unquote(urlsplit(e.href).path.rsplit("/", 1)[-1])))
-        if e.submits == "post" or self.fingerprint(e, []) in self.pressed or (kind and kind != "commit"):
+        if e.submits == "post" or (kind and kind != "commit"):
             return ActionType.IRREVERSIBLE, kind
         if e.submits == "get":
             return ActionType.READ_ONLY, ""
@@ -278,7 +281,9 @@ class SiteGate(PolicyGate):
         rivals = [v for k, v in self.known.items() if rank(k)[0] >= mine[0] and v.price is not None and v.stock != 0 and _norm(k) != _norm(name)]
         if task.pick:
             if self.unread:
-                reasons.append("the list has more pages; open the next page first, so that all prices can be compared")
+                reasons.append("the list has more pages; open the next page or press the button for more first, so that all prices can be compared")
+            if self.endless:
+                warnings.append("The list on this site goes on after what I read, so I may not have seen every price.")
             better = [v for v in rivals if price is not None and (v.price < price if task.pick == "cheapest" else v.price > price)]  # type: ignore[operator]
             if price is None:
                 warnings.append("I could not read the price, so I could not compare it.")

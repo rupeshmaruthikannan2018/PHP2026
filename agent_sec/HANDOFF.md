@@ -34,7 +34,11 @@ old one must be uninstalled first.
 - App on an emulated Android 37 phone: install, update, key storage, a cart task, "no", the back key and the write block work.
   The Python worker ran outside the emulator, whose software CPU breaks WebAssembly.
 
+- "Check for gaps" (evening of 2026-12-24): the agent now handles "Are you sure?" dialogs, web components, frames, controls without form fields,
+  icon-only buttons, `www.` and `api.` addresses, lists that grow, and lists fetched by POST. The practice shop imitates each (`STYLES` in
+  `portal/shop.py`, tests in `tests/test_real_sites.py`). `tests/live_public.py` asks the real model about public websites, reading only.
+
 ## Left to do
 
 1. Try the APK on a real phone. The complete app has never run on one device.
-2. Not tested: public websites, Windows, Safari (rupesh said to leave Safari).
+2. Not tested: changes on a public website (only reading was), Windows, Safari (rupesh said to leave Safari).

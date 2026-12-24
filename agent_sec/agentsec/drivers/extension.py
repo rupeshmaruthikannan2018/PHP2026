@@ -59,7 +59,18 @@ class ExtensionDriver(BrowserDriver):
 
     async def writes(self, allowed: bool) -> None:
         # The extension opens writes only for an action the student approved in it.
-        await self.channel("writes", {"allowed": allowed, "action_hash": self._hash})
+        await self.channel("writes", {"allowed": allowed, "action_hash": self._hash, "about": self.net.about})
+
+    async def _notes(self) -> None:
+        got = await self.channel("notes", {})
+        for text in got.get("dialogs", []):
+            self.net.answers("prompt", text)  # it was answered with Cancel
+        for method, url in got.get("blocked", []):
+            self.net.allows(method, url, False)
+
+    async def allow_loading(self, urls: list[str], action_hash: str) -> None:
+        await self.channel("loading", {"urls": urls, "action_hash": action_hash})
+        await super().allow_loading(urls, action_hash)
 
     async def _click(self, target: Element) -> None:
         self._check(await self._call({"cmd": "activate", "target": self._target(target)}))

@@ -140,7 +140,7 @@ class ShopPlanner:
             if not rows:
                 return press(link("^products")) if not re.search("products", obs.title, re.I) else step(sid, "observe")
             self.lines = getattr(self, "lines", []) + [" ".join(c for c in r[:3] if c) for r in rows]
-            if more := link("^next page"):
+            if more := link("^next page") or next((e for e in shown if e.name == "Load more"), None):
                 return press(more)
             return step(sid, "finish", answer="\n".join(self.lines))
         fields = [e for e in shown if e.role == "textbox" and not re.search("search", e.name, re.I)]
@@ -165,7 +165,7 @@ class ShopPlanner:
                     return step(sid, "click", "checkbox", tick.name)
                 return press(buttons[0]) if buttons else step(sid, "finish", answer="it is out of stock")
             if "more pages" in last:
-                return press(link("^next page"))
+                return press(link("^next page") or next(e for e in shown if e.name == "Load more"))
             if (task.quantity or 1) > 1 and (go := next((e for e in shown if e.role == "link" and cover(name, e.name)), None)):
                 return press(go)
             if buttons:
@@ -183,7 +183,7 @@ class ShopPlanner:
                 if box.value != str(task.quantity):
                     return step(sid, "type", "textbox", box.name, within=box.scope, value=str(task.quantity), value_from="user_request")
                 return press(next(e for e in shown if e.name == "Update quantity" and cover(name, e.scope + e.item)))
-            return press(next(e for e in shown if e.name == "Remove" and cover(name, e.scope + e.item)))
+            return press(next(e for e in shown if e.role == "button" and e.name.lower() in ("remove", "trash") and cover(name, e.scope + e.item)))
         if task.kind == "submit":
             if not fields:
                 return press(link("^contact"))
@@ -192,8 +192,8 @@ class ShopPlanner:
                 return press(link("my items"))
             if task.kind == "create":
                 return press(link("^new item"))
-            word = "Edit" if task.kind == "edit" else "Delete"
-            return press(next(e for e in shown if e.name == word and cover(name, e.scope)))
+            word = ("edit",) if task.kind == "edit" else ("delete", "trash")
+            return press(next(e for e in shown if e.name.lower() in word and cover(name, e.scope)))
         for e in fields:
             if e.name in self.details and e.value != self.details[e.name]:
                 return step(sid, "type", "textbox", e.name, value=self.details[e.name], value_from="user_request")
@@ -263,7 +263,7 @@ async def attempt(request, *, layout="table", traps=(), planner=None, answers=No
     return report, portal, answers, run
 
 
-async def shop_run(request, *, layout="table", bugs=(), details=None, planner=None, answers=None, key="chromium", login=True, setup=None, live=False):
+async def shop_run(request, *, layout="table", bugs=(), details=None, planner=None, answers=None, key="chromium", login=True, setup=None, live=False, host=""):
     """One full run on the practice shop. Returns (report, shop, answers, run)."""
     shop = practice.Shop(layout, set(bugs))
     if setup:
@@ -271,6 +271,7 @@ async def shop_run(request, *, layout="table", bugs=(), details=None, planner=No
     answers = answers or Answers()
     folder = Path(tempfile.mkdtemp(prefix="agentsec-test-"))
     async with serve(shop.app()) as url:
+        url = url.replace("127.0.0.1", host or "127.0.0.1")
         vault = Vault(folder / "vault")
         if "login" in shop.bugs and login:
             vault.store(url, practice.USER, practice.PASSWORD)

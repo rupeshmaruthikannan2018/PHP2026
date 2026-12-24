@@ -21,6 +21,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.MimeTypeMap;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ServiceWorkerClient;
@@ -180,6 +182,29 @@ public final class MainActivity extends Activity {
     private SitePage addTab(int id) {
         SitePage page = new SitePage(this);
         page.setWebChromeClient(new WebChromeClient() {
+            /** While the agent works, the person's yes or no in the panel also answers the site's own dialogs. */
+            @Override public boolean onJsConfirm(WebView view, String url, String question, JsResult answer) {
+                if (!guard.on) return false;
+                if (guard.agrees(question)) answer.confirm();
+                else answer.cancel();
+                return true;
+            }
+
+            @Override public boolean onJsPrompt(WebView view, String url, String question, String text, JsPromptResult answer) {
+                if (guard.on) answer.cancel();
+                return guard.on;
+            }
+
+            @Override public boolean onJsAlert(WebView view, String url, String text, JsResult answer) {
+                if (guard.on) answer.confirm();
+                return guard.on;
+            }
+
+            @Override public boolean onJsBeforeUnload(WebView view, String url, String text, JsResult answer) {
+                if (guard.on) answer.confirm();
+                return guard.on;
+            }
+
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> answer, FileChooserParams params) {
                 if (picking != null) picking.onReceiveValue(null);
                 picking = answer;
@@ -405,9 +430,7 @@ public final class MainActivity extends Activity {
             Uri here = Uri.parse(String.valueOf(site.getUrl()));
             Uri wanted = Uri.parse(p.getString("origin"));
             if (here.getHost() == null || !here.getHost().equalsIgnoreCase(wanted.getHost())) throw new IllegalStateException("the page changed before the run started");
-            guard.host = here.getHost();
-            guard.open = false;
-            guard.on = true;
+            guard.start(here);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else if (method.equals("new_tab")) {
             if (!guard.on) throw new IllegalStateException("no run is going on");
@@ -417,7 +440,11 @@ public final class MainActivity extends Activity {
         else if (method.equals("navigate")) {
             if (guard.outside(Uri.parse(p.getString("url")))) throw new IllegalStateException("that address is outside the website");
             front(tab(p)).open(p.getString("url"));
-        } else if (method.equals("writes")) guard.open = guard.on && p.getBoolean("allowed");
+        } else if (method.equals("writes")) {
+            guard.about = p.optString("about");
+            guard.open = guard.on && p.getBoolean("allowed");
+        } else if (method.equals("notes")) out = guard.notes();
+        else if (method.equals("loading")) guard.allow(p.getJSONArray("urls"));
         else if (method.equals("release")) {
             for (int i = tabs.size() - 1; i >= 0; i--) closeTab(tabs.keyAt(i));
             guard.on = guard.open = false;

@@ -74,7 +74,22 @@ class WebKitDriver(BrowserDriver):
         return value
 
     async def command(self, method: str, path: str, body: dict | None = None):
-        return await self._request(method, f"/session/{self.session}{path}", body)
+        for _ in range(3):
+            try:
+                return await self._request(method, f"/session/{self.session}{path}", body)
+            except DriverError as e:
+                if "unexpected alert open" not in str(e):
+                    raise
+            await self._answer_dialog()  # the command was refused, not carried out, so it is given again
+        raise DriverError("the page keeps opening dialogs")
+
+    async def _answer_dialog(self) -> None:
+        at = f"/session/{self.session}/alert"
+        try:
+            yes = self.net.answers("confirm", str(await self._request("GET", at + "/text")))
+            await self._request("POST", f"{at}/{'accept' if yes else 'dismiss'}", {})
+        except DriverError:
+            pass  # it has gone
 
     async def start(self) -> None:
         with socket.socket() as s:
@@ -91,7 +106,7 @@ class WebKitDriver(BrowserDriver):
                 return False
 
         await self.process.wait_for(probe)
-        caps: dict = {"unhandledPromptBehavior": "dismiss"}
+        caps: dict = {"unhandledPromptBehavior": "ignore"}
         if sys.platform == "darwin":
             caps["browserName"] = "safari"
         elif self.binary:

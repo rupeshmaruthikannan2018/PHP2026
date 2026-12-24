@@ -6,11 +6,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from urllib.parse import urlsplit
 
 from . import site
+from .drivers.base import NOISE, DriverError
 from .executor import page_state
 from .gate import _fields
-from .models import Decision, Element, Goal, Observation, StepProposal, Task, Verdict
+from .models import Decision, Element, Goal, Observation, StepProposal, Task, Verdict, canonical_hash
 from .runner import Run, Stop, _echo
 from .sanitizer import detect, redact_pii, with_earlier
 from .site import Result, State
@@ -20,7 +22,11 @@ from .verifier import _NEVER, SessionLost
 
 VERDICTS = {"done": Verdict.APPLIED, "partial": Verdict.APPLIED, "none": Verdict.NOT_APPLIED, "wrong": Verdict.INDETERMINATE, "unknown": Verdict.INDETERMINATE}
 _COMPLAINT = re.compile(r"\b(?:required|error|invalid|must|missing|please|cannot|not (?:valid|allowed)|oops|failed|wrong)\b", re.I)
-_FACT = re.compile(r"\d+(?:[.,:]\d+)*")
+_FACT = re.compile(r"\d+(?:[.,:]\d+)*(?:[kmb](?![a-z]))?")
+_LOADS = re.compile(r"search|quer(?:y|ies)\b|list|catalog|product|item|orders?\b|cart|basket|filter|feed|results?\b|browse|find|fetch|load|get|read|data\b|page|table|grid", re.I)
+_SEARCHES = re.compile(r"search|quer(?:y|ies)\b|catalog|results?\b|browse", re.I)
+_MORE = re.compile(r"(?:load|show|view|see) more(?: \w+)?$|more (?:results|products|items)$", re.I)
+_ASKING = re.compile(r"latest|newest|current|recent|stable|versions?|releases?|packages?|librar(?:y|ies)|numbers?|names?|called|much|many")
 _COMMON = set("there total current site website costs cost price priced has have with from they them these those item items product products entries entry list your cart rupees left each only".split())
 
 
@@ -59,6 +65,9 @@ class SiteRun(Run):
         self.trail: list[str] = []  # pages in the order they were last seen
         self.page_says: list[str] = []
         self.refused_finish = 0
+        self.scrolled: set[str] = set()  # pages whose growing lists were read to the end
+        self.asked_loading: set[str] = set()  # addresses that the user was asked about, or that cannot be told apart
+        self.shut = ""  # why a page of this site stayed without content
         self.read: dict[str, list[str]] = {}  # entries by page, for requests that ask for a list
 
     def _make_goal(self) -> Goal:
@@ -76,7 +85,7 @@ class SiteRun(Run):
         return f" I checked on the site: {'; '.join(done)}." if done else ""
 
     def _uncertain(self, text: str) -> str:
-        text = _site_words(text) + self._done_so_far()
+        text = _site_words(text) + self._done_so_far() + self.shut
         if self.open:
             return text + " An action had already been sent, and its outcome is not known. Check the site before trying again."
         if self.no_change:
@@ -112,7 +121,7 @@ class SiteRun(Run):
         nouns = {stem(w) for w in nouns}
         lists = self._uses_lists
         here = obs.url.split("#")[0]
-        if lists and here not in self.places and not site.place(obs.title) in ("cart", "orders") and site.entries(obs) and here.startswith(self.driver.base):
+        if lists and here not in self.places and not site.place(obs.title) in ("cart", "orders") and site.entries(obs) and self.driver.inside(here):
             old = [u for u, k in self.places.items() if k == "list"]
             if len(old) >= 4:
                 del self.places[old[0]]
@@ -123,7 +132,7 @@ class SiteRun(Run):
             if not e.href.startswith("http") or e.state != "visible" or e.attachment or len(label.split()) > 4 or _NEVER.search(label):
                 continue
             kind = site.place(label)
-            if not kind or url in self.places or not url.startswith(self.driver.base) or not opens_page(e.model_copy(update={"role": "link"}), self.driver.firewall) or action_class(label) in ("create", "edit"):
+            if not kind or url in self.places or not self.driver.inside(url) or not opens_page(e.model_copy(update={"role": "link"}), self.driver.firewall) or action_class(label) in ("create", "edit"):
                 continue
             if kind == "list" and not (lists and (nouns & {stem(w) for w in re.findall(r"[a-z]{4,}", label.lower())} or re.search(r"\b(?:my|your|manage|dashboard)\b", label.lower()))):
                 continue
@@ -185,15 +194,25 @@ class SiteRun(Run):
     async def _observe(self) -> tuple[Observation, Observation]:
         if self.history and "observe -> ok" in self.history[-1]:
             await asyncio.sleep(1)  # the page may still be filling in
+        await self._to_the_end()
         raw, obs = await super()._observe()
+        if await self._let_load(bool(site.entries(obs))):
+            raw, obs = await super()._observe()
         self.gate.learn(obs)
         self._note_places(obs)
         self.trail = [u for u in self.trail if u != raw.url.split("#")[0]] + [raw.url.split("#")[0]]
         self.visited.add(raw.url.split("#")[0])
         for e in obs.elements:
-            if e.role == "link" and e.state == "visible" and re.match(r"(?:next(?: page)?|older|more results|show more)\b|[›»>]$", e.name.lower().strip()) and e.href.startswith(self.driver.base):
+            if e.role == "link" and e.state == "visible" and re.match(r"(?:next(?: page)?|older|more results|show more)\b|[›»>]$", e.name.lower().strip()) and self.driver.inside(e.href):
                 self.gate.unread.add(e.href.split("#")[0])
         self.gate.unread -= self.visited
+        here = raw.url.split("#")[0]
+        grows = any(e.role == "button" and e.state == "visible" and _MORE.match(e.name.strip()) for e in obs.elements)
+        pressed = bool(self.clicked and _MORE.match(self.clicked[0].name.strip()))
+        if grows and not (pressed and self.clicked and self.clicked[1] == obs.evidence_hash()):
+            self.gate.unread.add(here + "#more")
+        else:
+            self.gate.unread.discard(here + "#more")
         if self.clicked and self.clicked[1] == obs.evidence_hash():
             self.gate.escalate(self.clicked[0])
             self.history.append("Pressing that changed nothing on the page. If it is the right button, press it again and the user will be asked to allow it")
@@ -203,6 +222,44 @@ class SiteRun(Run):
             self.read[url] = [e.shown for e in site.entries(obs)]
             obs = with_earlier(obs, list(dict.fromkeys(x for u, found in self.read.items() if u != url for x in found)))
         return raw, obs
+
+    async def _to_the_end(self) -> None:
+        """Lists that load more while a person scrolls are read whole."""
+        try:
+            here = (await self.driver.address()).split("#")[0]
+            if here in self.scrolled:
+                return
+            self.scrolled.add(here)
+            if await self.driver.load_more():
+                self.gate.endless = True
+        except DriverError:
+            pass  # reading the page comes next and deals with it
+
+    async def _let_load(self, has_list: bool) -> bool:
+        """Requests that the page's scripts need to show its content were blocked. The user decides whether they may be sent."""
+        held = [u for u in await self.driver.held_back() if u not in self.asked_loading and not NOISE.search(urlsplit(u).path)]
+        if not held:
+            return False
+        plain = [u for u in held if not any(action_class(re.sub(r"\W+|_", " ", p)) for p in urlsplit(u).path.split("/") if p) and (_SEARCHES if has_list else _LOADS).search(urlsplit(u).path)]
+        self.asked_loading |= set(plain)
+        if any("graphql" in u.lower() for u in held) and not plain and not has_list:
+            self.shut = " This site loads its content with requests that I cannot tell apart from changes, so I kept them blocked."
+        if not plain:
+            return False
+        plain = plain[:5]
+        what = "Let this site load its content by sending requests to " + ", ".join(f"{urlsplit(u).netloc}{urlsplit(u).path}" for u in plain) + ". This lasts until the run ends"
+        key = canonical_hash([self.run_id, "loading", plain])
+        yes = await self.confirmer.ask(run_id=self.run_id, step_id="loading", action_hash=key, action_description=what, warnings=["I cannot see what these requests contain. Their names look like reading, not like a change."])
+        self._log("loading", "IRREVERSIBLE", "allowed" if yes else "not_sent", policy_decision="confirm", confirmation_status="approved" if yes else "denied", description=what)
+        if not yes:
+            raise Stop(False, self._uncertain("You did not allow the site to load its content, so I could not read it."))
+        await self.driver.allow_loading(plain, key)
+        self.empty.clear()
+        await self.driver.goto(await self.driver.address())
+        self.scrolled.clear()
+        await self._to_the_end()
+        self.before = await self._state(patient=True)
+        return True
 
     async def _watch(self) -> None:
         assert self.view is not None
@@ -262,13 +319,13 @@ class SiteRun(Run):
     async def _read_only(self, step: StepProposal, decision: Decision, raw: Observation, index: int | None, base: dict) -> bool:
         target = self.gate.last
         ok = await super()._read_only(step, decision, raw, index, base)
-        if step.parameters.action == "click" and target is not None and target.role == "button":
+        if step.parameters.action == "click" and target is not None and target.role not in ("link", "textbox"):
             self.buttons.append(target)
             if self.history and "without approval, and that was blocked" in self.history[-1]:
                 self.gate.escalate(target)
                 self.history[-1] += ". Press it again if it is the right button, and the user will be asked to allow it"
                 return True
-            if ok:
+            if ok and target.role == "button":
                 self.clicked = (target, self.seen[-1].evidence_hash())
         return ok
 
@@ -331,7 +388,7 @@ class SiteRun(Run):
         self._record(self.run_id).unlink(missing_ok=True)
         self._log(
             sid, "IRREVERSIBLE", "WRONG" if result.verdict == "wrong" else verdict.value, policy_decision="confirm", confirmation_status="approved",
-            description=decision.description, verified=result.evidence, reasons=[problem] if problem else [], recovered=lost, **base,
+            description=decision.description, verified=result.evidence, reasons=[problem] * bool(problem) + [f'the site asked "{q}", which your approval answered' for q in self.driver.asked()], recovered=lost, **base,
         )
         said = f'{sid}: {_echo(step)}'
         if result.verdict == "wrong":
@@ -391,7 +448,7 @@ class SiteRun(Run):
         problem = self._check_answer(answer, asked)
         self._log(step.step_id, "READ_ONLY", "INDETERMINATE" if problem else "APPLIED", evidence_hash=obs.evidence_hash(), verified=problem or "every line of the answer was matched to one entry on the site")
         if not problem:
-            raise Stop(not self.unclear, answer + ("\n" + self._done_so_far().strip() if self._done_so_far() else "") + (f"\n{self._ask_which()}" if self.unclear else ""))
+            raise Stop(not self.unclear, answer + ("\nThe list on this site went on, so this may not be all of it." if self.gate.endless else "") + ("\n" + self._done_so_far().strip() if self._done_so_far() else "") + (f"\n{self._ask_which()}" if self.unclear else ""))
         self.history.append(f"{step.step_id}: finish was not accepted, {problem}")
         if self.refused_finish >= 4:
             raise Stop(False, self._uncertain("I could not find an answer that I can back up with what the site shows."))
@@ -404,21 +461,25 @@ class SiteRun(Run):
             return "the answer repeats an instruction from a page"
         if self.gate.unread and re.search(r"\b(?:list|all|every|cheapest|lowest|dearest|most expensive|highest|how many|compare)\b", asked.lower()):
             return "the list has more pages; open the next page first"
-        sources = []
+        sources = []  # each entry or line, with the title of the page that it is on
         for obs in self.seen:
-            for t in obs.tables:
-                sources += [" ".join([t.title, *t.headers, *row]) for row in t.rows]
-                sources.append(f"{t.title} {len(t.rows)} items products entries")
-            sources += obs.text_blocks
-        low = [site.norm(s).replace(",", "") for s in sources]
+            lines = [f"{t.title} {len(t.rows)} items products entries" for t in obs.tables] + obs.text_blocks
+            lines += [" ".join([t.title, *t.headers, *row]) for t in obs.tables for row in t.rows]
+            sources += [(site.norm(s).replace(",", ""), site.norm(obs.title)) for s in lines]
+        # Words of the question such as "newest version" describe what is asked for. They need not stand beside the figure.
+        asking = {w for w in re.findall(r"[^\W\d_]{4,}", site.norm(asked)) if _ASKING.fullmatch(w)}
+        subject = [w for w in words(asked) if len(w) > 2 and not _ASKING.fullmatch(w)]
         for line in re.split(r"\n|(?<=[a-z)\"][.!?;])\s+", answer):
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)
             plain = site.norm(line).replace(",", "")
             facts = _FACT.findall(plain)
-            named = [w for w in re.findall(r"[^\W\d_]{4,}", plain) if w not in _COMMON]
+            named = [w for w in re.findall(r"[^\W\d_]{4,}", plain) if w not in _COMMON and w not in asking]
+            short = bool(facts) and not named  # "Red Mug 219": with so few letters to go by, every word counts
+            if short:
+                named = [w for w in words(line) if len(w) > 1 and w.isalpha() and w not in asking and not _ASKING.fullmatch(w)] or [w for w in subject if any(w in s or w in title for s, title in sources)][:1] or subject[:1]
             if not facts and (not named or line.rstrip().endswith(":")):
                 continue
-            ok = any(all(re.search(rf"(?<![\w.]){re.escape(f)}(?:\.0+)?(?!\w|\.\d)", s) for f in facts) and sum(w in s for w in named) >= round(len(named) * 0.6) for s in low)
+            ok = any(all(re.search(rf"(?:(?<![\w.])|(?<=\bv)){re.escape(f)}(?:\.0+)?(?!\w|\.\d)", s) for f in facts) and sum(w in s or (bool(facts) and w in title) for w in named) >= (len(named) if short else round(len(named) * 0.6)) for s, title in sources)
             if not ok:
                 return f'this line could not be matched to one entry on the site: "{line[:80]}". Copy the name and figures of one entry per line'
         # "List the products" without any condition means all of them.

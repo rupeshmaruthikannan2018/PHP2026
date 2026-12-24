@@ -73,6 +73,7 @@ def entries(obs: Observation) -> list[Entry]:
     out = []
     fields = [e for e in obs.elements if e.state != "hidden" and e.value is not None and re.search(QTY_COL, e.name.lower())]
     pressed = {e.name for e in obs.elements if e.role in ("link", "button")}
+    closed = [e for e in obs.elements if e.state == "disabled" and action_class(e.name) in ("cart_add", "order")]
     removers = [e for e in obs.elements if e.state != "hidden" and action_class(e.name) in ("delete", "cart_remove")]
     for t in obs.tables:
         if _IDEAS.search(t.title):
@@ -87,7 +88,7 @@ def entries(obs: Observation) -> list[Entry]:
             amount = typed if typed.strip().isdigit() else count if count.strip().isdigit() else next((g for g in said.groups() if g), "") if said else ""
             held = re.search(r"\b(?:in )?(?:stock|available)\b\D{0,3}(\d+)", text.lower())
             left = re.search(r"\d+", stock) or (held and re.search(r"\d+", held[0]))
-            gone = re.search(r"\b(?:out of stock|sold out|unavailable)\b", text.lower())
+            gone = re.search(r"\b(?:out of stock|sold out|unavailable)\b", text.lower()) or any(norm(name) in norm(f"{e.item} {e.scope}") for e in closed)
             out.append(Entry(
                 name=name, text=norm(text), shown=" | ".join(c for c in row if c and (c == name or not action_class(c))) if t.headers[-1:] != ["details"] else row[-1], qty=int(amount) if amount.strip().isdigit() else None,
                 held=amount.strip().isdigit() or any(norm(name) in norm(f"{e.item} {e.scope}") for e in removers),

@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 from .. import attachments, domain
 from ..gate import AuthorizedStep, Token
 from ..models import Attachment, Element, Observation
-from ..vault import Vault, origin_of
+from ..vault import Vault, origin_of, twins
 
 EXTRACTOR = Path(__file__).resolve().parents[2] / "extension" / "extractor.js"
 VerifyToken = Callable[[Token | None, AuthorizedStep], None]
@@ -44,6 +44,32 @@ class Driver(abc.ABC):
         self.live = False  # show each step on the page while it happens
         self.linger = 0.0  # seconds that a page's scripts get to send an approved change
         self.base = ""  # every page of the portal starts with this
+
+    def inside(self, url: str) -> bool:
+        """Does this address belong to the site that the run works on?"""
+        if url.startswith(self.base):
+            return True
+        return self.base == self.origin + "/" and url.startswith("http") and twins(self.origin, origin_of(url))
+
+    async def address(self) -> str:
+        """The address of the page that is open."""
+        return self.portal_url
+
+    def asked(self) -> list[str]:
+        """Questions of the site ("Are you sure?") that the last approved action answered with yes."""
+        return []
+
+    async def load_more(self) -> bool:
+        """Scroll through lists that grow. True when there was still more at the end."""
+        return False
+
+    async def held_back(self) -> list[str]:
+        """Requests other than plain reading that pages tried to send and the write block stopped, since the last call."""
+        return []
+
+    async def allow_loading(self, urls: list[str], action_hash: str) -> None:
+        """The user agreed that pages may send requests to exactly these addresses during this run."""
+        raise DriverError("this browser cannot allow single addresses")
 
     def label(self) -> str:
         return f"driver={self.protocol} browser={self.browser} profile={self.profile}"
@@ -112,6 +138,28 @@ def script(command: dict) -> str:
     return f"{EXTRACTOR.read_text('utf-8')}\n;(async () => JSON.stringify(await globalThis.__agentsec({json.dumps(command)})))()"
 
 
+# Visitor counting and error reports. They are blocked too, but say nothing about what a button does.
+NOISE = re.compile(r"(?:^|[/_.-])(?:collect|track(?:ing|er)?|analytics?|beacons?|logs?|logger|metrics?|telemetry|rum|pixel|stats?|csp|sentry|impressions?|cdn-cgi|heartbeat)(?:$|[/_.-])", re.I)
+_DANGER = re.compile(r"\b(?:delete|remove|clear|erase|cancel|empty) (?:all|every\w*|(?:your|the|this) (?:entire |whole )?account)\b", re.I)
+
+_COSTS = re.compile(r"\b(?:buy|pay|paid|purchase|subscribe|charged?|order|upgrade|premium|donate)\b|[₹$€£]", re.I)
+
+
+def plain_address(url: str) -> str:
+    return url.split("?")[0].split("#")[0]
+
+
+def only_asks(body: str) -> bool:
+    """A GraphQL request that contains queries and nothing that changes data."""
+    try:
+        sent = json.loads(body)
+    except ValueError:
+        return False
+    asks = sent if isinstance(sent, list) else [sent]
+    texts = [a.get("query") if isinstance(a, dict) else None for a in asks]
+    return bool(texts) and all(isinstance(t, str) and re.match(r"\s*(?:query\b|fragment\b|\{)", t) and not re.search(r"\b(?:mutation|subscription)\b", t) for t in texts)
+
+
 class Firewall:
     """Decides which requests may leave the browser. Shared by the CDP and BiDi adapters."""
 
@@ -119,18 +167,43 @@ class Firewall:
         self.origin = ""
         self.writes_open = False
         self.blocked: list[str] = []
+        self.held: list[str] = []  # addresses of the blocked requests that were not page loads
+        self.loading: set[str] = set()  # addresses that the user allowed for this run
+        self.about = ""  # the control whose approved action is being sent
+        self.dialogs: list[str] = []  # questions of the site that an approval has answered
 
-    def allows(self, method: str, url: str, is_document: bool) -> bool:
+    def related(self, url: str) -> bool:
+        """The site itself, or an address below its name, such as api.shop.com for www.shop.com."""
+        here, there = urlsplit(self.origin), urlsplit(url)
+        host, base = there.hostname or "", (here.hostname or "").removeprefix("www.")
+        below = bool(re.search(r"[a-z]", base)) and "." in base and host.endswith("." + base)
+        return origin_of(url) == self.origin or twins(self.origin, origin_of(url)) or (below and there.scheme in (here.scheme, "https"))
+
+    def answers(self, kind: str, text: str) -> bool:
+        """What to answer when the site opens a browser dialog. "Are you sure?" is part of the action the user approved."""
+        if kind in ("alert", "beforeunload"):
+            return True
+        text = " ".join(text.split())[:200]
+        more = (_DANGER.search(text) and not re.search(r"\b(?:all|every\w*|empty|clear|account)\b", self.about, re.I)) or (_COSTS.search(text) and not _COSTS.search(self.about))
+        if kind == "confirm" and self.writes_open and not more:
+            self.dialogs.append(text)
+            return True
+        self.blocked.append(f"DIALOG {text}")
+        return False
+
+    def allows(self, method: str, url: str, is_document: bool, body: str = "") -> bool:
         p = urlsplit(url)
         if p.scheme not in ("http", "https"):
             return True
-        same = origin_of(url) == self.origin
+        same = twins(self.origin, origin_of(url)) if is_document else self.related(url)
         if method.upper() in ("GET", "HEAD", "OPTIONS"):
             acts = is_document and p.query and domain.action_class(re.sub(r"\W+", " ", unquote(f"{p.path} {p.query}")).replace("_", " ")) in ("register", "drop", "pay", "transfer")
             ok = (same or not is_document) and (self.writes_open or not acts)
         else:
-            ok = same and self.writes_open
-        if not ok and (same or is_document):  # beacons to other sites are dropped without a word
+            ok = (same and self.writes_open) or (not is_document and (plain_address(url) in self.loading or (same and only_asks(body))))
+        if not ok and not is_document:
+            self.held.append(plain_address(url))
+        if not ok and (same or is_document) and not NOISE.search(p.path):  # beacons are dropped without a word
             self.blocked.append(f"{method.upper()} {p.path or '/'}")
         return ok
 
@@ -154,6 +227,13 @@ class BrowserDriver(Driver):
     async def attach(self, portal_url: str) -> None:
         self.net.origin = origin_of(portal_url)
         await super().attach(portal_url)
+
+    def _moved(self, url: str) -> None:
+        """Sites often send shop.com on to www.shop.com, or http to https."""
+        if url.startswith("http") and (origin := origin_of(url)) != self.origin and self.base == self.origin + "/" and twins(self.origin, origin):
+            self.portal_url = origin + self.portal_url[len(self.origin):]
+            self.origin = self.net.origin = origin
+            self.base = origin + "/"
 
     async def _call(self, command: dict) -> dict:
         if self.page is None:
@@ -194,6 +274,7 @@ class BrowserDriver(Driver):
                 if attempt == 3:
                     raise
                 await self._settle()
+        self._moved(obs.origin)
         if obs.origin != self.origin:
             raise DriverError("the browser has left the portal")
         if not obs.login_required:
@@ -252,6 +333,7 @@ class BrowserDriver(Driver):
 
     async def execute_read_only(self, action: str, target: Element | None, value: str | None) -> str:
         if action == "observe" or target is None:
+            await self.load_more()
             return "ok"
         verb = {"type": f'Typing "{value}" in', "select": f'Choosing "{value}" in', "enter": "Pressing Enter in"}.get(action, "Opening" if target.role == "link" else "Pressing")
         await self.point_out(target, f'{verb} "{target.name}"')
@@ -263,8 +345,9 @@ class BrowserDriver(Driver):
             return "ok"
         if target.attachment:
             return await self._download(target)
-        if target.role == "link" and target.href.startswith("http") and not target.href.startswith(self.base):
+        if target.role == "link" and target.href.startswith("http") and not self.inside(target.href):
             raise DriverError("that link leaves the portal")
+        before = (await self._call({"cmd": "ready"}))["url"].split("#")[0]
         blocked = len(self.net.blocked)
         await self._press(target)
         try:
@@ -272,9 +355,12 @@ class BrowserDriver(Driver):
             here = (await self._call({"cmd": "ready"}))["url"]
         except DriverError:
             here = ""
-        if not here.startswith(self.origin + "/"):
+        await self._notes()
+        if not (here and self.inside(here)):
             await self.goto(self.portal_url)  # a blocked page load leaves the browser's error page
             return "blocked_write"
+        if here.split("#")[0] != before:
+            return "ok"  # another page opened. What that page asked for while loading is not what the control did
         # A "read-only" control may still try to change something.
         return "blocked_write" if len(self.net.blocked) > blocked else "ok"
 
@@ -289,7 +375,47 @@ class BrowserDriver(Driver):
         (self.downloads / name).write_bytes(data)
         return f"saved:{name}"
 
+    async def address(self) -> str:
+        return (await self._call({"cmd": "ready"}))["url"]
+
+    def asked(self) -> list[str]:
+        asked, self.net.dialogs = self.net.dialogs, []
+        return asked
+
+    async def _notes(self) -> None:
+        """Adapters that block requests somewhere else fetch what was blocked."""
+
+    async def held_back(self) -> list[str]:
+        await self._notes()
+        held, self.net.held = list(dict.fromkeys(self.net.held)), []
+        return held
+
+    async def allow_loading(self, urls: list[str], action_hash: str) -> None:
+        if not self.firewall:
+            raise DriverError("this browser cannot allow single addresses")
+        self.net.loading |= set(urls)
+
+    async def load_more(self) -> bool:
+        try:
+            now = await self._call({"cmd": "scroll", "end": True})
+            if not now["long"]:
+                return False
+            for _ in range(15):
+                for wait in (0.4, 0.8):
+                    await asyncio.sleep(wait)
+                    last, now = now, await self._call({"cmd": "scroll", "end": True})
+                    if now["size"] > last["size"]:
+                        break
+                else:
+                    break
+            else:
+                return True
+            return False
+        finally:
+            await self._call({"cmd": "scroll", "end": False})
+
     async def _send(self, target: Element) -> None:
+        self.net.about = target.name
         await self.writes(True)
         try:
             await self._press(target)
@@ -297,6 +423,7 @@ class BrowserDriver(Driver):
             await asyncio.sleep(self.linger)
         finally:
             await self.writes(False)
+            await self._notes()
 
     async def _submit_login(self, username: str, password: str) -> None:
         assert self.page is not None

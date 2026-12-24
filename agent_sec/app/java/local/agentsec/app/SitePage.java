@@ -14,6 +14,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -147,20 +151,86 @@ final class SitePage extends WebView {
 
     /** The write block. It is off while no agent runs, so that the person can use the browser as usual. */
     static final class Guard {
+        private static final Pattern DANGER = Pattern.compile("\\b(delete|remove|clear|erase|cancel|empty) (all|every\\w*|(your|the|this) (entire |whole )?account)\\b", Pattern.CASE_INSENSITIVE);
+        private static final Pattern WIDE = Pattern.compile("\\b(all|every\\w*|empty|clear|account)\\b", Pattern.CASE_INSENSITIVE);
+        private static final Pattern COSTS = Pattern.compile("\\b(buy|pay|paid|purchase|subscribe|charged?|order|upgrade|premium|donate)\\b|[\u20b9$\u20ac\u00a3]", Pattern.CASE_INSENSITIVE);
         volatile boolean on;
         volatile boolean open;
-        volatile String host = "";
+        volatile String about = ""; // the control whose approved action is being sent
+        private volatile String host = ""; // without "www."
+        private volatile boolean secure;
+        private final Set<String> loading = Collections.synchronizedSet(new LinkedHashSet<String>()); // addresses the person allowed for this run
+        private final Set<String> blocked = Collections.synchronizedSet(new LinkedHashSet<String>());
+        private final Set<String> dialogs = Collections.synchronizedSet(new LinkedHashSet<String>());
 
+        void start(Uri site) {
+            host = bare(site);
+            secure = "https".equals(site.getScheme());
+            open = false;
+            loading.clear();
+            notes();
+            on = true;
+        }
+
+        private static String bare(Uri u) {
+            String h = String.valueOf(u.getHost()).toLowerCase(java.util.Locale.ROOT);
+            return h.startsWith("www.") ? h.substring(4) : h;
+        }
+
+        /** Pages stay on the site itself. Sites do move between shop.com and www.shop.com. */
         boolean outside(Uri to) {
-            return on && !host.equalsIgnoreCase(String.valueOf(to.getHost()));
+            return on && !(bare(to).equals(host) && (!secure || "https".equals(to.getScheme())));
+        }
+
+        /** An address below the site's name, such as api.shop.com, may take an approved change. */
+        private boolean related(Uri to) {
+            boolean below = host.matches(".*[a-z].*") && host.contains(".") && bare(to).endsWith("." + host) && (!secure || "https".equals(to.getScheme()));
+            return below || !outside(to);
+        }
+
+        static String plain(Uri u) {
+            return u.getScheme() + "://" + u.getEncodedAuthority() + u.getEncodedPath();
+        }
+
+        void allow(JSONArray urls) {
+            for (int i = 0; i < urls.length(); i++) loading.add(urls.optString(i));
+        }
+
+        /** "Are you sure?" is part of the action that was approved, unless it speaks of much more. Otherwise the answer is Cancel. */
+        boolean agrees(String question) {
+            boolean more = (DANGER.matcher(question).find() && !WIDE.matcher(about).find()) || (COSTS.matcher(question).find() && !COSTS.matcher(about).find());
+            if (open && !more) return true;
+            dialogs.add(question);
+            return false;
+        }
+
+        /** What was refused since the last call. */
+        JSONObject notes() {
+            JSONArray stopped = new JSONArray();
+            synchronized (blocked) {
+                for (String s : blocked) stopped.put(new JSONArray(java.util.Arrays.asList(s.split(" ", 2))));
+                blocked.clear();
+            }
+            JSONArray asked = new JSONArray();
+            synchronized (dialogs) {
+                for (String s : dialogs) asked.put(s);
+                dialogs.clear();
+            }
+            try {
+                return new JSONObject().put("blocked", stopped).put("dialogs", asked);
+            } catch (org.json.JSONException e) {
+                throw new IllegalStateException(e);
+            }
         }
 
         WebResourceResponse check(WebResourceRequest r) {
             if (!on) return null;
             String method = r.getMethod().toUpperCase();
             boolean reads = method.equals("GET") || method.equals("HEAD") || method.equals("OPTIONS");
-            boolean outside = outside(r.getUrl());
-            if (reads ? !(r.isForMainFrame() && outside) : open && !outside) return null;
+            Uri to = r.getUrl();
+            boolean page = r.isForMainFrame();
+            if (reads ? !(page && outside(to)) : (open && (page ? !outside(to) : related(to))) || (!page && loading.contains(plain(to)))) return null;
+            if (!page && blocked.size() < 200) blocked.add(method + " " + plain(to));
             return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", Collections.<String, String>emptyMap(), new ByteArrayInputStream(new byte[0]));
         }
     }

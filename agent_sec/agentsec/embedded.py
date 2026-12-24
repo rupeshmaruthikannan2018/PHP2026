@@ -21,8 +21,6 @@ from .vault import Vault
 
 
 class AppPanel(Panel):
-    patience = 120  # the page may be showing a question of its own
-
     def __init__(self, bridge: Any):
         super().__init__()
         self.bridge = bridge

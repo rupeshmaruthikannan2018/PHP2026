@@ -64,7 +64,7 @@ so set it as a user environment variable and restart the browser.
 **Safari.** On a Mac with Xcode, run `python extension/build.py`, then `xcrun safari-web-extension-converter dist/chromium`.
 
 **Try it safely first** on the practice shop, in a second terminal. `--help` lists its bugs, such as a false "Added to cart",
-a doubled order, a wrong price, or being signed out while a form is filled in:
+a doubled order, a wrong price, or being signed out while a form is filled in, and building styles such as web components:
 
 ```bash
 python -m portal.shop --layout tiles --bug double_add --bug inject        # http://127.0.0.1:8950
@@ -175,6 +175,7 @@ python app/build.py --web && node tests/app_e2e.cjs   # the app's agent and pane
 python tests/redteam.py 4              # a planner that is fully taken over, with a user who approves everything
 python tests/live_attacks.py 12        # attacks planted in pages, with the real model (add "bare" to turn both text filters off)
 python tests/live_shop.py              # the real model on the practice shop (needs NVIDIA_API_KEY)
+python tests/live_public.py            # the real model on public websites, reading only (needs NVIDIA_API_KEY)
 python tests/live_nvidia.py            # the real model on the practice portal (needs NVIDIA_API_KEY)
 ```
 
@@ -184,7 +185,8 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 
 ## Known limits
 
-- **It works on one site address at a time.** A shop that sends its cart to another address (such as `api.shop.com`), or a payment page on another site, is blocked and reported as "not done".
+- **Pages stay on one site.** It follows a site from `shop.com` to `www.shop.com`, and an approved change may go to an address below that name, such as `api.shop.com`. A page at another address, such as `cart.shop.com` or a payment site, is not opened.
+- **Pages that load by sending requests.** The write block also stops harmless requests that some sites use to fetch their lists. The agent then asks once whether the page may send them. It cannot ask about GraphQL in the app and the extension, because reading and changing look the same there, and reports "not done".
 - **Card payments** are not filled in. It never types into password fields.
 - **It needs a list to check against.** If a site shows no cart, orders or list that it can read, it reports "not done" with the reason, even when the action worked.
 - **The extension needs the agent program running** on the same computer, and phone browsers cannot use it. Use the app on a phone.
@@ -196,7 +198,10 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 - **Real portals vary.** For college tasks, the verifier recognises tables and cards by English titles such as "My courses". Carts and lists on other sites are found by English link names such as "Cart" or "My orders". On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
 - **Safari and WebKit cannot block writes** through their automation protocol, so the agent asks before every unrecognised button there. It has been tested with WebKitGTK on Linux, not with Safari.
 - **In "This tab" mode** the agent uses your own profile, not an isolated one. During a run, other tabs cannot submit forms to the portal either.
-- **Frames and closed shadow DOM** are not read, so controls inside them are not found.
+- **Frames of other sites and closed shadow DOM** are not read, so controls inside them are not found. Frames of the same site and open shadow DOM are.
+- **Very long lists** are read for about 15 screens of loading. If a list goes on after that, the answer or the question for your approval says so.
+- **"Are you sure?" dialogs.** Your approval in the panel also answers the browser dialog of the site, unless the dialog speaks of deleting everything or of money that the button did not mention. In the extension you answer that dialog yourself.
+- **File uploads, CAPTCHAs, one-time codes and sign-in with Google** are left to you. Do them on the page before you start the task.
 - **The vault key file** protects the logins from other users of the computer, not from programs running as you. A passphrase is stronger.
 - **Native messaging** only starts the agent and hands over the pairing code. Everything else uses the paired connection on 127.0.0.1, so that one build works in every browser. The Windows installer (registry entries) has not been run on Windows yet.
 - **Firefox** is driven through WebDriver BiDi. The older Marionette protocol is not used.

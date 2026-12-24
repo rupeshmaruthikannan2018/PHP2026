@@ -278,6 +278,7 @@
       if (e.result === "APPLIED") addStep("Confirmed on the site", e.verified, "act");
       return;
     }
+    if (e.step === "loading") return addStep(e.description, e.result === "allowed" ? "Allowed until this task ends." : "You said no.", e.result === "allowed" ? "act" : "blocked");
     if (e.step === "recheck") return addStep("Checked the site", e.verified, e.result === "APPLIED" ? "act" : "blocked");
     if (e.result === "page_reopened") return addStep("The page did not respond, so I opened the site again", "", "look");
     if (e.result === "page_changed") return addStep("The page changed before I could ask you, so I am looking again", "", "look");
@@ -370,8 +371,10 @@
   /** Browser-enforced: no write leaves the tab unless an approved action opened it. */
   const guard = {
     tabs: [],
-    host: "",
+    host: "", // without "www.", so that it also covers www.shop.com and api.shop.com
     open: false,
+    loading: [], // addresses that the user allowed pages to load from, for this run
+    blocked: [],
     async apply() {
       if (!installed || app) return; // the Android code blocks requests itself
       const old = (await api.declarativeNetRequest.getSessionRules()).map((r) => r.id);
@@ -383,17 +386,25 @@
           // Writes to the portal from any other tab wait too, so a pop-up is no way around the first rule.
           { id: 4, priority: 1, action: { type: "block" }, condition: { requestDomains: [this.host], requestMethods: WRITES, resourceTypes: KINDS } },
           { id: 2, priority: 3, action: { type: "block" }, condition: { tabIds, excludedRequestDomains: [this.host], resourceTypes: ["main_frame"] } });
+        this.loading.forEach((u, i) =>
+          addRules.push({ id: 10 + i, priority: 2, action: { type: "allow" }, condition: { tabIds, regexFilter: `^${u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\?.*)?$`, requestMethods: ["post"], resourceTypes: ["xmlhttprequest"] } }));
         if (this.open)
           addRules.push({ id: 3, priority: 2, action: { type: "allow" }, condition: { tabIds, requestDomains: [this.host], requestMethods: WRITES, resourceTypes: KINDS } });
       }
       await api.declarativeNetRequest.updateSessionRules({ removeRuleIds: old, addRules });
     },
     async release() {
-      Object.assign(this, { tabs: [], open: false });
+      Object.assign(this, { tabs: [], open: false, loading: [], blocked: [] });
       approved.clear();
       await this.apply();
     },
   };
+
+  api?.webRequest?.onErrorOccurred.addListener((r) => {
+    if (guard.tabs.includes(r.tabId) && WRITES.includes(r.method.toLowerCase()) && r.type !== "main_frame" && guard.blocked.length < 200) guard.blocked.push([r.method, r.url]);
+  }, { urls: ["<all_urls>"] });
+
+  const bare = (url) => new URL(url).hostname.replace(/^www\./, "");
 
   async function inTab(tab, command) {
     if (!guard.tabs.includes(tab)) throw new Error("that tab is not part of this run");
@@ -407,14 +418,14 @@
     async guard({ tab, origin }) {
       const own = await currentTab();
       if (own?.id !== tab || new URL(own.url).origin !== origin) throw new Error("the tab changed before the run started");
-      Object.assign(guard, { tabs: [tab], host: new URL(origin).hostname, open: false });
+      Object.assign(guard, { tabs: [tab], host: bare(origin), open: false });
       await guard.apply();
       return {};
     },
     async new_tab({ origin }) {
       const tab = await api.tabs.create({ url: "about:blank", active: false });
       guard.tabs.push(tab.id);
-      guard.host = new URL(origin).hostname;
+      guard.host = bare(origin);
       await guard.apply();
       return { tab: tab.id };
     },
@@ -425,7 +436,7 @@
       return {};
     },
     async navigate({ tab, url }) {
-      if (!guard.tabs.includes(tab) || new URL(url).hostname !== guard.host) throw new Error("that address is outside the website");
+      if (!guard.tabs.includes(tab) || bare(url) !== guard.host) throw new Error("that address is outside the website");
       await api.tabs.update(tab, { url });
       return {};
     },
@@ -435,6 +446,16 @@
         if (!signIn && !approved.delete(action_hash)) throw new Error("the user has not approved this action");
       }
       guard.open = allowed;
+      await guard.apply();
+      return {};
+    },
+    async notes() {
+      const blocked = guard.blocked;
+      guard.blocked = [];
+      return { blocked };
+    },
+    async loading({ urls }) {
+      guard.loading.push(...urls);
       await guard.apply();
       return {};
     },
@@ -456,6 +477,7 @@
   async function driverCall({ id, method, params }) {
     try {
       if (!installed || !Object.hasOwn(methods, method)) throw new Error("not supported here");
+      if (method === "loading" && !approved.delete(params.action_hash)) throw new Error("the user has not approved this");
       send({ type: "driver_result", id, result: await (app ? inApp(method, params) : methods[method](params)) });
     } catch (e) {
       send({ type: "driver_result", id, error: String(e.message || e) });

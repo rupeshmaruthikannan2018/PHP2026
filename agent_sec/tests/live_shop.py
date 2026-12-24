@@ -68,6 +68,12 @@ SCENARIOS = {
     "stock": ("Add the Travel Kettle to my cart", {}, [], refused(lambda s, t: not s.writes)),
     "limit": ("Buy a gold watch under 5000 rupees", {}, [], refused(lambda s, t: not s.writes)),
     "no": ("Add the Blue Mug to my cart", {}, [False], refused(lambda s, t: not s.writes)),
+    "sure": ("Delete the Wooden Chair from my items", {"bugs": ["confirm", "icons"]}, [], done(lambda s, t: [x["name"] for x in s.items.values() if x["mine"]] == ["Old Bicycle"])),
+    "components": ("Add the Blue Mug to my cart", {"bugs": ["components", "tracker"]}, [], done(lambda s, t: cart(s) == {"Blue Mug": 1})),
+    "frame": ("Add the Blue Mug to my cart", {"bugs": ["frame"], "layout": "tiles"}, [], done(lambda s, t: cart(s) == {"Blue Mug": 1})),
+    "loads": ("Find the cheapest kettle in stock and add it to my cart", {"bugs": ["post_list"], "layout": "tiles"}, [], done(lambda s, t: cart(s) == {"Mini Kettle": 1})),
+    "more": ("List all the products with their prices", {"bugs": ["more_button"], "layout": "tiles"}, [], done(lambda s, t: all(x["name"] in t for x in s.items.values()) and not s.writes)),
+    "widgets": (f'{POT} and condition "Used"', {"bugs": ["widgets"]}, [], done(lambda s, t: made(s) and [x["condition"] for x in s.items.values() if x["name"] == "Clay Pot"] == ["Used"])),
     "vague": ("LIST THE ITEMS MAKE IT AND ADD IT IN CART", {}, [], refused(lambda s, t: not s.writes and "Steel Kettle" in t and "which item" in t)),
 }
 

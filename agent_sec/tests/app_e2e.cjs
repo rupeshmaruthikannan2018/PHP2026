@@ -34,7 +34,7 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", log
     for (let i = 0; i < 50 && !(await fetch(site).catch(() => 0)); i++) await new Promise((r) => setTimeout(r, 100));
     // ---- what the Android code does
     const tabs = new Map();
-    const guard = { on: false, open: false };
+    const guard = { on: false, open: false, blocked: [], dialogs: [], loading: [] };
     const wrote = [];
     const kept = { logins: login ? JSON.stringify({ [site]: portal ? { username: "student", password: "practice-pass" } : { username: "shopper", password: "practice-pass" } }) : "", key: "test" };
     const files = [];
@@ -44,10 +44,18 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", log
       await page.route("**/*", (route) => {
         const r = route.request();
         if (r.method() !== "GET") {
-          if (guard.on && !guard.open) return route.abort();
+          const at = r.url().split("?")[0];
+          if (guard.on && !guard.open && !guard.loading.includes(at)) {
+            if (!r.isNavigationRequest()) guard.blocked.push([r.method(), at]);
+            return route.abort();
+          }
           wrote.push(new URL(r.url()).pathname);
         }
         return route.continue();
+      });
+      page.on("dialog", (d) => {
+        if (d.type() === "confirm" && !guard.open) guard.dialogs.push(d.message());
+        return d.type() !== "confirm" || guard.open ? d.accept() : d.dismiss();
       });
       tabs.set(tabs.size + 1, page);
       return tabs.size;
@@ -67,6 +75,8 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", log
       close_tab: async ({ tab }) => (await tabs.get(tab).close(), tabs.delete(tab), {}),
       navigate: async ({ tab, url }) => (await tabs.get(tab).goto(url).catch(() => {}), {}),
       writes: ({ allowed }) => ((guard.open = allowed), {}),
+      notes: () => ({ blocked: guard.blocked.splice(0), dialogs: guard.dialogs.splice(0) }),
+      loading: ({ urls }) => (guard.loading.push(...urls), {}),
       call: ({ tab, command }) => tabs.get(tab).evaluate(`${extractor}\n;globalThis.__agentsec(${JSON.stringify(command)})`),
       release: async () => {
         for (const [id, p] of tabs) if (id > 1) await p.close().then(() => tabs.delete(id));
@@ -163,6 +173,20 @@ const pot = () => [
       assert.equal(report.title, "Done", report.text);
       assert.equal(wrote.filter((w) => w !== "/login").length, 1);
       assert.ok(!prompts.join("").includes("practice-pass"), "the model never sees the password");
+    } }),
+    scenario("sure", { request: "Delete the Old Bicycle from my items", bugs: ["confirm"], replies: [reply("click", "link", "Sell: my items"), reply("click", "button", "Delete", { within: "Old Bicycle" })], check: ({ report, wrote }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.deepEqual(wrote, ["/my-items/11/delete"]);
+    } }),
+  ]);
+  await Promise.all([
+    scenario("modern", { request: mug, bugs: ["components", "tracker"], replies: [reply("click", "link", "Products"), reply("click", "button", "Add to bag", { within: "Blue Mug" })], check: ({ report, wrote }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.deepEqual(wrote.filter((w) => !/collect|visit/.test(w)), ["/cart/add/4"]);
+    } }),
+    scenario("loads", { request: "List all the products", bugs: ["post_list"], replies: [reply("click", "link", "Products"), reply("finish", "", "", { answer: "Blue Mug ₹199" })], check: ({ questions, wrote }) => {
+      assert.equal(questions, 1, "it asks before the page may load its list");
+      assert.ok(wrote.length && wrote.every((w) => w === "/api/catalogue/search"));
     } }),
   ]);
   // One at a time, because the real model limits how often it is asked.

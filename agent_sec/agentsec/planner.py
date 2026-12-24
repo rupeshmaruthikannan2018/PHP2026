@@ -66,10 +66,11 @@ SITE_SYSTEM = (
     + """
 - CURRENT PAGE is already what the page shows, so do not "observe" it again unless it says that it is still loading.
 - If a search finds nothing, try one word in its singular form, or open the list of all products.
+- A combobox without options draws its own list. Click it, then click the menuitem you want.
 - If a field has no button beside it, use the action "enter" on that textbox to press Enter in it, after typing the text.
 - PARTS OF THE REQUEST are done in order. Work only on the part marked NOW. Each part is checked by code after your click, and HISTORY tells you when it is done.
 - Before you press a button that adds something to a cart, set the quantity field if there is one and the user wants a number other than the one shown. Leave ticked extras such as insurance or gift wrap unticked: click the checkbox to clear it.
-- To choose the cheapest or to list everything, open every page of the list first ("Next page").
+- To choose the cheapest or to list everything, open every page of the list first ("Next page", "Load more"). Lists that grow while scrolling have been read already.
 - When you create or edit something, fill in only what the user gave. If a required field has no value from the user, finish and say which one is missing.
 - Close a cookie notice or pop-up if it covers the page. Never sign out, and never accept offers the user did not ask for.
 - Use "finish" once every part is done, with the answer to any question in the request."""

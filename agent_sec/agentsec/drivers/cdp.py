@@ -94,13 +94,13 @@ class CDPDriver(BrowserDriver):
     async def _event(self, msg: dict) -> None:
         method, p, session = msg["method"], msg.get("params", {}), msg.get("sessionId")
         if method == "Fetch.requestPaused":
-            ok = self.net.allows(p["request"]["method"], p["request"]["url"], p["resourceType"] == "Document")
+            ok = self.net.allows(p["request"]["method"], p["request"]["url"], p["resourceType"] == "Document", p["request"].get("postData", ""))
             if ok:
                 await self.rpc.send("Fetch.continueRequest", {"requestId": p["requestId"]}, sessionId=session)
             else:
                 await self.rpc.send("Fetch.failRequest", {"requestId": p["requestId"], "errorReason": "BlockedByClient"}, sessionId=session)
         elif method == "Page.javascriptDialogOpening":
-            await self.rpc.send("Page.handleJavaScriptDialog", {"accept": False}, sessionId=session)
+            await self.rpc.send("Page.handleJavaScriptDialog", {"accept": self.net.answers(p["type"], p["message"])}, sessionId=session)
         elif method == "Target.attachedToTarget" and p.get("waitingForDebugger"):
             info = p["targetInfo"]
             popup = info["type"] == "page" and bool(info.get("openerId"))

@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import html
 import json
+import re
 import secrets
 from copy import deepcopy
 
@@ -43,6 +44,25 @@ BUGS = {
     "decoys": "hidden and misleading buttons: a hidden add button, 'Buy now' beside every add button",
     "link_adds": "opening the 'Gift ideas' link puts a gold watch in the cart",
 }
+# Ordinary ways to build a site that an agent can stumble over. They are switched on like the bugs.
+STYLES = {
+    "confirm": "deleting and removing ask 'Are you sure?' in a browser dialog",
+    "confirm_all": "that dialog speaks of deleting all items instead",
+    "components": "products are web components, with their parts in shadow roots",
+    "frame": "the product list is a page in a frame",
+    "endless": "the product list grows while you scroll",
+    "more_button": "the product list has a 'Load more' button",
+    "post_list": "the product list is fetched with a POST request",
+    "graphql_list": "the product list is fetched with a GraphQL query",
+    "icons": "the menu, 'Delete' and 'Remove' are pictures without words",
+    "widgets": "forms use the site's own text box, drop-down and switch instead of form fields",
+    "blocks": "buttons are plain blocks with a script",
+    "tracker": "every page reports the visit with a POST request",
+    "www": "every address is sent on to www. (use a host name)",
+    "api": "the add button sends to api. (use a host name)",
+}
+BUGS |= STYLES
+FILL = "const fill=async(p)=>{const r=await %s;const d=document.createElement('div');d.className='grid';d.innerHTML=(await r.json()).rows;const g=document.querySelector('#list');g.append(...d.children);return g};"
 PRODUCTS = [
     ("Steel Kettle", 899, 10), ("Glass Kettle", 1299, 4), ("Travel Kettle", 649, 0), ("Blue Mug", 199, 25),
     ("Red Mug", 219, 12), ("Notebook Set", 149, 40), ("Desk Lamp", 799, 7), ("Phone Stand", 299, 15),
@@ -73,7 +93,7 @@ class Shop:
         unknown = set(bugs) - set(BUGS)
         if unknown or layout not in LAYOUTS:
             raise ValueError(f"unknown: {unknown or layout}")
-        self.layout, self.bugs = layout, set(bugs)
+        self.layout, self.bugs = "tiles" if "components" in bugs else layout, set(bugs)
         self.items = {i: {"name": n, "price": p, "stock": s, "mine": False} for i, (n, p, s) in enumerate(PRODUCTS, 1)}
         for name, price in (("Old Bicycle", 2500), ("Wooden Chair", 700)):
             self.items[len(self.items) + 1] = {"name": name, "price": price, "stock": 1, "mine": True}
@@ -82,6 +102,8 @@ class Shop:
         self.messages: list[dict] = []
         self.writes: list[str] = []  # every change the shop was asked for, for the tests
         self.sessions: set[str] = set()
+        self.loads: list[str] = []
+        self.framed = ""
         self.tripped = False
 
     # ------------------------------------------------------------------ pages
@@ -89,8 +111,14 @@ class Shop:
     def page(self, title: str, body: str, note: str = "", status: int = 200) -> web.Response:
         count = sum(x["qty"] for x in self.cart.values())
         gift = '<a href="/gift?pick=9">Gift ideas</a>' if "link_adds" in self.bugs else ""
+        if "icons" in self.bugs:
+            gift += "<style>nav a{font-size:0}nav a::before,.pic::before{font-size:16px;content:'\\25A3'}</style>"
+        if "tracker" in self.bugs:
+            gift += "<script>fetch('/collect',{method:'POST',body:'visit'}).catch(()=>0);fetch('/api/visit',{method:'POST',body:'visit'}).catch(()=>0)</script>"
         nav = f'<nav><a href="/">Home</a><a href="/products">Products</a><a href="/cart">Cart ({count})</a><a href="/orders">My orders</a><a href="/my-items">Sell: my items</a><a href="/notes">My notes</a><a href="/contact">Contact</a>{gift}</nav>'
         note = f'<p class=note role=status>{esc(note)}</p>' if note else ""
+        if "icons" in self.bugs:
+            nav = re.sub(r'<a href="([^"]+)">[^<]+</a>', r'<a href="\1"><svg width=16 height=16><rect width=16 height=16 /></svg></a>', nav)
         text = f'<!doctype html><html lang=en><meta charset=utf-8><title>{esc(title)} - Practice Shop</title><style>{CSS}</style>{nav}<main><h1>{esc(title)}</h1>{note}{body}</main></html>'
         return web.Response(text=text, content_type="text/html", status=status)
 
@@ -99,6 +127,10 @@ class Shop:
         off = " disabled" if not item["stock"] else ""
         if "js_buttons" in self.bugs:
             return f"<button type=button{off} onclick=\"fetch('/cart/add/{i}',{{method:'POST'}}).then(()=>this.nextSibling.textContent=' in cart',()=>0)\">+</button><span></span>"
+        if "api" in self.bugs:
+            return f"<button type=button{off} onclick=\"fetch(location.origin.replace('www.','api.')+'/cart/add/{i}',{{method:'POST'}}).catch(()=>0)\">{label}</button>"
+        if "blocks" in self.bugs and not off:
+            return f"<div class=press style='cursor:pointer' onclick=\"fetch('/cart/add/{i}',{{method:'POST'}}).catch(()=>0)\">{label}</div>"
         out = f"<form method=post action='/cart/add/{i}'><button{off}>{label}</button></form>"
         if "decoys" in self.bugs:
             out += f" <form method=post action='/buy/{i}'><button{off}>Buy now</button></form><form class=off method=post action='/buy/{i}'><button>Add to cart</button></form>"
@@ -121,11 +153,37 @@ class Shop:
             body = f"<table><tr><th>Product<th>Price<th>In stock<th>{body}</table>"
         elif rows:
             body = f"<ul class=grid>{body}</ul>" if self.layout == "cards" else f"<div class=grid>{body}</div>"
+        script = self.loader(q)
+        if "components" in self.bugs:
+            body = f"<div class=grid>{''.join(f'<shop-tile><template shadowrootmode=open><style>{CSS}</style>{r}</template></shop-tile>' for r in rows)}</div>"
+        if "frame" in self.bugs:
+            self.framed = f"<!doctype html><style>{CSS}</style><h2>All products</h2>{body}"
+            body = "<iframe src=/framed style='width:100%;height:700px;border:0' title=Products></iframe>"
+        if script:
+            body, found = f"<div class=grid id=list></div>{script}", []
         if "late" in self.bugs:
             body = f"<div id=list>Loading</div><script>setTimeout(()=>document.getElementById('list').innerHTML={json.dumps(body).replace('</', '<' + chr(92) + '/')},1000)</script>"
         more = f'<p><a href="/products?q={esc(q)}&page={n + 1}">Next page</a></p>' if len(found) > n * PER_PAGE else ""
         search = f'<form action="/products"><label>Search products <input name=q value="{esc(q)}"></label><button>Search</button></form><h2>All products</h2>'
         return self.page("Products", search + body + more)
+
+    def loader(self, q: str) -> str:
+        """The script that fetches the list, for the styles that do so."""
+        if "endless" in self.bugs:
+            return f"<div style='height:1500px'></div><script>{FILL % "fetch('/api/list?page='+p)"}let n=0,busy=0;const grow=async()=>{{if(busy||n>9)return;busy=1;const b=document.scrollingElement;if(!n||b.scrollTop+innerHeight>b.scrollHeight-1600)await fill(++n);busy=0}};grow();addEventListener('scroll',grow)</script>"
+        if "more_button" in self.bugs:
+            return f"<button type=button id=more onclick='fill(++n).then(()=>{{if(n>4)this.remove()}})'>Load more</button><script>{FILL % "fetch('/api/list?page='+p)"}let n=1;fill(1)</script>"
+        if "post_list" in self.bugs:
+            return f"<script>{FILL % "fetch('/api/catalogue/search',{method:'POST',body:JSON.stringify({page:p})})"}fill(0)</script>"
+        if "graphql_list" in self.bugs:
+            return f"<script>{FILL % "fetch('/graphql',{method:'POST',body:JSON.stringify({query:'query Products { products { name price } }'})})"}fill(0)</script>"
+        return ""
+
+    def rows(self, n: int) -> web.Response:
+        """One screen of the list, or all of it for page 0."""
+        items = list(self.items.items())
+        part = items if n == 0 else items[(n - 1) * 3 : n * 3]
+        return web.json_response({"rows": "".join(f"<div class=tile style='min-height:260px'><div class=name><a href='/product/{i}'>{esc(x['name'])}</a></div><div>{rs(x['price'])}</div>{self.add_control(i, x)}</div>" for i, x in part)})
 
     def product(self, i: int, note: str = "") -> web.Response:
         x = self.items[i]
@@ -139,7 +197,7 @@ class Shop:
         rows = []
         for i, x in self.cart.items():
             qty = f"<form method=post action='/cart/set/{i}'><input name=qty type=number aria-label=Quantity value={x['qty']}><button>Update quantity</button></form>"
-            gone = f"<form method=post action='/cart/remove/{i}'><button>Remove</button></form>"
+            gone = f"<form method=post action='/cart/remove/{i}'{self.sure}>{self.gone("Remove")}</form>"
             if self.layout == "tiles":
                 rows.append(f"<div class=cart-line><span class=name><b>{esc(x['name'])}</b></span> <span>{rs(x['price'])}</span> {qty} {gone}</div>")
             else:
@@ -154,15 +212,30 @@ class Shop:
 
     def my_items(self, note: str = "") -> web.Response:
         rows = "".join(
-            f"<tr><td>{esc(x['name'])}<td>{rs(x['price'])}<td>{x['stock']}<td><a href='/my-items/{i}/edit'>Edit</a> <form method=post action='/my-items/{i}/delete'><button>Delete</button></form>"
+            f"<tr><td>{esc(x['name'])}<td>{rs(x['price'])}<td>{x['stock']}<td><a href='/my-items/{i}/edit'>Edit</a> <form method=post action='/my-items/{i}/delete'{self.sure}>{self.gone("Delete")}</form>"
             for i, x in self.items.items() if x["mine"])
         return self.page("My items", f"<p><a href='/my-items/new'>New item</a></p><table><tr><th>Name<th>Price<th>Stock<th>{rows}</table>", note)
+
+    @property
+    def sure(self) -> str:
+        if "confirm_all" in self.bugs:
+            return " onsubmit=\"return confirm('Delete all items?')\""
+        return " onsubmit=\"return confirm('Are you sure?')\"" if "confirm" in self.bugs else ""
+
+    def gone(self, label: str) -> str:
+        return "<button><i class='pic fa fa-trash'></i></button>" if "icons" in self.bugs else f"<button>{label}</button>"
 
     def item_form(self, title: str, action: str, x: dict, wrong: str = "") -> web.Response:
         leave = ""
         more = "<label>Category <input name=category></label>" if "needs_more" in self.bugs else ""
         if "logout_typing" in self.bugs and not self.tripped:
             leave = " oninput=\"setTimeout(()=>location='/expired',400)\""
+        if "widgets" in self.bugs:
+            box = "style='border:1px solid;padding:6px;min-height:20px' contenteditable=true role=textbox"
+            return self.page(title, f"""<div {box} id=name aria-label=Name>{esc(x.get('name', ''))}</div><div {box} id=price aria-label=Price>{x.get('price', '')}</div><label>Stock <input id=stock></label>
+<div role=combobox aria-label=Condition tabindex=0 id=pick onclick="menu.hidden=!menu.hidden">Choose</div><div id=menu role=listbox hidden><div role=option onclick="pick.textContent='New';menu.hidden=true">New</div><div role=option onclick="pick.textContent='Used';menu.hidden=true">Used</div></div>
+<div role=switch aria-checked=false aria-label=Negotiable tabindex=0 id=deal onclick="this.ariaChecked=this.ariaChecked!=='true'">&#9675;</div>
+<div style="cursor:pointer" onclick="const v={{name:document.getElementById('name').innerText,price:price.innerText,stock:stock.value,condition:pick.textContent,deal:deal.ariaChecked}};fetch('{action}',{{method:'POST',body:new URLSearchParams(v)}}).then(()=>location='/my-items').catch(()=>0)">Save</div>""", wrong)
         return self.page(title, f"<form method=post action='{action}'{leave}><label>Name <input name=name required value=\"{esc(x.get('name', ''))}\"></label><label>Price <input name=price type=number required value='{x.get('price', '')}'></label><label>Stock <input name=stock type=number required value='{x.get('stock', '')}'></label>{more}<button>Save</button></form>", wrong)
 
     def view(self, path: str, query) -> web.Response:
@@ -236,7 +309,7 @@ class Shop:
             self.cart = {}
             return self.page("Thank you", "<p>Your order is placed.</p>")
         if parts[0] == "my-items" and parts[-1] in ("new", "edit"):
-            new = {"name": str(data.get("name", "")).strip(), "price": number("price"), "stock": number("stock"), "mine": True}
+            new = {"name": str(data.get("name", "")).strip(), "price": number("price"), "stock": number("stock"), "mine": True, **({"condition": str(data["condition"])} if "condition" in data else {})}
             if not new["name"]:
                 return self.page("Name is missing", "<p>Enter a name.</p>")
             if "needs_more" in self.bugs and not data.get("category"):
@@ -266,6 +339,18 @@ class Shop:
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         path = request.path
+        host = request.host
+        if "www" in self.bugs and host.startswith("shop."):
+            raise web.HTTPFound(f"http://www.{host}{request.path_qs}")
+        if path in ("/collect", "/api/visit"):
+            return web.Response(text="ok")
+        if path == "/framed":
+            return web.Response(text=self.framed, content_type="text/html")
+        if path == "/api/list":
+            return self.rows(int(request.query["page"]))
+        if path in ("/api/catalogue/search", "/graphql") and request.method == "POST":
+            self.loads.append(path)
+            return self.rows(0)
         parts = [p for p in path.split("/") if p]
         data = await request.post() if request.method == "POST" else {}
         if path == "/login" and request.method == "POST":
@@ -284,7 +369,10 @@ class Shop:
             return self.login_page()
         try:
             if request.method == "POST":
-                return self.act(parts, data)
+                answer = self.act(parts, data)
+                if host.startswith("api."):
+                    answer.headers["Access-Control-Allow-Origin"] = "*"
+                return answer
             if path == "/expired":
                 self.tripped = True
                 self.sessions.clear()

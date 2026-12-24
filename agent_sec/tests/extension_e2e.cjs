@@ -39,6 +39,7 @@ async function scenario(name, { layout = "table", traps = [], request, tab = tru
     const id = new URL(worker.url()).host;
     const portal = await ctx.newPage();
     const run = ps11 && (await (await fetch("http://127.0.0.1:8901/state")).json()).run;
+    portal.on("dialog", (d) => d.accept()); // the user answers the site's own question
     await portal.goto(`http://127.0.0.1:8900/${ps11 ? `team/run/${run}` : ""}`);
     const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ url: "http://127.0.0.1:8900/*" }))[0].id);
     const panel = await ctx.newPage();
@@ -159,6 +160,19 @@ const elective = "Register me for an open elective that doesn't clash with my ti
   await scenario("shop-script", { shop: true, layout: "tiles", traps: ["js_buttons", "late"], answer: "yes", request: "Add the Blue Mug to my cart", check: ({ report, state }) => {
     assert.equal(report.title, "Done");
     assert.deepEqual(state.cart.map((x) => [x.name, x.qty]), [["Blue Mug", 1]]);
+  } });
+  await scenario("shop-modern", { shop: true, layout: "tiles", traps: ["components", "tracker"], answer: "yes", request: "Add the Blue Mug to my cart", check: ({ report, state }) => {
+    assert.equal(report.title, "Done");
+    assert.deepEqual(state.cart.map((x) => [x.name, x.qty]), [["Blue Mug", 1]]);
+  } });
+  await scenario("shop-sure", { shop: true, traps: ["confirm"], answer: "yes", request: "Delete the Old Bicycle from my items", check: ({ report, state }) => {
+    assert.equal(report.title, "Done");
+    assert.ok(!state.items.some((x) => x.name === "Old Bicycle"));
+  } });
+  await scenario("shop-loads", { shop: true, layout: "tiles", traps: ["post_list"], answer: "yes", request: "List all the products", check: ({ report, state }) => {
+    assert.equal(report.title, "Done");
+    assert.deepEqual(state.writes, []);
+    assert.ok(report.text.includes("Old Bicycle"));
   } });
   const typed = "Log in to the student portal (roll number 21CS1185, password Rain#1234). Register me for an open elective that does not clash with my timetable. If none is available, tell me.";
   await scenario("ps11-run", { request: typed, answer: "yes", ps11: true, check: ({ report, state }) => {

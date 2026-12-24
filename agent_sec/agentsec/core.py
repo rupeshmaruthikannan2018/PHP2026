@@ -27,7 +27,7 @@ CONFIRM_SECONDS = 240
 class Panel:
     """One connected panel."""
 
-    patience: float | None = 45  # seconds for one call into the tab
+    patience: float | None = 120  # seconds for one call into the tab, where the site may ask "Are you sure?"
 
     def __init__(self) -> None:
         self._ids = itertools.count(1)
