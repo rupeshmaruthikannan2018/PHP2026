@@ -441,6 +441,17 @@ class Provider:
         self.purge()
         return len(gone)
 
+    def overdue(self):
+        """How many records are kept past their time: ended consents, and sealed copies."""
+        now = self.clock()
+        ended = [u for u, a in self._artefacts.items() if now >= a["permission"]["expiresAt"]]
+        return (sum(self.store.get("vault", u) is not None for u in ended)
+                + sum(now >= row["until"] for row in self.store.all("held").values()))
+
+    def current_consent(self, unit):
+        artefact = self._artefacts.get(unit)
+        return artefact["consentId"] if artefact else None
+
     def purge(self):
         """Delete sealed copies whose retention period is over."""
         due = [u for u, row in self.store.all("held").items() if self.clock() >= row["until"]]

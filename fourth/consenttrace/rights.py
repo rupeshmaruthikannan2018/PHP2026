@@ -6,6 +6,8 @@ CERT-In's directions of 28 April 2022.
 
 import secrets
 
+from .crypto import sha
+
 DAY, HOUR = 86400, 3600
 KINDS = ("access", "correction", "erasure", "grievance", "nomination")
 
@@ -15,6 +17,7 @@ class RightsError(Exception):
 
 # A request still open after this share of its time goes to the Data Protection Officer.
 ESCALATE_AFTER = 2 / 3
+MAX_OPEN = 20  # per person, so one link cannot fill the desk
 LATER = ("cause", "who", "prevention")
 
 
@@ -23,6 +26,20 @@ class RightsDesk:
         self.store = store
         self.clock = clock
 
+    # --- A person's own link
+
+    def make_link(self, consent_id):
+        """A new secret for one person's own page. The one before it stops working."""
+        for old, owner in self.store.all("link").items():
+            if owner == consent_id:
+                self.store.delete("link", old)
+        secret = "me-" + secrets.token_urlsafe(24)
+        self.store.put("link", sha(secret.encode()), consent_id)  # only its hash is kept
+        return secret
+
+    def owner_of(self, secret):
+        return self.store.get("link", sha(secret.encode()))
+
     # --- Requests
 
     def open(self, kind, consent_id, text, within_days, answer=None):
@@ -30,6 +47,8 @@ class RightsDesk:
             raise RightsError("unknown kind of request")
         if kind in ("grievance", "nomination") and not text.strip():
             raise RightsError("please write a few words")
+        if sum(not r["answeredAt"] for r in self.requests(consent_id)) >= MAX_OPEN:
+            raise RightsError("there are already many open requests, so please wait for an answer")
         now = self.clock()
         request = {"id": secrets.token_hex(6), "kind": kind, "consentId": consent_id,
                    "text": text.strip()[:2000], "at": now, "due": now + within_days * DAY,
@@ -92,6 +111,13 @@ class RightsDesk:
             late = [k for k, d in b["duties"].items() if not d["doneAt"] and now > d["due"] + HOUR]
             out.append({**b, "affected": len(b["affected"]), "late": late, "letters": letters(b)})
         return sorted(out, key=lambda b: -b["awareAt"])
+
+    def breach_letters(self, consent_ids):
+        """The notices for one person, once the organisation has released them."""
+        mine = set(consent_ids)
+        return [{"at": b["duties"]["people"]["doneAt"], "text": letters(b)["people"]}
+                for b in self.store.all("breach").values()
+                if b["duties"]["people"]["doneAt"] and mine & set(b["affected"])]
 
     def duty_done(self, breach_id, duty):
         breach = self.store.get("breach", breach_id)

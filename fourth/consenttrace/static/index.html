@@ -157,7 +157,7 @@ const $ = id => document.getElementById(id), view = $("view"), runBox = $("run")
 const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof" };
 let S = null, run = sessionStorage.getItem("run") || "", page = "overview", sub = "", held = {};
 const fresh = () => ({ picked: null, person: null, found: null, notice: null, duties: null, rules: null, report: null,
-  drills: null, query: "", only: "", lang: "en", at: "", renewal: null, sure: false, open: new Set() });
+  drills: null, link: null, query: "", only: "", lang: "en", at: "", renewal: null, sure: false, open: new Set() });
 held = fresh();
 
 function h(tag, attrs, ...kids) {
@@ -172,11 +172,14 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 const n = v => v.toLocaleString("en-IN");
-const when = t => new Date(t * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
-const day = t => new Date(t * 1000).toLocaleDateString("en-IN", { dateStyle: "medium" });
+const when = t => new Date(t * 1000).toLocaleString(place(), { dateStyle: "medium", timeStyle: "short" });
+const day = t => new Date(t * 1000).toLocaleDateString(place(), { dateStyle: "medium" });
 const short = s => s.slice(0, 12);
 const plural = (c, one, many) => `${n(c)} ${c === 1 ? one : many || one + "s"}`;
 const upper = s => s[0].toUpperCase() + s.slice(1);
+// A person's own page speaks their language. Everything else is in English.
+const t = (text, ...values) => ((S.words && S.words[held.lang] || {})[text] || text).replace(/\{(\d)\}/g, (_, i) => values[i]);
+const place = () => (S && S.me ? held.lang : "en") + "-IN";
 const muted = (...t) => h("p", { class: "muted" }, ...t);
 const link = (to, ...kids) => h("a", { href: "#/" + to }, ...kids);
 const button = (kind, text, busyText, work) => h("button", { class: kind, onclick: e => busy(e.target, busyText, work) }, text);
@@ -210,7 +213,7 @@ async function busy(el, label, work) {
   if (el) { el.disabled = false; el.textContent = before; }
   $("main").classList.remove("busy");
 }
-const reload = async () => { S = await api("/api/state"); };
+const reload = async () => { S = await api(token.startsWith("me-") ? "/api/me" : "/api/state"); };
 const changed = () => { held.report = held.drills = held.picked = held.rules = null; };
 
 // ---- Overview
@@ -353,9 +356,9 @@ function people() {
     f.total > f.items.length && h("p", { class: "muted small", style: "margin-top:12px" }, `Showing ${f.items.length} of ${n(f.total)}. Type more of the ID to narrow it down.`))];
 }
 function shown(f, v) {
-  if (v == null) return "Not given";
-  if (f.shown) return f.shown[f.values.indexOf(v)];
-  return f.values || f.min == null ? (v ? "Yes" : "No") : n(v);
+  if (v == null) return t("Not given");
+  if (f.shown) return t(f.shown[f.values.indexOf(v)]);
+  return f.values || f.min == null ? t(v ? "Yes" : "No") : n(v);
 }
 const fields = () => [...S.contract.features, S.contract.label];
 function personPage() {
@@ -366,52 +369,56 @@ function personPage() {
     await show(); say(done || r.answer);
   };
   const max = c.permission.maxUses, trained = r.uses.filter(u => u.receipt.type === "BatchReceipt").length;
-  const words = S.languages[r.notice.language];
-  const box = h("textarea", { "aria-label": "Your message", placeholder: "Your complaint, or the name and contact of someone who may act for you" });
+  const tongue = S.me ? held.lang : r.notice.language, words = S.languages[tongue];
+  const box = h("textarea", { "aria-label": "Your message", placeholder: t("Your complaint, or the name and contact of someone who may act for you") });
   const state = gone ? "Withdrawn" : where.state === "in use" ? "Live" : "Ended";
-  return [h("p", { style: "margin:22px 0 0" }, link("people", "← All people")),
-    h("section", {}, h("div", { class: "row apart" }, h("div", {}, h("h2", {}, `Consent ${short(c.consentId)}`),
-        h("p", { class: "muted", style: "margin:0" }, gone ? `Withdrawn ${when(r.revokedAt)}` : `Until ${day(c.permission.expiresAt)}`)),
-      h("span", { class: "tag" + (state === "Live" ? "" : " gone") }, state)),
-    held.person.endsSoon && h("div", { class: "notice", style: "padding-bottom:18px", lang: r.notice.language }, words.ends.replace("{date}", day(c.permission.expiresAt))),
-    !gone && (held.sure ? h("div", { class: "ask" }, h("b", {}, "Withdraw this consent?"),
-        h("p", {}, live ? "The record leaves training now, and the model part that used it pauses until it is rebuilt." : "The record leaves training now."),
-        h("div", { class: "row" }, button("danger", "Yes, withdraw", "Withdrawing…", ask("erasure", () => ({}))),
-          h("button", { class: "plain", onclick: () => { held.sure = false; draw(); } }, "Keep it"))) :
-      h("p", { style: "margin-top:14px" }, h("button", { class: "danger", onclick: () => { held.sure = true; draw(); } }, "Withdraw consent"))),
-    held.renewal && fold("renew", "Renew, or change what is allowed", renewal(c)),
-    gone && live > 0 && h("div", { class: "ask" }, "The model part that used this record is paused. ", link("overview", "Rebuild it without this person"), "."),
-    h("h3", {}, "How the data was used"),
-    h("dl", { class: "pair" }, h("dt", {}, "Purpose"), h("dd", {}, S.contract.purpose.text),
-      h("dt", {}, "Training steps"), h("dd", {}, max ? h("b", {}, `${trained} of at most ${max}`) : `${trained}, no limit set`),
-      h("dt", {}, "Synthetic data"), h("dd", {}, c.permission.uses.includes("synthetic") ? "Allowed" : "Not allowed"),
-      h("dt", {}, "In today's model"), h("dd", {}, live ? "Yes" : "No"),
-      h("dt", {}, "Record now"), h("dd", {}, where.state === "in use" ? `Encrypted at ${c.dataProvider}` :
-        where.state === "sealed" ? `Sealed until ${day(where.until)} because the law requires it, then deleted` : "Deleted"),
-      own.sharedWith.map(x => [h("dt", {}, `Seen by ${x.who}`), h("dd", {}, x.what)]),
-      h("dt", {}, "Notice shown"), h("dd", { lang: r.notice.language }, r.notice.title)),
-    h("p", { class: check.ok ? "ok-t" : live && gone ? "muted" : "bad-t" }, check.ok ? "✓ This person's receipt checks out" :
-      live && gone ? "The receipt will check out after the rebuild" : "✕ " + check.checks.flatMap(x => x.problems)[0]),
-    h("div", { class: "row" }, button("plain", "Download receipt", "Preparing…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json")),
-      button("plain", "Download in standard format", "Preparing…", async () =>
-        save(new Blob([JSON.stringify(await api("/api/standard", { id: c.consentId }), null, 1)], { type: "application/ld+json" }), "consent-record.jsonld")))),
+  return [!S.me && h("p", { style: "margin:22px 0 0" }, link("people", "← All people")),
+    own.breaches.map(b => h("section", { class: "ask" }, h("h2", {}, t("Notice of a data breach")), muted(when(b.at)), h("pre", {}, b.text))),
+    h("section", {}, h("div", { class: "row apart" }, h("div", {}, h("h2", {}, S.me ? t("Your consent") : `Consent ${short(c.consentId)}`),
+        h("p", { class: "muted", style: "margin:0" }, gone ? t("Withdrawn {0}", when(r.revokedAt)) : t("Until {0}", day(c.permission.expiresAt)))),
+      h("span", { class: "tag" + (state === "Live" ? "" : " gone") }, t(state))),
+    held.person.endsSoon && h("div", { class: "notice", style: "padding-bottom:18px", lang: tongue }, words.ends.replace("{date}", day(c.permission.expiresAt))),
+    !gone && (held.sure ? h("div", { class: "ask" }, h("b", {}, t("Withdraw this consent?")),
+        h("p", {}, t(live ? "The record leaves training now, and the model part that used it pauses until it is rebuilt." : "The record leaves training now.")),
+        h("div", { class: "row" }, button("danger", t("Yes, withdraw"), "…", ask("erasure", () => ({}), S.me && t("Withdrawn. The record is out of use."))),
+          h("button", { class: "plain", onclick: () => { held.sure = false; draw(); } }, t("Keep it")))) :
+      h("p", { style: "margin-top:14px" }, h("button", { class: "danger", onclick: () => { held.sure = true; draw(); } }, t("Withdraw consent")))),
+    held.renewal && fold("renew", t("Renew, or change what is allowed"), renewal(c)),
+    gone && live > 0 && h("div", { class: "ask" }, S.me ? t("The model part that used this record is paused until it is rebuilt.") : ["The model part that used this record is paused. ", link("overview", "Rebuild it without this person"), "."]),
+    h("h3", {}, t("How the data was used")),
+    h("dl", { class: "pair" }, h("dt", {}, t("Purpose")), h("dd", {}, S.me && held.lang !== "en" ? S.purpose[held.lang] : S.contract.purpose.text),
+      h("dt", {}, t("Training steps")), h("dd", {}, max ? h("b", {}, t("{0} of at most {1}", trained, max)) : t("{0}, no limit set", trained)),
+      h("dt", {}, t("Synthetic data")), h("dd", {}, t(c.permission.uses.includes("synthetic") ? "Allowed" : "Not allowed")),
+      h("dt", {}, t("In today's model")), h("dd", {}, t(live ? "Yes" : "No")),
+      h("dt", {}, t("Record now")), h("dd", {}, where.state === "in use" ? t("Encrypted at {0}", c.dataProvider) :
+        where.state === "sealed" ? t("Sealed until {0} because the law requires it, then deleted", day(where.until)) : t("Deleted")),
+      own.sharedWith.map(x => [h("dt", {}, t("Seen by {0}", x.who)), h("dd", {}, t(x.what))]),
+      h("dt", {}, t("Notice shown")), h("dd", { lang: r.notice.language }, r.notice.title)),
+    h("p", { class: check.ok ? "ok-t" : live && gone ? "muted" : "bad-t" }, check.ok ? t("✓ This person's receipt checks out") :
+      live && gone ? t("The receipt will check out after the rebuild") : "✕ " + check.checks.flatMap(x => x.problems)[0]),
+    h("div", { class: "row" }, button("plain", t("Download receipt"), "…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json")),
+      button("plain", t("Download in standard format"), "…", async () =>
+        save(new Blob([JSON.stringify(await api("/api/standard", { id: c.consentId }), null, 1)], { type: "application/ld+json" }), "consent-record.jsonld"))),
+    !S.me && fold("link", "Personal link", muted("Opens this person's page only, in their language, with nobody else's data. Making a new link stops the old one. It works on this computer until you host the program."),
+      button("plain", "Make a personal link", "…", async () => { held.link = { id: c.consentId, url: `${location.origin}/#${(await api("/api/link", {}, { id: c.consentId })).token}` }; draw(); }),
+      held.link && held.link.id === c.consentId && h("input", { readonly: true, value: held.link.url, "aria-label": "Personal link", style: "width:100%;margin-top:12px", onfocus: e => e.target.select() }))),
   gone && !live && removal(r),
-  own.record && h("section", {}, h("h2", {}, "The record"),
-    h("dl", { class: "pair" }, fields().map(f => [h("dt", {}, f.meaning || f.name), h("dd", {}, shown(f, own.record[f.name]))])),
-    fold("fix", "Correct a mistake", correction(ask))),
-  h("section", {}, h("h2", {}, "Raise a grievance"), muted(`You get an answer within ${S.contract.rights.answerWithinDays} days. You can also name someone to act for you.`), box,
+  own.record && h("section", {}, h("h2", {}, t("The record")),
+    h("dl", { class: "pair" }, fields().map(f => [h("dt", {}, t(f.meaning || f.name)), h("dd", {}, shown(f, own.record[f.name]))])),
+    fold("fix", t("Correct a mistake"), correction(ask))),
+  h("section", {}, h("h2", {}, t("Raise a grievance")), muted(t("You get an answer within {0} days. You can also name someone to act for you.", S.contract.rights.answerWithinDays)), box,
     h("div", { class: "row", style: "margin-top:12px" },
-      button("act", "Send grievance", "Sending…", ask("grievance", () => ({ text: box.value }), "Grievance sent.")),
-      button("plain", "Name this person", "Sending…", ask("nomination", () => ({ text: box.value }), "Request sent."))),
-    own.requests.length > 0 && [h("h3", {}, "Requests so far"), requestList(own.requests)])];
+      button("act", t("Send grievance"), "…", ask("grievance", () => ({ text: box.value }), t("Grievance sent."))),
+      button("plain", t("Name this person"), "…", ask("nomination", () => ({ text: box.value }), t("Request sent.")))),
+    own.requests.length > 0 && [h("h3", {}, t("Requests so far")), requestList(own.requests)])];
 }
 function removal(r) {
   const p = r.removal, current = p && p.release === S.release.index;
-  return h("section", {}, h("h2", {}, "Proof of removal"),
-    current ? [h("p", { class: "ok-t" }, "✓ The auditor signed that this person is not in today's model"),
-        muted(`It followed all ${n(p.stepsChecked)} steps behind the model and read each list of people. Signed ${when(p.at)}. The proof is inside the receipt, so anyone can check it.`)] :
-      [muted("The independent auditor follows every step behind today's model and signs that this person is in none of them."),
-        button("act", "Get proof of removal", "The auditor is checking…", async () => { await api("/api/removal", {}, { id: r.consent.consentId }); await show(); })]);
+  return h("section", {}, h("h2", {}, t("Proof of removal")),
+    current ? [h("p", { class: "ok-t" }, t("✓ The auditor signed that this person is not in today's model")),
+        muted(t("It followed all {0} steps behind the model and read each list of people. Signed {1}. The proof is inside the receipt, so anyone can check it.", n(p.stepsChecked), when(p.at)))] :
+      [muted(t("The independent auditor follows every step behind today's model and signs that this person is in none of them.")),
+        button("act", t("Get proof of removal"), "…", async () => { await api("/api/removal", {}, { id: r.consent.consentId }); await show(); })]);
 }
 // The two choices a person has besides yes and no. `read` gives them back for the request.
 function choices(lang, max, synthetic) {
@@ -425,12 +432,12 @@ const noticeBox = (t, lang) => h("div", { class: "notice", lang }, h("h3", {}, t
   h("p", {}, h("b", {}, t.useTitle), h("br"), t.use), [t.how, t.keep, t.none, t.rights, t.contact, t.board].map(x => h("p", {}, x)));
 function renewal(c) {
   const lang = held.renewal.language, chosen = choices(lang, c.permission.maxUses, c.permission.uses.includes("synthetic"));
-  return [muted("This replaces the current consent with a new one for a year. Training already done stays, except synthetic data if you stop allowing it."),
+  return [muted(t("This replaces the current consent with a new one for a year. Training already done stays, except synthetic data if you stop allowing it.")),
     noticeBox(held.renewal, lang), chosen.view,
     button("act", S.languages[lang].yes, "…", async () => {
       const r = await api("/api/renew", {}, { id: c.consentId, language: lang, ...chosen.read() });
-      changed(); held.found = null; held.open.delete("renew"); history.replaceState(null, "", `#/people/${r.consentId}`);
-      await show(); scrollTo(0, 0); say("Saved. The new choices apply from now on."); })];
+      changed(); held.found = null; held.open.delete("renew"); if (!S.me) history.replaceState(null, "", `#/people/${r.consentId}`);
+      await show(); scrollTo(0, 0); say(t("Saved. The new choices apply from now on.")); })];
 }
 function field(f, value) {
   const choices = f.values || (f.min == null ? [0, 1] : null);
@@ -447,19 +454,19 @@ function readFields(box) {
   }));
 }
 function correction(ask) {
-  const list = S.contract.features, pick = h("select", { "aria-label": "What is wrong" }, list.map(f => h("option", { value: f.name }, f.meaning || f.name)));
+  const list = S.contract.features, pick = h("select", { "aria-label": "What is wrong" }, list.map(f => h("option", { value: f.name }, t(f.meaning || f.name))));
   const box = h("span", {}), show = () => box.replaceChildren(field(list.find(f => f.name === pick.value), held.person.access.record[pick.value]));
   pick.addEventListener("change", show); show();
-  return h("div", { class: "row" }, pick, box, button("act", "Save", "Saving…", ask("correction", () => ({ changes: readFields(box) }), "Corrected. New training uses the new value.")));
+  return h("div", { class: "row" }, pick, box, button("act", t("Save"), "…", ask("correction", () => ({ changes: readFields(box) }), t("Corrected. New training uses the new value."))));
 }
 function requestList(items, desk) {
   return items.map(r => {
     const words = h("input", { placeholder: "Write an answer", "aria-label": "Answer", style: "flex:1 1 220px" });
-    return h("div", { class: "rule" }, h("div", { class: "row apart" }, h("b", {}, upper(r.kind)),
-        h("span", { class: "tag" + (r.answeredAt ? "" : r.late || r.escalated ? " gone" : " part") }, r.answeredAt ? "Answered" : r.late ? `Late since ${day(r.due)}` : `Answer by ${day(r.due)}`)),
-      h("div", { class: "muted small" }, `Reference ${r.id}`, r.escalated && ". Passed to the Data Protection Officer, because little time is left"),
+    return h("div", { class: "rule" }, h("div", { class: "row apart" }, h("b", {}, t(upper(r.kind))),
+        h("span", { class: "tag" + (r.answeredAt ? "" : r.late || r.escalated ? " gone" : " part") }, r.answeredAt ? t("Answered") : r.late ? t("Late since {0}", day(r.due)) : t("Answer by {0}", day(r.due)))),
+      h("div", { class: "muted small" }, t("Reference {0}", r.id), r.escalated && ". Passed to the Data Protection Officer, because little time is left"),
       h("div", {}, r.text), desk && h("div", { class: "small" }, "From ", link(`people/${r.consentId}`, `consent ${short(r.consentId)}`)),
-      r.answer ? h("div", { class: "muted" }, r.answer) : desk && h("div", { class: "row", style: "margin-top:8px" }, words,
+      r.answer ? h("div", { class: "muted" }, t(r.answer)) : desk && h("div", { class: "row", style: "margin-top:8px" }, words,
         button("act", "Answer", "Sending…", async () => { await api("/api/answer", {}, { id: r.id, text: words.value }); await reload(); await loadDuties(); draw(); say("Answer saved. The person sees it on their page."); })));
   });
 }
@@ -511,13 +518,25 @@ function dutiesPage() {
       [muted(`${plural(S.endingSoon, "consent")} will end within 30 days. Each person sees a reminder on their page. If they do nothing, their record leaves training on that day.`),
         h("button", { class: "plain", onclick: () => { held.only = "ending"; held.found = null; location.hash = "#/people"; } }, "See who")] : muted("None in the next 30 days.")),
     D.breaches.map(breachCard),
-    h("section", {}, h("h2", {}, "Data breach"), muted("Finds who is affected, drafts each notice the law asks for, and tracks the deadlines. It does not send anything."),
+    lawful(D.openings),
+    h("section", {}, h("h2", {}, "Data breach"), muted("Finds who is affected, drafts each notice the law asks for, and tracks the deadlines. It shows the notice to people on their own pages, and sends nothing outside this program."),
       fold("breach", "Report a breach", h("div", { class: "form" }, h("label", { class: "wide" }, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
         button("act", "Prepare the notices", "Preparing…", async () => {
           for (const [k, b] of Object.entries(boxes)) if (!b.value.trim()) throw new Error(`please fill in: ${ask[k]}`);
           await api("/api/breach", {}, { provider: who.value, facts: Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value])) });
           held.open.delete("breach"); changed(); await reload(); await loadDuties(); draw(); scrollTo(0, 0); say("The notices are ready below. The first two are due now.");
         })))];
+}
+function lawful(openings) {
+  const id = h("input", {}), order = h("input", {}), reason = h("input", {});
+  return h("section", {}, h("h2", {}, "Lawful demands"), muted("A withdrawn record is sealed for a year in case the law demands it. Open one only for a written order. Every opening is logged."),
+    fold("lawful", "Open a sealed record", h("div", { class: "form" }, h("label", {}, "Full consent ID", id), h("label", {}, "Written order", order), h("label", {}, "Legal reason", reason)),
+      button("danger", "Open and log it", "Opening…", async () => {
+        const record = await api("/api/lawful", {}, { id: id.value.trim(), authority: order.value, reason: reason.value });
+        await loadDuties(); held.opened = record; draw(); }),
+      held.opened && h("dl", { class: "pair" }, fields().map(f => [h("dt", {}, f.meaning || f.name), h("dd", {}, shown(f, held.opened[f.name]))])),
+      held.opened && muted("The person is not told automatically. Check whether the order allows it. This disappears when you leave the page.")),
+    openings.length > 0 && table(["Opened", "Order", "Reason"], openings.map(o => [when(o.at), o.authority, o.reason])));
 }
 function breachCard(b) {
   const later = { cause: "Why it happened", who: "Who caused it, if known", prevention: "How it will be prevented" };
@@ -531,7 +550,8 @@ function breachCard(b) {
           await api("/api/breach-facts", {}, { id: b.id, facts: Object.fromEntries(Object.entries(boxes).map(([f, x]) => [f, x.value])) }); await loadDuties(); draw(); say("Added to the full report."); })],
       h("pre", {}, b.letters[k]),
       h("div", { class: "row" }, button("plain", "Copy text", "Copying…", async () => { await navigator.clipboard.writeText(b.letters[k]); say("Copied."); }),
-        !d.doneAt && button("act", "I have sent this", "Saving…", async () => {
+        k === "people" && !d.doneAt && muted("This also shows the notice on each affected person's own page."),
+        !d.doneAt && button("act", k === "people" ? "Send to their pages" : "I have sent this", "Saving…", async () => {
           await api("/api/duty", {}, { id: b.id, duty: k }); await reload(); await loadDuties(); draw(); })))));
 }
 
@@ -569,23 +589,32 @@ const log = () => [proofTabs(), h("section", {}, h("h2", {}, "Recent events"), m
   table(null, S.log.map(e => [upper(e.about), h("td", { class: "muted", style: "text-align:right" }, when(e.at))])))];
 
 // ---- Moving between pages
+async function loadPerson(id) {
+    held.sure = false; held.person = await api("/api/person", { id });
+    const { consent: c, notice, revokedAt } = held.person.receipt;
+    if (S.me) held.lang = held.chosen || notice.language;
+    held.renewal = revokedAt == null && held.person.access.custody.state === "in use" ?
+      await api("/api/notice", { provider: c.dataProvider, language: S.me ? held.lang : notice.language }) : null;
+}
 async function prepare() {
+  held.opened = null;
+  if (S.me) return loadPerson("");
   if (page === "people" && !sub) { if (!held.found) await search(); }
   else if (page === "people" && sub === "join") await loadNotice();
-  else if (page === "people") {
-    held.sure = false; held.person = await api("/api/person", { id: sub });
-    const { consent: c, notice, revokedAt } = held.person.receipt;
-    held.renewal = revokedAt == null && held.person.access.custody.state === "in use" ?
-      await api("/api/notice", { provider: c.dataProvider, language: notice.language }) : null;
-  }
+  else if (page === "people") await loadPerson(sub);
   if (page === "duties") await loadDuties();
   if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
 }
 function draw() {
+  if (S.me) { view.replaceChildren(...[personPage()].flat(9).filter(Boolean)); return frame(); }
   const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : personPage, proof: { rules: rulesPage, log }[sub] || evidence };
   view.replaceChildren(...[pages[page]()].flat(9).filter(Boolean)); frame();
 }
 function frame() {
+  if (S.me) {
+    document.documentElement.lang = held.lang; runBox.setAttribute("aria-label", "Language");
+    return runBox.replaceChildren(...Object.entries(S.languages).map(([k, v]) => h("option", { value: k, selected: k === held.lang }, v.name)));
+  }
   runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)));
   $("nav").replaceChildren(...Object.entries(PAGES).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
     k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties))));
@@ -597,13 +626,14 @@ async function show() {
     if (e.status !== 503) throw e;
     if (S) frame();
     view.replaceChildren(h("section", { class: "hero bad" }, h("div", {}, h("h2", {}, "A program has stopped"), h("p", {}, upper(e.message) + ".")),
-      button("", "Start again", "Starting…", async () => { await api("/api/restart", {}, {}); await show(); })));
+      !token.startsWith("me-") && button("", "Start again", "Starting…", async () => { await api("/api/restart", {}, {}); await show(); })));
     return;
   }
   draw();
 }
 addEventListener("hashchange", () => busy(null, "", async () => { await show(); scrollTo(0, 0); }));
 runBox.addEventListener("change", () => {
+  if (S.me) { held.chosen = runBox.value; return busy(null, "", show); }
   run = runBox.value; sessionStorage.setItem("run", run); held = fresh();
   if (sub && page === "people") location.hash = "#/people"; else busy(null, "", show);
 });

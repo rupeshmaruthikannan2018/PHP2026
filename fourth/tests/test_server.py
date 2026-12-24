@@ -179,3 +179,54 @@ def test_choices_renewal_and_proof_of_removal(client):
     who = call(f"/api/person?run=health&id={new}")[1]
     assert who["check"]["ok"] and who["receipt"]["removal"]
     assert call("/api/state?run=health")[1]["before"]
+
+
+def test_a_personal_link_opens_only_that_persons_page(client):
+    call, run = client
+    _, _, consent_id = someone_trained(run)
+    other = next(c for p in run.providers for c in p.consent_ids() if c != consent_id)
+    old = call("/api/link", {"run": "health", "id": consent_id})[1]["token"]
+    mine = {"X-Token": call("/api/link", {"run": "health", "id": consent_id})[1]["token"]}
+    assert call("/api/me", headers={"X-Token": old})[0] == 401  # replaced by the newer one
+    assert call("/api/me", headers={"X-Token": "me-guess"})[0] == 401
+    me = call("/api/me", headers=mine)[1]
+    assert me["me"] and "parties" not in me and set(me["words"]) == {"hi", "ta"}
+    # Asking for somebody else still gives one's own page.
+    assert call(f"/api/person?run=health&id={other}", headers=mine)[1]["receipt"]["consent"][
+        "consentId"] == consent_id
+    for path in ("/api/state", "/api/consents", "/api/duties", "/api/batch?shard=0&round=1",
+                 "/api/export?file=audit.json.gz"):
+        assert call(path, headers=mine)[0] == 403
+    for path in ("/api/link", "/api/rebuild", "/api/lawful", "/api/answer"):
+        assert call(path, {"id": other}, mine)[0] == 403
+    assert call("/api/renew", {"id": other, "language": "hi", "maxUses": 2, "synthetic": True}, mine)[0] == 200
+    assert call("/api/request", {"id": other, "kind": "erasure"}, mine)[0] == 200
+    assert run.manager.revoked_at(consent_id) and not run.manager.revoked_at(other)
+
+
+def test_a_breach_notice_reaches_the_affected_people(client):
+    call, run = client
+    facts = dict.fromkeys(["nature", "extent", "place", "consequences", "measures", "advice"], "words")
+    made = call("/api/breach", {"run": "health", "provider": "hospital-a", "facts": facts})[1]
+    a, b = run.providers[0].consent_ids()[0], run.providers[1].consent_ids()[0]
+
+    def told(consent_id):
+        return call(f"/api/person?run=health&id={consent_id}")[1]["access"]["breaches"]
+
+    assert told(a) == []
+    call("/api/duty", {"run": "health", "id": made["id"], "duty": "people"})
+    assert "data breach at hospital-a" in told(a)[0]["text"] and told(b) == []
+
+
+def test_every_text_on_the_personal_page_is_translated():
+    import re
+
+    from consenttrace.server import PAGE
+    from consenttrace.words import WORDS
+    source = PAGE.read_text(encoding="utf-8")
+    used = set(re.findall(r'\bt\((?:[\w .!]+\? )?"([^"]+)"', source))
+    assert len(used) > 30 and used <= set(WORDS["hi"])
+    assert all(WORDS["hi"].values()) and all(WORDS["ta"].values())
+    for words in WORDS.values():
+        for english, other in words.items():
+            assert set(re.findall(r"\{\d\}", english)) == set(re.findall(r"\{\d\}", other)), english

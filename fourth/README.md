@@ -69,7 +69,11 @@ python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json
 
 ## What a person can do
 
-On their own page a person can:
+Each person can get a personal link. It opens only their own page, in English, Hindi or Tamil, and
+nothing about anyone else. To make one, open the person under People and choose "Personal link". It
+works only on this computer until you host the program.
+
+On that page a person can:
 
 - **Set a limit**, such as at most 2 or 5 training steps. It counts every rebuild too.
 - **Say no to synthetic data** while still allowing training.
@@ -77,6 +81,15 @@ On their own page a person can:
 - **Withdraw**, and then **get a proof of removal** that the auditor signs once the model is rebuilt.
 - **Download a receipt** that `verify.py` checks offline, or a record in a standard format.
 - See the record, correct it, and send a grievance with a reference number.
+- Read a breach notice, once the organisation has released it.
+
+## What happens on its own
+
+While the dashboard runs, it checks every minute. Records whose consent has ended leave training.
+Sealed copies are deleted when their year is over. A renewal that was interrupted is finished. If
+nobody rebuilds a paused part before its 30-day deadline, the rebuild starts by itself. A model that
+was trained while a consent was live stays in use after that consent simply runs out. The person can
+still withdraw to have it rebuilt without them.
 
 The consent manager, the auditor and each provider run as separate programs with their own keys and
 storage, and calls between them are signed.
@@ -87,8 +100,9 @@ provider is unreachable, the whole model pauses, because nobody can say which pa
 
 The dashboard has four pages: Overview, People, Duties and Proof. Under Proof, Rules shows each rule,
 what the program does, and what is left to you. It downloads as a report with a draft impact
-assessment. Duties handles requests and breaches: it finds who is
-affected, drafts the notices and tracks the 6-hour, 72-hour and 90-day deadlines. It sends nothing.
+assessment. Duties handles requests, breaches and lawful demands for sealed records: it finds who is
+affected, drafts the notices and tracks the 6-hour, 72-hour and 90-day deadlines. It sends
+nothing outside the program.
 
 Two choices to know about:
 
@@ -116,7 +130,10 @@ Software alone cannot close these:
 
 And these are limits of this version:
 
-- The program shows reminders on the person's page. It does not send SMS or email.
+- The program shows reminders and breach notices on the person's page. It does not send SMS or email.
+- A personal link works like a key: whoever has it can open that page. Send it safely, or make a new
+  one, which stops the old one. A public service would add a login.
+- Timed duties run only while the program is running. They catch up when it starts again.
 - A proof of removal covers the model released here, not copies someone took earlier.
 - Models are small: logistic regression and a one-layer neural network. The auditor redoes all the
   training, so its cost grows with the model.

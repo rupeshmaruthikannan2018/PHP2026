@@ -14,9 +14,9 @@ State on 24 December 2026, for anyone (or any new Claude session) continuing thi
 
 ## Test
 
-- `pip install -r requirements-dev.txt`, then `python -m pytest tests` (109 tests, about 2 minutes)
+- `pip install -r requirements-dev.txt`, then `python -m pytest tests` (about 2 minutes)
 - Browser: `pip install playwright`, then `python tests/browser_check.py --channel msedge -- cmd /c start.bat serve`
-- Every push runs both on Windows, and the tests on Linux. The last code change, commit `37b5d7d`, passed.
+- Every push runs both on Windows, and the tests on Linux. The last code change passed.
 
 ## Where things are
 
@@ -27,7 +27,8 @@ keep its four pages, and check it at 360 px width and in dark mode.
 ## Done
 
 Consent tracing for every batch, an independent auditor, rebuilds after withdrawal, use limits,
-renewal, proof of removal, rebuild plan, rights and breach duties, and the four-page dashboard.
+renewal, proof of removal, rebuild plan, personal links in three languages, timed duties, lawful
+demands, rights and breach duties, and the four-page dashboard.
 
 ## Left
 

@@ -31,7 +31,7 @@ ROLES = {
         "auditor": {"open_steps", "people_in"},
         "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody"},
         "desk": {"identity", "sign_terms", "accept", "ingest", "record_of", "correct", "consent_ids", "purge",
-                 "replace_consent"},
+                 "replace_consent", "overdue", "current_consent"},
         "officer": {"sealed_copy"},
     },
     "manager": {

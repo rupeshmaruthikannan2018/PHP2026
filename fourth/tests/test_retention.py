@@ -1,4 +1,6 @@
+import pytest
 from conftest import someone_trained
+from consenttrace.scenario import NotPossible
 from consenttrace import compliance
 
 DAY = 86400
@@ -52,3 +54,34 @@ def test_erased_data_leaves_the_files_too(tmp_path):
     store.delete("vault", "x")
     assert not any(b"find-me-here" in f.read_bytes() for f in tmp_path.iterdir())
     store.close()
+
+
+def test_timed_duties_happen_without_anyone_asking(make_run):
+    """Consents end, sealed copies are deleted and rebuilds start, even if nobody withdraws."""
+    run = make_run()
+    assert run.housekeep() == []
+    _, _, consent_id = someone_trained(run)
+    ending = run.ending()
+    run.test_clock.now += 29 * 86400
+    assert run.housekeep() == ["records"] and run.housekeep() == []
+    states = [run.access(c)["custody"]["state"] for c in ending]
+    assert set(states) == {"sealed"} and run.coordinator.model()
+    run.withdraw([consent_id])
+    assert run.housekeep() == []
+    run.test_clock.now += 31 * 86400
+    assert run.housekeep() == ["rebuild"] and not run.coordinator.blockers()
+    run.test_clock.now += 400 * 86400
+    assert "records" in run.housekeep()
+    assert run.access(consent_id)["custody"]["state"] == "erased"
+
+
+def test_a_lawful_opening_needs_an_order_and_is_logged(make_run):
+    run = make_run()
+    _, _, consent_id = someone_trained(run)
+    with pytest.raises(NotPossible, match="no sealed copy"):
+        run.lawful_open(consent_id, "Order 1", "section 36")
+    run.withdraw([consent_id])
+    with pytest.raises(NotPossible, match="order"):
+        run.lawful_open(consent_id, " ", "section 36")
+    assert run.lawful_open(consent_id, "Order 1", "section 36")["age"]
+    assert [o["authority"] for o in run.custodian.openings()] == ["Order 1"]

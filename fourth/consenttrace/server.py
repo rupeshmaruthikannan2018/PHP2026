@@ -4,6 +4,7 @@ import json
 import secrets
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,7 +18,9 @@ from .privacy import auditor_epsilon
 from .provider import ProviderError
 from .rights import RightsError
 from .scenario import DAY, REMIND_DAYS, USE_LIMITS, NotPossible
+from .words import WORDS
 
+TIDY_SECONDS = 60
 PAGE = Path(__file__).parent / "static" / "index.html"
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
        "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
@@ -88,7 +91,6 @@ class Dashboard:
             plan = co.plan() if blockers or (co.synthetic_runs() and not live) else None
         except Offline:
             plan = None
-        paused = [e["at"] for e in co.log if e["type"] == "Pause" and e["index"] > release["index"]]
         return {
             "scenario": name, "scenarios": {n: r.spec["title"] for n, r in self.runs.items()},
             "contract": {k: contract[k] for k in (
@@ -104,8 +106,7 @@ class Dashboard:
             "release": {k: release[k] for k in ("index", "at", "auc", "epsilon", "groups", "fair")},
             "before": {k: releases[-2][k] for k in ("auc", "fair")} if len(releases) > 1 else None,
             "plan": plan, "useLimits": USE_LIMITS, "endingSoon": len(run.ending()),
-            "rebuildBy": (min(paused) + contract["consent"]["rebuildWithinDays"] * 86400
-                          if paused else None),
+            "rebuildBy": run.rebuild_by(),
             "synthetic": bool(live) and "synthetic" not in blockers,
             "epsilon": co.epsilon(),
             "auditorEpsilon": auditor_epsilon(contract, worst, co.synthetic_runs()),
@@ -185,7 +186,45 @@ class Dashboard:
 
     def duties(self, name):
         run = self.runs[name]
-        return {"requests": run.desk.requests(), "breaches": run.desk.breaches()}
+        return {"requests": run.desk.requests(), "breaches": run.desk.breaches(),
+                "openings": run.custodian.openings()}
+
+    # --- One person's own page
+
+    def owner(self, secret):
+        """(run, consent ID) that a personal link belongs to, or None."""
+        for name, run in self.runs.items():
+            consent_id = run.desk.owner_of(secret)
+            if consent_id:
+                return name, consent_id
+        return None
+
+    def me(self, name):
+        """The little a personal page needs besides the person's own data."""
+        run = self.runs[name]
+        contract = run.coordinator.contract
+        return {
+            "me": True, "scenario": name, "scenarios": {}, "words": WORDS,
+            "purpose": run.spec["purposeText"], "useLimits": USE_LIMITS,
+            "contract": {k: contract[k] for k in ("title", "purpose", "features", "label", "rights")},
+            "languages": {k: {"name": v["name"], **v["form"]} for k, v in TEXT.items()},
+            "release": {"index": run.coordinator.last_release()["index"]}}
+
+    # What a personal link may call. The server fills in whose data it is.
+    MINE = {"GET": {"/api/me", "/api/person", "/api/notice", "/api/standard"},
+            "POST": {"/api/request", "/api/renew", "/api/removal"}}
+
+    def tidy(self):
+        """Do the timed duties of every run. A party that is away is tried again next time."""
+        for name, run in self.runs.items():
+            try:
+                with self.lock:
+                    done = run.housekeep()
+            except (Offline, TrainingError) as error:
+                print(f"[{name}] a timed duty has to wait: {error}", flush=True)
+            else:
+                if done:
+                    print(f"[{name}] done on time: {', '.join(done)}", flush=True)
 
     def export(self, name, what):
         run = self.runs[name]
@@ -211,6 +250,7 @@ class Dashboard:
         run = self.runs[name]
         return {
             "/api/state": lambda: self.state(name),
+            "/api/me": lambda: self.me(name),
             "/api/batch": lambda: self.batch(name, int(q["shard"]), int(q["round"])),
             "/api/consents": lambda: self.consents(name, q.get("q", ""), q.get("only")),
             "/api/person": lambda: self.person(name, q["id"]),
@@ -225,7 +265,10 @@ class Dashboard:
         run = self.runs[name]
         return {
             "/api/try": lambda: self.withdraw_random(name),
-            "/api/rebuild": lambda: run.coordinator.remediate(),
+            "/api/rebuild": lambda: run.rebuild(),
+            "/api/link": lambda: {"token": run.personal_link(body["id"])},
+            "/api/lawful": lambda: run.lawful_open(
+                body["id"], str(body["authority"]), str(body["reason"])),
             "/api/check": lambda: self.check(name),
             "/api/drill": lambda: drills.run(bundle.audit_bundle(run), bundle.trust_file(run)),
             "/api/enrol": lambda: {"consentId": run.enrol(
@@ -289,11 +332,16 @@ def make_handler(dash, token, port):
             url = urlsplit(self.path)
             if url.path == "/" and not post:
                 return self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-            if not secrets.compare_digest(
-                    self.headers.get("X-Token", "").encode(), token.encode()):
-                return self.reply(401, {"error": "open the link printed in the terminal"})
+            given, mine = self.headers.get("X-Token", ""), None
+            if not secrets.compare_digest(given.encode(), token.encode()):
+                with dash.lock:
+                    mine = dash.owner(given) if given.startswith("me-") else None
+                if mine is None:
+                    return self.reply(401, {"error": "this link is not valid. Open the newest one"})
+                if url.path not in dash.MINE["POST" if post else "GET"]:
+                    return self.reply(403, {"error": "a personal link opens only your own page"})
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
-            name = q.get("run")
+            name = mine[0] if mine else q.get("run")
             if name not in dash.runs:
                 return self.reply(404, {"error": "no such run"})
             try:
@@ -303,6 +351,8 @@ def make_handler(dash, token, port):
                         self.close_connection = True
                         return self.reply(413, {"error": "too large"})
                     q = json.loads(self.rfile.read(size) or b"{}")
+                if mine:
+                    q["id"] = mine[1]
                 action = (dash.post if post else dash.get)(url.path, name, q)
                 if action is None:
                     return self.reply(404, {"error": "no such page"})
@@ -338,7 +388,8 @@ class QuietServer(ThreadingHTTPServer):
 def make_server(runs, port, token=None):
     token = token or secrets.token_urlsafe(24)
     server = QuietServer(("127.0.0.1", port), BaseHTTPRequestHandler)
-    server.RequestHandlerClass = make_handler(Dashboard(runs), token, server.server_address[1])
+    server.dash = Dashboard(runs)
+    server.RequestHandlerClass = make_handler(server.dash, token, server.server_address[1])
     return server, f"http://127.0.0.1:{server.server_address[1]}/#{token}"
 
 
@@ -346,6 +397,14 @@ def serve(runs, port, show=False):
     server, url = make_server(runs, port)
     if show:
         webbrowser.open(url)
+    dash = server.dash
+
+    def on_time():
+        while True:
+            dash.tidy()
+            time.sleep(TIDY_SECONDS)
+
+    threading.Thread(target=on_time, daemon=True).start()
     print(f"\nDashboard: {url}\nPress Ctrl+C to stop.", flush=True)
     try:
         server.serve_forever()

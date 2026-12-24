@@ -544,3 +544,32 @@ def test_standard_consent_record(make_run):
         "dpv:ConsentGiven", "dpv:ConsentGiven", "dpv:ConsentWithdrawn"]
     assert record["dpv:hasProcess"]["ct:maxTrainingSteps"] == 5
     assert verify.signed_by(run.manager.public, record["ct:signedConsent"])
+
+
+def offline(*args):
+    raise Offline("hospital did not answer")
+
+
+def test_a_renewal_that_breaks_halfway_is_finished_later(make_run, monkeypatch):
+    run = make_run()
+    provider, unit, first = someone_trained(run)
+    with monkeypatch.context() as broken:
+        broken.setattr(provider, "replace_consent", offline)
+        with pytest.raises(NotPossible, match="saved"):
+            run.renew(first, "en", max_uses=2)
+        with pytest.raises(Offline):
+            run.housekeep()
+    assert provider.current_consent(unit) == first
+    assert run.housekeep() == ["renewals"] and run.housekeep() == []
+    assert provider.current_consent(unit) == run.manager.history(first)[-1]["consentId"] != first
+    assert audit(run).ok
+
+
+def test_joining_while_the_provider_is_offline_leaves_nothing_behind(make_run, monkeypatch):
+    run = make_run(train=False)
+    monkeypatch.setattr(run.providers[0], "ingest", offline)
+    given = run.manager.counts()["withdrawn"]
+    values = {"age": 61, "sex": "F", "kappa": 1.2, "lambda": 1.4, "mgus": 0, "death": 0}
+    with pytest.raises(NotPossible, match="nothing was saved"):
+        run.enrol(run.providers[0].name, "en", True, values, "Meena", "", True)
+    assert run.manager.counts()["withdrawn"] == given + 1

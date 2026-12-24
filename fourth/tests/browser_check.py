@@ -40,14 +40,34 @@ def main():
             server.terminate()
 
 
+def personal(page, link, shot, errors):
+    """What one person sees: their own page, in their language, and nothing else."""
+    own = page.context.browser.new_page(viewport={"width": 390, "height": 800})
+    own.set_default_timeout(90_000)
+    own.on("pageerror", lambda e: errors.append(str(e)))
+    own.goto(link)
+    own.wait_for_selector("[aria-label=Language]")
+    assert own.locator("nav a").count() == 0
+    own.select_option("[aria-label=Language]", "ta")
+    own.wait_for_selector("button:has-text('ஒப்புதலைத் திரும்பப் பெறு')")
+    assert own.evaluate("document.documentElement.scrollWidth") <= 390
+    shot("personal-ta", own)
+    own.select_option("[aria-label=Language]", "hi")
+    own.click("button:has-text('सहमति वापस लें')")
+    own.click("button:has-text('हाँ, वापस लें')")
+    own.wait_for_selector(".tag:has-text('वापस ली गई')")
+    shot("personal-hi", own)
+    own.close()
+
+
 def walk(page, url, shots):
     page.set_default_timeout(90_000)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
 
-    def shot(name):
-        page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+    def shot(name, at=page):
+        at.screenshot(path=f"{shots}/{name}.png", full_page=True)
 
     page.goto(url)
     page.locator(".cells button").nth(5).click()
@@ -91,6 +111,7 @@ def walk(page, url, shots):
     page.click("button:has-text('Withdraw consent')")
     page.click("text=Yes, withdraw")
     page.wait_for_selector("text=Sealed until")
+    withdrawn = page.url.split("/")[-1]
     page.click("text=Get proof of removal")
     page.wait_for_selector("text=✓ The auditor signed")
     page.wait_for_selector("text=receipt checks out")
@@ -111,6 +132,9 @@ def walk(page, url, shots):
     page.locator("table a").first.click()
     page.wait_for_selector(".notice[lang]")
     shot("ending-soon")
+    page.click("summary:has-text('Personal link')")
+    page.click("button:has-text('Make a personal link')")
+    personal(page, page.input_value("[aria-label='Personal link']"), shot, errors)
     page.click("nav >> text=Duties")
     page.fill("[aria-label=Answer]", "It estimates risk from blood tests.")
     page.click("button:has-text('Answer')")
@@ -124,6 +148,13 @@ def walk(page, url, shots):
     page.fill("label:has-text('Why it happened') textarea", "The room was not locked")
     page.click("text=Add to the report")
     page.wait_for_selector("pre:has-text('The room was not locked')")
+    page.click("text=Open a sealed record")
+    page.fill("label:has-text('Full consent ID') input", withdrawn)
+    page.fill("label:has-text('Written order') input", "Order 12 of 2026")
+    page.fill("label:has-text('Legal reason') input", "Section 36")
+    page.click("text=Open and log it")
+    page.wait_for_selector("dd:text-is('62')")
+    page.wait_for_selector("td:text-is('Order 12 of 2026')")
     shot("duties")
 
     page.click("nav >> text=Proof")

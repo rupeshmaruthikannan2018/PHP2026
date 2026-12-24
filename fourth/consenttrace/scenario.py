@@ -292,7 +292,11 @@ class Run:
             "expires_at": now + CONSENT_DAYS * DAY, "notice": shown, "adult": True,
             "max_uses": max_uses, "uses": self._uses(synthetic)}])[0]
         row = {"identity": {"name": name}, "record": values, "note": note, "consent": consent}
-        report = self.provider(provider).ingest([row], *self.fresh_list())
+        try:
+            report = self.provider(provider).ingest([row], *self.fresh_list())
+        except Offline as error:
+            self.manager.revoke([consent["consentId"]])  # a consent with no record helps nobody
+            raise NotPossible(f"{provider} is offline, so nothing was saved. Please try again later") from error
         if consent["consentId"] not in self.provider(provider).consent_ids():
             self.manager.revoke([consent["consentId"]])
             self.coordinator.react()
@@ -330,10 +334,80 @@ class Run:
             "notice": self.manager.add_notice(self.notice(old["dataProvider"], language)),
             "adult": old["principal"]["adult"], "guardian": old["principal"]["guardian"],
             "max_uses": max_uses, "uses": self._uses(synthetic), "replaces": old["consentId"]}])[0]
-        provider.replace_consent(new, *self.fresh_list())
-        self.coordinator.forget_answers()
-        self.coordinator.react()
+        self.desk.store.put("renewal", unit, new)  # until the provider has it
+        try:
+            self.finish_renewals()
+        except (Offline, TrainingError) as error:
+            raise NotPossible(f"the new consent is saved, but {error}. "
+                              "It takes effect as soon as every program is back") from error
         return new["consentId"]
+
+    def finish_renewals(self):
+        """Give providers the new consents they missed, then stop any use that was ended."""
+        waiting = self.desk.store.all("renewal")
+        for unit, new in waiting.items():
+            provider = self.provider(new["dataProvider"])
+            if not self.manager.revoked_at(new["consentId"]) and provider.custody(unit)["state"] == "in use" \
+                    and provider.current_consent(unit) != new["consentId"]:
+                provider.replace_consent(new, *self.fresh_list())
+        if waiting:
+            self.coordinator.forget_answers()
+            self.coordinator.react()
+            for unit in waiting:
+                self.desk.store.delete("renewal", unit)
+
+    def rebuild(self):
+        self.finish_renewals()  # so that no step runs under a consent that was replaced
+        return self.coordinator.remediate()
+
+    def rebuild_by(self):
+        """When the oldest pause since the last release must be over, or None."""
+        co = self.coordinator
+        release = co.last_release()
+        paused = [e["at"] for e in co.log if e["type"] == "Pause" and e["index"] > release["index"]]
+        return min(paused) + co.contract["consent"]["rebuildWithinDays"] * DAY if paused else None
+
+    def housekeep(self):
+        """What must happen on time, even if nobody presses anything. Returns what was done.
+
+        Ended consents leave training, sealed copies past their period are deleted, unfinished
+        renewals are completed, and a rebuild starts when its deadline comes.
+        """
+        done = []
+        if self.desk.store.all("renewal"):
+            self.finish_renewals()
+            done.append("renewals")
+        late = [p for p in self.providers if p.overdue()]
+        if late:
+            for p in late:
+                p.purge()
+            self.coordinator.react()
+            done.append("records")
+        due = self.rebuild_by()
+        if due is not None and self.clock() >= due:
+            self.rebuild()
+            done.append("rebuild")
+        return done
+
+    def lawful_open(self, consent_id, authority, reason):
+        """Open one sealed record for a lawful written demand. It is logged before it is shown."""
+        versions = self.manager.history(consent_id)
+        if not versions:
+            raise NotPossible("no such consent")
+        if not authority.strip() or not reason.strip():
+            raise NotPossible("please give the order and the legal reason")
+        consent = versions[-1]
+        record = self.custodian.open(self.provider(consent["dataProvider"]),
+                                     consent["principal"]["ref"], authority[:300], reason[:1000])
+        if record is None:
+            raise NotPossible("there is no sealed copy: the record is still in use, or already deleted")
+        return record
+
+    def personal_link(self, consent_id):
+        versions = self.manager.history(consent_id)
+        if not versions:
+            raise NotPossible("no such consent")
+        return self.desk.make_link(versions[0]["consentId"])
 
     def ending(self):
         return self.manager.ending(self.clock() + REMIND_DAYS * DAY)
@@ -391,6 +465,7 @@ class Run:
         return {
             "record": provider.record_of(unit), "custody": provider.custody(unit),
             "requests": self.desk.requests(versions[0]["consentId"]),
+            "breaches": self.desk.breach_letters([v["consentId"] for v in versions]),
             "sharedWith": [
                 {"who": contract["consumer"]["id"],
                  "what": "Combined and blurred model updates. Never the record."},

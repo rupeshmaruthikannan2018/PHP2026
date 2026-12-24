@@ -35,9 +35,9 @@ def rows(run):
         ["DPDP Act s.8(5), Rules r.6", "Encryption, access control, logs, backups, one year of logs",
          PART, "Each record has its own key, each role has its own access list, and logs are signed and chained. Backups, disk encryption and key storage in hardware are yours."],
         ["DPDP Act s.8(6), Rules r.7", "Tell each affected person and the Board about a breach, with a full report in 72 hours",
-         PART, f"{len(breaches)} recorded. The affected people are found, every notice is drafted and each deadline is tracked. Sending them is yours."],
+         PART, f"{len(breaches)} recorded. The affected people are found, every notice is drafted and each deadline is tracked. People can read theirs on their own page. Sending the others is yours."],
         ["DPDP Act s.8(7), Rules r.8(3)", "Erase after withdrawal, but keep data and logs for one year for lawful demands",
-         MET, (f"Withdrawn records leave training at once. A sealed copy is kept for {keep['days']} days, and only the retention officer can open it. Then it is deleted. The rules do not say plainly how r.8(3) applies after withdrawal, so ask your lawyer to confirm."
+         MET, (f"Withdrawn records leave training at once. A sealed copy is kept for {keep['days']} days, and only the retention officer can open it, for a written order that is logged. It is deleted on time without anyone asking, while the program runs. The rules do not say plainly how r.8(3) applies after withdrawal, so ask your lawyer to confirm."
                if keep["days"] else "This contract erases at once. Check that r.8(3) allows it.")],
         ["DPDP Act s.9, Rules r.10 to 12", "Verified consent of a parent for anyone under 18",
          MET, "Children are refused in this contract. The health exemption covers treating a child, not training AI. If a contract allows children, only the four checks in r.10 are accepted."
