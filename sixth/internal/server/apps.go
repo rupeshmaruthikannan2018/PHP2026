@@ -17,6 +17,7 @@ type App struct {
 	Path    string      `json:"path"`
 	Servers []AppServer `json:"servers"`
 	Problem string      `json:"problem,omitempty"`
+	Own     bool        `json:"own,omitempty"` // its built-in tools, not its servers
 }
 
 type AppServer struct {
@@ -54,6 +55,16 @@ func (s *Server) apps(w http.ResponseWriter, _ *http.Request) {
 		}
 		out = append(out, a)
 	}
+	if h, err := os.UserHomeDir(); err == nil {
+		for _, t := range install.HookTargets(h) {
+			on, err := t.Hooked()
+			a := App{Name: t.App, Path: t.Path, Own: true, Servers: []AppServer{{Name: "built-in tools", Guarded: on}}}
+			if err != nil {
+				a.Problem = err.Error()
+			}
+			out = append(out, a)
+		}
+	}
 	reply(w, out)
 }
 
@@ -70,6 +81,14 @@ func (s *Server) guard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		done(w, err)
 		return
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		for _, t := range install.HookTargets(h) {
+			if t.Path == v.Path {
+				done(w, t.Set(exe, v.On))
+				return
+			}
+		}
 	}
 	for _, t := range s.targets() {
 		if t.Path != v.Path {

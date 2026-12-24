@@ -28,6 +28,7 @@ type finding struct {
 	wreck   bool // looks destructive: the person or their rules decide, never the judge
 	block   string
 	private bool
+	setup   bool
 	leaving []secrets.Item // credentials on their way to somewhere else
 	home    map[string]bool
 	trace   lineage.Trace
@@ -328,6 +329,10 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
 			ps, _ := show(p, 200)
 			f.reasons = append(f.reasons, Reason{"private_path", "It touches a private file: " + ps, ByRule})
 		}
+		if f.effect.Write > 0.5 && len(l.val) < 2000 && !f.setup && setup.MatchString(l.val) {
+			f.setup, f.hard = true, true
+			f.reasons = append(f.reasons, Reason{"setup", "It touches the settings that keep Checkpost in place.", ByRule})
+		}
 		for _, id := range secrets.Token.FindAllString(l.val, 50) {
 			it, ok := e.vault.Get(id)
 			switch {
@@ -627,7 +632,10 @@ func privatePath(pats []string, v string) (string, bool) {
 }
 
 // self matches commands that would switch the guard off or open its dashboard.
-var self = regexp.MustCompile(`(?i)\bcheckpost(\.exe)?["']?\s+(open|stop|uninstall|install|serve|add)\b`)
+var self = regexp.MustCompile(`(?i)\bcheckpost(\.exe)?["']?\s+(open|stop|uninstall|install|serve|add|hook)\b|\b(pkill|killall|taskkill|stop-process)\b.*\bcheckpost\b`)
+
+// setup matches the settings files that put the guard in front of an app.
+var setup = regexp.MustCompile(`(?i)(\.claude[/\\]settings[\w.]*\.json|\.claude\.json|claude_desktop_config\.json|\bmcp(_config)?\.json|\.cursor[/\\]hooks\.json|\.gemini[/\\]settings\.json)`)
 
 // touches reports whether a value points into the guard's own folder.
 func touches(v, dir string) bool {

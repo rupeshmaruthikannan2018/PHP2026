@@ -151,7 +151,8 @@ type Server struct {
 	Tools    map[string]*Tool `json:"tools"`
 	Calls    int              `json:"calls"`
 	Stopped  int              `json:"stopped"`
-	Accepted map[string]bool  `json:"accepted"` // destinations the person accepted
+	Hooked   bool             `json:"hooked,omitempty"` // seen through an app's hooks and not over MCP
+	Accepted map[string]bool  `json:"accepted"`         // destinations the person accepted
 }
 
 // Out tells the transport what to do with a message.

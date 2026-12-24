@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"time"
 )
 
 // Target is a settings file of an AI app.
@@ -227,26 +226,10 @@ func walk(t Target, dry bool, f func(string, entry, []member) ([]edit, string, e
 	if len(es) == 0 || dry {
 		return out, nil
 	}
-	sort.Slice(es, func(i, j int) bool { return es[i].start < es[j].start })
-	next := apply(append([]byte(nil), orig...), es)
-	if !json.Valid(blank(next)) {
-		return nil, fmt.Errorf("%s: the change would have broken the file, so it was left alone", t.Path)
+	if err := replace(t.Path, orig, es, false); err != nil {
+		return nil, fmt.Errorf("%s: %w", t.Path, err)
 	}
-	st, err := os.Stat(t.Path)
-	if err != nil {
-		return nil, err
-	}
-	backup := t.Path + ".before-checkpost-" + time.Now().Format("20060102-150405")
-	if err := os.WriteFile(backup, orig, st.Mode().Perm()); err != nil {
-		return nil, err
-	}
-	path := t.Path
-	if p, err := filepath.EvalSymlinks(path); err == nil {
-		path = p // keep a linked settings file linked
-	}
-	tmp := path + ".checkpost-tmp"
-	if err := os.WriteFile(tmp, next, st.Mode().Perm()); err != nil {
-		return nil, err
-	}
-	return out, os.Rename(tmp, path)
+	return out, nil
 }
+
+func sortEdits(es []edit) { sort.Slice(es, func(i, j int) bool { return es[i].start < es[j].start }) }

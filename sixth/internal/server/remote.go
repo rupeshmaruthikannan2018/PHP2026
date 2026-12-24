@@ -28,6 +28,11 @@ func (s *Server) sweep() {
 			delete(s.remote, k)
 		}
 	}
+	for k, c := range s.own {
+		if time.Since(c.used) > 12*time.Hour {
+			delete(s.own, k)
+		}
+	}
 	for k, t := range s.codes {
 		if time.Now().After(t) {
 			delete(s.codes, k)

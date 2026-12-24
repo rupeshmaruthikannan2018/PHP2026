@@ -161,6 +161,7 @@ func (e *Engine) Connect(agentID, client, server string) *Conn {
 	defer e.mu.Unlock()
 	s := e.server(server)
 	s.Seen = time.Now()
+	s.Hooked = strings.HasPrefix(agentID, OwnAgent)
 	a := e.agent(agentID)
 	if client != "" {
 		a.client = client
@@ -326,12 +327,18 @@ func (e *Engine) learnClient(c *Conn, method string, params obj) {
 // SetGoal stores what the person asked the agent to do. It is optional and
 // only reaches the judge, which can otherwise see nothing but the calls.
 func (e *Engine) SetGoal(client, text string) {
+	e.setGoal(text, func(_ string, a *agent) bool {
+		return strings.Contains(strings.ToLower(a.client), strings.ToLower(client))
+	})
+}
+
+func (e *Engine) setGoal(text string, whose func(string, *agent) bool) {
 	text, _ = show(text, 600)
 	text, _ = e.hide(text, "you", "prompt", "")
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, a := range e.agents {
-		if strings.Contains(strings.ToLower(a.client), strings.ToLower(client)) {
+	for id, a := range e.agents {
+		if whose(id, a) {
 			a.goal, a.goalAt = text, time.Now()
 		}
 	}
@@ -441,8 +448,8 @@ func (e *Engine) record(ev Event) {
 }
 
 // steered is tainted for an agent and everything that may be the same agent.
-// Servers reached over HTTP do not reveal which window called them, so there
-// the app's name has to do.
+// Servers reached over HTTP do not reveal which window called them, and built-in
+// tools are seen another way than servers, so there the app's name has to do.
 func (e *Engine) steered(id string, now time.Time) (float64, *taint) {
 	a := e.agent(id)
 	top, best := a.tainted(now)
@@ -450,13 +457,17 @@ func (e *Engine) steered(id string, now time.Time) (float64, *taint) {
 		return top, best
 	}
 	for k, b := range e.agents {
-		if b != a && strings.EqualFold(a.client, b.client) && (strings.HasPrefix(id, "http/") || strings.HasPrefix(k, "http/")) {
+		if b != a && plain(a.client) == plain(b.client) && (loose(id) || loose(k)) {
 			if s, t := b.tainted(now); s > top {
 				top, best = s, t
 			}
 		}
 	}
 	return top, best
+}
+
+func loose(id string) bool {
+	return strings.HasPrefix(id, "http/") || strings.HasPrefix(id, OwnAgent)
 }
 
 // tainted returns how strongly recent replies tried to steer this agent. It

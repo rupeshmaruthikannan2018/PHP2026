@@ -160,7 +160,7 @@ func opaque(at, s string) bool {
 	if at == "protocolVersion" || at == "resultType" || strings.HasSuffix(at, ".type") {
 		return word.MatchString(s)
 	}
-	return len(s) > 1000 && (strings.HasSuffix(at, ".data") || strings.HasSuffix(at, ".blob"))
+	return len(s) > 1000 && (strings.HasSuffix(at, ".data") || strings.HasSuffix(at, ".blob") || strings.HasSuffix(at, ".base64"))
 }
 
 func ms(t time.Time) float64 { return float64(time.Since(t).Microseconds()) / 1000 }

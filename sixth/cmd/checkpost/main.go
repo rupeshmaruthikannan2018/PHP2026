@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,6 +106,10 @@ func find() (server.Info, error) {
 }
 
 func main() {
+	if len(os.Args) < 2 && os.Getenv("CURSOR_PROJECT_DIR") != "" { // Cursor also runs Claude Code's hooks, perhaps without their arguments
+		hook("Claude Code")
+		return
+	}
 	if len(os.Args) < 2 {
 		fmt.Print(usage)
 		return
@@ -196,6 +201,10 @@ func main() {
 			die(fmt.Errorf("the log was changed: %w (%d lines before that are fine)", err, n))
 		}
 		fmt.Printf("%d lines, all intact. Last fingerprint: %s\n", n, last)
+	case "hook":
+		client := fs.String("client", "Claude Code", "the AI app")
+		_ = fs.Parse(args)
+		hook(*client)
 	case "goal":
 		client := fs.String("client", "claude", "the AI app")
 		_ = fs.Parse(args)
@@ -212,6 +221,46 @@ func main() {
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+}
+
+// hook answers an app before and after it uses one of its built-in tools.
+// Whatever goes wrong, a tool that was not checked does not run.
+func hook(client string) {
+	b, err := io.ReadAll(io.LimitReader(os.Stdin, 128<<20))
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")) // PowerShell adds one
+	v := server.HookIn{}
+	if err == nil {
+		err = json.Unmarshal(b, &v)
+	}
+	if v.Cursor != "" && client != "Cursor" {
+		if h, e := os.UserHomeDir(); e == nil {
+			for _, t := range install.HookTargets(h) {
+				if on, _ := t.Hooked(); on && t.App == "Cursor" {
+					return // its own hooks check this already
+				}
+			}
+		}
+		client = "Cursor"
+	}
+	v.Client = client
+	var in server.Info
+	if err == nil {
+		in, err = find()
+	}
+	var out json.RawMessage
+	if err == nil {
+		err = server.Call(in, "POST", "/api/hook", v, &out)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Checkpost is not running, so this was not checked:", err)
+		if strings.EqualFold(v.Event, "PreToolUse") || v.Event == "" {
+			os.Exit(2) // stops the tool
+		}
+		os.Exit(1)
+	}
+	if len(out) > 0 && string(out) != "null" {
+		fmt.Println(string(out))
 	}
 }
 
@@ -328,6 +377,25 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 			default:
 				fmt.Printf("left      %s / %s: %s\n", c.Client, c.Server, c.Note)
 			}
+		}
+	}
+	for _, t := range install.HookTargets(h) {
+		if *file != "" || *client != "" && !strings.EqualFold(*client, t.App) {
+			continue
+		}
+		on, err := t.Hooked()
+		if err == nil && on != (cmd == "install") {
+			if !*dry {
+				err = t.Set(exe, cmd == "install")
+			}
+			if err == nil {
+				n++
+				fmt.Printf("%-9s %s / its own terminal, file and web tools\n", map[string]string{"install": "guarded", "uninstall": "restored"}[cmd], t.App)
+			}
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "checkpost: %s: %v\n", t.Path, err)
+			bad = true
 		}
 	}
 	switch {

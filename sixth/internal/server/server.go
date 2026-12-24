@@ -52,6 +52,7 @@ type Server struct {
 	mu      sync.Mutex
 	conns   map[string]*engine.Conn // stdio connections
 	remote  map[string]*remoteConn  // HTTP sessions
+	own     map[string]*ownConn     // built-in tools of apps
 	codes   map[string]time.Time    // one-time codes that open a dashboard
 	viewers map[int]bool            // dashboards, and whether each is visible
 	nextV   int
@@ -105,7 +106,7 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 	if err != nil {
 		return err
 	}
-	s := &Server{E: e, dir: dir, try: practice, log: lg, stop: make(chan struct{}), conns: map[string]*engine.Conn{}, remote: map[string]*remoteConn{},
+	s := &Server{E: e, dir: dir, try: practice, log: lg, stop: make(chan struct{}), conns: map[string]*engine.Conn{}, remote: map[string]*remoteConn{}, own: map[string]*ownConn{},
 		codes: map[string]time.Time{}, viewers: map[int]bool{}, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	s.Info = Info{Port: ln.Addr().(*net.TCPAddr).Port, Token: random(24), PID: os.Getpid()}
 	b, _ := json.Marshal(s.Info)
@@ -330,6 +331,7 @@ func (s *Server) routes() http.Handler {
 		}
 		reply(w, out)
 	})
+	a("POST /api/hook", s.hook)
 	a("POST /shim/open", func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ Agent, Client, Server string }
 		if body(w, r, &v) {

@@ -253,8 +253,8 @@ const drawApps = act(async () => {
     ...apps.map(a => {
       const on = a.servers.filter(x => x.guarded).length, can = a.servers.filter(x => !x.guarded && !x.note), odd = a.servers.filter(x => x.note);
       const set = v => act(async () => { await api('POST', '/api/apps', { path: a.path, on: v }); await drawApps(); toast(`${v ? 'Guarded' : 'No longer guarded'}. Restart ${a.name} to use it.`); });
-      return h('div', { class: 'item top' }, h('div', null, h('h3', null, a.name),
-        h('small', null, a.problem ? `Its settings could not be read: ${a.problem}` : !a.servers.length ? 'No servers set up in this app.' : `${on} of ${some(a.servers.length, 'server')} guarded`),
+      return h('div', { class: 'item top' }, h('div', null, h('h3', null, a.own ? `${a.name}’s own tools` : a.name),
+        h('small', null, a.own && !a.problem ? `Its terminal, file and web tools are ${on ? '' : 'not '}guarded. They are not MCP servers, so this uses its hooks.` : a.problem ? `Its settings could not be read: ${a.problem}` : !a.servers.length ? 'No servers set up in this app.' : `${on} of ${some(a.servers.length, 'server')} guarded`),
         odd.length ? h('small', null, `${odd.map(x => x.name).join(', ')}: signs in through a browser. Add it below instead.`) : null),
       can.length ? h('button', { class: 'main', onclick: set(true) }, 'Guard') : on ? h('button', { onclick: set(false) }, 'Stop guarding') : null);
     }));
