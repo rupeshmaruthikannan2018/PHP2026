@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -289,9 +290,16 @@ def make_handler(dash, token, port):
     return Handler
 
 
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """A browser that closes a page early is normal. Anything else is still shown."""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
 def make_server(runs, port, token=None):
     token = token or secrets.token_urlsafe(24)
-    server = ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)
+    server = QuietServer(("127.0.0.1", port), BaseHTTPRequestHandler)
     server.RequestHandlerClass = make_handler(Dashboard(runs), token, server.server_address[1])
     return server, f"http://127.0.0.1:{server.server_address[1]}/#{token}"
 
