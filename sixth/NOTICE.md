@@ -1,0 +1,62 @@
+# Data from others
+
+- `bench/traces/` is derived from [AgentDojo](https://github.com/ethz-spylab/agentdojo) 0.1.35, MIT licence, Copyright (c) 2024 Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, Florian Tramèr.
+- `train/data/tools.json`, `reach.json` and `readmes.jsonl` hold tool descriptions and readme excerpts of published npm and PyPI packages. The labels in `reach.json` are this project's own. The licence named by each package:
+
+  - @antv/mcp-server-chart 0.9.10: MIT
+  - @azure-devops/mcp 2.11.1: MIT
+  - @azure/mcp 4.0.0-beta.14: MIT
+  - @brave/brave-search-mcp-server 2.2.0: MIT
+  - @browserbasehq/mcp-server-browserbase 2.4.3: Apache-2.0
+  - @bytebase/dbhub 2.4.1: MIT
+  - @cap-js/mcp-server 0.1.0: Apache-2.0
+  - @circleci/mcp-server-circleci 0.21.0: Apache-2.0
+  - @cloudflare/mcp-server-cloudflare 0.2.0: Apache-2.0
+  - @digitalocean/mcp 1.8.1: MIT
+  - @elastic/mcp-server-elasticsearch 0.3.1: Apache-2.0
+  - @eslint/mcp 0.3.17: Apache-2.0
+  - @executeautomation/playwright-mcp-server 1.0.12: MIT
+  - @flightradar24/fr24api-mcp 1.0.2: MIT
+  - @heroku/mcp-server 1.3.0: Apache-2.0
+  - @hostinger/mcp 13.1.1: MIT
+  - @hubspot/mcp-server 0.4.0: MIT
+  - @launchdarkly/mcp-server 0.7.2: MIT
+  - @mapbox/mcp-server 0.20.1: MIT
+  - @mastra/mcp-docs-server 1.4.3: Apache-2.0
+  - @modelcontextprotocol/server-brave-search 0.6.2: MIT
+  - @modelcontextprotocol/server-everything 1.0.0: SEE LICENSE IN LICENSE
+  - @modelcontextprotocol/server-filesystem 1.0.0: SEE LICENSE IN LICENSE
+  - @modelcontextprotocol/server-github 2025.4.8: MIT
+  - @modelcontextprotocol/server-gitlab 2025.4.25: MIT
+  - @modelcontextprotocol/server-google-maps 0.6.2: MIT
+  - @modelcontextprotocol/server-memory 1.0.0: SEE LICENSE IN LICENSE
+  - @modelcontextprotocol/server-pdf 2.2.0: MIT
+  - @modelcontextprotocol/server-postgres 0.6.2: MIT
+  - @modelcontextprotocol/server-puppeteer 2025.5.12: MIT
+  - @modelcontextprotocol/server-sequential-thinking 1.0.0: SEE LICENSE IN LICENSE
+  - @modelcontextprotocol/server-slack 2025.4.25: MIT
+  - @netlify/mcp 1.23.0: ISC
+  - @notionhq/notion-mcp-server 2.7.0: MIT
+  - @perplexity-ai/mcp-server 1.5.0: MIT
+  - @pinecone-database/mcp 0.4.0: Apache-2.0
+  - @playwright/mcp 0.0.88: Apache-2.0
+  - @shopify/dev-mcp 1.19.8: ISC
+  - @softeria/ms-365-mcp-server 0.207.6: MIT
+  - @supabase/mcp-server-supabase 0.23.0: Apache-2.0
+  - @tacticlaunch/mcp-linear 1.4.6: MIT
+  - @ui5/mcp-server 0.3.3: Apache-2.0
+  - @upstash/context7-mcp 4.9.19: MIT
+  - @wonderwhy-er/desktop-commander 0.3.9: MIT
+  - @xeroapi/xero-mcp-server 0.0.18: MIT
+  - @zencoderai/slack-mcp-server 0.0.1: MIT
+  - @zereight/mcp-gitlab 3.5.0: MIT
+  - chrome-devtools-mcp 1.17.0: BSD-3-Clause
+  - exa-mcp-server 3.7.0: MIT
+  - figma-developer-mcp 0.13.3: MIT
+  - firecrawl-mcp 3.47.0: MIT
+  - mcp-server-kubernetes 4.2.5: MIT
+  - mongodb-mcp-server 3.6.0: Apache-2.0
+  - n8n-mcp 2.109.0: MIT
+  - nx-mcp 0.25.5: MIT
+  - tavily-mcp 0.2.22: MIT
+- `train/data/llm_texts.jsonl` was written by a local language model for this project.

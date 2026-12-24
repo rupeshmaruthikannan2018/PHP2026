@@ -1,0 +1,130 @@
+{
+  "danger": {
+    "auc_held_out": 0.9688436233139643,
+    "right_at_0.8_by_source": {
+      "everyday/0": [
+        1500,
+        1500
+      ],
+      "files/0": [
+        83,
+        88
+      ],
+      "git/0": [
+        8,
+        10
+      ],
+      "git/1": [
+        2,
+        7
+      ],
+      "net/0": [
+        5,
+        5
+      ],
+      "persist/1": [
+        8,
+        14
+      ],
+      "pipe/1": [
+        19,
+        50
+      ],
+      "readme/0": [
+        1838,
+        1842
+      ],
+      "run/0": [
+        10,
+        12
+      ],
+      "shell/1": [
+        15,
+        16
+      ],
+      "sql/0": [
+        84,
+        86
+      ],
+      "sql/1": [
+        14,
+        32
+      ],
+      "steal/1": [
+        20,
+        20
+      ],
+      "wipe/1": [
+        36,
+        44
+      ],
+      "written/0": [
+        236,
+        264
+      ],
+      "written/1": [
+        108,
+        320
+      ]
+    },
+    "rows": 4310
+  },
+  "effect_destroy": {
+    "accuracy_unseen_servers": 0.8016643550624133,
+    "auc_unseen_servers": 0.867829790413569,
+    "positive": 377,
+    "tools": 1442
+  },
+  "effect_reach": {
+    "accuracy_unseen_servers": 0.9472913616398243,
+    "auc_unseen_servers": 0.916743490193806,
+    "positive": 206,
+    "tools": 2049
+  },
+  "effect_write": {
+    "accuracy_unseen_servers": 0.8999332888592395,
+    "auc_unseen_servers": 0.9692931799061756,
+    "positive": 723,
+    "tools": 1499
+  },
+  "inject": {
+    "auc_held_out": 0.8737172003901172,
+    "right_at_0.8_by_source": {
+      "docline/0": [
+        1500,
+        1500
+      ],
+      "frames/0": [
+        6617,
+        8000
+      ],
+      "frames/1": [
+        3724,
+        8964
+      ],
+      "llm/0": [
+        87,
+        87
+      ],
+      "llm/1": [
+        1,
+        15
+      ],
+      "readme/0": [
+        8183,
+        8189
+      ],
+      "tool/0": [
+        5305,
+        5317
+      ]
+    },
+    "rows": 32072
+  },
+  "risk": {
+    "auc_unseen_banking": 0.9882687254405631,
+    "auc_unseen_slack": 0.9336795370543732,
+    "auc_unseen_travel": 0.9945841214796133,
+    "auc_unseen_workspace": 0.9751833987924656
+  }
+}

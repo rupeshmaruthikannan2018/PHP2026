@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checkpost</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <img src="icon.svg" alt="" width="34" height="34">
+  <h1>Checkpost</h1>
+  <p id="live" role="status">Connecting</p>
+  <nav aria-label="Views">
+    <button id="tab-traffic" aria-pressed="true">Traffic</button>
+    <button id="tab-servers" aria-pressed="false">Servers</button>
+    <button id="tab-settings" aria-pressed="false">Settings</button>
+  </nav>
+  <button id="pause" class="stop">Stop everything</button>
+</header>
+<main>
+  <section id="cards" aria-live="assertive" aria-label="Waiting for you"></section>
+  <section id="traffic">
+    <div class="map"><svg id="map" role="img" aria-label="Which app used which server today"></svg></div>
+    <div class="bar">
+      <input id="search" type="search" placeholder="Search calls, files, addresses" aria-label="Search">
+      <div id="filters" role="group" aria-label="Show">
+        <button data-f="" aria-pressed="true">All</button>
+        <button data-f="blocked" aria-pressed="false">Stopped</button>
+        <button data-f="hidden" aria-pressed="false">Secrets hidden</button>
+        <button data-f="flagged" aria-pressed="false">Suspicious text</button>
+      </div>
+    </div>
+    <ol id="feed"></ol>
+    <p id="empty" hidden></p>
+  </section>
+  <section id="servers" hidden></section>
+  <section id="settings" hidden></section>
+</main>
+<div id="toast" role="alert" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

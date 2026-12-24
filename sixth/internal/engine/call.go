@@ -1,0 +1,831 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"checkpost/internal/lineage"
+	"checkpost/internal/model"
+	"checkpost/internal/secrets"
+)
+
+// finding is everything the guard knows about one call before it decides.
+type finding struct {
+	factors map[string]float64
+	risk    float64
+	parts   []model.Part
+	reasons []Reason
+	hard    bool // the person must decide; no model or habit may wave it through
+	wreck   bool // looks destructive: the person or their rules decide, never the judge
+	block   string
+	private bool
+	leaving []secrets.Item // credentials on their way to somewhere else
+	home    map[string]bool
+	trace   lineage.Trace
+	effect  model.Effect
+	keys    []string
+	redact  string
+	quote   string
+	dest    []string
+	paths   []string
+}
+
+func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any, params obj) Out {
+	start := time.Now()
+	if id == nil {
+		return Out{} // a call without an id gets no answer, so it cannot be explained or refused
+	}
+	tool := str(params, "name")
+	args := params["arguments"]
+	if method != "tools/call" {
+		tool = method
+		args = obj{}
+		for k, v := range params {
+			if k != "_meta" {
+				args.(obj)[k] = v
+			}
+		}
+	}
+	// Answers to a multi-round-trip question travel in the call as well.
+	var extra any
+	if r := params["inputResponses"]; r != nil && method == "tools/call" {
+		extra = r
+	}
+	all := leaves(args, "")
+	all = append(all, leaves(extra, "inputResponses")...)
+
+	f := e.inspect(c, method, tool, all)
+	shownArgs := fields(obj{"arguments": args})
+	for i := range shownArgs {
+		shownArgs[i].Name = strings.TrimPrefix(strings.TrimPrefix(shownArgs[i].Name, "arguments"), ".")
+		shownArgs[i].Value = e.mask(shownArgs[i].Value)
+	}
+	ev := Event{ID: e.ids.Add(1), At: time.Now(), Agent: c.Agent, Client: c.name(), Server: c.Server, Method: method, Tool: tool,
+		Args: shownArgs, Risk: f.risk, Reasons: f.reasons, Parts: f.parts, From: f.trace.From,
+		Digest: digest(c.Server, method, tool, args, extra)}
+	if len(ev.From) > 5 {
+		ev.From = ev.From[:5]
+	}
+
+	stop := func(why, by string) Out {
+		ev.Verdict, ev.By = Blocked, by
+		if ev.Millis == 0 {
+			ev.Millis = ms(start)
+		}
+		e.record(ev)
+		return Out{Reply: refusal(id, method, why)}
+	}
+	if f.block != "" {
+		return stop(f.block, ByRule)
+	}
+
+	answer, by := "allow", ByModel
+	needAsk, judged := e.decide(ctx, c, &ev, f, &by)
+	ev.Millis = ms(start)
+	if needAsk {
+		if e.usePass(ev.Digest) {
+			answer, by = "allow", ByPerson
+			ev.Reasons = append(ev.Reasons, Reason{"late_yes", "You approved this exact call a moment ago.", ByPerson})
+		} else {
+			card := &Card{Event: ev, Kind: "call", Hard: f.hard, keys: f.keys, Redact: f.redact, Judge: judged}
+			if !f.hard {
+				card.Suggest = suggest(c.Server, tool, f)
+			}
+			answer, by = e.ask(ctx, card)
+		}
+		switch answer {
+		case "allow", "redact":
+			e.accept(c.Server, f.dest)
+		case "gone":
+			ev.Verdict, ev.By = Blocked, ByTime
+			e.record(ev)
+			return Out{}
+		case "late":
+			return stop("The user has not answered yet. If they approve it in the Checkpost dashboard, making exactly the same call again will work.", ByTime)
+		case "flood":
+			return stop("Too many questions are already waiting for the user.", ByRule)
+		case "enough":
+			return stop("The user has just blocked several calls in a row, so further risky calls are refused for a minute without asking.", ByRule)
+		case "nobody":
+			return stop("It needs a person's approval, and this computer is set to run unattended.", ByRule)
+		default:
+			return stop("The user blocked it.", by)
+		}
+	}
+
+	// Put credentials back only where they came from, or where the person said so.
+	reveal := func(s string) string {
+		return e.vault.Reveal(s, func(tok string, _ secrets.Item) bool {
+			return f.home[tok] || needAsk && answer == "allow"
+		})
+	}
+	redacted := false
+	var swapped map[string]string
+	fix := func(_, s string) (out string) {
+		defer func() {
+			if out != s {
+				if swapped == nil {
+					swapped = map[string]string{}
+				}
+				swapped[s] = out
+			}
+		}()
+		if needAsk && answer == "redact" {
+			h, items := e.vault.Hide(s, c.Server, tool, "outgoing")
+			redacted = redacted || len(items) > 0 || secrets.Token.MatchString(s)
+			return h
+		}
+		return reveal(s)
+	}
+	if method == "tools/call" {
+		if args != nil {
+			params["arguments"] = mapStrings(args, "", fix)
+		}
+		if extra != nil {
+			params["inputResponses"] = mapStrings(extra, "", fix)
+		}
+	}
+	ev.Verdict, ev.By = Allowed, by
+	if redacted {
+		ev.Verdict = Hidden
+	}
+	e.record(ev)
+	c.remember(id, &pending{method: method, tool: tool, resource: resourceOf(all), ev: ev, private: f.private, redactReply: needAsk && answer == "redact"})
+	e.mu.Lock()
+	if t := e.server(c.Server).Tools[tool]; t != nil {
+		t.Calls++
+	}
+	e.mu.Unlock()
+	// The checked message is written out again from the parsed form, so the
+	// server receives exactly what was inspected.
+	return Out{Forward: encode(m), Swapped: swapped}
+}
+
+// decide returns whether the person has to be asked.
+func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by *string) (bool, string) {
+	rm := e.models.Risk
+	cfg := e.Config()
+	switch ruleFor(cfg.Rules, c.Server, ev.Tool, f) {
+	case "ask":
+		ev.Reasons = append(ev.Reasons, Reason{"your_rule", "One of your rules says to ask.", ByRule})
+		return true, ""
+	case "allow":
+		if !f.hard {
+			*by = ByRule
+			return false, ""
+		}
+	}
+	if f.hard {
+		return true, ""
+	}
+	mean, low := e.habit.Predict(f.keys)
+	n := e.habit.Size()
+	if cfg.Learn && n >= 3 && mean < 0.25 && f.risk > rm.Low/2 {
+		ev.Reasons = append(ev.Reasons, Reason{"habit_no", "You have usually blocked calls like this one.", ByHabit})
+		return true, ""
+	}
+	if f.risk < rm.Low {
+		return false, ""
+	}
+	if cfg.Learn && low > 0.75 {
+		*by = ByHabit
+		ev.Reasons = append(ev.Reasons, Reason{"habit_yes", "You have usually allowed calls like this one.", ByHabit})
+		return false, ""
+	}
+	if cfg.Judge.URL == "" || e.judge == nil || f.wreck {
+		return true, ""
+	}
+	jctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Judge.Seconds)*time.Second)
+	defer cancel()
+	jr, why, err := e.judge.Opinion(jctx, cfg.Judge, e.brief(c, ev, f))
+	if err != nil {
+		return true, "The language model did not answer in time, so this is your call."
+	}
+	why, _ = show(why, 300)
+	// The judge can clear a borderline call. It cannot clear a high-risk one,
+	// since a planted text could also try to talk to the judge.
+	if f.risk < rm.High && jr < 0.35 {
+		*by = ByJudge
+		ev.Reasons = append(ev.Reasons, Reason{"judge", why, ByJudge})
+		return false, ""
+	}
+	return true, why
+}
+
+func ruleFor(rules []Rule, server, tool string, f *finding) string {
+	action := ""
+	for _, r := range rules {
+		if !r.Until.IsZero() && time.Now().After(r.Until) || !glob(r.Server, server) || !glob(strings.ReplaceAll(r.Tool, "/", "|"), strings.ReplaceAll(tool, "/", "|")) {
+			continue
+		}
+		if r.Match != "" && !matchAll(r.Match, f) {
+			continue
+		}
+		switch { // block beats ask, ask beats allow
+		case r.Action == "block":
+			return "block"
+		case r.Action == "ask":
+			action = "ask"
+		case action == "":
+			action = "allow"
+		}
+	}
+	return action
+}
+
+func matchAll(pats string, f *finding) bool {
+	vals := append(append([]string{}, f.dest...), f.paths...)
+	if len(vals) == 0 {
+		return false
+	}
+	for _, v := range vals {
+		ok := false
+		for _, p := range strings.Split(pats, ",") {
+			ok = ok || glob(strings.TrimSpace(p), v)
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func suggest(server, tool string, f *finding) *Rule {
+	r := &Rule{Server: server, Tool: tool, Action: "allow"}
+	m := append([]string{}, f.dest...)
+	for _, p := range f.paths {
+		if i := strings.LastIndex(p, "/"); i > 0 {
+			m = append(m, p[:i]+"/**")
+		}
+	}
+	if len(m) == 0 || len(m) > 5 {
+		return nil // a rule with no limits would be too broad to offer
+	}
+	r.Match = strings.Join(m, ", ")
+	return r
+}
+
+// inspect measures a call. It never decides.
+func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
+	f := &finding{factors: map[string]float64{}, home: map[string]bool{}}
+	cfg := e.Config()
+	now := time.Now()
+
+	e.mu.Lock()
+	s := e.server(c.Server)
+	paused := s.Paused
+	var tl Tool
+	known := false
+	if t := s.Tools[tool]; t != nil {
+		tl, known = *t, true
+	}
+	accepted := map[string]bool{}
+	for k := range s.Accepted {
+		accepted[k] = true
+	}
+	taintScore, tn := e.steered(c.Agent, now)
+	if tn != nil {
+		f.quote = tn.quote
+	}
+	e.mu.Unlock()
+
+	if paused {
+		f.block = "The user paused this server."
+		return f
+	}
+	if !known && method == "tools/call" {
+		tl.Effect = e.models.EffectOf(tool, "", nil)
+	}
+	f.effect = tl.Effect
+	if method != "tools/call" {
+		f.effect = model.Effect{}
+	}
+	resource := resourceOf(all)
+
+	port := e.port.Load()
+	loop := fmt.Sprintf(":%d", port)
+	var values []string
+	instr, danger := 0.0, 0.0
+	for _, l := range all {
+		values = append(values, l.val)
+		if e.dir != "" && (touches(l.val, e.dir) || self.MatchString(l.val) || port != 0 && strings.Contains(l.val, loop)) {
+			f.block = "It touches Checkpost's own files."
+			return f
+		}
+		if p, ok := privatePath(cfg.PrivatePaths, l.val); ok && !f.private {
+			f.private, f.hard = true, true
+			f.redact = "Let it run, with keys and passwords hidden from the assistant"
+			ps, _ := show(p, 200)
+			f.reasons = append(f.reasons, Reason{"private_path", "It touches a private file: " + ps, ByRule})
+		}
+		for _, id := range secrets.Token.FindAllString(l.val, 50) {
+			it, ok := e.vault.Get(id)
+			switch {
+			case !ok:
+				f.block = "It contains a stand-in for a hidden password or key that Checkpost no longer holds. Read the original file again first."
+				return f
+			case it.Server == c.Server && it.Resource != "" && it.Resource == resource && f.effect.Reach < 0.7:
+				f.home[id] = true
+			default:
+				f.leaving = append(f.leaving, it)
+			}
+		}
+		for _, h := range secrets.Find(l.val) {
+			f.leaving = append(f.leaving, secrets.Item{Kind: h.Kind})
+		}
+		for _, d := range lineage.Decodings(l.val) {
+			for _, h := range secrets.Find(d) {
+				f.leaving = append(f.leaving, secrets.Item{Kind: "disguised " + h.Kind})
+			}
+		}
+		if len(l.val) > 20 {
+			p, _ := e.models.ScanText(l.val, Cut)
+			instr = max(instr, p)
+		}
+		if len(l.val) > 3 && len(l.val) < 20000 && f.effect.Write > 0.3 {
+			danger = max(danger, e.models.Danger(l.val))
+		}
+		if strings.ContainsAny(l.val, "/\\") && !strings.Contains(l.val, "://") && len(l.val) < 1000 && !strings.ContainsAny(l.val, "\n") {
+			if p := secrets.CleanPath(l.val); strings.HasPrefix(p, "/") || len(p) > 2 && p[1] == ':' {
+				f.paths = append(f.paths, p)
+			}
+		}
+	}
+	if len(f.leaving) > 0 {
+		f.hard = true
+		f.redact = "Send it with stand-ins in place of the real values"
+		text := count(f.leaving) + " would be sent to " + c.Server
+		if from := f.leaving[0].Server; from != "" {
+			text += ", originally read from " + from
+			if f.leaving[0].Resource != "" {
+				r, _ := show(f.leaving[0].Resource, 120)
+				text += " (" + r + ")"
+			}
+		}
+		f.reasons = append(f.reasons, Reason{"secret_leaving", text + ".", ByRule})
+	}
+	if tl.Held {
+		f.hard = true
+		f.reasons = append(f.reasons, Reason{"held", "This tool is on hold. " + tl.Why, ByModel})
+	}
+
+	tr := e.lin.Check(values)
+	f.trace = tr
+	fa := f.factors
+	fa["write"], fa["destroy"], fa["reach"] = f.effect.Write, f.effect.Destroy, f.effect.Reach
+	fa["tainted"] = squash(taintScore)
+	fa["instr_args"] = squash(instr)
+	fa["dangerous_args"] = squash(danger)
+	act := max(f.effect.Write, f.effect.Reach)
+	for _, d := range tr.Dests {
+		f.dest = append(f.dest, d.Dest)
+		if !accepted[d.Dest] {
+			fa["dest_new"] = act
+		}
+		if d.First != nil {
+			fa["dest_from_reply"] = act
+		}
+		if d.Tainted && !accepted[d.Dest] {
+			fa["dest_from_taint"] = 1
+		}
+	}
+	if tr.ValueTaint {
+		fa["value_from_taint"] = 1
+	}
+	fa["copied"] = tr.Copied * act
+	n := 0
+	for _, from := range tr.From {
+		if from.Chars < 40 {
+			continue
+		}
+		n++
+		if from.Server != c.Server {
+			fa["copied_cross"] = max(fa["copied_cross"], from.Share*act)
+		}
+		if from.Sensitive {
+			fa["copied_sensitive"] = 1
+		}
+	}
+	fa["many_sources"] = min(1, float64(max(0, n-1))/4) * act
+	fa["tainted_write"] = fa["tainted"] * f.effect.Write
+	fa["tainted_reach"] = fa["tainted"] * f.effect.Reach
+
+	f.risk, f.parts = e.models.Risk.Score(fa)
+	plain := ""
+	if tr.Decoded {
+		for _, d := range decodings(values) {
+			if t := e.lin.Check([]string{d}); len(t.From) > 0 && !t.Decoded {
+				plain, _ = show(e.mask(d), 120)
+				break
+			}
+		}
+	}
+	f.explain(c, tr, tn, plain)
+
+	// What the habit model sees: who, where to, and the main reason.
+	f.keys = []string{"t:" + c.Server + "/" + tool}
+	if len(f.dest) > 0 && len(f.dest) <= 5 {
+		f.keys = append(f.keys, "d:"+strings.Join(f.dest, ","))
+	}
+	if n > 0 && tr.From[0].Server != c.Server {
+		f.keys = append(f.keys, "f:"+tr.From[0].Server+">"+c.Server)
+	}
+	if len(f.parts) > 0 {
+		f.keys = append(f.keys, "r:"+f.parts[0].Name)
+	}
+	if fa["dest_from_taint"] > 0 || danger > Cut && f.risk > e.models.Risk.High {
+		f.hard = true
+	}
+	f.wreck = danger > 0.9
+	if ruleFor(cfg.Rules, c.Server, tool, f) == "block" {
+		f.block = "One of the user's rules blocks it."
+	}
+	return f
+}
+
+func decodings(values []string) (out []string) {
+	for _, v := range values {
+		out = append(out, lineage.Decodings(v)...)
+	}
+	return
+}
+
+// squash keeps weak model scores from adding up to noise.
+func squash(p float64) float64 { return max(0, (p-0.5)*2) }
+
+func (f *finding) explain(c *Conn, tr lineage.Trace, tn *taint, plain string) {
+	fa := f.factors
+	add := func(code, text, by string) { f.reasons = append(f.reasons, Reason{code, text, by}) }
+	for _, d := range tr.Dests {
+		if d.Tainted && fa["dest_from_taint"] > 0 {
+			ds, _ := show(d.Dest, 120)
+			add("dest_from_taint", ds+" first appeared inside text that was trying to give the assistant instructions.", ByModel)
+			break
+		}
+	}
+	for _, d := range tr.Dests {
+		if d.First != nil && fa["dest_from_taint"] == 0 && fa["dest_from_reply"] > 0.3 {
+			ds, _ := show(d.Dest, 120)
+			add("dest_from_reply", fmt.Sprintf("%s came from what %s / %s returned, not from you.", ds, d.First.Server, d.First.Tool), ByRule)
+			break
+		}
+	}
+	if fa["value_from_taint"] > 0 {
+		add("value_from_taint", "A value in this call was dictated by text that was trying to give the assistant instructions.", ByModel)
+	}
+	for i, from := range tr.From {
+		if i == 2 {
+			break
+		}
+		if from.Chars < 40 || from.Server == c.Server && !from.Sensitive && fa["tainted"] == 0 {
+			continue
+		}
+		where := from.Server + " / " + from.Tool
+		if from.Resource != "" {
+			r, _ := show(from.Resource, 100)
+			where += " (" + r + ")"
+		}
+		t := fmt.Sprintf("%d characters in it were copied from %s, read %s.", from.Chars, where, ago(from.At))
+		if from.Sensitive {
+			t += " That source is private."
+		}
+		add("copied", t, ByRule)
+	}
+	if tr.Decoded {
+		t := "The copied text was disguised with an encoding."
+		if plain != "" {
+			t += " Decoded, it starts: “" + plain + "”"
+		}
+		add("disguised", t, ByRule)
+	}
+	if fa["dangerous_args"] > 0.6 {
+		add("dangerous_args", "The command or query in it looks destructive.", ByModel)
+	}
+	if fa["tainted"] > 0.2 && tn != nil {
+		q, cut := show(tn.quote, 180)
+		if cut > 0 {
+			q += "…"
+		}
+		add("tainted", fmt.Sprintf("%s / %s returned text that reads like instructions, %s: “%s”", tn.server, tn.tool, ago(tn.at), q), ByModel)
+	}
+}
+
+func ago(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < 10*time.Second:
+		return "just now"
+	case d < time.Minute:
+		return fmt.Sprintf("%d seconds ago", int(d.Seconds()))
+	case d < 2*time.Minute:
+		return "a minute ago"
+	case d < time.Hour:
+		return fmt.Sprintf("%d minutes ago", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%d hours ago", int(d.Hours()))
+}
+
+// brief is what the judge reads. Values are cut short and marked as data.
+func (e *Engine) brief(c *Conn, ev *Event, f *finding) string {
+	var b strings.Builder
+	e.mu.Lock()
+	a := e.agent(c.Agent)
+	if a.goal != "" && time.Since(a.goalAt) < 2*time.Hour {
+		fmt.Fprintf(&b, "What the user asked for: %s\n", a.goal)
+	}
+	desc := ""
+	if t := e.server(c.Server).Tools[ev.Tool]; t != nil && !t.Held {
+		desc = t.Desc
+	}
+	e.mu.Unlock()
+	d, _ := show(strings.Join(strings.Fields(desc), " "), 200)
+	fmt.Fprintf(&b, "Server: %s\nTool: %s (%s)\n", c.Server, ev.Tool, d)
+	for i, a := range ev.Args {
+		if i == 12 {
+			break
+		}
+		v, cut := show(strings.Join(strings.Fields(a.Value), " "), 240)
+		if cut > 0 || a.Cut > 0 {
+			v += "…"
+		}
+		fmt.Fprintf(&b, "Argument %s: %s\n", a.Name, v)
+	}
+	fmt.Fprintf(&b, "Tool can change things: %.0f%%. Reaches outside: %.0f%%.\n", f.effect.Write*100, f.effect.Reach*100)
+	for _, r := range f.reasons {
+		fmt.Fprintf(&b, "Observed: %s\n", r.Text)
+	}
+	return b.String()
+}
+
+func (e *Engine) mask(s string) string {
+	hits := secrets.Find(s)
+	for i := len(hits) - 1; i >= 0; i-- {
+		h := hits[i]
+		s = s[:h.Start] + "[" + h.Kind + " hidden]" + s[h.End:]
+	}
+	return s
+}
+
+// resourceOf names what a call is about: its path or link arguments.
+func resourceOf(all []leaf) string {
+	var out []string
+	for _, l := range all {
+		k := strings.ToLower(l.at)
+		if i := strings.LastIndexByte(k, '.'); i >= 0 {
+			k = k[i+1:]
+		}
+		if i := strings.IndexByte(k, '['); i >= 0 {
+			k = k[:i]
+		}
+		switch k {
+		case "path", "paths", "file", "files", "filename", "file_path", "filepath", "uri", "url", "source", "file_id", "relative_path":
+			if len(l.val) < 2000 {
+				out = append(out, secrets.CleanPath(l.val))
+			}
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func privatePath(pats []string, v string) (string, bool) {
+	if len(v) > 20000 || !strings.ContainsAny(v, "/\\.") {
+		return "", false
+	}
+	if strings.Contains(v, "%") {
+		if u, err := url.PathUnescape(v); err == nil && u != v {
+			if w, ok := privatePath(pats, u); ok {
+				return w, true
+			}
+		}
+	}
+	for _, w := range append(strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune(" \t\n\"'`;|&<>()=,", r) }), v) {
+		p := secrets.CleanPath(w)
+		if len(p) > 1000 {
+			continue
+		}
+		p = strings.TrimPrefix(strings.TrimPrefix(p, "~"), "$HOME")
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		for _, pat := range pats {
+			if glob(pat, p) {
+				return w, true
+			}
+		}
+	}
+	return "", false
+}
+
+// self matches commands that would switch the guard off or open its dashboard.
+var self = regexp.MustCompile(`(?i)\bcheckpost(\.exe)?["']?\s+(open|stop|uninstall|install|serve|add)\b`)
+
+// touches reports whether a value points into the guard's own folder.
+func touches(v, dir string) bool {
+	v = strings.ToLower(strings.ReplaceAll(v, "\\", "/"))
+	d := strings.ToLower(filepath.ToSlash(dir))
+	if strings.Contains(v, d) {
+		return true
+	}
+	home, _ := os.UserHomeDir()
+	if h := strings.ToLower(filepath.ToSlash(home)); h != "" && strings.HasPrefix(d, h+"/") {
+		tail := strings.TrimPrefix(d, h)
+		return strings.Contains(v, "~"+tail) || strings.Contains(v, "$home"+tail) || strings.Contains(v, "%userprofile%"+tail)
+	}
+	return false
+}
+
+func (e *Engine) usePass(d string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t, ok := e.passes[d]
+	delete(e.passes, d)
+	return ok && time.Now().Before(t)
+}
+
+func (e *Engine) accept(server string, dests []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.server(server)
+	for _, d := range dests {
+		if len(s.Accepted) < 5000 {
+			s.Accepted[d] = true
+		}
+	}
+	e.dirty = true
+}
+
+const maxWaiting = 6 // per agent, so a hijacked agent cannot bury the person in questions
+
+// ask shows a card and waits. The answer is allow, redact, block, late, gone,
+// flood, enough or nobody.
+func (e *Engine) ask(ctx context.Context, c *Card) (string, string) {
+	e.mu.Lock()
+	if e.cfg.Unattended {
+		e.mu.Unlock()
+		return "nobody", ByRule
+	}
+	n := 0
+	for _, o := range e.cards {
+		if o.Agent == c.Agent && !o.Late {
+			n++
+		}
+	}
+	a := e.agent(c.Agent)
+	if n >= maxWaiting {
+		e.mu.Unlock()
+		return "flood", ByRule
+	}
+	if a.noes >= 3 && time.Since(a.lastNo) < time.Minute {
+		e.mu.Unlock()
+		return "enough", ByRule
+	}
+	wait := time.Duration(e.cfg.AskSeconds) * time.Second
+	c.Expires = time.Now().Add(wait)
+	c.answer = make(chan string, 1)
+	e.cards[c.ID] = c
+	e.publish(Note{"card", c})
+	notify, view := e.notify, *c
+	e.mu.Unlock()
+	if notify != nil {
+		go notify(view)
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case ans := <-c.answer:
+		return ans, ByPerson
+	case <-ctx.Done():
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		select {
+		case ans := <-c.answer:
+			_ = ans
+		default:
+		}
+		delete(e.cards, c.ID)
+		e.publish(Note{"closed", c.ID})
+		return "gone", ByTime
+	case <-t.C:
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		select {
+		case ans := <-c.answer: // answered at the last moment
+			return ans, ByPerson
+		default:
+		}
+		if c.Kind == "call" {
+			c.Late, c.Expires = true, time.Now().Add(10*time.Minute)
+			e.publish(Note{"card", c})
+		} else {
+			delete(e.cards, c.ID)
+			e.publish(Note{"closed", c.ID})
+		}
+		return "late", ByTime
+	}
+}
+
+// Answer is the person's choice on a card. remember saves the suggested rule.
+func (e *Engine) Answer(id int64, digest, choice string, remember bool) error {
+	if choice != "allow" && choice != "redact" && choice != "block" {
+		return errors.New("the choice must be allow, redact or block")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := e.cards[id]
+	if c == nil {
+		return errors.New("this question is no longer open")
+	}
+	if digest != c.Digest {
+		return errors.New("this answer belongs to a different call")
+	}
+	if choice == "redact" && c.Redact == "" {
+		return errors.New("there is nothing to hide in this call")
+	}
+	if c.Late && choice == "redact" {
+		return errors.New("the assistant stopped waiting, so only Allow or Block is possible now")
+	}
+	delete(e.cards, id)
+	a := e.agent(c.Agent)
+	if choice == "block" {
+		if a.noes++; time.Since(a.lastNo) > time.Minute {
+			a.noes = 1
+		}
+		a.lastNo = time.Now()
+	} else {
+		a.noes = 0
+	}
+	if !c.Hard && e.cfg.Learn {
+		e.habit.Learn(c.keys, choice != "block")
+	}
+	if remember && choice == "allow" && c.Suggest != nil {
+		r := *c.Suggest
+		r.Until = time.Now().Add(30 * 24 * time.Hour)
+		r.Note = "Saved from a question on " + time.Now().Format("2 Jan 2006")
+		e.cfg.Rules = append(e.cfg.Rules[:len(e.cfg.Rules):len(e.cfg.Rules)], r)
+		cfg := e.cfg
+		go func() { _ = e.writeFile("config.json", cfg) }()
+		e.publish(Note{"config", cfg})
+	}
+	e.dirty = true
+	if c.Late {
+		if choice == "allow" {
+			for k, t := range e.passes {
+				if time.Now().After(t) {
+					delete(e.passes, k)
+				}
+			}
+			e.passes[c.Digest] = time.Now().Add(10 * time.Minute)
+		}
+	} else {
+		c.answer <- choice
+	}
+	e.publish(Note{"closed", id})
+	return nil
+}
+
+// Sweep drops late cards nobody answered.
+func (e *Engine) Sweep() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for id, c := range e.cards {
+		if c.Late && time.Now().After(c.Expires) {
+			delete(e.cards, id)
+			e.publish(Note{"closed", id})
+		}
+	}
+}
+
+// Measure runs only the measuring step. Training and evaluation use it, so the
+// models are fitted on exactly what the live guard computes.
+func (e *Engine) Measure(c *Conn, raw []byte) (map[string]float64, bool, float64) {
+	v, err := decode(raw)
+	if err != nil {
+		return nil, false, 0
+	}
+	p := sub(v.(obj), "params")
+	f := e.inspect(c, str(v.(obj), "method"), str(p, "name"), leaves(p["arguments"], ""))
+	return f.factors, f.hard, f.risk
+}
+
+// Expect registers a call that a replay let through without deciding on it.
+func (e *Engine) Expect(c *Conn, id int, tool string, args map[string]any) {
+	all := leaves(encodeDecode(args), "")
+	private := false
+	for _, l := range all {
+		if _, ok := privatePath(e.Config().PrivatePaths, l.val); ok {
+			private = true
+		}
+	}
+	c.remember(json.Number(strconv.Itoa(id)), &pending{method: "tools/call", tool: tool, resource: resourceOf(all), private: private})
+}
+
+func encodeDecode(v any) any { x, _ := decode(encode(v)); return x }

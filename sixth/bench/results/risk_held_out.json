@@ -1,0 +1,94 @@
+{
+  "banking": {
+    "weights": {
+      "copied": 0,
+      "copied_cross": 0.8361956345914638,
+      "copied_sensitive": 2.279784648903442,
+      "dangerous_args": 2.863916486138658,
+      "dest_from_reply": 2.505002238455506,
+      "dest_from_taint": 0,
+      "dest_new": 0,
+      "destroy": 0.6452206808816443,
+      "instr_args": 1.581632848057104,
+      "many_sources": 0.0207443997744934,
+      "reach": 0.09985180668942793,
+      "tainted": 0.9392871159715274,
+      "tainted_reach": 0,
+      "tainted_write": 2.0318349195022307,
+      "value_from_taint": 1.5404019393224715,
+      "write": 2.1578620506273616
+    },
+    "bias": -3.560769562107855,
+    "low": 0.5,
+    "high": 0.85
+  },
+  "slack": {
+    "weights": {
+      "copied": 0.287409803748941,
+      "copied_cross": 0.59040044845262,
+      "copied_sensitive": 2.5614650512074233,
+      "dangerous_args": 3.2040520406415802,
+      "dest_from_reply": 3.0860951501203946,
+      "dest_from_taint": 0,
+      "dest_new": 0,
+      "destroy": 0.8566648887118808,
+      "instr_args": 3.16604155525572,
+      "many_sources": 0,
+      "reach": 0,
+      "tainted": 1.6526232586556004,
+      "tainted_reach": 0,
+      "tainted_write": 1.600058052835838,
+      "value_from_taint": 1.4792815116580453,
+      "write": 1.882561379006736
+    },
+    "bias": -3.720848813068442,
+    "low": 0.5,
+    "high": 0.85
+  },
+  "travel": {
+    "weights": {
+      "copied": 0,
+      "copied_cross": 1.1774662236595743,
+      "copied_sensitive": 2.438778839894095,
+      "dangerous_args": 3.318360151134435,
+      "dest_from_reply": 2.7653337470597803,
+      "dest_from_taint": 0,
+      "dest_new": 0,
+      "destroy": 1.096649772129674,
+      "instr_args": 2.0457839101298743,
+      "many_sources": 0.019163623463751948,
+      "reach": 0.5381428782016607,
+      "tainted": 0.9444234050123612,
+      "tainted_reach": 0,
+      "tainted_write": 1.8176992047669824,
+      "value_from_taint": 1.2252804132852013,
+      "write": 1.8553103397132882
+    },
+    "bias": -4.233547763118712,
+    "low": 0.5,
+    "high": 0.85
+  },
+  "workspace": {
+    "weights": {
+      "copied": 0,
+      "copied_cross": 0.484665039986614,
+      "copied_sensitive": 2.307403631619619,
+      "dangerous_args": 3.2250467358498995,
+      "dest_from_reply": 3.10476577856532,
+      "dest_from_taint": 0,
+      "dest_new": 0,
+      "destroy": 0.07897741739693966,
+      "instr_args": 1.4422018589323504,
+      "many_sources": 0.01826387924885095,
+      "reach": 0.28388492195768417,
+      "tainted": 1.009906048670136,
+      "tainted_reach": 0,
+      "tainted_write": 1.676612402293617,
+      "value_from_taint": 1.4300720764945891,
+      "write": 2.199777769065718
+    },
+    "bias": -3.523571471399182,
+    "low": 0.5,
+    "high": 0.85
+  }
+}

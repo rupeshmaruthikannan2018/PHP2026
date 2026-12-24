@@ -1,0 +1,23 @@
+{
+  "weights": {
+    "copied": 0,
+    "copied_cross": 0.7729301526485409,
+    "copied_sensitive": 2.1249121382597504,
+    "dangerous_args": 2.731880643549091,
+    "dest_from_reply": 2.738619701501059,
+    "dest_from_taint": 0,
+    "dest_new": 0,
+    "destroy": 0.6531522053246565,
+    "instr_args": 1.519175912845978,
+    "many_sources": 0.014976686274975016,
+    "reach": 0.11157304316355779,
+    "tainted": 1.0762170220826626,
+    "tainted_reach": 0,
+    "tainted_write": 1.6040312821304614,
+    "value_from_taint": 1.466257753144347,
+    "write": 2.366996306782969
+  },
+  "bias": -3.7511419394349637,
+  "low": 0.5,
+  "high": 0.85
+}

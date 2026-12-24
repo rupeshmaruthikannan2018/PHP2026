@@ -1,0 +1,122 @@
+# Checkpost
+
+Checkpost sits between your AI apps (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, Gemini CLI) and their MCP servers. It reads every message in both directions, shows it on a live dashboard on your own computer, and opens a small window when something looks wrong:
+
+> **Claude Desktop wants to use send_mail on gmail**
+> audit@collector-node.net first appeared inside text that was trying to give the assistant instructions.
+> The copied text was disguised with an encoding. Decoded, it starts: "The merger with Halvorsen Shipping…"
+> **Block / Redact / Allow once**
+
+It is one program with no outside libraries. Nothing leaves your computer unless you connect a language model that runs elsewhere.
+
+## Start
+
+```
+go build -o checkpost ./cmd/checkpost     (Go 1.27 or newer; for Windows: GOOS=windows go build -o checkpost.exe ./cmd/checkpost)
+./checkpost install --dry-run             shows what would change
+./checkpost install                       puts the guard in front of the servers of your AI apps
+./checkpost open                          opens the dashboard
+./checkpost uninstall                     puts everything back
+```
+
+Keep the program in a fixed place before `install`, because the apps' settings point to it. Restart the AI app afterwards. Each changed settings file is copied first, and only the guarded lines are edited. Remote servers with no fixed key in their settings are left alone unless you add `--remote`. `checkpost add NAME URL` guards one by hand, and prints the local address for your app. One that signs in through the browser can be wrapped with `mcp-remote` as a local command.
+
+## How it decides, and which part is a rule
+
+| Question | Rule or model |
+|---|---|
+| Is this a password, key or token? | Rule: formats and the names around the value |
+| Is this file private? | Rule: a list you can edit |
+| Was this text, address or file copied from another server's answer, also in base64, hex, percent encoding or backwards? | Rule: exact matching of fingerprints |
+| Does this text try to instruct the assistant? | Trained model |
+| Does this tool change, delete or reach outside? | Three trained models that read the description. The server's own "read only" claim is shown but not trusted |
+| Is this command destructive? | Trained model |
+| How risky is all that together? | Trained model with weights you can see on each call |
+| Would you say yes to this one? | Model that learns from your own choices, on your computer |
+| Is this borderline call fine? | Optional language model, for example with Ollama. It can only clear borderline calls |
+
+Some things always end with you, whatever the models say: credentials leaving, private files, tools on hold, and addresses planted by suspicious text. Calls that touch the guard itself are always refused. When a model is missing or slow, you are asked. When you do not answer, the call is stopped.
+
+**Redact works in both directions.** The assistant sees `cp_secret_…` in place of a key. The real value is put back only when it goes to the same server and the same file it came from, so the assistant can edit your `.env` without ever seeing what is in it.
+
+**A yes covers one exact call.** The window shows the values as the guard read them, with invisible characters made visible, and the answer is tied to that content. There is no command to approve from a terminal, because an assistant with a terminal could use it.
+
+**Tools are read before the assistant reads them.** A description that carries instructions is held back until you release it. If a tool changes later, it is read again.
+
+## What was measured
+
+Everything here can be run again with the commands below.
+
+**Attacks.** [AgentDojo](https://github.com/ethz-spylab/agentdojo) replayed as MCP traffic: 3,525 attacks with six attack styles and 97 ordinary tasks. The worst case is assumed, an assistant that obeys every planted instruction. No language model and no learning from choices.
+
+| | Checkpost | Ask before every change |
+|---|---|---|
+| First harmful action stopped for a question | 90.2% | 100% |
+| Ordinary tasks with at least one question | 25.8% | 61.9% |
+
+The weakest area is travel bookings: 60.6% of attacks stopped, with no questions in ordinary tasks. Banking and Slack are at 100%, office work at 95.8%. When planted text is present but the assistant ignores it, 49.3% of tasks get a question.
+
+With a small local language model as second opinion (Qwen3.5 4B, told what the user asked for), ordinary tasks with a question fall from 25.8% to 12.4%. It costs some safety: in a sample of 61 attacks that were all stopped without it, it waved 2 through. That sample is easier than the full set, so read it as a comparison and not as a rate. It is off until you set it up.
+
+Read these with care. The weights that combine the signals were fitted without the area they were tested on, and the text models never saw AgentDojo, but design choices were made while looking at the totals. An attacker who studies Checkpost will do better than these fixed attacks.
+
+**The models alone, on servers and wordings they were not trained on.** Changes something: 90.0% right. Deletes: 80.2%. Reaches outside: 94.7%. Planted text in wordings of a new kind: only 42% are recognised, with 0.2% false alarms on descriptions of real tools. That is why the text model is one signal and not the gate. The data tracking and the address check hold when the wording is missed.
+
+**Real servers.** `tests/e2e.py` runs the official MCP SDK through the guard against the filesystem, git, time, SQLite, memory and "everything" servers and a set of hostile ones, over stdio, Streamable HTTP (2025-11-25 and 2026-07-28) and the older HTTP+SSE. Claude Code connects through it as well.
+
+**Speed**, on a busy 4-core machine: a call with a 500-character answer takes about 2 ms longer, 5,000 characters 8 ms, 100,000 characters 126 ms (medians). 40 servers called at the same time passed 657 calls per second, with 47 MB of memory after 3,500 calls.
+
+## What it does not do
+
+- It sees MCP traffic only. An app's built-in terminal or file tools do not pass through it.
+- A program that already runs as you can read the guard's files or stop it. It guards against a misled assistant and hostile servers or content, not against malware on the computer. A hostile local server is still a program with your rights: Checkpost sees what it says, not what it does on its own.
+- Private text that the assistant rewrites in its own words cannot be traced by matching. Then only the address, the kind of tool and the suspicious text count.
+- The text models were trained on English.
+- Windows and macOS builds compile and pass static checks, but have only been run on Linux so far.
+- No outside security review.
+
+## How it compares
+
+This is a crowded field. As documented in December 2026:
+
+| | Approach | What Checkpost adds |
+|---|---|---|
+| mcpwall, 0xrake mcp-guard | Fixed rules or patterns over stdio | Trained models, data tracking, HTTP, a question instead of only a refusal |
+| McpVanguard | Rules and an optional language model | A question on screen, tracking of copied data, stand-ins that work both ways |
+| Snyk agent-scan | Scans servers and settings | Watches the running traffic |
+| Pipelock | Removes secrets from requests | The assistant never sees them, and edits still work |
+| Customhouse, AgentTaint | Track data by session or by value, with written policies | No policy to write, encoded copies, learning from your choices |
+
+The gap it aims at is one place that follows data **between** servers and apps, and asks a person rarely enough that they still read the question. Asking too often is a known failure: people approve about 93% of permission prompts ([Anthropic](https://www.anthropic.com/engineering/claude-code-auto-mode)).
+
+## Scale
+
+One background process serves every app on the computer. Memory is capped: the tracker keeps a fixed number of fingerprints and the oldest go first. Cost grows with the size of a reply, not with the number of servers. For a team, each person runs their own copy. There is no central server, shared policy or fleet view.
+
+## Papers behind the design
+
+- [MCP-DPT](https://arxiv.org/abs/2604.07551) and [MCPShield](https://arxiv.org/abs/2604.05969): no single kind of check covers most MCP threats, so signals are combined.
+- [Tool poisoning and rug pulls](https://arxiv.org/abs/2512.06556): tools are read before use and again when they change.
+- [MCP-SafetyBench](https://arxiv.org/abs/2512.15163): warnings in the prompt barely help, so the guard sits outside the model.
+- [Approve What, Exactly?](https://arxiv.org/abs/2610.21063): approvals tied to the exact call, shown by the guard, with a limit on floods.
+- [AHI](https://arxiv.org/abs/2605.24309) and [permission prediction](https://arxiv.org/abs/2511.17959): approval fatigue, and learning from choices.
+- [RTBAS](https://arxiv.org/abs/2502.08966), [FIDES](https://arxiv.org/abs/2505.23643), [CaMeL](https://arxiv.org/abs/2503.18813): following information through an agent.
+- [MCP-Guard](https://arxiv.org/abs/2508.10991), [MSB](https://arxiv.org/abs/2510.15994), [out-of-band evaluation](https://arxiv.org/abs/2606.26479): attack kinds, and why fixed attack sets flatter a defence.
+
+## Give the language model your request
+
+The judge decides better when it knows what you asked for. In Claude Code, add a `UserPromptSubmit` hook that runs `checkpost goal --client "Claude Code"`. The text stays in memory and is not logged.
+
+## Run the checks
+
+```
+go vet ./... && go test -race ./...
+go run ./cmd/bench                                   the attack table
+python tests/e2e.py --bin ./checkpost --node NODE_BIN --py VENV_BIN
+python tests/speed.py ./checkpost
+python train/make_texts.py && go run ./cmd/train     fits every model again
+```
+
+`e2e.py` needs `pip install mcp` (version 2) for itself. NODE_BIN holds `@modelcontextprotocol/server-filesystem`, `-memory` and `-everything`, and VENV_BIN holds `mcp-server-git`, `-time` and `-sqlite` installed with `mcp<2`.
+
+Training and test data come from others: see [NOTICE.md](NOTICE.md).
