@@ -118,7 +118,7 @@ def _launcher(folder: Path) -> Path:
 
 def manifest(kind: str, launcher: Path) -> dict:
     allowed = {"allowed_origins": [f"chrome-extension://{CHROMIUM_ID}/"]} if kind == "chromium" else {"allowed_extensions": [FIREFOX_ID]}
-    return {"name": NAME, "description": "Starts and pairs Safe Portal Agent", "path": str(launcher), "type": "stdio", **allowed}
+    return {"name": NAME, "description": "Starts and pairs Safe Web Agent", "path": str(launcher), "type": "stdio", **allowed}
 
 
 def install(folder: Path, remove: bool = False) -> list[str]:

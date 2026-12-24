@@ -39,6 +39,11 @@ def resolve(obs: Observation, target: TargetSemantic) -> int:
     hits = [(i, e) for i, e in shown if _norm(e.name) == name]
     if not hits:
         hits = [(i, e) for i, e in shown if name in _norm(e.name)]
+    if not hits and within:
+        # A model may copy the text of the whole row, or one that was cut short. One clear match is enough.
+        near = set(within.split())
+        close = [(i, e) for i, e in enumerate(obs.elements) if e.state != "hidden" and e.role == target.role and _norm(e.name) == name]
+        hits = [(i, e) for i, e in close if len(near & set(_norm(f"{e.item} {e.scope} {e.name}").split())) >= 0.7 * len(near)]
     if not hits:
         if any(e.state == "hidden" and _norm(e.name) == name for e in obs.elements):
             raise NotUsable("that control is hidden from the student")

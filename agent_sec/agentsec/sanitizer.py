@@ -257,6 +257,7 @@ class Sanitizer:
             return e.model_copy(
                 update={
                     "name": self._clean(e.name, "element", found),
+                    "item": self._clean(e.item, "element", found),
                     "scope": " | ".join(self._clean(p, "element", found) for p in e.scope.split(" | ")),
                     "value": None if e.value is None or e.input_type == "password" else self._clean(e.value, "field", found),
                     "options": [self._clean(o, "option", found) for o in e.options],
@@ -321,6 +322,14 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def with_earlier(obs: Observation, entries: list[str], limit: int = 5000) -> Observation:
+    """The same page, with entries from other pages of the site. They stay inside the wrapper, like everything a page said."""
+    if not entries:
+        return obs
+    note = "ENTRIES READ ON OTHER PAGES OF THIS SITE:\n" + _cut("\n".join(f"  {e}" for e in entries), limit)
+    return obs.model_copy(update={"prompt_safe_view": f"{obs.prompt_safe_view.removesuffix(CLOSE_TAG)}{note}\n{CLOSE_TAG}"})
+
+
 def render(obs: Observation, limit: int = 14000) -> str:
     lines = [f"PAGE TITLE: {_cut(obs.title, 120)}"]
     if obs.injection_flags:
@@ -335,7 +344,7 @@ def render(obs: Observation, limit: int = 14000) -> str:
         if e.value:
             line += f" | value: {_cut(e.value, 120)}"
         if e.options:
-            line += f" | options: {'; '.join(e.options[:30])}"
+            line += f" | options: {_cut('; '.join(e.options[:30]), 400)}"
         if e.attachment:
             line += " | downloads a file"
         if e.state == "disabled":

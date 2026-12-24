@@ -40,6 +40,7 @@ class Driver(abc.ABC):
         self.verify_token: VerifyToken = _no_gate
         self.portal_url = ""
         self.origin = ""
+        self.linger = 0.0  # seconds that a page's scripts get to send an approved change
         self.base = ""  # every page of the portal starts with this
 
     def label(self) -> str:
@@ -124,7 +125,7 @@ class Firewall:
             ok = (same or not is_document) and (self.writes_open or not acts)
         else:
             ok = same and self.writes_open
-        if not ok:
+        if not ok and (same or is_document):  # beacons to other sites are dropped without a word
             self.blocked.append(f"{method.upper()} {p.path or '/'}")
         return ok
 
@@ -230,6 +231,12 @@ class BrowserDriver(Driver):
         at = self._check(await self._call({"cmd": "point", "target": self._target(target)}))
         await self.page.click(at["x"], at["y"])
 
+    async def _press(self, target: Element) -> None:
+        if target.enter:
+            self._check(await self._call({"cmd": "enter", "target": self._target(target)}))
+        else:
+            await self._click(target)
+
     async def execute_read_only(self, action: str, target: Element | None, value: str | None) -> str:
         if action == "observe" or target is None:
             return "ok"
@@ -244,7 +251,7 @@ class BrowserDriver(Driver):
         if target.role == "link" and target.href.startswith("http") and not target.href.startswith(self.base):
             raise DriverError("that link leaves the portal")
         blocked = len(self.net.blocked)
-        await self._click(target)
+        await self._press(target)
         try:
             await self._settle()
             here = (await self._call({"cmd": "ready"}))["url"]
@@ -270,8 +277,9 @@ class BrowserDriver(Driver):
     async def _send(self, target: Element) -> None:
         await self.writes(True)
         try:
-            await self._click(target)
+            await self._press(target)
             await self._settle()
+            await asyncio.sleep(self.linger)
         finally:
             await self.writes(False)
 

@@ -107,7 +107,7 @@
         if (node.data.trim() && !hidden(node.parentElement)) out.push(node.data);
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || node === exclude) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || node === exclude || (exclude === "buttons" && node.matches("button,[role='button']")) || (exclude === "controls" && node.matches("a,button,[role='button']"))) return;
       if (node.tagName === "SELECT" || node.tagName === "TEXTAREA") return;
       out.push(" ");
       node.childNodes.forEach(walk);
@@ -146,7 +146,7 @@
     if (isField) {
       if (/^(submit|button|reset)$/.test(el.type)) return clean(el.value) || aria || el.type;
       const labels = clean([...(el.labels || [])].map((l) => visibleText(l, hidden, el)).join(" "));
-      return cut(by || labels || aria || clean(el.placeholder) || clean(el.title) || clean(el.alt), 200);
+      return cut(by || labels || aria || clean(el.placeholder) || clean(el.title) || clean(el.alt) || clean((el.name || el.id || "").replace(/[-_.[\]]+/g, " ")), 200);
     }
     // What the person can read wins. A differing aria-label is shown beside it,
     // so a control cannot look like one thing and announce itself as another.
@@ -162,15 +162,15 @@
     return clean([...tr.children].map((c) => visibleText(c, hidden, exclude)).filter(Boolean).join(" | "));
   }
 
-  function scopeOf(el, hidden) {
+  function scopeOf(el, hidden, boxes) {
     for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
       const role = n.getAttribute("role");
       if (n.tagName === "TR" || role === "row") {
         const t = rowText(n, hidden, el);
         if (t) return cut(t, 240);
-      } else if (/^(LI|ARTICLE)$/.test(n.tagName) || role === "listitem") {
-        const t = visibleText(n, hidden, el);
-        if (t) return cut(t, 240);
+      } else if (/^(LI|ARTICLE)$/.test(n.tagName) || role === "listitem" || boxes.has(n)) {
+        const t = visibleText(n, hidden, "buttons");
+        if (t && t !== visibleText(el, hidden)) return cut(t, 240);
       } else if (/^(FIELDSET|SECTION|FORM|DIALOG|DIV)$/.test(n.tagName)) {
         const h = n.querySelector(HEADING);
         const t = h ? visibleText(h, hidden) : clean(n.getAttribute("aria-label"));
@@ -179,6 +179,17 @@
           return cut(all && all.length <= 200 ? all : t, 240);
         }
       }
+    }
+    return "";
+  }
+
+  /** What a control is about: its card, or the heading of its part of the page. Table rows are named by their columns instead. */
+  function itemOf(el, hidden, boxes) {
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      if (n.tagName === "TR") return "";
+      if (boxes.has(n)) return cut(titleOf(n, hidden), 200);
+      const h = n.querySelector(HEADING);
+      if (h && !hidden(h)) return cut(visibleText(h, hidden), 200);
     }
     return "";
   }
@@ -208,21 +219,35 @@
     return el.value;
   }
 
-  function collect(hidden) {
+  function collect(hidden, lists = cards(hidden)) {
+    const boxes = new Set(lists.flat());
     const forms = [...document.forms];
     const list = [];
     for (const node of document.querySelectorAll(CONTROLS)) {
       const role = roleOf(node);
       if (!role) continue;
-      const why = hidden(node, !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) && !!clean(node.textContent) && !node.children.length);
+      // Sites draw their own ticks and stars over a hidden field. Its label is what a person sees and clicks.
+      const styled = node.tagName === "SELECT" || node.type === "checkbox" || node.type === "radio";
+      const hand = styled && !node.disabled && hidden(node, false) ? [...(node.labels || [])].find((l) => !hidden(l) && clean(l.textContent)) : null;
+      const why = hand ? "" : hidden(node, !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) && !!clean(node.textContent) && !node.children.length);
       const name = why ? cut(clean(node.textContent) || clean(node.getAttribute("aria-label")) || clean(node.value), 200) : nameOf(node, hidden);
       list.push({
         node,
+        hand,
         role,
         name,
-        scope: why ? "" : scopeOf(node, hidden),
+        scope: why ? "" : scopeOf(node, hidden, boxes),
+        item: why ? "" : itemOf(node, hidden, boxes),
         state: why ? "hidden" : node.disabled || node.getAttribute("aria-disabled") === "true" ? "disabled" : "visible",
       });
+    }
+    // A picture and a title often link to the same page. One of them is enough.
+    const links = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      const key = e.state === "visible" && e.node.tagName === "A" ? JSON.stringify([e.role, e.name, e.scope, e.node.href]) : "";
+      if (key && links.has(key)) list.splice(i--, 1);
+      links.add(key);
     }
     list.forEach((e) => {
       e.form = e.node.form ? String(forms.indexOf(e.node.form) + 1) : "";
@@ -234,6 +259,7 @@
     role: e.role,
     name: e.name,
     scope: e.scope,
+    item: e.state === "hidden" ? "" : e.item,
     state: e.state,
     value: e.state === "hidden" ? null : valueOf(e.node),
     options: e.node.tagName === "SELECT" ? [...e.node.options].slice(0, 60).map((o) => clean(o.textContent)) : [],
@@ -257,7 +283,53 @@
     return best ? visibleText(best, hidden) : "";
   }
 
-  function tables(hidden) {
+  /** The words that name a card: its heading, a link, or its first line. */
+  function titleOf(card, hidden) {
+    const named = [...card.querySelectorAll(`${HEADING},a[href],strong,b`)].find((n) => !hidden(n) && clean(n.textContent));
+    if (named) return visibleText(named, hidden);
+    const first = [...card.querySelectorAll("*")].find((n) => !n.children.length && !n.matches(CONTROLS) && clean(n.textContent) && !hidden(n));
+    return first ? visibleText(first, hidden) : visibleText(card, hidden);
+  }
+
+  /**
+   * Lists drawn as repeated blocks, such as product tiles or cart lines. An entry has something to
+   * read besides its controls. Menus, and blocks that hold smaller entries, are left out.
+   */
+  function cards(hidden) {
+    const kin = new Map();
+    for (const n of document.querySelectorAll("li,article,[role='listitem'],div,section")) {
+      if (n.closest("nav,header,footer,table,dl,[role='navigation'],[role='menu']") || n.querySelector("table,dl")) continue;
+      if (!n.querySelector("a[href],button,input,select,[role='button']") && !/^(LI|ARTICLE)$/.test(n.tagName)) continue;
+      const kind = `${n.tagName}.${n.className}`;
+      if (!kin.has(n.parentElement)) kin.set(n.parentElement, new Map());
+      const same = kin.get(n.parentElement);
+      same.set(kind, [...(same.get(kind) || []), n]);
+    }
+    const found = [];
+    for (const same of kin.values())
+      for (const [kind, list] of same) {
+        const entry = /^(LI|ARTICLE)\./.test(kind) || /item|product|card|tile|line|entry|row/i.test(kind);
+        if (list.length < 2 && !entry) continue;
+        const good = list.filter((n) => !hidden(n, false) && visibleText(n, hidden).length > 2 && !(n.children.length === 1 && n.firstElementChild.matches("a,button")) && (list.length > 1 || visibleText(n, hidden, "controls")));
+        if (good.length) found.push(Object.assign(good, { sure: list.length > 1 || /^(LI|ARTICLE)\./.test(kind) }));
+      }
+    // One block that only its class name marks as an entry counts when nothing better holds it or lies in it.
+    const sure = found.filter((l) => l.sure).flat();
+    for (let i = found.length - 1; i >= 0; i--)
+      if (!found[i].sure && sure.some((n) => n.contains(found[i][0]) || found[i][0].contains(n))) found.splice(i, 1);
+    const all = new Set(found.flat());
+    const words = (n) => visibleText(n, hidden);
+    for (const n of [...all]) {
+      let up = n.parentElement;
+      while (up && !all.has(up)) up = up.parentElement;
+      if (up && words(up) === words(n)) all.delete(n); // <li><article>…</article></li> is one entry
+    }
+    const outer = new Set(found.flat().filter((n) => !all.has(n)));
+    for (const n of all) for (let up = n.parentElement; up; up = up.parentElement) if (all.has(up)) outer.add(up);
+    return found.map((list) => list.filter((n) => !outer.has(n))).filter((list) => list.length);
+  }
+
+  function tables(hidden, lists) {
     const out = [];
     for (const t of document.querySelectorAll("table")) {
       if (hidden(t, false)) continue;
@@ -292,6 +364,10 @@
         rows: list.map((x) => headers.map((h) => x.rec[h] || "")),
       });
     }
+    for (const list of lists) {
+      const rows = list.slice(0, 200).map((n) => [cut(titleOf(n, hidden), 200), cut(visibleText(n, hidden, "buttons"), 300)]);
+      out.push({ title: titleBefore(list[0], hidden), headers: ["entry", "details"], rows });
+    }
     return out;
   }
 
@@ -299,7 +375,13 @@
 
   function snapshot() {
     const hidden = makeHiddenCheck();
-    const els = collect(hidden);
+    const lists = cards(hidden);
+    const els = collect(hidden, lists);
+    const listed = new Set(lists.flat().filter((n) => visibleText(n, hidden).length <= 300)); // complete in `tables`
+    const inList = (n) => {
+      for (; n; n = n.parentElement) if (listed.has(n)) return true;
+      return false;
+    };
     const visible = new Map();
     const concealed = new Map();
     const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
@@ -307,7 +389,7 @@
       const p = n.parentElement;
       if (!p || !n.data.trim() || SKIP.has(p.tagName) || p.closest("script,style,noscript,template,select,textarea")) continue;
       const why = hidden(p);
-      if (!why && p.closest("table,dl")) continue; // reported in `tables`
+      if (!why && (p.closest("table,dl") || inList(p))) continue; // reported in `tables`
       let block = p;
       while (block.parentElement && /^(inline|contents)/.test(getComputedStyle(block).display)) block = block.parentElement;
       const bucket = why ? concealed : visible;
@@ -323,7 +405,7 @@
       status: (nav && nav.responseStatus) || 0,
       elements: els.slice(0, 400).map(publicElement),
       text_blocks: [...visible.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 300),
-      tables: tables(hidden).slice(0, 30),
+      tables: tables(hidden, lists).slice(0, 30),
       hidden_content: [...concealed.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 100),
       login_required: passwords.length === 1,
     };
@@ -339,9 +421,8 @@
   }
 
   function describe(e, all) {
-    const fields = e.form
-      ? all.filter((x) => x.form === e.form && x.node.type !== "password" && valueOf(x.node) !== null).map((x) => [x.name, valueOf(x.node)])
-      : [];
+    const mine = (x) => (e.form || x.form ? x.form === e.form : e.item && x.item === e.item);
+    const fields = all.filter((x) => mine(x) && x.node.type !== "password" && valueOf(x.node) !== null).map((x) => [x.name, valueOf(x.node)]);
     return { ...publicElement(e), fields };
   }
 
@@ -404,15 +485,15 @@
     point(c) {
       const f = only(c.target);
       if (f.error) return f;
-      const p = pointAt(f.hit.node);
-      if (!p.error) arm(f.hit.node);
+      const p = pointAt(f.hit.hand || f.hit.node);
+      if (!p.error) arm(f.hit.hand || f.hit.node);
       return p;
     },
 
     activate(c) {
       const f = only(c.target);
       if (f.error) return f;
-      const p = pointAt(f.hit.node);
+      const p = pointAt(f.hit.hand || f.hit.node);
       if (p.error) return p;
       f.hit.node.click();
       return { ok: true };
@@ -426,6 +507,25 @@
       f.hit.node.focus();
       setValue(f.hit.node, c.value);
       return f.hit.node.value === c.value ? { ok: true } : { error: "value_rejected" };
+    },
+
+    /** What Enter does in a text field: tell the page's scripts, then send the form unless they said no. */
+    enter(c) {
+      const f = only(c.target);
+      if (f.error) return f;
+      const node = f.hit.node;
+      if (f.hit.role !== "textbox") return { error: "not_a_textbox" };
+      if (node.form && node.form.target) node.form.target = "_self";
+      node.focus();
+      const key = (type) => node.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true }));
+      const goOn = key("keydown") && key("keypress");
+      if (goOn && node.form && node.tagName === "INPUT") {
+        const button = [...node.form.elements].find((b) => formMethod(b) && !b.disabled);
+        if (button) node.form.requestSubmit(button);
+        else node.form.requestSubmit();
+      }
+      if (node.isConnected) key("keyup");
+      return { ok: true };
     },
 
     choose(c) {

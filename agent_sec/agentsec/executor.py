@@ -20,13 +20,17 @@ def page_state(raw: Observation, index: int | None) -> str:
     fields = [
         [x.name, x.value]
         for x in raw.elements
-        if e.form and x.form == e.form and x.state != "hidden" and x.input_type != "password" and x.value is not None
+        if x.belongs_with(e) and x.state != "hidden" and x.input_type != "password" and x.value is not None
     ]
     return _state(e.role, e.name, e.scope, e.state, e.href, e.submits, fields)
 
 
 def _state(role: str, name: str, scope: str, state: str, href: str, submits: str, fields: list) -> str:
     return canonical_hash([role, name, scope, state, href, submits, [list(f) for f in fields]])
+
+
+def _aim(step: StepProposal, target: Element | None) -> Element | None:
+    return target.model_copy(update={"enter": True}) if target and step.parameters.action == "enter" else target
 
 
 class Executor:
@@ -36,7 +40,7 @@ class Executor:
     async def read_only(self, step: StepProposal, decision: Decision, target: Element | None) -> str:
         if not decision.allowed or decision.action_type is not ActionType.READ_ONLY:
             raise PermissionError("not an approved read-only step")
-        return await self.driver.execute_read_only(step.parameters.action, target, step.parameters.value)
+        return await self.driver.execute_read_only(step.parameters.action, _aim(step, target), step.parameters.value)
 
     async def irreversible(self, step: StepProposal, decision: Decision, target: Element, obs: Observation, clean: Element, state: str) -> None:
         """Mint, re-check, burn, send once. There is no retry on any path."""
@@ -54,4 +58,4 @@ class Executor:
         self.gate.check_token(token, action)
         self.journal.burn(action.run_id, action.step_id, token.nonce, action.action_hash)
         self.gate.mark_done(clean, obs)
-        await self.driver.execute_irreversible(action, target, token)
+        await self.driver.execute_irreversible(action, _aim(step, target), token)

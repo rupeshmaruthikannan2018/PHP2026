@@ -36,6 +36,8 @@ input, textarea, select { width: 100%; padding: 8px 10px; background: var(--rais
 select { height: 40px; }
 input { height: 40px; }
 textarea { resize: vertical; }
+#ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+#ideas button { padding: 5px 10px; font-size: 13px; text-align: left; color: var(--soft); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
 button { padding: 9px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
 button:hover { border-color: var(--soft); }
@@ -57,6 +59,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 #steps li[data-kind="blocked"]::before { background: none; border: 2px solid var(--stop); }
 #steps small { display: block; color: var(--soft); font-size: 13px; }
 #steps li[data-kind="blocked"] small { color: var(--stop); }
+#report p { white-space: pre-line; }
 #report { margin-top: 6px; padding: 14px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 #report[data-status="done"] h2 { color: var(--act); }
 #report[data-status="not_done"] h2 { color: var(--stop); }

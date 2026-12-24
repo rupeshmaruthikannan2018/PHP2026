@@ -65,12 +65,12 @@ class Run:
         self.portal_url = self.hooks.start_url if self.hooks else portal_url
         self.portal_note = ""
         self.settled = False  # did the run reach an outcome worth reporting?
-        self.goal: Goal = domain.build_goal(self.request)
+        self.goal: Goal = self._make_goal()
         self.driver, self.planner, self.confirmer, self.vault = driver, planner, confirmer, vault
         self.folder, self.on_event, self.portal_api = folder, on_event, portal_api.rstrip("/")
         self.sanitizer = Sanitizer(judge or load_judge())
         self.journal = Journal(folder / "journal.jsonl")
-        self.gate = PolicyGate(self.run_id, self.request, self.goal, self.journal, driver.firewall)
+        self.gate = self._make_gate()
         self.driver.verify_token = self.gate.verify_token
         self.executor = Executor(driver, self.gate, self.journal)
         self.audit = AuditLog(folder / "audit" / f"{self.run_id}.jsonl", self.run_id)
@@ -84,6 +84,12 @@ class Run:
         self.sign_ins = 0
         self.sent = False  # has any irreversible action been dispatched?
         self.no_change = ""  # what the records showed, when the last action had no effect
+
+    def _make_goal(self) -> Goal:
+        return domain.build_goal(self.request)
+
+    def _make_gate(self) -> PolicyGate:
+        return PolicyGate(self.run_id, self.request, self.goal, self.journal, self.driver.firewall)
 
     # ------------------------------------------------------------------ public
 
@@ -162,6 +168,9 @@ class Run:
             text += " An action had already been sent, and its outcome is not known. Check the portal before trying again."
         return text
 
+    def _earlier(self) -> str:
+        return " An earlier step of this run had already been sent."
+
     async def _deliver(self, report: dict) -> None:
         (self.folder / "reports").mkdir(parents=True, exist_ok=True)
         (self.folder / "reports" / f"{self.run_id}.json").write_text(json.dumps(report, indent=2), "utf-8")
@@ -198,7 +207,7 @@ class Run:
         if self.creds is None:
             self.creds = self.vault.lease(self.portal_url, self.login)
             if self.creds is None:
-                raise Stop(False, "The portal needs a sign-in, and no login is saved for this address. Add it under Settings, Portal logins.", settles=False)
+                raise Stop(False, "The portal needs a sign-in, and no login is saved for this address. Add it under Settings, Saved logins.", settles=False)
         ok = await self.driver.reauthenticate(self.vault, self.creds)
         self._log("sign-in", "READ_ONLY", "signed_in" if ok else "sign_in_failed")
         if not ok:
@@ -295,10 +304,7 @@ class Run:
                 raw, obs = await self._observe()
             except SessionLost:
                 await self._sign_in()
-                if not self.sent and not any(self.before.records().values()):
-                    # The first look was from outside. Now the records can be read.
-                    self.before = await self._state()
-                    self._check_start()
+                await self._signed_in()
                 self.history.append(f"{step_id}: the session had ended; signed in again, so any form must be filled in again")
                 continue
             except DriverError as e:
@@ -330,7 +336,7 @@ class Run:
                 if watch:
                     watch.cancel()
                     await asyncio.gather(watch, return_exceptions=True)
-            look = step.parameters.action == "click"
+            look = step.parameters.action in ("click", "enter")
             idle = idle + 1 if step.parameters.action == "observe" else 0
             if idle >= MAX_IDLE:
                 self._log(step_id, "READ_ONLY", "no_step", reasons=[h for h in self.history[-1:] if "not one valid" in h])
@@ -345,6 +351,12 @@ class Run:
             if refusals >= MAX_REFUSALS:
                 raise Stop(False, self._uncertain("I could not find a safe way to do this, so I stopped."))
         raise Stop(False, self._uncertain(f"I did not finish within {self.goal.max_steps} steps."))
+
+    async def _signed_in(self) -> None:
+        if not self.sent and not any(self.before.records().values()):
+            # The first look was from outside. Now the records can be read.
+            self.before = await self._state()
+            self._check_start()
 
     def _check_start(self) -> None:
         """Preconditions that the portal's records already settle."""
@@ -463,7 +475,7 @@ class Run:
         )
         if not approved:
             self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, **base)
-            tail = " Nothing was changed." if not self.sent else " An earlier step of this run had already been sent."
+            tail = " Nothing was changed." if not self.sent else self._earlier()
             raise Stop(False, f"You did not approve this action, so it was not done: {decision.description}.{tail}")
         if self.hooks:
             try:
@@ -474,9 +486,7 @@ class Run:
                 self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, reasons=["the portal's confirmation hook said no"], **base)
                 raise Stop(False, f"The portal's confirmation said no, so it was not done: {decision.description}.")
         self.gate.record_approval(decision.action_hash)
-
-        codes = domain.course_codes(f"{clean.name} ; {clean.scope} ; " + " ; ".join(e.value or "" for e in obs.elements if clean.form and e.form == clean.form))
-        self.course = self.goal.course or (codes[0] if codes else self.course)
+        self._note_target(clean, obs)
         problem = ""
         already = self.sent
         try:
@@ -492,12 +502,25 @@ class Run:
         except DriverError as e:
             problem = str(e)  # sent or not, only the portal's records can tell
 
-        lost = False
+        lost = await self._look_after()
+        await self._outcome(step, decision, clean, obs, base, problem, lost)
+
+    async def _look_after(self) -> bool:
+        """See the page that answered the action. True when the session was lost."""
         try:
             await self._observe()
         except (SessionLost, DriverError):
-            lost = True
             await self._sign_in()
+            return True
+        return False
+
+    def _note_target(self, clean: Element, obs: Observation) -> None:
+        codes = domain.course_codes(f"{clean.name} ; {clean.scope} ; " + " ; ".join(e.value or "" for e in obs.elements if clean.form and e.form == clean.form))
+        self.course = self.goal.course or (codes[0] if codes else self.course)
+
+    async def _outcome(self, step: StepProposal, decision: Decision, clean: Element, obs: Observation, base: dict, problem: str, lost: bool) -> None:
+        """Read the records after an action was sent, and decide how the run goes on."""
+        sid = step.step_id
         result = check(self.goal, self.course, self.before, await self._state())
         self.journal.result(self.run_id, sid, result.verdict.value)
         self._record(self.run_id).unlink(missing_ok=True)

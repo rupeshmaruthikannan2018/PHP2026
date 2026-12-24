@@ -160,6 +160,8 @@ class PolicyGate:
         reasons: list[str] = []
         warnings: list[str] = []
 
+        if action == "enter":
+            reasons.append("press the button instead")
         if action in ("click", "type", "select") and element is None:
             reasons.append("no control was identified")
         if action == "type" and element is not None:
@@ -245,7 +247,7 @@ class PolicyGate:
         """Written from the page's real control, never from the model's words."""
         if e is None:
             return step.parameters.action
-        verb = {"click": "Press", "type": "Type into", "select": "Choose in"}.get(step.parameters.action, step.parameters.action)
+        verb = {"click": "Press", "type": "Type into", "select": "Choose in", "enter": "Press Enter in"}.get(step.parameters.action, step.parameters.action)
         text = f'{verb} "{e.name}"'
         if e.scope:
             text += f" for {_labelled(e.scope, tables)}"
@@ -326,6 +328,4 @@ def _labelled(scope: str, tables: list[Table]) -> str:
 
 
 def _fields(obs: Observation, e: Element) -> list[tuple[str, str]]:
-    if not e.form:
-        return []
-    return [(x.name, x.value) for x in obs.elements if x.form == e.form and x.state != "hidden" and x.value is not None and x.role != "button"]
+    return [(x.name, x.value) for x in obs.elements if x.belongs_with(e) and x.state != "hidden" and x.value is not None and x.role != "button"]

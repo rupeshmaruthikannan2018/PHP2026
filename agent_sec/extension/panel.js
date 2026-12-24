@@ -1,6 +1,6 @@
 /*
- * The panel. It shows what the agent does, carries the student's yes or no, and,
- * when installed as an extension, works in the student's own tab for the agent.
+ * The panel. It shows what the agent does, carries the user's yes or no, and,
+ * when installed as an extension, works in the user's own tab for the agent.
  * Everything that came from a page is written with textContent only.
  */
 "use strict";
@@ -88,7 +88,7 @@
       refresh();
       closeQuestion();
       await guard.release();
-      if (running) finish({ status: "not_done", summary: "The connection to the agent was lost. Check the portal before trying again." });
+      if (running) finish({ status: "not_done", summary: "The connection to the agent was lost. Check the site before trying again." });
       if (await pairByHost()) return connect();
       if (e.code === 4401) {
         status("Wrong pairing code", false);
@@ -151,8 +151,8 @@
     $("address").hidden = v === "tab";
     $("where").textContent =
       v === "tab" ? "Uses the tab you are looking at, with your own sign-in."
-      : v === "http" ? "Can look things up and download files. It cannot register, submit or pay."
-      : "Opens a fresh browser that knows nothing about you and is deleted afterwards. Save your portal login in Settings first.";
+      : v === "http" ? "Can look things up and download files. It cannot change, submit or pay for anything."
+      : "Opens a fresh browser that knows nothing about you and is deleted afterwards. Save your login in Settings first.";
   }
 
   function logins(list) {
@@ -190,12 +190,17 @@
     if (!first) return;
     $("unfinished-what").textContent = first.request
       ? `"${first.request}" was sent, but the agent stopped before it saw the result.`
-      : "The agent stopped before it saw the result of an earlier action. Please look at the portal.";
+      : "The agent stopped before it saw the result of an earlier action. Please look at the site.";
     $("unfinished-hint").textContent = first.request ? `I can read the records at ${new URL(first.url).host}. This sends nothing.` : "";
     $("recheck").hidden = !first.request;
   }
   $("dismiss").addEventListener("click", () => send({ type: "dismiss", run_id: unfinished[0].run_id }));
   $("recheck").addEventListener("click", () => begin({ request: unfinished[0].request, url: unfinished[0].url, recheck: unfinished[0].run_id }));
+  $("ideas").addEventListener("click", (e) => {
+    if (e.target.tagName !== "BUTTON") return;
+    $("request").value = e.target.textContent;
+    $("request").focus();
+  });
   $("task").addEventListener("submit", (e) => {
     e.preventDefault();
     begin({ request: $("request").value.trim(), url: $("url").value.trim() });
@@ -207,12 +212,12 @@
     if (!start.request) return problem("Say what you want done first.");
     if (start.browser === "tab") {
       const tab = await currentTab();
-      if (!/^https?:/.test(tab?.url || "")) return problem("Open your college portal in this tab first.");
+      if (!/^https?:/.test(tab?.url || "")) return problem("Open the website in this tab first.");
       const site = `${new URL(tab.url).protocol}//${new URL(tab.url).hostname}/*`;
       const held = await api.permissions.contains({ origins: [site] });
       if (!held && !(await api.permissions.request({ origins: [site] }))) return problem("The agent needs your permission to work on this site.");
       Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: Boolean(api.declarativeNetRequest?.updateSessionRules) });
-    } else if (!start.url) return problem("Enter the portal address.");
+    } else if (!start.url) return problem("Enter the website address.");
     running = true;
     refresh();
     $("task").hidden = true;
@@ -248,21 +253,23 @@
 
   function step(e) {
     if (e.step === "attach" || e.step === "report") return;
-    if (e.step === "sign-in") return addStep(e.result === "signed_in" ? "Signed in to the portal" : "Sign-in was not accepted", "", e.result === "signed_in" ? "look" : "blocked");
+    if (e.step === "sign-in") return addStep(e.result === "signed_in" ? "Signed in" : "Sign-in was not accepted", "", e.result === "signed_in" ? "look" : "blocked");
     if (e.step === "records") {
       if (e.result === "changed") addStep(`Your ${e.verified} changed without your approval`, "", "blocked");
-      if (e.result === "APPLIED") addStep("Confirmed in the portal's records", e.verified, "act");
+      if (e.result === "APPLIED") addStep("Confirmed on the site", e.verified, "act");
       return;
     }
-    if (e.step === "recheck") return addStep("Checked the portal's records", e.verified, e.result === "APPLIED" ? "act" : "blocked");
-    if (e.result === "page_reopened") return addStep("The page did not respond, so I opened the portal again", "", "look");
-    if (e.result === "finish_refused") return addStep("Kept going, because a course still fits your request", "", "look");
+    if (e.step === "recheck") return addStep("Checked the site", e.verified, e.result === "APPLIED" ? "act" : "blocked");
+    if (e.result === "page_reopened") return addStep("The page did not respond, so I opened the site again", "", "look");
+    if (e.result === "page_changed") return addStep("The page changed before I could ask you, so I am looking again", "", "look");
+    if (e.result === "finish_refused") return addStep("Kept going, because your request is not finished yet", "", "look");
     const name = e.target_semantic?.name ? `"${e.target_semantic.name}"` : "";
     const flagged = e.injection_flags?.some((f) => !f.startsWith("judge_")) ? "Planted instructions on this page were removed."
       : e.injection_flags?.includes("judge_unavailable") ? "PromptShield did not answer for this page. The other checks still ran." : "";
     if (e.action_type === "IRREVERSIBLE" && e.policy_decision !== "deny") {
       const outcome = {
-        APPLIED: "Approved and confirmed in the portal's records.", NOT_APPLIED: "Approved and sent, but the records show no change.",
+        APPLIED: "Approved, and confirmed on the site.", NOT_APPLIED: "Approved and sent, but the site shows no change.",
+        WRONG: `Approved, but the site did something else: ${e.verified}.`,
         INDETERMINATE: "Approved and sent, but the outcome could not be confirmed.",
         not_sent: e.confirmation_status === "denied" ? e.reasons[0] || "You said no, so it was not sent." : "Not sent, because the page changed after you approved.",
       }[e.result];
@@ -274,8 +281,8 @@
     }
     if (e.result === "failed") return addStep(`Could not ${e.action} ${name}`, e.reasons.join("; "), "blocked");
     if (e.result === "no_step") return;
-    const words = { click: `Opened ${name}`, type: `Filled in ${name}`, select: `Chose an option in ${name}`, observe: "Looked at the page" };
-    addStep(words[e.action] || "Checked the answer against the portal", flagged, "look");
+    const words = { click: `Opened ${name}`, type: `Filled in ${name}`, select: `Chose an option in ${name}`, enter: `Pressed Enter in ${name}`, observe: "Looked at the page" };
+    addStep(words[e.action] || "Checked the answer against the site", flagged, "look");
   }
 
   function finish(report, portal) {
@@ -308,7 +315,7 @@
 
   // ----------------------------------------------------------- confirmation
 
-  const approved = new Set(); // hashes the student approved here, each good for one write
+  const approved = new Set(); // hashes the user approved here, each good for one write
 
   function ask(m) {
     question = m;
@@ -334,7 +341,7 @@
   $("yes").addEventListener("click", (e) => reply(true, e));
   $("no").addEventListener("click", (e) => reply(false, e));
 
-  // ------------------------------------------------ working in the student's tab
+  // ------------------------------------------------ working in the user's tab
 
   const WRITES = ["post", "put", "patch", "delete"];
   const KINDS = ["main_frame", "sub_frame", "xmlhttprequest", "ping", "script", "image", "stylesheet", "font", "media", "object", "other"];
@@ -391,20 +398,20 @@
       return { tab: tab.id };
     },
     async close_tab({ tab }) {
-      if (guard.tabs.indexOf(tab) < 1) return {}; // never the student's own tab
+      if (guard.tabs.indexOf(tab) < 1) return {}; // never the user's own tab
       guard.tabs = guard.tabs.filter((t) => t !== tab);
       await api.tabs.remove(tab);
       return {};
     },
     async navigate({ tab, url }) {
-      if (!guard.tabs.includes(tab) || new URL(url).hostname !== guard.host) throw new Error("that address is outside the portal");
+      if (!guard.tabs.includes(tab) || new URL(url).hostname !== guard.host) throw new Error("that address is outside the website");
       await api.tabs.update(tab, { url });
       return {};
     },
     async writes({ allowed, action_hash }) {
       if (allowed) {
         const signIn = action_hash === "sign-in" && (await inTab(guard.tabs[0], { cmd: "snapshot" })).login_required;
-        if (!signIn && !approved.delete(action_hash)) throw new Error("the student has not approved this action");
+        if (!signIn && !approved.delete(action_hash)) throw new Error("the user has not approved this action");
       }
       guard.open = allowed;
       await guard.apply();

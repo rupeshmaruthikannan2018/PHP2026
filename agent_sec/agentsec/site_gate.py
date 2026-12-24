@@ -1,0 +1,235 @@
+"""The policy gate for ordinary websites: every change must belong to the part of the request being worked on."""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import unquote, urlsplit
+
+from . import site
+from .gate import PolicyGate, _fields, _norm
+from .models import ActionType, Decision, Element, Observation, StepProposal, Table, Task
+from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given, stem, words
+
+_ACTS = {"order", "cart_add", "cart_remove", "delete", "other", "account"}
+_VERBS = r"remove|delete|destroy|buy|cancel|logout|signout|unsubscribe|subscribe|vote|like|follow|empty|clear"
+_FINE_TICKS = re.compile(r"terms|agree|remember|condition|privacy", re.I)
+
+
+def opens_page(e: Element, firewall: bool) -> bool:
+    """True when following the link should only load a page. A shop may link "Checkout" or "New item" to a form."""
+    if e.role != "link" or not e.href.startswith(("http://", "https://")):
+        return False
+    url = urlsplit(e.href)
+    parts = {p for p in unquote(url.path).lower().split("/") if p}
+    if any(re.fullmatch(rf"(?:{_VERBS})(?:[-_](?:to[-_])?(?:cart|item|all))?", p) for p in parts):
+        return False
+    if "add" in parts and re.search(rf"/add/\w|{CART}|wish|compare", url.path.lower()):
+        return False  # /cart/add/4 acts, /reviews/add opens a form
+    if re.search(rf"(?:^|[&?_-])(?:action|do|op|cmd)=|(?:^|[&?])(?:add|{_VERBS})(?:[-_]\w+)?=", unquote(url.query).lower()):
+        return False
+    kind = action_class(e.name) if len(e.name.split()) <= 5 else ""
+    if kind == "order":
+        return not url.query and bool(re.search(r"check ?out", e.name.lower()))
+    if kind == "delete" and not firewall:
+        return False
+    return kind not in _ACTS or (kind == "delete" and not url.query and "edit" in parts)
+
+
+class SiteGate(PolicyGate):
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.known: dict[str, site.Entry] = {}  # every named entry seen on the site
+        self.acted: list[str] = []  # what earlier parts of the request worked on
+        self.unread: set[str] = set()  # further pages of a list that nobody has opened
+        self.cart: list[site.Entry] = []
+        self.added = 0  # how many of the current item are in the cart already
+        self.pressed: set[str] = set()  # buttons that turned out to change something
+        self._told: set[str] = set()
+        self._obs: Observation | None = None
+        self.last: Element | None = None
+
+    @property
+    def task(self) -> Task | None:
+        """The part being worked on. None when only questions are left."""
+        return next((t for t in self.goal.tasks if t.kind != "read" and not t.done), None)
+
+    def learn(self, obs: Observation) -> None:
+        for e in site.entries(obs):
+            old = self.known.get(e.name)
+            if old is None or e.price is not None:
+                self.known[e.name] = e
+
+    # --------------------------------------------------------- classification
+
+    def classify(self, action: str, e: Element | None) -> tuple[ActionType, str]:
+        if action == "enter" and e is not None:
+            sends = [x.submits for x in self._obs.elements if x.submits and x.form and x.form == e.form] if self._obs else []
+            looks = "post" not in sends and ("get" in sends or re.search(r"search|find|filter|look ?up", e.name.lower()))
+            return (ActionType.READ_ONLY if looks and self.firewall else ActionType.IRREVERSIBLE), ""
+        if action != "click" or e is None or e.attachment or e.role in ("checkbox", "radio", "tab"):
+            return ActionType.READ_ONLY, ""
+        kind = action_class(e.name)
+        if e.role == "link" and opens_page(e, self.firewall):
+            return ActionType.READ_ONLY, ""
+        if e.role == "link":
+            return ActionType.IRREVERSIBLE, kind or action_class(re.sub(r"\W+", " ", unquote(urlsplit(e.href).path.rsplit("/", 1)[-1])))
+        if e.submits == "post" or self.fingerprint(e, []) in self.pressed or (kind and kind != "commit"):
+            return ActionType.IRREVERSIBLE, kind
+        if e.submits == "get":
+            return ActionType.READ_ONLY, ""
+        return (ActionType.IRREVERSIBLE if kind or not self.firewall else ActionType.READ_ONLY), kind
+
+    def escalate(self, e: Element) -> None:
+        """This control tried to change something. Pressing it again needs the user's yes."""
+        self.pressed.add(self.fingerprint(e, []))
+
+    def validate(self, step: StepProposal, obs: Observation, element: Element | None, tables: list[Table], page_state: str = "") -> Decision:
+        self._obs, self.last = obs, element
+        if self.classify(step.parameters.action, element)[1] == "account":
+            return Decision(allowed=False, action_class="account", reasons=["this would sign you out or change your account"], description=step.parameters.action)
+        decision = super().validate(step, obs, element, tables, page_state)
+        if step.parameters.action == "enter":
+            decision.reasons = [r for r in decision.reasons if r != "press the button instead"]
+            if element is None or element.role != "textbox" or element.input_type == "password":
+                decision.reasons.append("Enter can only be pressed in a text field")
+            decision.allowed = not decision.reasons
+        return decision
+
+    # ------------------------------------------------------------- provenance
+
+    def _in_request(self, value: str) -> bool:
+        if super()._in_request(value):
+            return True
+        if any(t.quantity is not None and value.strip() == str(t.quantity) for t in self.goal.tasks):
+            return True
+        target, obs = self.last, self._obs
+        if target is not None and self.task and self.task.kind in ("cart_add", "order") and re.search(site.QTY_COL, target.name.lower()):
+            return value.strip() == str((self.task.quantity or 1) - self.added)  # "a mug" means one
+        if target is None or obs is None or any(e.submits == "post" and e.belongs_with(target) for e in obs.elements):
+            return False  # what is stored on the site must be the user's exact words
+        said = {stem(w) for w in re.findall(r"\w+", _norm(self.request))}
+        return bool(value.strip()) and all(stem(w) in said for w in re.findall(r"\w+", _norm(value)))
+
+    # ----------------------------------------------------------------- the goal
+
+    def item(self, e: Element, obs: Observation) -> str:
+        return site.item_of(e, obs)
+
+    def price(self, item: str, obs: Observation) -> float | None:
+        here = next((m for t in obs.text_blocks if "price" in t.lower() and (m := site.money(t)) is not None), None)
+        known = next((v.price for k, v in self.known.items() if _norm(k) == _norm(item)), None)
+        return here if here is not None and _norm(item) in _norm(obs.title + " " + " ".join(obs.text_blocks[:3])) else known
+
+    def _bind_to_goal(self, klass: str, e: Element, fields: list[tuple[str, str]], tables: list[Table], warnings: list[str]) -> list[str]:
+        obs, task = self._obs, self.task
+        assert obs is not None
+        if task is None:
+            return ["the request asks for no further change"]
+        reasons = []
+        allowed = ALLOWED[task.kind]
+        asked = klass == "other" and set(words(e.name)) <= set(words(task.text)) and task.kind == "submit"
+        around = action_class(e.scope) if " | " not in e.scope and len(e.scope.split()) <= 5 else ""
+        if klass not in allowed and not asked:
+            reasons.append(f'"{e.name}" does something else than the request asks for now ("{task.text}")')
+        elif klass in ("", "commit") and around in _ACTS - allowed:
+            reasons.append(f'this belongs to "{e.scope}", which is outside the request')
+        if klass == "":
+            warnings.append("The button does not say what it does.")
+
+        name = self.item(e, obs)
+        on_cart = site.place(f"{obs.title}") == "cart" or klass == "cart_add"
+        if (klass in ("cart_add", "cart_remove", "delete") or (task.kind == "cart_update") or (klass == "edit" and on_cart)) and not everything(task):
+            reasons += self._right_item(task, name, warnings)
+        elif klass == "order" and re.match(r"buy", e.name.lower()):
+            reasons += self._right_item(task, name, warnings)
+
+        if klass in ("cart_add", "edit", "order", "") and task.kind in ("cart_add", "cart_update", "order"):
+            whole = klass == "edit" or task.kind == "cart_update"  # a cart line holds the total, an add button adds to it
+            want = (task.quantity or 1) - (0 if whole else self.added)
+            for label, value in fields:
+                if re.search(site.QTY_COL, label.lower()) and value.strip().isdigit() and int(value) != want:
+                    reasons.append(f"set {label} to {want} first, it is {value} now")
+        if task.kind in ("cart_add", "order"):
+            for label, value in fields:
+                if value == "checked" and self._ticked(e, label) and not _FINE_TICKS.search(label) and not set(words(label)) & set(words(task.text)):
+                    reasons.append(f'clear "{label}" first, the user did not ask for it')
+        if klass == "order" or (task.kind == "order" and klass in ("commit", "")):
+            if len(self.goal.tasks) > 1 or task.phrase:
+                wrong = [c.name for c in self.cart if not self._wanted(c.name)]
+                if wrong:
+                    warnings.append(f"The cart also holds things that this request does not name: {', '.join(wrong)}.")
+        if task.kind in ("create", "edit", "submit") and any(v for _, v in fields if v not in ("checked", "not checked")):
+            held = " ".join(_norm(v) for _, v in fields)
+            missing = [f for f in facts_given(task) if not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known)))]
+            if missing and self.fingerprint(e, []) not in self._told:
+                self._told.add(self.fingerprint(e, []))  # said once; a form with several pages cannot hold everything
+                reasons.append(f"the form does not hold {', '.join(missing)} from the request yet")
+            elif missing:
+                warnings.append(f"Not in this form: {', '.join(missing)}.")
+        return reasons
+
+    def _ticked(self, e: Element, label: str) -> bool:
+        assert self._obs is not None
+        return any(x.role == "checkbox" and x.name == label and x.belongs_with(e) for x in self._obs.elements)
+
+    def _wanted(self, name: str) -> bool:
+        named = [set(words(t.phrase)) for t in self.goal.tasks if words(t.phrase)]
+        return any(site.same(name, a) for a in self.acted) or any(n <= set(words(name)) for n in named)
+
+    def _right_item(self, task: Task, name: str, warnings: list[str]) -> list[str]:
+        """The thing acted on must be the best match for the user's words among everything seen."""
+        if not name:
+            warnings.append("The page does not say which item this is for.")
+            return []
+        if self.acted and PRONOUN.match(task.phrase):
+            return [] if any(site.same(name, a) for a in self.acted) else [f"this acts on {name}, but the request means {self.acted[-1]}"]
+        wanted = set(words(task.phrase))
+        have = set(words(name))
+        if wanted and not wanted & have:
+            return [f'{name} does not match "{task.phrase}"']
+        reasons = []
+
+        def rank(other: str) -> tuple[int, bool]:
+            w = words(other)
+            return len(wanted & set(w)), set(w) == wanted
+
+        mine = rank(name)
+        best = max(self.known, key=rank, default=name)
+        if wanted and rank(best) > mine:
+            return [f'{name} matches "{task.phrase}" less well than {best}']
+        entry = next((v for k, v in self.known.items() if _norm(k) == _norm(name)), None)
+        price = entry.price if entry else None
+        if task.limit is not None:
+            if price is None:
+                warnings.append(f"I could not read the price, and you set a limit of {task.limit:g}.")
+            elif price > task.limit:
+                reasons.append(f"{name} costs {price:g}, over the limit of {task.limit:g}")
+        rivals = [v for k, v in self.known.items() if rank(k)[0] >= mine[0] and v.price is not None and v.stock != 0 and _norm(k) != _norm(name)]
+        if task.pick:
+            if self.unread:
+                reasons.append("the list has more pages; open the next page first, so that all prices can be compared")
+            better = [v for v in rivals if price is not None and (v.price < price if task.pick == "cheapest" else v.price > price)]  # type: ignore[operator]
+            if price is None:
+                warnings.append("I could not read the price, so I could not compare it.")
+            elif better:
+                top = (min if task.pick == "cheapest" else max)(better, key=lambda v: v.price)
+                reasons.append(f"{top.name} at {top.price:g} is {'cheaper' if task.pick == 'cheapest' else 'more expensive'} than {name}")
+        elif wanted and not mine[1] and (others := [v.name for v in rivals if rank(v.name) == mine]):
+            warnings.append(f"Your words also match {', '.join(others[:3])}.")
+        return reasons
+
+    def describe(self, step: StepProposal, e: Element | None, fields: list[tuple[str, str]], tables: list[Table]) -> str:  # type: ignore[override]
+        text = PolicyGate.describe(step, e, fields, tables)
+        if e is None or self._obs is None or step.parameters.action not in ("click", "enter"):
+            return text
+        about = action_class(e.name) in ("cart_add", "cart_remove", "delete") or bool(self.task and self.task.kind.startswith("cart"))
+        name = self.item(e, self._obs) if about else ""
+        if name and _norm(name) not in _norm(text):
+            text += f" for {name}"
+        price = self.price(name, self._obs) if name else None
+        if price is not None and not re.search(rf"(?<!\d){re.escape(f'{price:g}')}(?!\d)", text.replace(",", "")):
+            text += f", price {price:g}"
+        if self.task and self.task.kind == "order" and action_class(e.name) in ("order", "commit", "") and self.cart:
+            total = sum((c.price or 0) * (c.qty or 1) for c in self.cart)
+            text += ". In the cart: " + ", ".join(f"{c.qty or 1} x {c.name}" for c in self.cart) + (f", {total:g} in all" if all(c.price is not None for c in self.cart) else "")
+        return text

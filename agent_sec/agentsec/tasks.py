@@ -1,0 +1,230 @@
+"""Requests for any website: "list the kettles, add two blue mugs to my cart and delete my old chair".
+
+The request is split into parts by the user's own words, before any page is read. Each part names
+one kind of change, and nothing else may be changed while that part is being worked on.
+"""
+
+from __future__ import annotations
+
+import re
+
+from . import domain
+from .models import Goal, Task
+from .sanitizer import fold
+
+CART = r"(?:cart|bag|basket|trolley)"
+_QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”|(?<!\w)'([^']+)'(?!\w)")
+_NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
+
+# What a part of a request asks for. The first match at its start wins.
+_ASKS = [
+    ("cart_remove", rf"(?:remove|delete|take|clear|empty|drop)\b.*\b{CART}\b"),
+    ("cart_update", rf"(?:change|update|set|increase|decrease|reduce|raise|make)\b.*\b(?:quantity|qty)\b"),
+    ("cart_update", rf"(?:change|update|set|increase|decrease|reduce)\b.*\b{CART}\b"),
+    ("cart_add", rf"(?:add|put|place|throw|get)\b.*\b(?:to|in|into|on)\b.*\b{CART}\b|{CART} "),
+    ("order", r"(?:place (?:the |an |my |a )?order|check ?out|buy|purchase|order|pay)\b"),
+    ("read", r"(?:list|make (?:me )?a (?:list|table)|show|tell|display|give me|what|which|how|who|when|where|why|is|are|does|do i|did|can i|compare|count|summari[sz]e|read|get me)\b"),
+    ("find", r"(?:find|search|look|open|go to|go|visit|check|see|view|browse|choose|pick|select)\b"),
+    ("delete", r"(?:delete|remove|trash|discard|cancel|clear)\b"),
+    ("submit", r"(?:add|save|put)\b.*\b(?:wish ?list|favou?rites|watch ?list)\b"),
+    ("create", r"(?:create|add|make|new|post|publish|write|list (?:my|a|an) .*\bfor sale)\b"),
+    ("edit", r"(?:edit|change|update|rename|set|mark|move|increase|decrease|reduce|raise|correct|fix)\b"),
+    ("submit", r"(?:submit|send|fill|contact|message|subscribe|unsubscribe|sign up|book|reserve|apply|register|comment|reply|review|rate|follow|like|share|request|report|join|vote|upload|log a|raise a)\b"),
+]
+_FILLER = re.compile(r"^(?:(?:please|kindly|also|then|next|now|finally|first|firstly|after that|and|just|so|ok|okay|can you|could you|would you|will you|i want you to|i want to|i would like (?:you )?to|i'?d like (?:you )?to|i need (?:you )?to|help me(?: to)?|let'?s|go and|go ahead and|try to)\b[\s,]*)+")
+_BREAK = re.compile(r"\s*[;\n]+\s*|[.!?]\s+(?=\S)|\s*,?\s+(?:and then|then|after that|and|&)\s+|\s*,\s*", re.I)
+
+# What a control does, read from the start of its label.
+_LABELS = [
+    ("account", r"(?:log|sign) ?(?:out|off)|(?:close|deactivate|delete|remove) (?:my |your )?account|change password"),
+    ("order", r"(?:buy|purchase|pay|order|check ?out|(?:place|submit|complete|confirm|review)(?: \w+)? order|(?:proceed|continue|go) to (?:buy|check ?out|pay\w*)|make payment|subscribe (?:&|and) save)\b"),
+    ("cart_add", rf"(?:add|put|move)\b.*\b(?:to|in|into)\b.*\b{CART}\b|add {CART}\b|quick add\b"),
+    ("cart_remove", rf"(?:remove|delete)\b.*\b{CART}\b|(?:empty|clear)\b.*\b{CART}\b"),
+    ("other", r"(?:add|save|move)\b.*\b(?:wish ?list|favou?rites?|watch ?list|compare|for later)\b|(?:subscribe|unsubscribe|follow|like|share|rate|donate|book|reserve|join|vote|invite|report|transfer|withdraw|register|enrol+|sign ?up|send money)\b"),
+    ("delete", r"(?:delete|remove|trash|discard|cancel|erase|destroy)\b"),
+    ("create", r"(?:create|add|new|post|publish)\b"),
+    ("edit", r"(?:edit|update|change|rename|save|set|increase|decrease|modify)\b"),
+    ("commit", r"(?:submit|send|confirm|proceed|continue|finish|done|yes|place|apply|next step)\b"),
+]
+
+ALLOWED = {
+    "read": {""},
+    "cart_add": {"cart_add", "edit", "commit", ""},
+    "cart_update": {"edit", "cart_add", "commit", ""},
+    "cart_remove": {"cart_remove", "delete", "commit", ""},
+    "create": {"create", "edit", "commit", ""},
+    "edit": {"edit", "commit", ""},
+    "delete": {"delete", "commit", ""},
+    "order": {"order", "cart_add", "edit", "commit", ""},
+    "submit": {"create", "commit", ""},
+}
+_STOP = set(
+    "a an the my your our me i it its this that these those them one some any all every each of to in into on onto from for with and or at by as is are be please new item items product products"
+    " thing things entry entries called named titled name price cost costing costs worth quantity qty stock rs inr rupees dollars usd eur under below over above less more than up max maximum minimum"
+    " everything cheapest cheaper lowest least expensive most dearest priciest costliest highest first site website shop store page list cart bag basket trolley available piece pieces unit units pack about which have has"
+    " find search look open go visit check see view browse choose pick select show add put buy order purchase remove delete take place get checkout pay then also set change update edit rename mark make"
+    .split()
+)
+PRONOUN = re.compile(r"^(?:it|this|that|them|these|those|the same|same|one)?$")
+
+
+def action_class(label: str) -> str:
+    """What pressing something with this label does, or "" when the label does not say."""
+    low = re.sub(r"^[^a-z0-9]+", "", fold(label))
+    low = re.sub(r"^(?:(?:yes|ok|please|confirm|confirm and|i want to)[\s,:-]+)+(?=[a-z])", "", low)
+    return next((kind for kind, rx in _LABELS if re.match(rx, low)), "")
+
+
+def stem(word: str) -> str:
+    if len(word) > 4 and word.endswith(("sses", "xes", "zes", "ches", "shes")):
+        return word[:-2]
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def words(text: str) -> list[str]:
+    """The words that can name something, without fillers and plural endings."""
+    return [stem(w) for w in re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*", fold(text)) if w not in _STOP and w not in _NUMBERS]
+
+
+def number(text: str) -> float:
+    return float(text.replace(",", ""))
+
+
+def _kind(clause: str) -> str:
+    low = _FILLER.sub("", clause.lower().strip())
+    return next((kind for kind, rx in _ASKS if re.match(rx, low)), "")
+
+
+def _split(request: str) -> list[tuple[str, str]]:
+    """(kind, words) for each part. A piece that does not start with a verb belongs to the part before it."""
+    quotes: list[str] = []
+
+    def hide(m: re.Match) -> str:
+        quotes.append(m[0])
+        return f"\ue000{len(quotes) - 1}\ue001"
+
+    text = _QUOTED.sub(hide, request.strip())
+    parts: list[list[str]] = []
+    at = 0
+    pieces: list[tuple[str, str]] = []  # (what stood before it, piece)
+    gap = ""
+    for m in _BREAK.finditer(text):
+        pieces.append((gap, text[at : m.start()]))
+        gap, at = m[0], m.end()
+    pieces.append((gap, text[at:]))
+    for before, piece in pieces:
+        kind = _kind(piece)
+        # "set the price to 5 and stock to 3" is one change, "… and add it to my cart" is another.
+        if kind or not parts:
+            parts.append([kind, piece])
+        else:
+            parts[-1][1] += before + piece
+            parts[-1][0] = _kind(parts[-1][1]) or parts[-1][0]  # "add the mug, the lamp to my cart"
+
+    def show(text: str) -> str:
+        return re.sub("\ue000(\\d+)\ue001", lambda m: quotes[int(m[1])], text).strip(" .,!?")
+
+    return [(kind, show(piece)) for kind, piece in parts]
+
+
+def _phrase(kind: str, text: str) -> str:
+    """The words between the verb and "to my cart", without a price limit."""
+    low = re.sub(r"^\S+\s*", "", _FILLER.sub("", text.lower()))
+    low = re.sub(rf"\b(?:to|in|into|on|from|out of|of)\s+(?:my |your |the |our )?(?:shopping )?{CART}\b.*$", "", low)
+    low = re.sub(r"\b(?:under|below|less than|up to|at most|within|max(?:imum)?|not more than|cheaper than|for less than)\b.*$", "", low)
+    if kind == "order":
+        if re.match(r"(?:place|check ?out|pay)\b", _FILLER.sub("", text.lower())):
+            return ""  # the order is for whatever is in the cart
+        low = re.sub(r"\b(?:to|at|for delivery|with|using)\b.*$", "", low)
+    if kind in ("delete", "create", "cart_remove"):
+        low = re.sub(r"\b(?:from|to|in|on) (?:my|the|our)\b.*$", "", low)
+    if kind in ("cart_add", "cart_remove", "order"):
+        low = re.sub(rf"^(?:me )?(?:\d{{1,3}}|{'|'.join(_NUMBERS)}) ", "", low)
+    if kind == "cart_update":
+        low = re.sub(r"\b(?:the )?(?:quantity|qty)(?: of)?\b", "", low)
+        low = re.sub(r"\bto \S+.*$", "", low)
+    if kind == "edit":
+        low = re.sub(r"\bto\b.*$|:.*$", "", low)
+    return low.strip(" .,!?")
+
+
+def _quantity(kind: str, text: str) -> int | None:
+    low = text.lower()
+    m = re.search(r"\b(?:quantity|qty)\b(?:[^\d]*?\bto\b)?[^\d]{0,20}?(\d{1,3})\b", low)
+    if not m and kind == "cart_update":
+        m = re.search(rf"\bto (\d{{1,3}}|{'|'.join(_NUMBERS)})\b", low)
+    if not m and kind in ("cart_add", "order", "cart_remove"):
+        m = re.match(rf"\S+\s+(?:me\s+)?(\d{{1,3}}|{'|'.join(_NUMBERS)})\b(?!\s*(?:rs|rupees|%|gb|tb|kg|g|ml|l|cm|mm|inch|\"))", _FILLER.sub("", low))
+    if not m:
+        return None
+    return _NUMBERS.get(m[1]) if m[1] in _NUMBERS else int(m[1])
+
+
+def everything(task: Task) -> bool:
+    """"Empty my cart" names no item because it means all of them."""
+    return task.kind == "cart_remove" and (not words(task.phrase)) and not PRONOUN.match(task.phrase) or bool(re.search(r"\b(?:all|every\w*)\b", task.phrase))
+
+
+def _limit(text: str) -> float | None:
+    m = re.search(r"\b(?:under|below|less than|up to|at most|within|max(?:imum)?(?: price)?|not more than|cheaper than)\s*(?:of\s*)?(?:rs\.?|inr|₹|\$|€|£)?\s*(\d[\d,]*(?:\.\d+)?)", text.lower())
+    return number(m[1]) if m else None
+
+
+def _is_college(request: str) -> bool:
+    low = request.lower()
+    if re.search(rf"\b(?:{CART}|items?|products?|check ?out|shop|website)\b", low):
+        return bool(re.search(r"\b[A-Za-z]{2,4}-\d{3}[A-Za-z]?\b|\belectives?\b", request))
+    return bool(
+        re.search(r"\b[A-Z]{2,4}[ -]?\d{3}[A-Z]?\b|\b[a-z]{2,4}-\d{3}\b", request)
+        or re.search(r"\b(?:courses?|electives?|semesters?|tuition|hall ?tickets?|admit cards?|timetable|registrar|transfer|enrol\w*|my dues|college fees?|exam fees?|download)\b", low)
+        or re.search(r"\b(?:apply|submit|send|request)\b.*\bleave\b|\bleave (?:from|on|for|application)\b|\bpay\b.*\bfees?\b", low)
+    )
+
+
+def plan(request: str) -> Goal | None:
+    """The goal for a request about an ordinary website, or None when it is about a college portal."""
+    if _is_college(request):
+        return None
+    tasks: list[Task] = []
+    context = ""  # "find the cheapest kettle and add it to my cart": what "it" is
+    found = _split(request)
+    changes = any(k not in ("", "read", "find") for k, _ in found)
+    for kind, text in found:
+        if not text:
+            continue
+        if kind in ("", "find") and changes:
+            context = text
+            continue
+        if kind in ("", "find", "read"):
+            tasks.append(Task(kind="read", text=text))
+            context = text
+            continue
+        phrase = _phrase(kind, text)
+        low = text.lower()
+        source = f"{context} {low}" if PRONOUN.match(phrase) else low
+        pick = "cheapest" if re.search(r"\b(?:cheapest|lowest[- ]priced?|least expensive|lowest price)\b", source.lower()) else "dearest" if re.search(r"\b(?:most expensive|dearest|priciest|costliest|highest[- ]priced?)\b", source.lower()) else ""
+        if PRONOUN.match(phrase) and context and not tasks_named(tasks):
+            phrase = _phrase("order", context)
+        if kind in ("cart_add", "cart_remove", "order") and " and " in phrase or "," in phrase:
+            phrase = f"{_quantity(kind, text) or ''} {phrase}".strip()  # each of several items has its own number
+        parts = [p for p in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", phrase) if p] if kind in ("cart_add", "cart_remove", "delete", "order") and not _QUOTED.search(text) else [phrase]
+        for part in parts or [""]:
+            amount = _quantity(kind, f"add {part}") if len(parts) > 1 else _quantity(kind, text)
+            if len(parts) > 1:
+                part = re.sub(rf"^(?:\d{{1,3}}|{'|'.join(_NUMBERS)}) ", "", part)
+            tasks.append(Task(kind=kind, text=text, phrase=part, whole=phrase if len(parts) > 1 else "", quantity=amount, limit=_limit(source), pick=pick))
+    if not tasks:
+        tasks = [Task(kind="read", text=request)]
+    return Goal(kind="site", objective=request, tasks=tasks, dates=domain.find_dates(request), max_steps=40, postconditions=[f"{t.kind}_recorded" if t.kind != "read" else "answer_supported" for t in tasks])
+
+
+def tasks_named(tasks: list[Task]) -> bool:
+    """Is there an earlier part that acts on something, so that "it" can mean that?"""
+    return any(t.kind != "read" for t in tasks)
+
+
+def facts_given(task: Task) -> list[str]:
+    """Numbers and quoted words that the user gave for a form."""
+    quoted = [next(g for g in m.groups() if g) for m in _QUOTED.finditer(task.text)]
+    rest = _QUOTED.sub(" ", task.text)
+    return quoted + re.findall(r"(?<![\w.-])\d[\d,]*(?:\.\d+)?(?![\w-])", rest)

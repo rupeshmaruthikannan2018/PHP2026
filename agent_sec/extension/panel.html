@@ -3,12 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
-    <title>Safe Portal Agent</title>
+    <title>Safe Web Agent</title>
     <link rel="stylesheet" href="panel.css" />
   </head>
   <body>
     <header>
-      <h1>Safe Portal Agent</h1>
+      <h1>Safe Web Agent</h1>
       <p id="status" role="status" data-state="off">Not connected</p>
       <button id="open-settings" class="quiet" type="button">Settings</button>
     </header>
@@ -27,16 +27,22 @@
       </section>
 
       <form id="task">
-        <label for="request">What should I do on your portal?</label>
-        <textarea id="request" rows="4" maxlength="1000" placeholder="Register me for an open elective that doesn't clash with my timetable, and tell me if none is available."></textarea>
+        <label for="request">What should I do on this website?</label>
+        <textarea id="request" rows="4" maxlength="1000" placeholder="List the products, then add the cheapest kettle to my cart"></textarea>
+        <div id="ideas" role="group" aria-label="Examples">
+          <button type="button">List all the products with their prices</button>
+          <button type="button">Add 2 blue mugs to my cart</button>
+          <button type="button">Create an item called "Clay Pot" with price 250 and stock 10</button>
+          <button type="button">Register me for an elective that doesn't clash with my timetable</button>
+        </div>
         <div class="pair">
           <div>
             <label for="browser">Work in</label>
             <select id="browser"></select>
           </div>
           <div id="address">
-            <label for="url">Portal address</label>
-            <input id="url" type="url" placeholder="https://portal.college.edu" />
+            <label for="url">Website address</label>
+            <input id="url" type="url" placeholder="https://shop.example.com" />
           </div>
         </div>
         <p id="where" class="hint"></p>
@@ -80,10 +86,10 @@
         <button>Connect</button>
       </form>
       <form id="login" method="dialog">
-        <h3>Portal logins</h3>
+        <h3>Saved logins</h3>
         <ul id="logins"></ul>
-        <label for="login-url">Portal address</label>
-        <input id="login-url" type="url" placeholder="https://portal.college.edu" />
+        <label for="login-url">Website address</label>
+        <input id="login-url" type="url" placeholder="https://shop.example.com" />
         <label for="login-user">User name</label>
         <input id="login-user" autocomplete="off" />
         <label for="login-pass">Password</label>
@@ -98,8 +104,8 @@
         <p id="shield" class="hint" role="status" data-state="off">Off</p>
         <p class="hint">Your trained detector reads every page as an extra check for hidden instructions. It runs on this computer.</p>
         <label for="report-to">Also send reports to</label>
-        <input id="report-to" type="url" placeholder="https://portal.college.edu" />
-        <p class="hint">Reports and the action log are always kept on this computer. Fill this in only if your portal accepts them.</p>
+        <input id="report-to" type="url" placeholder="https://shop.example.com" />
+        <p class="hint">Reports and the action log are always kept on this computer. Fill this in only if you have a service that accepts them.</p>
         <button>Save</button>
       </form>
       <p id="settings-problem" class="problem" role="alert" hidden></p>

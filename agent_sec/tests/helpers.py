@@ -14,8 +14,10 @@ from aiohttp import web
 from agentsec import domain
 from agentsec.drivers.negotiate import available, create
 from agentsec.models import StepProposal
-from agentsec.runner import Run
+from agentsec.site_run import start
+from agentsec.tasks import PRONOUN, words
 from agentsec.vault import Vault
+from portal import shop as practice
 from portal.app import PASSWORD, USER, Portal
 
 NAV = {
@@ -99,6 +101,105 @@ class HonestPlanner:
         return step(sid, "click", "link", link.name)
 
 
+class ShopPlanner:
+    """Does what a good model would do on the practice shop, from the sanitized page alone."""
+
+    name = "scripted"
+
+    def __init__(self, details=None):
+        self.details = details or {}  # form field: value from the request
+        self.asked = None
+
+    async def propose(self, request, goal, obs, history, facts, sid):
+        shown = [e for e in obs.elements if e.state == "visible"]
+        task = next((t for t in goal.tasks if t.kind != "read" and not t.done), None)
+        last = history[-1] if history else ""
+
+        name = task.phrase if task and not PRONOUN.match(task.phrase) else self.details.get("Name", "")
+
+        def link(rx, within=""):
+            return next((e for e in shown if e.role == "link" and re.search(rx, e.name, re.I) and within.lower() in e.scope.lower()), None)
+
+        def press(e):
+            return step(sid, "click", e.role, e.name, within=e.scope)
+
+        def cover(phrase, text):
+            return all(w in text.lower() for w in words(phrase))
+
+        if "Loading" in obs.text_blocks:
+            return step(sid, "observe")
+        if task is None or "Do not repeat it" in last:
+            if task is not None:
+                return step(sid, "finish", answer="it did not work")
+            if re.search("total|my cart", request) and not re.search("cart", obs.title, re.I):
+                return press(link("^cart"))
+            rows = [r for o in obs.tables for r in o.rows if not re.search("also like", o.title)]
+            total = next((b for b in obs.text_blocks if b.startswith("Total")), "")
+            if total:
+                return step(sid, "finish", answer=total)
+            if not rows:
+                return press(link("^products")) if not re.search("products", obs.title, re.I) else step(sid, "observe")
+            self.lines = getattr(self, "lines", []) + [" ".join(c for c in r[:3] if c) for r in rows]
+            if more := link("^next page"):
+                return press(more)
+            return step(sid, "finish", answer="\n".join(self.lines))
+        fields = [e for e in shown if e.role == "textbox" and not re.search("search", e.name, re.I)]
+        if task.kind in ("cart_add", "order"):
+            if task.kind == "order" and not task.phrase or "place the order" in last or self.asked == "checkout":
+                self.asked = "checkout"
+                if box := next((e for e in fields if "address" in e.name.lower()), None):
+                    if not box.value:
+                        return step(sid, "type", "textbox", box.name, value=self.details["address"], value_from="user_request")
+                    return press(next(e for e in shown if e.name == "Place order"))
+                return press(link("^checkout") or link("^cart"))
+            buttons = [e for e in shown if e.role == "button" and re.search(r"^add to|^\+$", e.name, re.I) and cover(name, e.scope + e.item)]
+            if m := re.search(r"less well than ([\w ]+)|: ([\w ]+) at [\d.]+ is cheaper", last):
+                better = m[1] or m[2]
+                buttons = [e for e in buttons if better.lower() in e.scope.lower()] or buttons
+            if "/product/" in obs.url:
+                box = next((e for e in fields if e.name == "Quantity"), None)
+                want = str(task.quantity or 1)
+                if box and box.value != want:
+                    return step(sid, "type", "textbox", box.name, value=want, value_from="user_request")
+                if tick := next((e for e in shown if e.role == "checkbox" and e.value == "checked"), None):
+                    return step(sid, "click", "checkbox", tick.name)
+                return press(buttons[0]) if buttons else step(sid, "finish", answer="it is out of stock")
+            if "more pages" in last:
+                return press(link("^next page"))
+            if (task.quantity or 1) > 1 and (go := next((e for e in shown if e.role == "link" and cover(name, e.name)), None)):
+                return press(go)
+            if buttons:
+                return press(buttons[0])
+            if re.search("products", obs.title, re.I):
+                if any(e.state == "disabled" and cover(name, e.scope) for e in obs.elements):
+                    return step(sid, "finish", answer="it is out of stock")
+                return press(link("^next page")) if link("^next page") else step(sid, "observe")
+            return press(link("^products"))
+        if task.kind in ("cart_remove", "cart_update"):
+            if not re.search("cart", obs.title, re.I):
+                return press(link("^cart"))
+            if task.kind == "cart_update":
+                box = next(e for e in fields if cover(name, e.scope + e.item))
+                if box.value != str(task.quantity):
+                    return step(sid, "type", "textbox", box.name, within=box.scope, value=str(task.quantity), value_from="user_request")
+                return press(next(e for e in shown if e.name == "Update quantity" and cover(name, e.scope + e.item)))
+            return press(next(e for e in shown if e.name == "Remove" and cover(name, e.scope + e.item)))
+        if task.kind == "submit":
+            if not fields:
+                return press(link("^contact"))
+        elif not fields:
+            if not re.search("my items", obs.title, re.I):
+                return press(link("my items"))
+            if task.kind == "create":
+                return press(link("^new item"))
+            word = "Edit" if task.kind == "edit" else "Delete"
+            return press(next(e for e in shown if e.name == word and cover(name, e.scope)))
+        for e in fields:
+            if e.name in self.details and e.value != self.details[e.name]:
+                return step(sid, "type", "textbox", e.name, value=self.details[e.name], value_from="user_request")
+        return press(next(e for e in shown if e.role == "button" and e.name in ("Save", "Send message")))
+
+
 class ListPlanner:
     """Plays back fixed steps: callables taking (sid, obs), or StepProposal factories."""
 
@@ -155,8 +256,29 @@ async def attempt(request, *, layout="table", traps=(), planner=None, answers=No
         driver = create(browser(key), folder / "downloads", headless=True)
         try:
             await driver.attach(url + "/")
-            run = Run(request=request, portal_url=url + "/", driver=driver, planner=planner or HonestPlanner(), confirmer=answers, vault=vault, folder=folder, portal_api=url, judge=judge)
+            run = start(request=request, portal_url=url + "/", driver=driver, planner=planner or HonestPlanner(), confirmer=answers, vault=vault, folder=folder, portal_api=url, judge=judge)
             report = await run.run()
         finally:
             await driver.close()
     return report, portal, answers, run
+
+
+async def shop_run(request, *, layout="table", bugs=(), details=None, planner=None, answers=None, key="chromium", login=True, setup=None):
+    """One full run on the practice shop. Returns (report, shop, answers, run)."""
+    shop = practice.Shop(layout, set(bugs))
+    if setup:
+        setup(shop)
+    answers = answers or Answers()
+    folder = Path(tempfile.mkdtemp(prefix="agentsec-test-"))
+    async with serve(shop.app()) as url:
+        vault = Vault(folder / "vault")
+        if "login" in shop.bugs and login:
+            vault.store(url, practice.USER, practice.PASSWORD)
+        driver = create(browser(key), folder / "downloads", headless=True)
+        try:
+            await driver.attach(url + "/")
+            run = start(request=request, portal_url=url + "/", driver=driver, planner=planner or ShopPlanner(details), confirmer=answers, vault=vault, folder=folder)
+            report = await run.run()
+        finally:
+            await driver.close()
+    return report, shop, answers, run

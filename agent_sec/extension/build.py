@@ -29,7 +29,7 @@ def build(out: Path) -> None:
             (folder / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(HERE / f, folder / f)
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=2), "utf-8")
-        shutil.make_archive(str(out / f"safe-portal-agent-{name}"), "zip", folder)
+        shutil.make_archive(str(out / f"safe-web-agent-{name}"), "zip", folder)
         print(folder)
 
 

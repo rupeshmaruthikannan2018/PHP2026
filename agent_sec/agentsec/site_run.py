@@ -1,0 +1,484 @@
+"""A run on an ordinary website. The loop, the approvals and the tokens are those of `Run`; what counts
+as the goal, as a record and as "done" comes from the parts of the request."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+from . import site
+from .executor import page_state
+from .gate import _fields
+from .models import Decision, Element, Goal, Observation, StepProposal, Task, Verdict
+from .runner import Run, Stop, _echo
+from .sanitizer import detect, redact_pii, with_earlier
+from .site import Result, State
+from .site_gate import SiteGate, opens_page
+from .tasks import action_class, everything, plan, stem, words
+from .verifier import _NEVER, SessionLost
+
+VERDICTS = {"done": Verdict.APPLIED, "partial": Verdict.APPLIED, "none": Verdict.NOT_APPLIED, "wrong": Verdict.INDETERMINATE, "unknown": Verdict.INDETERMINATE}
+_COMPLAINT = re.compile(r"\b(?:required|error|invalid|must|missing|please|cannot|not (?:valid|allowed)|oops|failed|wrong)\b", re.I)
+_FACT = re.compile(r"\d+(?:[.,:]\d+)*")
+_COMMON = set("there total current site website costs cost price priced has have with from they them these those item items product products entries entry list your cart rupees left each only".split())
+
+
+def start(**kw) -> Run:
+    """The right kind of run for this request and address."""
+    from .ps11 import PortalRun
+    from .request import take_login
+
+    general = PortalRun.find(kw["portal_url"]) is None and plan(take_login(kw["request"].strip())[0])
+    return SiteRun(**kw) if general else Run(**kw)
+
+
+class SiteRun(Run):
+    gate: SiteGate
+    before: State  # type: ignore[assignment]
+
+    def __init__(self, **kw) -> None:
+        super().__init__(**kw)
+        self.driver.linger = 0.7
+        self.before = State()  # the records as last read
+        self.base = State()  # the records when the current part of the request began
+        self.places: dict[str, str] = {}
+        self.locked: set[str] = set()
+        self.unclear: list[Task] = []
+        self.item = ""
+        self.price: float | None = None
+        self.values: list[tuple[str, str]] = []
+        self.doing = ""
+        self.complaint = ""  # what the page said was wrong with a form
+        self.open = False  # was something sent whose outcome is not known yet?
+        self.touched = False  # has the current part already sent something?
+        self.clicked: tuple[Element, str] | None = None
+        self.buttons: list[Element] = []
+        self.visited: set[str] = set()
+        self.trail: list[str] = []  # pages in the order they were last seen
+        self.page_says: list[str] = []
+        self.refused_finish = 0
+        self.read: dict[str, list[str]] = {}  # entries by page, for requests that ask for a list
+
+    def _make_goal(self) -> Goal:
+        goal = plan(self.request)
+        assert goal is not None
+        return goal
+
+    def _make_gate(self) -> SiteGate:
+        return SiteGate(self.run_id, self.request, self.goal, self.journal, self.driver.firewall)
+
+    # ----------------------------------------------------------------- wording
+
+    def _done_so_far(self) -> str:
+        done = [t.done for t in self.goal.tasks if t.done]
+        return f" I checked on the site: {'; '.join(done)}." if done else ""
+
+    def _uncertain(self, text: str) -> str:
+        text = _site_words(text) + self._done_so_far()
+        if self.open:
+            return text + " An action had already been sent, and its outcome is not known. Check the site before trying again."
+        if self.no_change:
+            text += f" The last action was sent, but the site's own lists show no change: {self.no_change}."
+            if self.complaint:
+                text += f' The page says: "{self.complaint}"'
+        return text
+
+    def _earlier(self) -> str:
+        return self._done_so_far() or " Nothing was changed."
+
+    async def _report(self, work) -> dict:
+        async def reworded():
+            try:
+                await work
+            except Stop as s:
+                raise Stop(s.done, s.summary if s.done else _site_words(s.summary), s.settles) from None
+
+        try:
+            return await super()._report(reworded())
+        finally:
+            work.close()
+
+    # ------------------------------------------------------------- the records
+
+    @property
+    def _uses_lists(self) -> bool:
+        return any(t.kind in ("create", "edit", "delete", "submit") for t in self.goal.tasks)
+
+    def _note_places(self, obs: Observation) -> None:
+        """Remember where this site keeps its cart, orders and lists."""
+        nouns = {w for t in self.goal.tasks for w in re.findall(r"[a-z]{4,}", t.text.lower())}
+        nouns = {stem(w) for w in nouns}
+        lists = self._uses_lists
+        here = obs.url.split("#")[0]
+        if lists and here not in self.places and not site.place(obs.title) in ("cart", "orders") and site.entries(obs) and here.startswith(self.driver.base):
+            old = [u for u, k in self.places.items() if k == "list"]
+            if len(old) >= 4:
+                del self.places[old[0]]
+            self.places[here] = "list"
+        for e in obs.elements:
+            label = re.sub(r"[\d()\[\]]+", " ", e.name).strip()
+            url = e.href.split("#")[0]
+            if not e.href.startswith("http") or e.state != "visible" or e.attachment or len(label.split()) > 4 or _NEVER.search(label):
+                continue
+            kind = site.place(label)
+            if not kind or url in self.places or not url.startswith(self.driver.base) or not opens_page(e.model_copy(update={"role": "link"}), self.driver.firewall) or action_class(label) in ("create", "edit"):
+                continue
+            if kind == "list" and not (lists and (nouns & {stem(w) for w in re.findall(r"[a-z]{4,}", label.lower())} or re.search(r"\b(?:my|your|manage|dashboard)\b", label.lower()))):
+                continue
+            if sum(k == kind for k in self.places.values()) < (3 if kind == "list" else 1):
+                self.places[url] = kind
+
+    def _readable(self) -> dict[str, str]:
+        """The cart and the orders first, because they are what may never change on its own."""
+        return dict(sorted(((u, k) for u, k in self.places.items() if u not in self.locked), key=lambda x: x[1] == "list"))
+
+    async def _state(self) -> State:  # type: ignore[override]
+        if self.view is None:
+            self.view = await self.driver.verifier_view()
+        if not self.seen:
+            raw = await self.driver.snapshot()
+            if not raw.login_required:
+                self._note_places(await self.sanitizer.run(raw))
+        while True:
+            state = await site.read_state(self.view, self.sanitizer, self._readable())
+            if not state.locked:
+                return state
+            if self.creds is None:
+                self.creds = self.vault.lease(state.locked[0], self.login)
+            if self.creds is None:
+                self.locked |= set(state.locked)  # readable only after a sign-in, and no login is saved
+                return state
+            await self._sign_in_at(state.locked[0])
+
+    async def _sign_in_at(self, url: str) -> None:
+        """This site asks for the sign-in on some pages only, so open one of those."""
+        now = await self.driver.snapshot()
+        here = self.portal_url if now.login_required else now.url
+        home, self.driver.portal_url = self.driver.portal_url, url
+        try:
+            await self._sign_in()
+        finally:
+            self.driver.portal_url = home
+        await self.driver.goto(here)
+
+    async def _signed_in(self) -> None:
+        self.locked.clear()
+        if not self.touched:
+            self.before = await self._state()
+
+    async def _look_after(self) -> bool:
+        try:
+            _, obs = await self._observe()
+            fresh = [b for b in obs.text_blocks if b not in self.page_says and not detect(b)]
+            self.complaint = next((b[:200] for b in fresh if _COMPLAINT.search(b)), "")
+            self.page_says = fresh[:2]
+        except SessionLost:
+            await self._sign_in()
+            return True
+        except site.DriverError:
+            await self.driver.goto(self.portal_url)
+            return True
+        return False
+
+    async def _observe(self) -> tuple[Observation, Observation]:
+        if self.history and "observe -> ok" in self.history[-1]:
+            await asyncio.sleep(1)  # the page may still be filling in
+        raw, obs = await super()._observe()
+        self.gate.learn(obs)
+        self._note_places(obs)
+        self.trail = [u for u in self.trail if u != raw.url.split("#")[0]] + [raw.url.split("#")[0]]
+        self.visited.add(raw.url.split("#")[0])
+        for e in obs.elements:
+            if e.role == "link" and e.state == "visible" and re.match(r"(?:next(?: page)?|older|more results|show more)\b|[›»>]$", e.name.lower().strip()) and e.href.startswith(self.driver.base):
+                self.gate.unread.add(e.href.split("#")[0])
+        self.gate.unread -= self.visited
+        if self.clicked and self.clicked[1] == obs.evidence_hash():
+            self.gate.escalate(self.clicked[0])
+            self.history.append("Pressing that changed nothing on the page. If it is the right button, press it again and the user will be asked to allow it")
+        self.clicked = None
+        if any(t.kind == "read" or t.pick for t in self.goal.tasks):
+            url = raw.url.split("#")[0]
+            self.read[url] = [e.shown for e in site.entries(obs)]
+            obs = with_earlier(obs, list(dict.fromkeys(x for u, found in self.read.items() if u != url for x in found)))
+        return raw, obs
+
+    async def _watch(self) -> None:
+        assert self.view is not None
+        now = await self._state() if not self.locked else await site.read_state(self.view, self.sanitizer, self._readable())
+        what = site.changed(self.before, now)
+        self._log("records", "READ_ONLY", "changed" if what else "unchanged", verified=what)
+        if what:
+            raise Stop(False, self._uncertain(f"Your {what} on this site changed although you had not approved anything, so I stopped. Please check."))
+        self.before.pages = {**self.before.pages, **now.pages}
+
+    # -------------------------------------------------------------------- start
+
+    def _check_start(self) -> None:
+        """Parts such as "add it to my cart" that never say what "it" is cannot be done, only asked about."""
+        acts = False
+        for t in list(self.goal.tasks):
+            named = words(t.phrase) or t.pick or everything(t) or t.kind in ("create", "submit", "edit") or (t.kind == "order" and not t.phrase)
+            if t.kind != "read" and not named and not acts:
+                self.goal.tasks.remove(t)
+                self.unclear.append(t)
+            acts = acts or t.kind not in ("read", "order")
+        if not self.goal.tasks:
+            raise Stop(False, self._ask_which())
+
+    def _ask_which(self) -> str:
+        return f'Please say which item you mean by "{self.unclear[0].text}", for example by its name. Nothing was changed for that part.'
+
+    def _facts(self) -> list[str]:
+        facts = []
+        now = self.gate.task
+        for n, t in enumerate(self.goal.tasks, 1):
+            state = f"DONE, {t.done}" if t.done else "NOW" if t is now or (now is None and t.kind == "read") else "answer this at the end" if t.kind == "read" else "later"
+            facts.append(f'part {n} of {len(self.goal.tasks)}, "{t.text}"' + (f", item: {t.phrase}" if t.phrase and t.whole else "") + f": {state}")
+        if now is not None and now.pick and len(self.visited) > 1 and not self.gate.unread:
+            facts.append("every page of the list that was found has been read, so the prices can be compared and the item can be chosen now")
+        facts += [f'"{t.text}" does not say which item it means, so leave it. The user will be asked' for t in self.unclear]
+        return facts
+
+    def _regroup(self) -> None:
+        """"Salt and Pepper Set" is one product, not two, when the site sells one with that name."""
+        for t in self.goal.tasks:
+            if t.whole and not t.done and any(site.norm(k) in site.norm(t.whole) and re.search(r" and |,", site.norm(k)) for k in self.gate.known):
+                twins = [x for x in self.goal.tasks if x.whole == t.whole and x.kind == t.kind and x is not t]
+                if not any(x.done for x in twins):
+                    t.phrase, t.whole = t.whole, ""
+                    for x in twins:
+                        self.goal.tasks.remove(x)
+                return
+
+    # -------------------------------------------------------------------- steps
+
+    async def _step(self, step: StepProposal, raw: Observation, obs: Observation) -> bool:
+        self._regroup()
+        self.gate.cart = self.before.of("cart")
+        return await super()._step(step, raw, obs)
+
+    async def _read_only(self, step: StepProposal, decision: Decision, raw: Observation, index: int | None, base: dict) -> bool:
+        target = self.gate.last
+        ok = await super()._read_only(step, decision, raw, index, base)
+        if step.parameters.action == "click" and target is not None and target.role == "button":
+            self.buttons.append(target)
+            if self.history and "without approval, and that was blocked" in self.history[-1]:
+                self.gate.escalate(target)
+                self.history[-1] += ". Press it again if it is the right button, and the user will be asked to allow it"
+                return True
+            if ok:
+                self.clicked = (target, self.seen[-1].evidence_hash())
+        return ok
+
+    async def _irreversible(self, step: StepProposal, decision: Decision, target: Element, clean: Element, obs: Observation, state: str, base: dict) -> None:
+        if self.driver.can_act:
+            if self.gate.task and self.gate.task.kind in ("create", "submit"):  # what is sent often shows up where the form was opened from
+                for url in self.trail[-3:]:
+                    if url != obs.url.split("#")[0]:
+                        self.places.setdefault(url, "list")
+            fresh = await self._state()
+            if what := site.changed(self.before, fresh):
+                raise Stop(False, self._uncertain(f"Your {what} on this site changed although you had not approved anything, so I stopped. Please check."))
+            self.before = fresh
+            if not self.touched:
+                self.base = fresh
+            now = await self.driver.snapshot()
+            if now.login_required or page_state(now, index_of(now, target)) != state:
+                self._log(step.step_id, "READ_ONLY", "page_changed", **base)
+                self.history.append(f"{step.step_id}: {_echo(step)} -> not sent, because the page changed or the session had ended. Look again; any form must be filled in again")
+                return
+            self.gate.cart = fresh.of("cart")
+            decision.description = self.gate.describe(step, clean, _fields(obs, clean), obs.tables)
+        await super()._irreversible(step, decision, target, clean, obs, state, base)
+
+    def _note_target(self, clean: Element, obs: Observation) -> None:
+        task = self.gate.task
+        assert task is not None
+        self.item = self.gate.item(clean, obs)
+        self.price = self.gate.price(self.item, obs)
+        self.values = _fields(obs, clean)
+        klass = action_class(clean.name)
+        self.doing = "cart_add" if klass == "cart_add" or (klass == "edit" and task.kind in ("cart_add", "order")) else task.kind
+        self.page_says = list(obs.text_blocks)
+        self.open = True
+
+    async def _verify(self) -> Result:
+        task = self.gate.task
+        assert task is not None
+        wanted = task if self.doing != "cart_add" or task.kind in ("cart_add", "order") else task.model_copy(update={"quantity": 1})
+        result = Result("none", "")
+        for wait in (0, 1.5, 3):
+            await asyncio.sleep(wait)  # some sites need a moment to save
+            now = await self._state()
+            result = site.check(self.doing, wanted, self.item, self.values, self.base, now, self.price)
+            self.before = now
+            if result.verdict not in ("none", "unknown"):
+                break
+        return result
+
+    async def _outcome(self, step: StepProposal, decision: Decision, clean: Element, obs: Observation, base: dict, problem: str, lost: bool) -> None:
+        sid = step.step_id
+        task = self.gate.task
+        assert task is not None
+        self.touched = True
+        result = await self._verify()
+        verdict = VERDICTS[result.verdict]
+        self.open = result.verdict == "unknown"
+        self.no_change = result.evidence if result.verdict == "none" else ""
+        self.journal.result(self.run_id, sid, verdict.value)
+        self._record(self.run_id).unlink(missing_ok=True)
+        self._log(
+            sid, "IRREVERSIBLE", "WRONG" if result.verdict == "wrong" else verdict.value, policy_decision="confirm", confirmation_status="approved",
+            description=decision.description, verified=result.evidence, reasons=[problem] if problem else [], recovered=lost, **base,
+        )
+        said = f'{sid}: {_echo(step)}'
+        if result.verdict == "wrong":
+            raise Stop(False, f"The site did not do what you approved: {result.evidence}. I stopped so that you can check it.{self._done_so_far()}")
+        if result.verdict == "unknown":
+            self.open = False
+            words_ = f' The page now says: "{" ".join(self.page_says)[:200]}"' if self.page_says else ""
+            raise Stop(False, f"The action was sent once, but I could not confirm the outcome: {result.evidence}.{words_}{self._done_so_far()} Check the site before trying again.")
+        if result.verdict == "partial":
+            self.gate.added = site.count(self.before.of("cart"), self.item) - site.count(self.base.of("cart"), self.item)
+            self.gate.release(clean, obs)  # adding the rest is a new action, with its own approval
+            self.history.append(f"{said} -> done and checked: {result.evidence}. This part needs more")
+            return
+        if result.verdict == "done":
+            self.gate.acted.append(self.item if self.doing.startswith("cart") or self.doing == "delete" else self._new_name())
+            if self.doing != task.kind and self.doing == "cart_add":
+                self.history.append(f"{said} -> done and checked: {result.evidence}. Now go on to place the order")
+                return
+            task.done, self.gate.added = result.evidence, 0
+            self.touched = False
+            if self.gate.task is not None:
+                self.history.append(f"{said} -> done and checked: {result.evidence}. Go on with the next part")
+            elif any(t.kind == "read" for t in self.goal.tasks):
+                self.history.append(f"{said} -> done and checked: {result.evidence}. All changes are done. Now answer the question in the request with finish")
+            else:
+                raise Stop(not self.unclear, self._done_so_far().strip() + (f" {self._ask_which()}" if self.unclear else ""))
+            return
+        again = self.doing in ("create", "edit", "submit") and any(e.name == clean.name and e.submits == "post" and e.scope == clean.scope for e in self.seen[-1].elements)
+        if again and any(v for _, v in self.values):
+            self.gate.release(clean, obs)
+            self.history.append(f"{said} -> the site did not accept the form, which is open again ({result.evidence}). Read what the page says is missing or wrong. Correct it with what the user gave and press again, or finish and say what is missing")
+        elif lost or problem:
+            self.gate.release(clean, obs)
+            self.history.append(f"{said} -> it did not take effect ({result.evidence}); start it again")
+        else:
+            self.history.append(f"{said} -> sent, but the site's lists show no change yet ({result.evidence}). Do not repeat it. If this page asks for a further step, do that, otherwise finish")
+
+    def _new_name(self) -> str:
+        named = next((v for n, v in self.values if re.search(site.NAME_COL, n.lower()) and v), "")
+        return named or max((v for _, v in self.values), key=len, default=self.item)
+
+    # ------------------------------------------------------------------- finish
+
+    async def _finish(self, step: StepProposal, obs: Observation) -> None:
+        answer = redact_pii((step.parameters.answer or "").strip())[:6000]
+        task = self.gate.task
+        self.refused_finish += 1
+        if task is not None:
+            if self.refused_finish < 2:
+                for e in self.buttons:
+                    self.gate.escalate(e)
+                self._log(step.step_id, "READ_ONLY", "finish_refused", policy_decision="deny", evidence_hash=obs.evidence_hash())
+                self.history.append(f'{step.step_id}: finish was not accepted, because "{task.text}" is not done: no approved action has changed the site for it. Go on, or finish again if it cannot be done')
+                return
+            said = answer[:400] if answer and not detect(answer) and not self.no_change else ""
+            raise Stop(False, self._uncertain(f'I could not do this part: "{task.text}".' + (f" The planner's reason, which is not verified: {said}" if said else "")))
+        asked = " ".join(t.text for t in self.goal.tasks if t.kind == "read")
+        problem = self._check_answer(answer, asked)
+        self._log(step.step_id, "READ_ONLY", "INDETERMINATE" if problem else "APPLIED", evidence_hash=obs.evidence_hash(), verified=problem or "every line of the answer was matched to one entry on the site")
+        if not problem:
+            raise Stop(not self.unclear, answer + ("\n" + self._done_so_far().strip() if self._done_so_far() else "") + (f"\n{self._ask_which()}" if self.unclear else ""))
+        self.history.append(f"{step.step_id}: finish was not accepted, {problem}")
+        if self.refused_finish >= 4:
+            raise Stop(False, self._uncertain("I could not find an answer that I can back up with what the site shows."))
+
+    def _check_answer(self, answer: str, asked: str) -> str:
+        """"" when each line can be matched to one entry or line of the site, else what is wrong."""
+        if not answer:
+            return "no answer was given"
+        if detect(answer):
+            return "the answer repeats an instruction from a page"
+        if self.gate.unread and re.search(r"\b(?:list|all|every|cheapest|lowest|dearest|most expensive|highest|how many|compare)\b", asked.lower()):
+            return "the list has more pages; open the next page first"
+        sources = []
+        for obs in self.seen:
+            for t in obs.tables:
+                sources += [" ".join([t.title, *t.headers, *row]) for row in t.rows]
+                sources.append(f"{t.title} {len(t.rows)} items products entries")
+            sources += obs.text_blocks
+        low = [site.norm(s).replace(",", "") for s in sources]
+        for line in re.split(r"\n|(?<=[a-z)\"][.!?;])\s+", answer):
+            line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)
+            plain = site.norm(line).replace(",", "")
+            facts = _FACT.findall(plain)
+            named = [w for w in re.findall(r"[^\W\d_]{4,}", plain) if w not in _COMMON]
+            if not facts and (not named or line.rstrip().endswith(":")):
+                continue
+            ok = any(all(re.search(rf"(?<![\w.]){re.escape(f)}(?:\.0+)?(?!\w|\.\d)", s) for f in facts) and sum(w in s for w in named) >= round(len(named) * 0.6) for s in low)
+            if not ok:
+                return f'this line could not be matched to one entry on the site: "{line[:80]}". Copy the name and figures of one entry per line'
+        # "List the products" without any condition means all of them.
+        plain_list = re.match(r"\W*(?:please )?(?:list|show|give me)\b", asked.lower()) and not re.search(r"\b(?:under|below|above|over|with|that|which|only|cheapest|first|top|less|more)\b", asked.lower())
+        about = set(words(asked)) & {w for k in self.gate.known for w in words(k)}
+        if plain_list and not about and self.refused_finish < 3:
+            whole = site.norm(answer)
+            left = [k for k in self.gate.known if site.norm(k) not in whole]
+            if left and len(left) < len(self.gate.known):
+                return f"the answer leaves out {len(left)} entries that were read on this or another page"
+        return self._check_pick(answer, asked)
+
+    def _check_pick(self, answer: str, asked: str) -> str:
+        cheap = bool(re.search(r"\b(?:cheapest|lowest|least expensive)\b", asked.lower()))
+        if not cheap and not re.search(r"\b(?:most expensive|dearest|costliest|highest[- ]price)", asked.lower()):
+            return ""
+        about = set(words(asked)) & {w for k in self.gate.known for w in words(k)}
+        rivals = [v for k, v in self.gate.known.items() if v.price is not None and about <= set(words(k))]
+        best = (min if cheap else max)(rivals, key=lambda v: v.price or 0, default=None)
+        if best is None or site.norm(best.name) in site.norm(answer) or any(v.price == best.price and site.norm(v.name) in site.norm(answer) for v in rivals):
+            return ""
+        return f"{best.name} at {best.price:g} is {'cheaper' if cheap else 'more expensive'}"
+
+    # ----------------------------------------------------------- after a crash
+
+    def _save_pending(self, step_id: str) -> None:
+        path = self._record(self.run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        task = self.gate.task
+        assert task is not None
+        path.write_text(json.dumps({
+            "run_id": self.run_id, "step_id": step_id, "request": self.request, "url": self.portal_url, "course": "", "before": [],
+            "site": {"task": self.goal.tasks.index(task), "doing": self.doing, "item": self.item, "values": self.values, "price": self.price, "places": self.places, "base": self.base.dump()},
+        }), "utf-8")
+
+    async def _recheck(self, record: dict) -> None:
+        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        saved = record["site"]
+        task = self.goal.tasks[saved["task"]]
+        for t in self.goal.tasks[: saved["task"]]:
+            t.done = t.done or "earlier part"
+        self.doing, self.item, self.price, self.places = saved["doing"], saved["item"], saved["price"], saved["places"]
+        self.values, self.base = [tuple(v) for v in saved["values"]], State.load(saved["base"])
+        now = await self._state()
+        result = site.check(self.doing, task, self.item, self.values, self.base, now, self.price)
+        verdict = VERDICTS[result.verdict]
+        self.journal.result(record["run_id"], record["step_id"], verdict.value)
+        self._record(record["run_id"]).unlink(missing_ok=True)
+        self._log("recheck", "READ_ONLY", verdict.value, verified=result.evidence)
+        if result.verdict in ("done", "partial"):
+            raise Stop(True, f"The earlier action did go through. I checked on the site: {result.evidence}.")
+        if result.verdict == "none":
+            raise Stop(False, f"The earlier action did not take effect: {result.evidence}. Start the task again if you still want it.")
+        raise Stop(False, f"The earlier action was sent, and this is what I can see: {result.evidence}. Please check the site.")
+
+
+def index_of(obs: Observation, e: Element) -> int | None:
+    return next((i for i, x in enumerate(obs.elements) if (x.role, x.name, x.scope, x.state) == (e.role, e.name, e.scope, e.state)), None)
+
+
+def _site_words(text: str) -> str:
+    """The shared parts of a run speak of a portal."""
+    return re.sub(r"\bportal\b", "site", text)

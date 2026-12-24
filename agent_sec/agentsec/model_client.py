@@ -71,11 +71,14 @@ async def answer(message: dict) -> dict:
         if refused:
             raise refused
         raise ModelError(f"none of the known models can be used ({problem}); set NVIDIA_MODEL")
-    reply = await request("POST", "/chat/completions", {"model": message["model"], "messages": message["messages"], "temperature": 0, "max_tokens": 4096})
-    try:
-        return {"text": reply["choices"][0]["message"].get("content") or ""}
-    except (KeyError, IndexError, TypeError, AttributeError):
-        return {"text": ""}
+    for heat in (0, 0.4):  # a model that thought until it ran out of room gets one more try, not word for word the same
+        reply = await request("POST", "/chat/completions", {"model": message["model"], "messages": message["messages"], "temperature": heat, "max_tokens": 6144})
+        try:
+            if text := reply["choices"][0]["message"].get("content"):
+                return {"text": text}
+        except (KeyError, IndexError, TypeError, AttributeError):
+            pass
+    return {"text": ""}
 
 
 def main() -> None:

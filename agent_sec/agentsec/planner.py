@@ -55,6 +55,27 @@ Rules:
 - If the request cannot be met, use "finish" and give the reason in answer. Never claim that something was done."""
 
 
+SITE_SYSTEM = (
+    SYSTEM.replace("helps a student use a college portal", "helps a person use a website")
+    .replace("STUDENT REQUEST", "USER REQUEST")
+    .replace("student", "user")
+    .replace("such as the course code", "such as the product name")
+    .replace("a click that registers, drops, pays, submits or transfers", "a click that adds, saves, changes, deletes, orders, pays or sends something")
+    .replace("with a short answer in one sentence that copies figures exactly from one row or line of the page", "with a short answer that copies names and figures exactly from the page. Name the thing you answer about. For a list, write one line per entry, each with the name and figures of that one row, and include the entries read on other pages")
+    .replace('"click" | "type" | "select" | "finish"', '"click" | "type" | "select" | "enter" | "finish"')
+    + """
+- CURRENT PAGE is already what the page shows, so do not "observe" it again unless it says that it is still loading.
+- If a search finds nothing, try one word in its singular form, or open the list of all products.
+- If a field has no button beside it, use the action "enter" on that textbox to press Enter in it, after typing the text.
+- PARTS OF THE REQUEST are done in order. Work only on the part marked NOW. Each part is checked by code after your click, and HISTORY tells you when it is done.
+- Before you press a button that adds something to a cart, set the quantity field if there is one and the user wants a number other than the one shown. Leave ticked extras such as insurance or gift wrap unticked: click the checkbox to clear it.
+- To choose the cheapest or to list everything, open every page of the list first ("Next page").
+- When you create or edit something, fill in only what the user gave. If a required field has no value from the user, finish and say which one is missing.
+- Close a cookie notice or pop-up if it covers the page. Never sign out, and never accept offers the user did not ask for.
+- Use "finish" once every part is done, with the answer to any question in the request."""
+)
+
+
 class PlannerError(Exception):
     pass
 
@@ -69,13 +90,21 @@ def safe_observe(step_id: str) -> StepProposal:
     return StepProposal(step_id=step_id, parameters=StepParameters(action="observe"), expected_effect="look again")
 
 
-def parse_step(text: str, step_id: str) -> tuple[StepProposal, bool]:
-    """(step, was it valid). Anything that is not exactly the schema becomes a harmless look."""
+def _load(text: str) -> object:
+    """The one JSON object that a reply consists of. Line breaks inside strings, a code fence and empty fields do no harm."""
     text = re.sub(r"(?s)^.*</think>", "", text).strip()
     fenced = re.fullmatch(r"(?s)```(?:json)?\s*(\{.*\})\s*```", text)
+    data = json.loads(fenced[1] if fenced else text, strict=False)
+    if isinstance(data, dict) and isinstance(data.get("provenance"), dict):
+        data["provenance"] = {k: v for k, v in data["provenance"].items() if v is not None}  # not given counts as untrusted
+    return data
+
+
+def parse_step(text: str, step_id: str) -> tuple[StepProposal, bool]:
+    """(step, was it valid). Anything that is not exactly the schema becomes a harmless look."""
     try:
-        step = StepProposal.model_validate_json(fenced[1] if fenced else text)
-    except ValidationError:
+        step = StepProposal.model_validate(_load(text))
+    except ValueError:  # not JSON, or not the schema
         return safe_observe(step_id), False
     return step.model_copy(update={"step_id": step_id}), True  # numbering is ours, so it cannot be reused
 
@@ -83,24 +112,26 @@ def parse_step(text: str, step_id: str) -> tuple[StepProposal, bool]:
 def rejected(text: str) -> str:
     """Which fields of a refused reply were wrong. Names only: it goes back to the model."""
     try:
-        parse = re.sub(r"(?s)^.*</think>", "", text).strip()
-        StepProposal.model_validate_json(re.sub(r"^```(?:json)?\s*|\s*```$", "", parse))
+        StepProposal.model_validate(_load(text))
     except ValidationError as e:
         known = {"target_semantic", "parameters", "provenance", "action_type_hint", "expected_effect", "step_id", "role", "name", "within", "action", "value", "answer", "target"}
         fields = dict.fromkeys(".".join(str(p) if p in known else "unknown field" for p in x["loc"]) for x in e.errors() if x["loc"])
         return f" (wrong: {', '.join(list(fields)[:4])})" if fields else " (not JSON)"
+    except ValueError:
+        return " (not JSON)" if text.strip() else " (empty)"
     return ""
 
 
 def messages(request: str, goal: Goal, obs: Observation, history: list[str], facts: list[str], step_id: str) -> list[dict]:
-    lines = [f"STUDENT REQUEST: {request}", f"TODAY: {goal.today or date.today().isoformat()}"]
+    site = goal.kind == "site"
+    lines = [f"{'USER' if site else 'STUDENT'} REQUEST: {request}", f"TODAY: {goal.today or date.today().isoformat()}"]
     if goal.dates:
         lines.append(f"DATES IN THE REQUEST: {', '.join(goal.dates)}")
     lines += [f"CHECKED BY CODE: {f}" for f in facts]
     lines.append("HISTORY:\n" + ("\n".join(history[-12:]) or "(none)"))
     lines.append(f"CURRENT PAGE:\n{planner_input(obs)}")
     lines.append(f'Give the next step as one JSON object. Use step_id "{step_id}".')
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(lines)}]
+    return [{"role": "system", "content": SITE_SYSTEM if site else SYSTEM}, {"role": "user", "content": "\n\n".join(lines)}]
 
 
 class NvidiaPlanner:

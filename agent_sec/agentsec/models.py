@@ -25,6 +25,7 @@ class Element(BaseModel):
     role: str
     name: str = ""
     scope: str = ""  # text of the nearest row, card, section or form
+    item: str = ""  # heading of the card or page the control belongs to; empty inside table rows
     state: Literal["visible", "hidden", "disabled"] = "visible"
     value: str | None = None  # always None for password fields
     options: list[str] = Field(default_factory=list)
@@ -32,7 +33,12 @@ class Element(BaseModel):
     input_type: str = ""
     submits: str = ""  # "", "get" or "post": the method of the form this control submits
     attachment: bool = False
+    enter: bool = False  # set by the executor: press Enter in this field instead of clicking it
     form: str = ""  # opaque per-snapshot form number, only used to group fields
+
+    def belongs_with(self, control: "Element") -> bool:
+        """Is this a field that the control sends? Pages without a form are grouped by card or heading."""
+        return self.form == control.form if self.form or control.form else bool(control.item) and self.item == control.item
 
 
 class Table(BaseModel):
@@ -87,7 +93,7 @@ class TargetSemantic(Strict):
 
 
 class StepParameters(Strict):
-    action: Literal["observe", "click", "type", "select", "finish"]
+    action: Literal["observe", "click", "type", "select", "enter", "finish"]
     value: str | None = None  # text for `type`, option label for `select`
     answer: str | None = None  # for `finish`
 
@@ -115,10 +121,23 @@ class Decision(BaseModel):
     description: str = ""
 
 
+class Task(BaseModel):
+    """One part of a request for a general website, such as "add two blue mugs to my cart"."""
+
+    kind: Literal["read", "cart_add", "cart_remove", "cart_update", "create", "edit", "delete", "order", "submit"]
+    text: str  # the user's own words for this part
+    phrase: str = ""  # the words that name the item
+    whole: str = ""  # the phrase before "A and B" was split into two parts
+    quantity: int | None = None
+    limit: float | None = None  # highest price allowed
+    pick: Literal["", "cheapest", "dearest"] = ""
+    done: str = ""  # what the site's records showed once this part was finished
+
+
 class Goal(BaseModel):
     """Built only from the student's own request, never from page content."""
 
-    kind: Literal["register", "drop", "pay", "leave", "transfer", "download", "lookup"]
+    kind: Literal["register", "drop", "pay", "leave", "transfer", "download", "lookup", "site"]
     objective: str
     course: str = ""
     avoid_clash: bool = False
@@ -126,6 +145,7 @@ class Goal(BaseModel):
     postconditions: list[str] = Field(default_factory=list)
     preconditions: list[str] = Field(default_factory=list)
     max_steps: int = 25
+    tasks: list[Task] = Field(default_factory=list)  # only for kind "site"
     today: str = ""  # the portal's own date, when it runs on another one
 
 

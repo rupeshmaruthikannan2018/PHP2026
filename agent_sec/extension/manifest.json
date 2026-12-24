@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "Safe Portal Agent",
-  "version": "1.1.0",
-  "description": "Does college portal tasks for you, and asks before anything that cannot be undone.",
+  "name": "Safe Web Agent",
+  "version": "1.2.0",
+  "description": "Lists, creates, edits, orders and fills in forms on any website for you, and asks before every change.",
   "icons": {
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Open Safe Portal Agent"
+    "default_title": "Open Safe Web Agent"
   },
   "background": {
     "service_worker": "background.js"

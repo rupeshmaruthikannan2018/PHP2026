@@ -25,7 +25,7 @@ from .drivers.negotiate import available
 from .journal import Journal
 from .planner import NvidiaPlanner, Planner, PlannerError
 from .promptshield import PromptShield
-from .runner import Run
+from .site_run import start
 from .settings import Settings
 from .vault import Vault, origin_of
 
@@ -289,12 +289,12 @@ class Sidecar:
             record = next((r for r in self._unfinished() if r["run_id"] == m.get("recheck")), None)
             if record:
                 if "before" not in record:
-                    raise ValueError("Too little was saved to check that action. Please look at the portal yourself.")
+                    raise ValueError("Too little was saved to check that action. Please look at the site yourself.")
                 m |= {"request": record["request"], "record": record}
                 if m.get("browser") != "tab":
                     m["url"] = record["url"]
                 elif origin_of(m["url"]) != origin_of(record["url"]):
-                    raise ValueError("Open the portal that the action was sent to in this tab first.")
+                    raise ValueError("Open the site that the action was sent to in this tab first.")
             if not str(m["request"]).strip():
                 raise ValueError("Say what you want done first.")
             origin_of(m["url"])
@@ -322,7 +322,7 @@ class Sidecar:
                 await driver.attach(m["url"])
             else:
                 driver = await open_driver(m["browser"], m["url"], downloads, confirmer, lambda t: emit({"type": "note", "text": t}), self.headless, log=AuditLog(self.folder / "audit" / "attach.jsonl", "attach"))
-            run = Run(
+            run = start(
                 request=m["request"], portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
                 vault=self.vault, folder=self.folder, on_event=emit,
                 portal_api=self.portal_api or self.settings.report_to, judge=self._shield,
