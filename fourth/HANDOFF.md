@@ -1,0 +1,41 @@
+# Handoff
+
+State on 24 December 2026, for anyone (or any new Claude session) continuing this work.
+
+- **Repository:** `rupeshmaruthikannan2018/PHP2026`, folder `fourth/`
+- **Branch:** `claude/project-thread-1m9f4h`
+- **Pull request:** https://github.com/rupeshmaruthikannan2018/PHP2026/pull/3 (open, not merged; merging is the owner's decision)
+- **Rule for this repository:** leave existing files outside `fourth/` alone. The only file outside it is the new `.github/workflows/fourth.yml`.
+
+## Run
+
+- Windows: double-click `start.bat`
+- Linux: `pip install -r requirements.txt`, then `python -m consenttrace serve --open`
+
+## Test
+
+- `pip install -r requirements-dev.txt`, then `python -m pytest tests` (109 tests, about 2 minutes)
+- Browser: `pip install playwright`, then `python tests/browser_check.py --channel msedge -- cmd /c start.bat serve`
+- Every push runs both on Windows, and the tests on Linux. The last code change, commit `37b5d7d`, passed.
+
+## Where things are
+
+`README.md` explains the system. `docs/RELATED_WORK.md` has the rules and the comparison with other
+projects. `docs/RESULTS.md` has the measurements. The dashboard is `consenttrace/static/index.html`:
+keep its four pages, and check it at 360 px width and in dark mode.
+
+## Done
+
+Consent tracing for every batch, an independent auditor, rebuilds after withdrawal, use limits,
+renewal, proof of removal, rebuild plan, rights and breach duties, and the four-page dashboard.
+
+## Left
+
+- The owner's review and merge of the pull request.
+- A run on the owner's own Windows laptop.
+- A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3).
+- Reading what could not be opened: GitHub `consent-managed-ai` and `consent-pep`, the VERIDP paper,
+  and US patent 12,613,942. Make no "first" claim before that.
+- Optional: sending reminders by SMS or email, and secure hardware for providers.
+
+No API key or password is needed or stored.
