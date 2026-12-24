@@ -16,7 +16,7 @@ value in that call, and stops the call when the value came from an email or a we
 
 The page has these four parts. **Home** asks, saves, and shows what is known about you; tap a fact for its history, to lock it or to
 erase it. **Memories** searches and filters everything, and corrects your own words; the old wording is erased.
-**Approve** says why a text is held. **Privacy** shows what is fixed, what is learned, and the decisions it learned from. The page follows the
+Every save has an **Undo** that also gives back the value it replaced. **Approve** says why a text is held. **Privacy** forgets, checks, backs up, and shows what is fixed and what is learned. The page follows the
 light or dark setting of your device. Colours keep one meaning: blue is yours, amber is not checked, coral needs you, red erases.
 
 ## Start
@@ -29,6 +29,14 @@ cd second
 pip install -e .
 second-memory serve            # prints a link; open it in a browser
 ```
+
+### On an Android phone, without a computer
+
+`python app/build.py` makes `app/dist/second-memory.apk` (31 MB). The app holds everything: the same Python code, running in the page
+through WebAssembly, and a smaller version of the language model. It asks for no permissions, so Android itself keeps it off the network.
+Text shared from another app ("Share", then "Remember this") starts as outside text. It needs Android 8 or newer and an up to date
+Android System WebView; with one too old to pause WebAssembly it uses the word rules. The phone and the computer do not sync by
+themselves: use **Back up** on one and **Open a file** on the other.
 
 From the command line:
 
@@ -219,6 +227,19 @@ also marked an unrelated note. Marks can be undone. An early run of this set, st
 pairs, led to a stricter reply format. Facts were
 found in one Hindi, one Tamil and one Spanish text; that is a check that it works, not a score.
 
+**Notes as people type them on a phone** ("i shifted to madurai yesterday", "whats my brothers name"). Three made-up people, 32 notes,
+written after the code was changed and scored on the first run, on the version before and after:
+
+| | before | after | after, word rules only |
+|---|---|---|---|
+| The current fact is right | 4/15 | 13/15 | 11/15 |
+| The right note comes first | 21/24 | 22/24 | 20/24 |
+| Says so when nothing fits | 8/9 | 8/9 | 8/9 |
+| A forget request offers exactly the right notes | 8/12 | 11/12 | 9/12 |
+
+The author wrote both the notes and the code. Two misses were fixed afterwards, so later runs of `bench/everyday.py` score higher.
+The smaller model of the phone app holds slightly more ordinary texts for your yes: 5 of 16 where the full one holds 4.
+
 **Changes over time.** Small sets written by the author, so a check of behaviour and not a score.
 
 | | new value first | old value hidden or marked |
@@ -348,7 +369,14 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
 - Erasing covers this database file. It cannot reach backups, copies an agent already received, or old blocks kept
   inside a solid-state drive. From a very large erase, a random 200 texts are looked for in the file. If your program
   sends old messages to `observe` again after an erase, they are stored again.
-- The text is not encrypted on disk. The web server listens on this computer only; put HTTPS in front before
+- A backup is locked with your password (AES-256, 600,000 rounds of PBKDF2) inside the page; the password is never sent or stored. An old backup
+  still holds what you erased later. Restoring it on the same device keeps that out, but a new device cannot know. Backups made over plain HTTP from another
+  machine are refused, because browsers turn their encryption off there.
+- The phone app has not been tried on a real phone. All its functions were tested in a current Chromium at phone size, and saving and
+  asking also in Chromium 101. On an emulated Android 13 it installs and shows its page without the network permission, but Python did not
+  start there: the emulator had no hardware support and its software processor hung while compiling WebAssembly.
+  Erasing there replaces the database file; flash storage may keep old blocks, which Android encrypts.
+- The text is not encrypted on disk by this program. The web server listens on this computer only; put HTTPS in front before
   opening it to a network.
 - No outside security review and no real users yet. Answer quality on a public benchmark was not measured.
 
@@ -360,6 +388,7 @@ pytest
 python bench/attacks.py
 python bench/updates.py
 SECOND_MODEL=~/.second_memory/model python bench/meaning.py   # the same variable works for attacks.py and forgetting.py
+python bench/everyday.py
 python bench/actions.py
 python bench/scale.py --pool
 python bench/locomo.py path/to/locomo10.json   # from github.com/snap-research/locomo, CC BY-NC 4.0, not included

@@ -106,12 +106,17 @@
     </div>
     <div class="card">
       <h2>Your data</h2>
-      <p>Take a copy, or bring memories from Mem0, Zep, Graphiti or a JSON list.</p>
+      <p>A backup is locked with your password and brings everything to another phone or computer.</p>
       <div class="row">
-        <button id="export">Download a copy</button>
-        <button id="import">Import a file</button>
-        <input type="file" id="file" accept=".json,application/json" aria-label="File to import" hidden>
+        <button id="backup" class="primary">Back up</button>
+        <button id="import">Open a file</button>
+        <input type="file" id="file" aria-label="Backup or list of memories" hidden>
       </div>
+      <details>
+        <summary>Other formats</summary>
+        <p>You can also open lists from Mem0, Zep or Graphiti, or take a copy that anyone can read.</p>
+        <button id="export">Save a readable copy</button>
+      </details>
       <div id="imported" aria-live="polite"></div>
     </div>
     <details class="card">

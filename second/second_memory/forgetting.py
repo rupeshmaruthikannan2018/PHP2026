@@ -31,6 +31,7 @@ _ASKS = [re.compile(x, re.I | re.S) for x in (
     r"when|about|every\w*|any\w*|all|the old|a couple|this|these|those|it|I)\b",
     rf"\b(?:eras|delet|remov|wip|clear(?:ing)? out|get(?:ting)? rid of)\w*\b.*(?:{_YOURS}|{_PRIVATE})|"
     rf"{_YOURS}.*\b(?:erase|delete|remove)d?\b",
+    r"\b(?:eras|delet|remov|wip)\w*\b (?:\w+ )?(?:everything|anything|all)\b[^.;!?]{0,40}\b(?:about|related to)\b",
     r"\b(?:stop|quit) (?:remembering|storing)\b",
     rf"{_NOT}.*\b(?:keep|kept|retain(?:ed)?|store[ds]?|save[ds]?)\b.*\b(?:anywhere|anymore|that in mind|"
     r"as my personal data|about me|kept around|on file)\b",
@@ -172,13 +173,16 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             return out
     group = _group(request)
     topic = _any_topic(request) if memory.mind else None
-    if memory.mind and (topic or group):
-        out.scope = f"about {topic or group}"
+    if memory.mind and topic and not group:
+        out.scope = f"about {topic}"
+        near = _about_topic(memory, pool, topic)
+    elif memory.mind and group:
+        out.scope = f"about {group}"
         said = _statements(pool)
         others = [words for name, words in _AREAS.items() if name != group]
-        about = memory.mind.about(_AREAS[group] if group else str(topic), others, [s for _, s in said])
+        about = memory.mind.about(_AREAS[group], others, [s for _, s in said])
         # The word list of a common area finds what the small model misses, and the model finds what no list names.
-        known = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I) if group else re.compile(re.escape(str(topic)), re.I)
+        known = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I)
         near = [x for x, yes in zip(said, about, strict=True) if yes or known.search(x[1])]
         near += _echoes(near, pool, known)
     elif group:
@@ -195,6 +199,9 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
                 out.used_model = False
                 chosen = _closest(pool, _topics(request), share, wide=False)
             near = chosen
+        if not near and memory.mind and (wanted := " ".join(sorted(set().union(*_topics(request))))):
+            # No sentence has these words. Offer what comes close in meaning: "food" finds "I don't eat meat".
+            out.scope, near = f"seems to be about {wanted}", _about_topic(memory, pool, wanted)
     out.matches = [Match(i.id, s, out.scope, i.text) for i, s in near]
     return out
 
@@ -256,9 +263,23 @@ def _any_topic(request: str) -> str | None:
     return None
 
 
+def _about_topic(memory: Memory, pool: list[tuple[Item, str]], topic: str) -> list[tuple[Item, str]]:
+    """Sentences about anything the owner can name. The word itself decides; a likeness alone must be a clear one."""
+    assert memory.mind
+    said = _statements(pool)
+    word = content_tokens(topic)
+    named = [bool(word) and word <= content_tokens(s) for _, s in said]
+    like = memory.mind.likeness(topic, [s for _, s in said])
+    # When the word is there, a likeness has to be clearer: "my brother" also sounds a little like "my sister".
+    floor = 0.45 if any(named) else 0.35
+    known = re.compile("|".join(rf"\b{re.escape(w)}\w*" for w in sorted(word)) or r"(?!)", re.I)
+    near = [x for x, has, much in zip(said, named, like, strict=True) if has or much >= floor]
+    return near + _echoes(near, pool, known)
+
+
 def _statements(pool: list[tuple[Item, str]]) -> list[tuple[Item, str]]:
     """What the owner said about themselves, not every sentence that contains a word."""
-    return [(i, s) for i, s in pool if i.origin == "user" and re.search(r"\b(?:I|my|we|our)\b", s)
+    return [(i, s) for i, s in pool if i.origin == "user" and re.search(r"\b(?:I|my|we|our)\b|^\w+ ?\w*'s ", s, re.I)
             and not s.rstrip().endswith("?")]
 
 

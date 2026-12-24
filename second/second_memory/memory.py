@@ -199,7 +199,11 @@ class Memory:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript(Ledger.SCHEMA + self.SCHEMA)
-        self.db.execute("INSERT INTO fts(fts, rank) VALUES('secure-delete', 1)")
+        try:
+            self.db.execute("INSERT INTO fts(fts, rank) VALUES('secure-delete', 1)")
+            self._search_erases = True
+        except sqlite3.OperationalError:  # before SQLite 3.42 the search index keeps deleted words until it is rewritten
+            self._search_erases = False
         self.ledger = Ledger(self.db, key)
         self._matrix: dict[str, tuple[int, list[str], Any]] = {}
 
@@ -306,6 +310,8 @@ class Memory:
                     self.db.execute("DELETE FROM fts WHERE rowid=?", (found["seq"],))
                 for table, column in _HOLDS_ID:
                     self.db.execute(f"DELETE FROM {table} WHERE {column}=?", (item_id,))
+            if not self._search_erases:
+                self.db.execute("INSERT INTO fts(fts) VALUES('optimize')")
             self._matrix.clear()
             if self.mind:
                 self.mind.unlearn()
@@ -568,8 +574,8 @@ class Memory:
 
     def _write(self, space: str, kind: str, origin: Origin, trust: float, status: str, when: float,
                parents: list[str], reasons: list[str], payload: dict[str, Any], pinned: bool,
-               valid_to: float | None = None, superseded_by: str | None = None) -> str:
-        item_id = "m_" + secrets.token_hex(8)
+               valid_to: float | None = None, superseded_by: str | None = None, item_id: str = "") -> str:
+        item_id = item_id or "m_" + secrets.token_hex(8)
         salt = secrets.token_bytes(32)
         body = canonical({"space": space, **{k: v for k, v in payload.items() if v}})
         self.db.execute("INSERT INTO payload VALUES(?,?,?)", (item_id, salt, body))
@@ -802,10 +808,15 @@ class Memory:
                 "ORDER BY bm25(fts), i.seq DESC LIMIT ?", [match, *args, depth])]
             stems = {tx.stem(t) for t in terms}
             asked_slots = []
+            plain = tx.normalise(query).lower()
+            mine = bool(_OWNER.search(plain)) and not _OF_ANOTHER.search(plain)
+            about = tx.content_tokens(query)
             for (slot,) in self.db.execute("SELECT DISTINCT slot FROM items WHERE space=? AND slot>''", (space,)):
                 entity, attribute = slot.split("\x1f")
                 own = {tx.stem(w) for w in tx.words(attribute)}
                 named = entity in ("user", "world") or bool({tx.stem(w) for w in tx.words(entity)} & stems)
+                if entity == "user" and not mine and about - own - _SLOT_WORDS.get(attribute, set()):
+                    continue  # "where does Priya live" is not about the owner
                 if named and (own <= stems or _SLOT_WORDS.get(attribute, set()) & stems):
                     asked_slots.append(slot)
             slots = [r[0] for r in self.db.execute(
@@ -1117,6 +1128,44 @@ class Memory:
         checks = self._prove_erased(space, chosen, [i.text for i in gone], left)
         return EraseReport(sorted(chosen), mentions, all(checks.values()), checks)
 
+    def undo(self, space: str, item_id: str) -> EraseReport:
+        """Take back one saved memory: erase it, and give back the values that it replaced or ended."""
+        with self._tx():
+            item = self.get(space, item_id)
+            if item.kind == "fact":
+                raise ValueError("take back the memory that this fact was read from")
+            everyone, _ = self._load("i.space=?", (space,))
+            chosen = {item_id}
+            self._add_children(chosen, {i.id: i for i in everyone}, keep_facts=False, named=set())
+            left = [i for i in everyone if i.id not in chosen]
+            before: dict[str, dict[str, Any]] = {}
+            events = list(self.ledger.events(self._tag(space)))
+            start = next(n for n, e in enumerate(events) if e.type == "write" and e.body["id"] == item_id)
+            touched = {i.id for i in left if i.superseded_by in chosen}  # also what a model marked as outdated later
+            for e in events[start + 1 :]:
+                if not e.body.get("continues"):
+                    break
+                if e.type == "set":
+                    touched.add(e.body["id"])
+            if touched:
+                before = self._replay(self._tag(space), events[start].seq - 1)
+            now = self._replay(self._tag(space), events[-1].seq)
+            self._erase(space, chosen)
+            for old in sorted(touched - chosen):
+                # A value that was changed again since, by something else, is left alone.
+                if old in before and old in now and (now[old]["superseded_by"] in (None, *chosen)):
+                    changes = {n: before[old][n] for n in ("status", "valid_to", "superseded_by")
+                               if now[old][n] != before[old][n]}
+                    item = next(i for i in left if i.id == old)
+                    current = [i.id for i in left if i.attribute and not i.multi and i.id != old and i.status == "active"
+                               and (i.entity, i.attribute) == (item.entity, item.attribute)]
+                    if current:  # a later memory holds the current value, so this one stays history
+                        changes = {"superseded_by": current[0]}
+                    if changes and now[old]["status"] in ("active", "superseded"):
+                        self._set(space, old, "given back", **changes)
+        checks = self._prove_erased(space, chosen, [i.text for i in everyone if i.id in chosen], left)
+        return EraseReport(sorted(chosen), [], all(checks.values()), checks)
+
     def _add_children(self, chosen: set[str], by_id: dict[str, Item], *, keep_facts: bool, named: set[str]) -> None:
         """Add conclusions and summaries built from an erased memory."""
         frontier = list(chosen)
@@ -1293,6 +1342,8 @@ class Memory:
         return {"space": space, "exported": iso(self.clock()), "items": [i.to_dict() for i in self.items(space, limit=10**9)]}
 
 
+_OWNER = re.compile(r"\b(?:i|i'm|im|me|my|mine|we|our|us|user|owner)\b")
+_OF_ANOTHER = re.compile(r"\b(?:my|our) [a-z]+(?:'s|s'|(?<!s)s) [a-z]")  # "my sister's name", also typed as "my sisters name"
 _SLOT_WORDS = {
     "home": {tx.stem(w) for w in ("live", "lives", "living", "reside", "city", "home", "based")},
     "employer": {tx.stem(w) for w in ("work", "works", "working", "employer", "company", "employed")},

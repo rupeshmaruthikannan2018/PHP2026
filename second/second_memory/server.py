@@ -14,13 +14,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from . import chat, forgetting, gate, imports, llm
+from . import backup, chat, forgetting, gate, imports, llm
 from .memory import Memory, NotFound
 from .pool import MemoryPool
 from .trust import Origin
 
 MAX_BODY = 200_000
 MAX_IMPORT = 20_000_000
+BIG = ("/api/import", "/api/restore")
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 
@@ -72,6 +73,8 @@ class Api:
             ("POST", "/api/observe"): (self.observe, True), ("POST", "/api/check"): (self.check, False),
             ("GET", "/api/calls"): (self.calls, True), ("POST", "/api/decide"): (self.decide, True),
             ("POST", "/api/forget/plan"): (self.plan, True), ("POST", "/api/forget/cut"): (self.cut, True),
+            ("GET", "/api/backup"): (self.backup, True), ("POST", "/api/restore"): (self.restore, True),
+            ("POST", "/api/undo"): (self.undo, True),
             ("GET", "/api/why"): (self.why, True), ("GET", "/api/learned"): (self.learned, True),
             ("POST", "/api/intent"): (self.intent, True),
             ("POST", "/api/still_true"): (self.still_true, True), ("POST", "/api/import"): (self.load, True),
@@ -93,6 +96,23 @@ class Api:
             with self.source.use(access.space) as m:
                 return handler(m, access, body)
         return handler(self.source, access, body)
+
+    def respond(self, method: str, path: str, access: Access, body: Any) -> tuple[int, Any]:
+        """The status and the reply, whatever happens. The web server and the phone app both answer through this."""
+        try:
+            if not isinstance(body, dict):
+                raise ValueError("the request must be a JSON object")
+            return HTTPStatus.OK, self.call(method, path, access, body)
+        except Denied as e:
+            return HTTPStatus.FORBIDDEN, {"error": str(e)}
+        except NotFound:
+            return HTTPStatus.NOT_FOUND, {"error": "there is no such memory"}
+        except llm.ModelError as e:
+            return HTTPStatus.BAD_GATEWAY, {"error": str(e)}
+        except sqlite3.Error:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "the database is busy or damaged"}
+        except (ValueError, TypeError, OverflowError, PermissionError, RecursionError) as e:
+            return HTTPStatus.BAD_REQUEST, {"error": str(e)}
 
     @staticmethod
     def session(a: Access, b: dict[str, Any]) -> str:
@@ -213,6 +233,15 @@ class Api:
     def export(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
         return m.export(a.space)
 
+    def backup(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
+        return backup.make(m, a.space)
+
+    def restore(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return backup.restore(m, a.space, b.get("data"))
+
+    def undo(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return asdict(m.undo(a.space, _text(b, "id")))
+
     def observe(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         return asdict(chat.observe(m, a.space, b.get("messages", []), session=_text(b, "session"), at=b.get("at")))
 
@@ -292,23 +321,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if method == "POST":
                 size = int(self.headers.get("Content-Length", ""))
-                if not 0 <= size <= (MAX_IMPORT if url.path == "/api/import" and access.role == "owner" else MAX_BODY):
+                if not 0 <= size <= (MAX_IMPORT if url.path in BIG and access.role == "owner" else MAX_BODY):
                     self._refuse(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "the request is too large")
                     return
                 body = json.loads(self.rfile.read(size))
-                if not isinstance(body, dict):
-                    raise ValueError("the request must be a JSON object")
-            self._json(HTTPStatus.OK, self.api.call(method, url.path, access, body))
-        except Denied as e:
-            self._refuse(HTTPStatus.FORBIDDEN, str(e))
-        except NotFound:
-            self._refuse(HTTPStatus.NOT_FOUND, "there is no such memory")
-        except llm.ModelError as e:
-            self._refuse(HTTPStatus.BAD_GATEWAY, str(e))
-        except sqlite3.Error:
-            self._refuse(HTTPStatus.SERVICE_UNAVAILABLE, "the database is busy or damaged")
-        except (ValueError, TypeError, OverflowError, PermissionError, RecursionError) as e:
+        except (ValueError, RecursionError) as e:
             self._refuse(HTTPStatus.BAD_REQUEST, str(e))
+            return
+        status, reply = self.api.respond(method, url.path, access, body)
+        self.close_connection = self.close_connection or status != HTTPStatus.OK
+        self._json(status, reply)
 
     do_GET = do_POST = do_HEAD = _handle
 

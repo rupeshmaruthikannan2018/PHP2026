@@ -131,3 +131,7 @@ class Understanding:
             return []
         scores = self.vectors(texts) @ self.vectors([topic, *others]).T
         return [bool(s[0] >= s[1:].max()) and bool(s[0] > 0.1) for s in scores]
+
+    def likeness(self, topic: str, texts: Sequence[str]) -> list[float]:
+        """How close each text comes to a topic in meaning, from -1 to 1."""
+        return [float(s) for s in self.vectors(texts) @ self.vectors([topic])[0]] if texts else []

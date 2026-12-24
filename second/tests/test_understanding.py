@@ -1,6 +1,8 @@
 """The learned judgement: it follows the owner, unlearns with every erase, and can never raise trust."""
 
+import json
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,6 +27,26 @@ def smart(tmp_path, clock):
 
 def held(m, text, source="a.example"):
     return m.remember("a", text, origin="web", source=source)
+
+
+def test_the_phone_reads_words_like_the_computer():
+    folder = os.environ.get("SECOND_TEST_MODEL")
+    if not folder:
+        pytest.skip("needs SECOND_TEST_MODEL")
+    from tokenizers import Tokenizer
+
+    from second_memory.phone import WordPiece
+
+    real = Tokenizer.from_file(folder + "/tokenizer.json")
+    real.enable_truncation(256)
+    real.no_padding()
+    ours = WordPiece(json.loads((Path(folder) / "tokenizer.json").read_text(encoding="utf-8")))
+    texts = [t for part in examples().values() for t in part] + [
+        "Café naïve ÅNGSTRÖM", "मेरा नाम रवि है", "நான் சென்னையில் இருக்கிறேன்", "我住在北京。", "a\u200bb\tc\nd  e",
+        "₹500 + $5 = `x`|~^", "🙂 ok",
+        "x" * 150, "", "word " * 400, "don't-stop@me.com", "İstanbul ß ﬁ"]
+    for text in texts:
+        assert ours.encode(text) == real.encode(text).ids, text
 
 
 def test_known_examples_are_judged_right():

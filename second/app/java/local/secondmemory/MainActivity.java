@@ -1,0 +1,177 @@
+package local.secondmemory;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+
+/** Shows the page. The memory itself is Python in the page's worker; this class only opens files and saves them. */
+@SuppressLint("SetJavaScriptEnabled")
+public final class MainActivity extends Activity {
+    private static final String HOME = "https://second-memory.invalid/"; // answered from the app's own files
+    private static final int PICK = 1;
+    private static final int SAVE = 2;
+
+    private WebView page;
+    private ValueCallback<Uri[]> picking;
+    private int saving;
+    private String unsaved;
+    private String shared = "";
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+        if (state == null) keepShared(getIntent());
+        page = new WebView(this);
+        WebSettings s = page.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        page.setWebViewClient(new Files());
+        page.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> answer, FileChooserParams params) {
+                if (picking != null) picking.onReceiveValue(null);
+                picking = answer;
+                Intent open = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                try {
+                    startActivityForResult(open, PICK);
+                } catch (RuntimeException e) {
+                    picking = null;
+                    return false;
+                }
+                return true;
+            }
+        });
+        page.addJavascriptInterface(new Bridge(), "Phone"); // this view can load nothing but the app's own files
+        setContentView(page);
+        page.loadUrl(HOME + "index.html");
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        keepShared(intent);
+        page.evaluateJavascript("window.onShared && onShared()", null);
+    }
+
+    private void keepShared(Intent intent) {
+        CharSequence text = intent == null || !Intent.ACTION_SEND.equals(intent.getAction()) ? null : intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text != null) synchronized (this) {
+            shared = text.toString();
+        }
+    }
+
+    @Override public void onBackPressed() {
+        page.evaluateJavascript("window.onBack ? (onBack(), true) : false", new ValueCallback<String>() {
+            @Override public void onReceiveValue(String handled) {
+                if (!"true".equals(handled)) moveTaskToBack(true);
+            }
+        });
+    }
+
+    @Override protected void onDestroy() {
+        page.destroy();
+        super.onDestroy();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        Uri file = result == RESULT_OK && data != null ? data.getData() : null;
+        if (request == PICK && picking != null) {
+            picking.onReceiveValue(file == null ? null : new Uri[] {file});
+            picking = null;
+        } else if (request == SAVE && unsaved != null) {
+            boolean done = false;
+            if (file != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(file)) {
+                    out.write(unsaved.getBytes(StandardCharsets.UTF_8));
+                    done = true;
+                } catch (IOException | RuntimeException e) {
+                    done = false;
+                }
+            }
+            unsaved = null;
+            page.evaluateJavascript("onSaved(" + saving + "," + done + ")", null);
+        }
+    }
+
+    private final class Bridge {
+        @JavascriptInterface public void save(final int id, final String name, final String text) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    saving = id;
+                    unsaved = text;
+                    Intent ask = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name);
+                    try {
+                        startActivityForResult(ask, SAVE);
+                    } catch (RuntimeException e) {
+                        unsaved = null;
+                        page.evaluateJavascript("onSaved(" + id + ",false)", null);
+                    }
+                }
+            });
+        }
+
+        /** Text that another app shared, once. */
+        @JavascriptInterface public String shared() {
+            synchronized (MainActivity.this) {
+                String text = shared;
+                shared = "";
+                return text;
+            }
+        }
+
+        @JavascriptInterface public void leave() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    moveTaskToBack(true);
+                }
+            });
+        }
+    }
+
+    /** Everything the page can load is in the app. */
+    private final class Files extends WebViewClient {
+        @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            return true; // the page never goes anywhere
+        }
+
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            String url = request.getUrl().toString();
+            if (url.startsWith("blob:")) return null;
+            if (url.startsWith(HOME) && !url.contains("..")) {
+                String name = request.getUrl().getPath().substring(1);
+                try {
+                    String charset = name.matches(".*\\.(html|m?js|css|json)") ? "utf-8" : null;
+                    return new WebResourceResponse(type(name), charset, 200, "OK", Collections.<String, String>emptyMap(), getAssets().open("web/" + name));
+                } catch (IOException e) {
+                    // falls through to "not found"
+                }
+            }
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Collections.<String, String>emptyMap(), new ByteArrayInputStream(new byte[0]));
+        }
+
+        private String type(String name) {
+            if (name.endsWith(".html")) return "text/html";
+            if (name.endsWith("js")) return "text/javascript";
+            if (name.endsWith(".css")) return "text/css";
+            if (name.endsWith(".json")) return "application/json";
+            return name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
+        }
+    }
+}

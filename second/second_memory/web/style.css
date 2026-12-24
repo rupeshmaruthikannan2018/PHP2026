@@ -110,3 +110,5 @@ dialog h2 { margin-top: 0; font-size: 1.3rem; } dialog::backdrop { background: #
   main { padding-top: 3.6rem; }
   #notice { bottom: 1.5rem; }
 }
+#opening { min-height: 60vh; display: grid; place-content: center; padding: 1.5rem; text-align: center; color: var(--quiet); }
+.row > button { margin-block: 0; }

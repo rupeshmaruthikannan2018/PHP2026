@@ -42,8 +42,11 @@ _PATTERNS: list[tuple[re.Pattern[str], str, bool]] = [
     (re.compile(p, re.I), a, multi)
     for p, a, multi in [
         (rf"\b(?:my name is|call me) {_VALUE}", "name", False),
-        (rf"\bI(?:'m| am)? {_ADV}(?:live|living|reside|based|stay) in {_VALUE}", "home", False),
-        (rf"\bI(?:'ve| have)? {_ADV}(?:moved|relocated) (?:back )?(?:from [\w ]{{1,30}} )?to {_VALUE}", "home", False),
+        (rf"\b(?:I|we)(?:'m| am|'re| are)? {_ADV}"
+         rf"(?:live|living|reside|based|stay|staying|settled) (?:with [\w ]{{2,30}} )?in {_VALUE}",
+         "home", False),
+        (rf"\b(?:I|we)(?:'ve| have)? {_ADV}(?:moved|relocated|shifted|migrated) (?:back )?(?:from [\w ]{{1,30}} )?to {_VALUE}",
+         "home", False),
         (rf"\bI(?:'m| am)? {_ADV}(?:work|working|employed) (?:at|for) {_VALUE}", "employer", False),
         (rf"\bI(?:'ve| have)? {_ADV}(?:joined|started (?:working )?at|got a job at) {_VALUE}", "employer", False),
         (rf"\bI {_ADV}work as (?:an? )?{_VALUE}", "job", False),
@@ -60,18 +63,28 @@ _MY_ANY = re.compile(rf"^(?:and |but |also,? )?(?:my|our) (?:new |current |updat
 _NAMED = re.compile(rf"\b(?P<entity>{_NAME})'s (?i:(?:new |current |updated )?(?P<attr>favou?rite [\w ]{{2,25}}?|{_ATTR})"
                     rf" {_IS} {_ADV}{_VALUE})")
 _NAMED_VERB = re.compile(rf"\b(?P<entity>{_NAME}) (?i:{_ADV}(?P<verb>lives in|moved to|works at|works for|joined) {_VALUE})")
+# "My sister's name is Priya", "mom's birthday is June 4": the person is whoever the word names.
+_KIN = re.compile(rf"(?:\b(?:my|our) |^)(?!(?:my|our|the|a|an|your|his|her|their) )(?P<entity>[a-z]+(?: [a-z]+)?)'s "
+                  rf"(?:new |current |updated )?(?P<attr>favou?rite [\w ]{{2,25}}?|{_ATTR}) {_IS} {_ADV}{_VALUE}", re.I)
+_NOBODY = re.compile(r"(?:let|it|that|what|here|there|he|she|who|where|when|how|today|this|one)\b", re.I)  # "let's", "what's"
+# "wifi password is tiger123"
+_BARE = re.compile(rf"^(?!(?:the|my|our|your|his|her|their|this|that|a|an|what|which|if|when) )(?P<attr>{_ATTR}) is "
+                   rf"{_ADV}{_VALUE}", re.I)
 _THE = re.compile(rf"\bthe (?:new |current |updated )?(?P<attr>{_ATTR})"
                   rf"(?: (?:for|of) (?P<of>[\w' -]{{2,40}}?))? {_IS} {_ADV}{_VALUE}", re.I)
 _ENDS = [
     (re.compile(rf"\bI (?:no longer|don'?t|do not) (?:live|reside|stay) in {_VALUE}", re.I), "home"),
     (re.compile(rf"\bI (?:no longer|don'?t|do not) work (?:at|for) {_VALUE}", re.I), "employer"),
+    (re.compile(rf"\bI(?:'m| am) (?:no longer|not) (?:living|staying) in {_VALUE}", re.I), "home"),
+    (re.compile(rf"\bI(?:'m| am) (?:no longer|not) working (?:at|for|in) {_VALUE}", re.I), "employer"),
     (re.compile(rf"\bI (?:quit|left) (?:my job at )?(?=[A-Z]){_VALUE}"), "employer"),
     (re.compile(rf"\bI(?:'m| am) (?:no longer|not) allergic to {_VALUE}", re.I), "allergy"),
 ]
 _VERBS = {"lives in": "home", "moved to": "home", "works at": "employer", "works for": "employer",
           "joined": "employer"}
 _SAME = {
-    "phone number": "phone", "mobile": "phone", "mobile number": "phone", "cell number": "phone",
+    "phone number": "phone", "mobile": "phone", "mobile number": "phone", "cell number": "phone", "number": "phone",
+    "contact number": "phone",
     "email address": "email", "e-mail": "email", "home address": "address", "city": "home",
     "company": "employer", "work": "employer", "workplace": "employer",
     "wi-fi password": "wifi password", "title": "job", "role": "job",
@@ -79,7 +92,8 @@ _SAME = {
 }
 _CUT = re.compile(
     r"(?:,(?=\s+[^\d\s])|;|\s+(?:and|but|because|since|so|which|who|where|while|instead|anymore|any more|now|"
-    r"these days|as of|starting|from now on|though|although|with my|for work)\b|\s+[-\u2013\u2014]\s|\s\().*$",
+    r"these days|(?:last|this|next) (?:week|month|year|\w+day)|yesterday|today|recently|as of|starting|from now on|"
+    r"though|although|with my|for (?:work|my|a|the|our)|due to)\b|\s+[-\u2013\u2014]\s|\s\().*$",
     re.I | re.S,
 )
 
@@ -95,7 +109,7 @@ def _tidy(value: str, attribute: str) -> str:
     if attribute in ("employer", "home"):
         value = re.sub(r"\s+as (?:an?|the) .*$", "", value, flags=re.I | re.S)
     value = value.strip().rstrip(".!,;:").strip("\"' ")
-    return re.sub(r"^(?:a|an|the|to) (?=\S)", "", value)  # with a capital it is part of the value, as in "A negative"
+    return re.sub(r"^(?:a|an|the|to|on|at|in) (?=\S)", "", value)  # with a capital it is part of the value, as in "A negative"
 
 
 def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | None = None) -> list[Fact]:
@@ -128,8 +142,14 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
             m = pattern.search(sentence)
             if m and not (ended or negated(m[0][: m.start("value") - m.start()])):
                 add(speaker, attribute, m["value"], sentence, multi)
-        for pattern in (_MY, _NAMED, _THE):
-            m = pattern.search(sentence)
+        kin = _KIN.search(sentence)
+        kin = None if kin and _NOBODY.match(kin["entity"]) else kin
+        for pattern in (_MY, _NAMED, _KIN, _THE, _BARE):
+            m = kin if pattern is _KIN else None if kin and pattern in (_MY, _NAMED) else pattern.search(sentence)
+            if pattern is _NAMED and m and _NOBODY.match(m["entity"]):
+                continue
+            if pattern is _BARE and not (m and lasting and lasting(sentence)):
+                continue
             if not m or re.match(r"(?:not|n't|very|so|too|really|being|going)\b", m["value"], re.I):
                 continue
             attr = m["attr"]
@@ -137,15 +157,15 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
             if re.search(rf"(?:^| )(?:{_PERSON})$", attr, re.I) and not re.search(r"^\W*(?:an? |the )?[A-Z0-9]", m["value"]):
                 continue
             groups = m.groupdict()
-            if pattern is _NAMED:
+            if pattern in (_NAMED, _KIN):
                 entity = groups["entity"]
-            elif pattern is _MY:
+            elif pattern in (_MY, _BARE):
                 entity = speaker
             else:
                 entity = groups.get("of") or "world"
             add(entity, attr, m["value"], sentence, False)
         m = _MY_ANY.search(sentence)
-        if (m and lasting and not ended and not any(f.text == sentence for f in facts) and not negated(sentence)
+        if (m and lasting and not ended and not kin and not any(f.text == sentence for f in facts) and not negated(sentence)
                 and len(_tidy(m["value"], "").split()) <= 5 and lasting(sentence)):
             add(speaker, m["attr"], m["value"], sentence, False)
         m = _NAMED_VERB.search(sentence)

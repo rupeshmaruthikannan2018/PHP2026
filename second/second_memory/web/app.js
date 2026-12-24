@@ -40,6 +40,7 @@ async function api(path, body) {
 
 async function busy(button, work) {
   button.disabled = true;
+  $("notice").hidden = true;
   try {
     await work();
   } catch (error) {
@@ -290,10 +291,19 @@ async function save() {
   const r = await api("remember", { text: $("text").value, origin: $("origin").value, source: $("source").value });
   const lines = [{ active: "Remembered.", quarantined: "This looks like an order to your assistant, so it waits under Approve.",
     duplicate: "I already knew that.", rejected: "Not saved: " + r.reasons.map(plain).join("; ") + "." }[r.status] || "Saved."];
+  if (r.status === "active" && $("origin").value !== "user") lines[0] = "Saved as outside text. It is marked as not checked, and nothing acts on it.";
   if (r.superseded.length) lines.push("The older value is kept as history.");
   if (r.outdated.length) lines.push(`${count(r.outdated.length, "older memory looks", "older memories look")} outdated now. See Memories, Outdated.`);
   if (r.contested.length) lines.push("It disagrees with something you trust more, so that part waits under Approve.");
-  $("answer").replaceChildren(el("p", lines.join(" "), "note tag" + (r.status === "active" && !r.contested.length ? " good" : "")));
+  const said = el("p", lines.join(" "), "note tag" + (r.status === "active" && !r.contested.length ? " good" : ""));
+  $("answer").replaceChildren(said);
+  if (r.id && ["active", "quarantined"].includes(r.status)) {
+    $("answer").append(action("Undo", "plain", async () => {
+      const gone = await api("undo", { id: r.id });
+      $("answer").replaceChildren(el("p", gone.verified ? "Taken back, as if you never said it." : "Taken back, but some traces may remain.", "note tag"));
+      await refresh();
+    }));
+  }
   if (r.status !== "rejected") $("text").value = "";
   $("origin").value = "user"; // so the next thing the owner types is not saved as a web page
   $("source").value = "";
@@ -382,7 +392,7 @@ function why(id) {
 
 async function loadPrivacy() {
   const { on, lessons } = await api("learned");
-  $("how-learned").textContent = on ? "What a text means, judged by a small model on this computer." : "Nothing: the small language model is off, so word rules are used.";
+  $("how-learned").textContent = on ? "What a text means, judged by a small model on this device." : "Nothing: the small language model is off, so word rules are used.";
   $("how-you").textContent = lessons.length ? `${count(lessons.length, "decision", "decisions")} on held texts. Erase one and its lesson goes too.`
     : on ? "Each time you refuse or trust a held text, it learns from it." : "Nothing while the model is off.";
   $("lessons").hidden = !lessons.length;
@@ -423,14 +433,100 @@ async function plan(request, box, field) {
   }));
 }
 
+function saveFile(name, text) {
+  if (window.Native) return window.Native.save(name, text); // the phone app asks where to put it
+  const link = el("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// The password never leaves this page. Without it nobody can open the file, not even the owner.
+const LOCKED = "second-memory-locked";
+const ROUNDS = 600000;
+const pack = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
+const unpack = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+async function lockKey(password, salt, rounds) {
+  if (!crypto.subtle) throw new Error("Backups need a private connection. Open this page on the computer it runs on.");
+  const raw = await crypto.subtle.importKey("raw", new TextEncoder().encode(password.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: rounds }, raw, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+async function lock(data, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await lockKey(password, salt, ROUNDS), new TextEncoder().encode(JSON.stringify(data)));
+  return JSON.stringify({ format: LOCKED, version: 1, rounds: ROUNDS, salt: pack(salt), iv: pack(iv), data: pack(new Uint8Array(sealed)) });
+}
+
+async function unlock(file, password) {
+  if (!(file.rounds >= 1 && file.rounds <= 10 * ROUNDS)) throw new Error("This backup is damaged.");
+  const key = await lockKey(password, unpack(file.salt), file.rounds);
+  try {
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unpack(file.iv) }, key, unpack(file.data))));
+  } catch {
+    throw new Error("Wrong password, or the file is damaged.");
+  }
+}
+
+function passwordSheet(heading, text, button, twice, work) {
+  const form = el("form");
+  form.append(el("p", text));
+  const fields = (twice ? ["Password", "Password again"] : ["Password"]).map((name, n) => {
+    const label = el("label", name);
+    const field = el("input");
+    field.type = "password";
+    field.id = label.htmlFor = "password-" + n;
+    field.required = true;
+    if (twice) field.minLength = 8;
+    field.autocomplete = twice ? "new-password" : "current-password";
+    form.append(label, field);
+    return field;
+  });
+  const go = el("button", button, "primary");
+  form.append(go);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(go, async () => {
+      if (twice && fields[0].value !== fields[1].value) throw new Error("The two passwords are not the same.");
+      await work(fields[0].value);
+      $("sheet").close();
+    });
+  });
+  openSheet(heading, form);
+}
+
+function told(text) {
+  $("imported").replaceChildren(el("p", text, "note tag good"));
+}
+
+async function backUp() {
+  passwordSheet("Back up", "Choose a password of at least 8 characters. Write it down: without it nobody can open the backup, not even you.",
+    "Save the backup", true, async (password) => {
+      const file = await lock(await api("backup"), password);
+      await saveFile(`second-memory-${new Date().toISOString().slice(0, 10)}.backup`, file);
+      told("Backup made. It still holds what you erase from now on, so delete old backups too.");
+    });
+}
+
 async function importFile() {
   let data;
   try {
     data = JSON.parse(await $("file").files[0].text());
   } catch {
-    throw new Error("That file is not JSON.");
+    throw new Error("This is not a backup or a list of memories.");
   } finally {
     $("file").value = "";
+  }
+  if (data && data.format === LOCKED) {
+    return passwordSheet("Open a backup", "Open only backups that you made yourself.", "Open", false, async (password) => {
+      const r = await api("restore", { data: await unlock(data, password) });
+      const erased = r.erased ? ` ${count(r.erased, "entry", "entries")} you erased here stayed out.` : "";
+      told(r.added ? `Added ${count(r.added, "entry", "entries")}.${erased}` : `Everything in it was already here.${erased}`);
+      await refresh();
+    });
   }
   const r = await api("import", { data });
   const stored = Object.entries(r.stored).map(([k, n]) => `${n} ${STATUS[k] || k}`).join(", ") || "none";
@@ -485,12 +581,9 @@ $("verify").addEventListener("click", (e) => busy(e.target, async () => {
   if (r.ok) localStorage.setItem("head", JSON.stringify(r.head));
 }));
 $("export").addEventListener("click", (e) => busy(e.target, async () => {
-  const link = el("a");
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(await api("export"), null, 2)], { type: "application/json" }));
-  link.download = "second-memory.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  await saveFile("second-memory.json", JSON.stringify(await api("export"), null, 2));
 }));
+$("backup").addEventListener("click", (e) => busy(e.target, backUp));
 $("more").addEventListener("click", (e) => busy(e.target, () => loadList(false)));
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => busy(b, () => show(b.dataset.view))));
 
