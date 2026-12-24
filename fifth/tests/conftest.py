@@ -90,3 +90,66 @@ def policy_change(result):
 
 def verdicts(change):
     return {d.action: d.verdict for d in change.decisions}
+
+
+# ---- Google Cloud and Azure ----------------------------------------------------
+START = datetime(2026, 8, 1, tzinfo=timezone.utc)
+SUB = "/subscriptions/11111111-1111-1111-1111-111111111111"
+
+
+def stamp(day):
+    return (START + timedelta(days=day)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def gcp_event(who, *perms, day=0, log="activity", granted=True, project="shop-prod", types=(), **payload):
+    email = who if "@" in who else f"{who}@{project}.iam.gserviceaccount.com"
+    checks = [{"permission": p, "granted": granted, "resource": "x", **({"permissionType": t} if t else {})}
+              for p, t in zip(perms, [*types, *[""] * len(perms)])]
+    return {"logName": f"projects/{project}/logs/cloudaudit.googleapis.com%2F{log}", "timestamp": stamp(day),
+            "protoPayload": {"authenticationInfo": {"principalEmail": email}, "authorizationInfo": checks,
+                             "serviceName": f"{perms[0].split('.')[0] if perms else 'x'}.googleapis.com",
+                             "status": {} if granted else {"code": 7}, **payload}}
+
+
+def azure_event(who, action, day=0, group="shop", status="Succeeded", **extra):
+    """`who` is the name of a user-assigned identity, or an object id."""
+    claims = {"http://schemas.microsoft.com/identity/claims/objectidentifier": who}
+    if "-" not in who or len(who) != 36:
+        claims = {"http://schemas.microsoft.com/identity/claims/objectidentifier": oid(who),
+                  "xms_mirid": f"{SUB}/resourcegroups/{group}/providers/Microsoft.ManagedIdentity/"
+                               f"userAssignedIdentities/{who}"}
+    return {"authorization": {"action": action, "scope": f"{SUB}/resourceGroups/{group}"}, "claims": claims,
+            "caller": "x", "category": {"value": "Administrative"}, "eventTimestamp": stamp(day),
+            "operationName": {"value": action}, "status": {"value": status}, "subStatus": {"value": ""}, **extra}
+
+
+def oid(name):
+    import uuid
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, name))
+
+
+@pytest.fixture
+def cloud(tmp_path):
+    """run("gcp" or "azure", tf, events) -> (result, text of main.tf after the change)."""
+    if not (shutil.which("opa") or __import__("os").environ.get("TRIMGUARD_OPA")):
+        pytest.skip("needs the opa binary")
+
+    def go(name, tf, events, evidence=(), settings=None, days=120, files=None, **kw):
+        src = tmp_path / "tf"
+        src.mkdir(exist_ok=True)
+        (src / "main.tf").write_text(tf)
+        for n, text in (files or {}).items():
+            (src / n).parent.mkdir(parents=True, exist_ok=True)
+            (src / n).write_text(text)
+        ends = [gcp_event("someone", "compute.instances.start", day=d) if name == "gcp" else
+                azure_event("someone", "Microsoft.Compute/virtualMachines/start/action", day=d)
+                for d in [*range(0, days, 10), days]]
+        (tmp_path / "log.json").write_text(json.dumps(events + ends))
+        paths = []
+        for i, doc in enumerate(evidence):
+            paths.append(tmp_path / f"evidence{i}.json")
+            paths[-1].write_text(json.dumps(doc))
+        result = run(Inputs(terraform=src, evidence=paths, settings=settings or Settings(),
+                            **{f"{name}_logs": tmp_path / "log.json"}, **kw))
+        return result, result.files.get(str((src / "main.tf").resolve()), tf)
+    return go

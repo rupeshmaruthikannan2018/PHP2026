@@ -24,12 +24,10 @@ deny contains msg if {
 
 deny contains msg if {
 	some c in input.changes
-	c.kind != "rbac"
-	c.kind != "harden"
+	c.kind in {"edit", "replace-managed", "restore"}
 	some old in c.before
 	old.Effect == "Deny"
-	c.kind != "delete"
-	not old in c.after
+	not old in c.after # an Azure role's NotActions only subtract from that role, so they are not meant here
 	msg := {"change": c.title, "message": "a Deny statement was changed"}
 }
 

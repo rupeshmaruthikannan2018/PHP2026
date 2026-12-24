@@ -9,8 +9,8 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, pr, report, restore
-from .engine import Inputs, run
+from . import __version__, advice, logs, pr, report, restore
+from .engine import CLOUDS, Inputs, run
 from .refine import Settings
 from .tfverify import tidy
 
@@ -19,7 +19,14 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="trimguard", description="Remove cloud permissions nobody uses, with proof.")
     p.add_argument("--version", action="version", version=__version__)
     g = p.add_argument_group("what to read")
+    g.add_argument("--cloud", default="auto", metavar="NAME", help="aws, gcp, azure, kubernetes, all, or several with "
+                   "commas. The default, auto, takes every cloud there are logs for")
     g.add_argument("--terraform", type=Path, help="Terraform folder")
+    g.add_argument("--logs", type=Path, action="append", default=[], help="log file or folder of any cloud; the "
+                   "content tells which. Can be given more than once")
+    g.add_argument("--evidence", type=Path, action="append", default=[], help="JSON a cloud's own tool printed: "
+                   "Google policy insights, IAM policy, enabled services or testable permissions, or Azure diagnostic "
+                   "settings. Can be given more than once")
     g.add_argument("--cloudtrail", type=Path, help="CloudTrail file or folder (.json, .json.gz, .jsonl)")
     g.add_argument("--state", type=Path, help="output of `terraform show -json`, for real names and ARNs")
     g.add_argument("--trail", type=Path, help="output of `aws cloudtrail get-event-selectors`")
@@ -35,8 +42,13 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--keep-resources", action="store_true", help="only remove actions, never narrow resources")
     g.add_argument("--policy-dir", type=Path, action="append", default=[], help="extra Rego rules")
     g.add_argument("--account", default="", help="AWS account id, if the logs hold more than one")
+    g.add_argument("--project", default="", help="Google Cloud project id, if neither code nor logs settle it")
     g.add_argument("--region", default="")
     g.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    g = p.add_argument_group("advice (optional, never used for a decision)")
+    g.add_argument("--advice", metavar="URL", help="ask a language model to explain each change, for example "
+                   "http://localhost:11434/v1 for Ollama. Your own names are masked. The key comes from TRIMGUARD_AI_KEY")
+    g.add_argument("--advice-model", default="", help="name of the model at that address")
     g = p.add_argument_group("what to do")
     g.add_argument("--out", type=Path, default=Path("trimguard-out"), help="folder for the report and the patch")
     g.add_argument("--terraform-plan", action="store_true", help="also check the result with `terraform plan`")
@@ -65,20 +77,52 @@ def _settings(args) -> Settings:
     return s
 
 
+def _clouds(args) -> tuple:
+    """The clouds to look at, in a fixed order."""
+    names = {n.strip().lower() for n in args.cloud.split(",") if n.strip()}
+    names = {{"google": "gcp", "k8s": "kubernetes"}.get(n, n) for n in names}
+    unknown = names - {*CLOUDS, "all", "auto"}
+    if unknown or not names:
+        raise ValueError(f"--cloud does not know {', '.join(sorted(unknown)) or 'an empty name'}. Choose from "
+                         f"{', '.join(CLOUDS)}, all or auto")
+    return CLOUDS if names & {"all", "auto"} else tuple(c for c in CLOUDS if c in names)
+
+
+def _route(args, clouds, say) -> dict:
+    """Which log files belong to which cloud."""
+    found, unknown = logs.sort(args.logs)
+    if unknown:
+        say(f"{len(unknown)} files hold no log this tool knows, such as {unknown[0]}")
+    for cloud in sorted(set(found) - set(clouds)):
+        say(f"Leaving out {len(found[cloud])} {cloud} log files, because --cloud does not name {cloud}")
+    given = {"aws": args.cloudtrail, "kubernetes": args.k8s_audit}
+    for cloud, flag in (("aws", "--cloudtrail"), ("kubernetes", "--k8s-audit")):
+        if given[cloud] and cloud in found:
+            raise ValueError(f"--logs and {flag} both hold {cloud} logs. Give them all with --logs")
+    if args.cloud.strip().lower() not in ("auto", "all"):
+        for cloud in clouds:
+            if cloud not in found and not given.get(cloud):
+                say(f"No {cloud} logs were given, so its permissions cannot be judged")
+    return {c: found.get(c) or given.get(c) for c in clouds}
+
+
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if not args.terraform and not args.k8s:
         print("Give at least --terraform or --k8s. See trimguard --help.", file=sys.stderr)
         return 2
-    if args.restore and not (args.terraform and args.cloudtrail):
-        print("--restore needs --terraform and --cloudtrail.", file=sys.stderr)
+    if args.restore and not (args.terraform and (args.cloudtrail or args.logs)):
+        print("--restore needs --terraform and logs.", file=sys.stderr)
+        return 2
+    if args.advice and not args.advice_model:
+        print("--advice needs --advice-model.", file=sys.stderr)
         return 2
     for name in ("restore", "terraform", "cloudtrail", "state", "trail", "last_accessed", "k8s", "k8s_audit",
-                 "audit_policy", "config"):
-        path = getattr(args, name)
-        if path and not path.exists():
-            print(f"{path} does not exist.", file=sys.stderr)
-            return 2
+                 "audit_policy", "config", "logs", "evidence"):
+        for path in [getattr(args, name)] if not isinstance(getattr(args, name), list) else getattr(args, name):
+            if path and not path.exists():
+                print(f"{path} does not exist.", file=sys.stderr)
+                return 2
     try:
         return _work(args)
     except (RuntimeError, ValueError, OSError) as err:
@@ -86,10 +130,28 @@ def main(argv=None) -> int:
         return 1
 
 
+def _advice(args, data: dict, say) -> dict | None:
+    """Ask for advice once everything is decided and written. A model that is down costs nothing but the advice."""
+    stale = args.out / "advice.json"
+    stale.unlink(missing_ok=True)
+    if not args.advice:
+        return None
+    found = advice.ask(data, args.advice, args.advice_model, os.environ.get("TRIMGUARD_AI_KEY", ""))
+    stale.write_text(json.dumps(found, indent=1), encoding="utf-8")
+    say(f"Advice for {len(found['items'])} changes"
+        + (f", {found['dropped']} answers dropped because they did not fit the facts" if found["dropped"] else "")
+        + (f", {found['failed']} questions failed ({found['first_error']})" if found["failed"] else ""))
+    return found
+
+
 def _work(args) -> int:
     say = lambda m: print(m, file=sys.stderr)
+    clouds = _clouds(args)
+    files = _route(args, clouds, say)
     inputs = Inputs(
-        terraform=args.terraform, cloudtrail=args.cloudtrail, manifests=args.k8s, k8s_audit=args.k8s_audit,
+        terraform=args.terraform, cloudtrail=files.get("aws"), manifests=args.k8s, k8s_audit=files.get("kubernetes"),
+        gcp_logs=files.get("gcp"), azure_logs=files.get("azure"), clouds=clouds, evidence=args.evidence,
+        gcp_project=args.project,
         state=args.state, trail=args.trail, history=args.history, audit_policy=args.audit_policy,
         last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
         workers=args.workers, settings=_settings(args), verified_only=args.verified_only)
@@ -109,10 +171,11 @@ def _work(args) -> int:
     (args.out / "pull-request.md").write_text(pr.body(result, base), encoding="utf-8")
     data = report.data(result, base, diff, plan)
     (args.out / "report.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+    (args.out / "timing.json").write_text(json.dumps(result.timing, indent=1), encoding="utf-8")
     if args.restore:
         say(f"What to give back: {args.out / 'pull-request.md'}")
     else:
-        (args.out / "report.html").write_text(report.html(data), encoding="utf-8")
+        (args.out / "report.html").write_text(report.html(data, _advice(args, data, say)), encoding="utf-8")
         (args.out / "report.sarif").write_text(json.dumps(report.sarif(data, __version__), indent=1), encoding="utf-8")
         say(f"Report: {args.out / 'report.html'}")
     if plan and not plan["ok"]:

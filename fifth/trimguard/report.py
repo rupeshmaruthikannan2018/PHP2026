@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -19,12 +20,12 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
         diff = "" if c.blocked else _own_diff(result, c)
         order = {"used": 0, "blind": 1, "keep": 2, "assumed": 3, "unused": 4, "restored": 5}
         rows = {}
-        for d in sorted(c.decisions, key=lambda d: (order[d.verdict], d.action)):
+        for d in sorted(c.decisions, key=lambda d: (order[d.verdict], *rank(d.action))):
             rows.setdefault((d.action, d.verdict), {"action": d.action, "verdict": d.verdict, "why": d.reason,
                                                     "count": d.count, "last": d.last[:10]})
         changes.append({
             "owners": _owners(c), "principals": c.principals,
-            "originals": [] if c.kind in ("rbac", "harden") else [[s.to_json() for s in old] for old, _ in c.pairs],
+            "cloud": c.cloud, "originals": [] if c.kind in ("rbac", "harden") else [[s.to_json() for s in old] for old, _ in c.pairs],
             "title": c.title, "tier": c.tier, "kind": c.kind, "file": _rel(c.file, base), "line": c.line,
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
             "review": c.review, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
@@ -33,14 +34,29 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
     return {
         "kind": result.kind, "until": result.until,
         "stats": result.stats, "coverage": _rel(result.coverage, base), "changes": changes,
-        "skipped": [{"title": s.title, "reason": s.reason, "kind": s.kind} for s in result.skipped],
+        "skipped": [{"title": s.title, "reason": s.reason, "kind": s.kind, "cloud": s.cloud} for s in result.skipped],
         "findings": [{**f, "file": _rel(f["file"], base)} for f in result.findings],
         "warnings": result.warnings, "notes": result.notes, "terraform_plan": plan,
         "paths": [{**p, "closed": (p["start"], p["goal"]) not in still} for p in result.paths_before]}
 
 
+_POWER = re.compile(r"iam|authorization|secret|password|key|credential|token|actas|passrole", re.I)
+_READS = re.compile(r"(^|[.:/])(get|list|describe|read|search|lookup|view|check|batchget)[^./:]*$", re.I)
+
+
+def rank(action: str) -> tuple:
+    """The permissions a reviewer should see first: those that hand out access, then deletes, then the rest."""
+    if _READS.search(action):
+        return 3, action
+    return 0 if _POWER.search(action) else 1 if "delete" in action.lower() else 2, action
+
+
 def _owners(c) -> list:
     """Terraform addresses that hold the policy once the change is in."""
+    if c.lives_in:
+        return [c.lives_in]
+    if c.kind == "role":
+        return [c.source.row["address"]]
     if c.kind == "replace-managed":
         return [c.source.address.replace("_policy_attachment.", "_policy.")]
     return sorted(getattr(c.source, "owners", None) or [])
@@ -86,8 +102,10 @@ def _own_diff(result, c) -> str:
     return "\n".join(out)
 
 
-def html(report: dict) -> str:
+def html(report: dict, advice: dict | None = None) -> str:
     import json
     # "<" is escaped so that no name taken from the user's files can end the script element.
-    blob = json.dumps(report).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    return PAGE.read_text(encoding="utf-8").replace("/*DATA*/null", blob)
+    def blob(x):
+        return json.dumps(x).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    before, middle, after = re.split(r"/\*DATA\*/null|/\*ADVICE\*/null", PAGE.read_text(encoding="utf-8"))
+    return before + blob(report) + middle + blob(advice) + after

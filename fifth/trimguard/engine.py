@@ -6,16 +6,28 @@ import shutil
 import tempfile
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import catalog, graph, harden, history, k8s, opa, visibility
+from . import azure, catalog, gcp, grants, graph, harden, history, k8s, opa, visibility
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
 from .refine import BLIND, Refiner, Settings, Skipped, apply_edits
 from .tfmodel import Project
+
+CLOUDS = ("aws", "gcp", "azure", "kubernetes")
+ROLE_CLOUDS = {"gcp": gcp, "azure": azure}
+
+
+@dataclass
+class Part:
+    """One cloud that works with roles and grants."""
+    module: object
+    usage: Usage
+    model: grants.Model | None = None
+    coverage: object = None
 
 
 @dataclass
@@ -35,6 +47,11 @@ class Inputs:
     workers: int = 1
     settings: Settings = field(default_factory=Settings)
     verified_only: bool = False
+    clouds: tuple = CLOUDS
+    gcp_logs: object = None  # a file, a folder, or a list of them
+    azure_logs: object = None
+    evidence: list = field(default_factory=list)  # JSON files with what a cloud itself knows about usage
+    gcp_project: str = ""
 
 
 @dataclass
@@ -53,6 +70,7 @@ class Result:
     coverage: str = ""
     until: str = ""  # the last moment the logs cover
     kind: str = "trim"  # or "restore"
+    timing: dict = field(default_factory=dict)  # kept apart: the same input gives the same report
 
     @property
     def accepted(self) -> list:
@@ -80,6 +98,43 @@ def read_usage(inputs: Inputs) -> Usage:
     return usage
 
 
+def usage_of(name: str, inputs: Inputs) -> Usage:
+    """Usage in Google Cloud or Azure. Each cloud keeps its own history file beside the AWS one."""
+    source = getattr(inputs, f"{name}_logs")
+    usage = ROLE_CLOUDS[name].read(source, inputs.workers) if source else Usage()
+    path = inputs.history and inputs.history.with_name(f"{name}-{inputs.history.name}")
+    if path and source:
+        if path.exists():
+            usage = history.combine(history.load(path), usage, inputs.settings.forget_days)
+        history.save(usage, path)
+    return usage
+
+
+def _evidence(inputs: Inputs) -> dict:
+    """{cloud: [(path, content)]}"""
+    out = {"gcp": [], "azure": []}
+    for path in inputs.evidence:
+        try:
+            doc = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        except ValueError as err:
+            raise ValueError(f"{path} is not JSON: {err}") from None
+        owner = "gcp" if gcp.knows(doc) else "azure" if azure.knows(doc) else None
+        if owner is None and doc not in ([], {}):
+            raise ValueError(f"{path} is not evidence this tool knows. See the list in the README")
+        if owner:
+            out[owner].append((path, doc))
+    return out
+
+
+def model_of(name: str, project: Project, usage: Usage, evidence=()):
+    module = ROLE_CLOUDS[name]
+    model = (gcp.GcpModel if name == "gcp" else azure.AzureModel)(project)
+    if name == "azure":
+        azure.adopt(usage, model)
+    model.coverage = module.coverage(model, usage, evidence)
+    return model
+
+
 def _coverage(inputs: Inputs, project: Project | None):
     if inputs.trail:
         return visibility.from_file(inputs.trail)
@@ -101,30 +156,45 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     cfg = inputs.settings
     cfg.last_accessed = cfg.last_accessed or load_last_accessed(inputs.last_accessed)
     opa.binary()  # fail before the long part
-    usage = read_usage(inputs)
-    if inputs.history:
+    aws = "aws" in inputs.clouds
+    usage = read_usage(inputs) if aws else Usage()
+    if inputs.history and aws and inputs.cloudtrail:
         history.save(usage, inputs.history)
-    log(f"Read {usage.events:,} AWS events covering {usage.days:.0f} days")
+    if usage.events:
+        log(f"Read {usage.events:,} AWS events covering {usage.days:.0f} days")
+    parts = {n: Part(m, usage_of(n, inputs)) for n, m in ROLE_CLOUDS.items() if n in inputs.clouds}
+    for part in parts.values():
+        if part.usage.events:
+            log(f"Read {part.usage.events:,} {part.module.TITLE} events covering {part.usage.days:.0f} days")
+    evidence = _evidence(inputs)
     lap("read logs")
 
     project = cluster = None
     if inputs.terraform:
         state = json.loads(inputs.state.read_text()) if inputs.state else None
         account = inputs.account or ("" if state else _account(usage))
-        project = Project(inputs.terraform, state, account, inputs.region)
+        found = inputs.gcp_project or (gcp.main_project(parts["gcp"].usage) if "gcp" in parts else "")
+        project = Project(inputs.terraform, state, account, inputs.region, found)
         usage.adopt(project.principals)
         log(f"Read {len(project.resources)} Terraform resources and {len(project.principals)} identities")
     coverage = _coverage(inputs, project)
     lap("read terraform")
 
     changes, skipped, notes = [], [], []
-    if project and inputs.cloudtrail:
+    for name, part in parts.items() if project else ():
+        part.model = model_of(name, project, part.usage, evidence[name])
+        notes += part.model.notes
+        if part.usage.events:
+            roles = grants.RoleRefiner(part.model, part.usage, part.model.coverage, cfg).run()
+            changes += roles.changes
+            skipped += _of(name, roles.skipped)
+    if project and inputs.cloudtrail and aws:
         refiner = Refiner(project, usage, coverage, cfg).run()
         changes += refiner.changes
         skipped += refiner.skipped
     audit = k8s.AuditUsage()
     policy = k8s.AuditPolicy(inputs.audit_policy)
-    if inputs.manifests:
+    if inputs.manifests and "kubernetes" in inputs.clouds:
         cluster = k8s.Cluster(inputs.manifests)
         notes += cluster.notes
         if inputs.k8s_audit:
@@ -132,7 +202,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
             log(f"Read {audit.events:,} Kubernetes audit events covering {audit.days:.0f} days")
             rbac = k8s.RbacRefiner(cluster, audit, policy, cfg).run()
             changes += rbac.changes
-            skipped += rbac.skipped
+            skipped += _of("kubernetes", rbac.skipped)
     notes += project.notes if project else []
     lap("find unused")
 
@@ -142,19 +212,23 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     for c in changes:
         c.proof = _prove(c)
     lap("prove")
-    _replay(changes, usage, audit)
+    _replay(changes, usage, audit, parts)
     lap("replay in OPA")
     _backtest(project, cluster, usage, audit, coverage, policy, cfg, changes)
+    for part in parts.values():
+        _backtest_roles(part, cfg, changes)
     lap("back-test")
 
-    before = graph.attack_paths(graph.build(graph.View(project, cluster), cfg.sensitive))
+    models = [p.model for p in parts.values() if p.model]
+    shown = project if aws else None
+    before = graph.attack_paths(graph.build(graph.View(shown, cluster, (), models), cfg.sensitive))
     known = {(p["start"], p["goal"]) for p in before}
-    after = graph.attack_paths(graph.build(graph.View(project, cluster, changes), cfg.sensitive))
+    after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg.sensitive))
     fresh = [p for p in after if (p["start"], p["goal"]) not in known]
     lap("graph")
 
-    findings = _findings(project, cluster, audit, changes)
-    if project and inputs.cloudtrail:
+    findings = _findings(project, cluster, audit, changes, inputs.clouds)
+    if project and inputs.cloudtrail and aws:
         extra, held = harden.buckets(project, usage, coverage, findings, cfg.min_days)
         changes += extra
         skipped += held
@@ -167,7 +241,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
             if c.tier == "review":
                 c.blocked = "left out because it needs a person's judgement: " + c.review[0]
     if any(c.blocked for c in changes):
-        after = graph.attack_paths(graph.build(graph.View(project, cluster, changes), cfg.sensitive))
+        after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg.sensitive))
     lap("policy checks")
 
     files = apply_edits(texts, [e for c in changes if not c.blocked for e in c.edits])
@@ -175,8 +249,14 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         f"{len(skipped)} policies left alone")
     root = Path(inputs.terraform or inputs.manifests).resolve()
     return Result(root, changes, skipped, findings, warnings, notes, files, {f: texts[f] for f in files},
-                  before, after, _stats(changes, usage, audit, before, after, timing, project), coverage.source,
-                  usage.end)
+                  before, after, _stats(changes, usage, audit, before, after, project, parts),
+                  coverage.source, max([usage.end, *(p.usage.end for p in parts.values())]), timing=timing)
+
+
+def _of(cloud: str, items: list) -> list:
+    for x in items:
+        x.cloud = cloud
+    return items
 
 
 def _account(usage: Usage) -> str:
@@ -201,8 +281,8 @@ def reread(inputs, project, cluster, changes, texts):
     if not live:
         return
     with tempfile.TemporaryDirectory() as tmp:
-        for part, source in (("aws", project), ("k8s", cluster)):
-            mine = [c for c in live if (c.kind == "rbac") == (part == "k8s")]
+        for part, source in (("aws", project), ("gcp", project), ("azure", project), ("kubernetes", cluster)):
+            mine = [c for c in live if c.cloud == part]
             if not mine or source is None:
                 continue
             root = source.root
@@ -213,10 +293,13 @@ def reread(inputs, project, cluster, changes, texts):
                 (copy / Path(f).relative_to(top)).write_text(text, encoding="utf-8")
             where = copy / root.relative_to(top)
             try:
-                if part == "aws":
+                if part != "kubernetes":
                     state = json.loads(inputs.state.read_text()) if inputs.state else None
-                    again = Project(where, state, project.account, project.region)
-                    _check_aws(again, mine)
+                    again = Project(where, state, project.account, project.region, project.gcp_project)
+                    if part == "aws":
+                        _check_aws(again, mine)
+                    else:
+                        grants.check(model_of(part, again, Usage()), mine)
                 else:
                     _check_k8s(k8s.Cluster(where), mine)
             except (ValueError, OSError) as err:
@@ -273,12 +356,11 @@ def _check_k8s(again: k8s.Cluster, changes):
 def _prove(c) -> dict:
     if c.kind == "rbac":
         return rbac_never_wider(c.before, c.after)
-    total = {"proved": True, "counterexample": None, "reason": "", "ms": 0}
+    total = {"proved": True, "counterexample": None, "reason": ""}
     for old, new in c.pairs:
         r = never_wider(old, new)
-        total["ms"] += r["ms"]
         if not r["proved"]:
-            return {**r, "ms": total["ms"]}
+            return r
     return total
 
 
@@ -296,8 +378,9 @@ def _rbac_requests(audit, who) -> list[dict]:
             for a in audit.seen if a.user in who or set(who) & a.groups]
 
 
-def _replay(changes, usage, audit):
-    aws = [c for c in changes if c.kind != "rbac"]
+def _replay(changes, usage, audit, parts=None):
+    aws = [c for c in changes if c.cloud == "aws"]
+    roles = [c for c in changes if parts and c.cloud in parts]
     rbac = [c for c in changes if c.kind == "rbac"]
     index = _index(usage)
     cases = [{"before": [s.to_json() for old, _ in c.pairs for s in old],
@@ -305,12 +388,31 @@ def _replay(changes, usage, audit):
               "requests": [r for p in c.principals for r in index.get(p, [])]} for c in aws]
     rules = [{"before": c.before, "after": c.after, "requests": _rbac_requests(audit, c.principals)}
              for c in rbac]
-    answer = opa.evaluate("data.trimguard.replay", {"cases": cases, "rbac": rules})
-    for group, key in ((aws, "broken"), (rbac, "broken_rbac")):
+    planes = [(c, case) for c in roles for case in _role_cases(c, parts[c.cloud])]
+    answer = opa.evaluate("data.trimguard.replay", {"cases": cases, "rbac": rules, "roles": [x for _, x in planes]})
+    for group, key in ((aws, "broken"), (rbac, "broken_rbac"), ([c for c, _ in planes], "broken_roles")):
         for b in answer[key]:
             group[b.pop("case")].broken.append(b)
-    for c, case in zip(aws + rbac, cases + rules):
-        c.replayed = len(case["requests"])
+    for c, case in [*zip(aws + rbac, cases + rules), *planes]:
+        c.replayed += len(case["requests"])
+
+
+def _role_cases(c, part) -> list[dict]:
+    """One case per plane. Plain names go into a set, so that thousands of them are checked at once."""
+    def split(statements):
+        allow = [a.lower() for s in statements if s.effect == "Allow" for a in s.actions]
+        return {"names": {a: True for a in allow if "*" not in a}, "patterns": [a for a in allow if "*" in a],
+                "except": [a.lower() for s in statements if s.effect == "Deny" for a in s.actions]}
+    calls = Counter()
+    for (p, a, _), n in part.usage.seen.items():
+        if p in c.principals:
+            calls[a] += n
+    out = []
+    for i, (old, new) in enumerate(c.pairs):
+        mine = [a for a in sorted(calls) if c.cloud == "gcp" or (azure.official(a) or ("", 0))[1] == i]
+        out.append({"before": split(old), "after": split(new),
+                    "requests": [{"action": a, "key": a.lower(), "count": calls[a]} for a in mine] if old else []})
+    return out
 
 
 def _backtest(project, cluster, usage, audit, coverage, policy, cfg, changes, share=0.8):
@@ -346,6 +448,27 @@ def _backtest(project, cluster, usage, audit, coverage, policy, cfg, changes, sh
             _judge_backtest(c, missed, cut)
 
 
+def _backtest_roles(part, cfg, changes, share=0.8):
+    """The same question for clouds that grant roles."""
+    mine = [c for c in changes if c.cloud == part.module.NAME]
+    if not mine or part.usage.days <= 1:
+        return
+    start = datetime.fromisoformat(part.usage.start.replace("Z", "+00:00"))
+    cut = (start + timedelta(days=part.usage.days * share)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = part.model.coverage
+    # What the cloud itself reports covers the whole time, so it may not help a run in the past.
+    past = replace(now, usage=part.usage.before(cut), **({"insights": {}} if part.module is gcp else {}))
+    part.model.coverage = past
+    quiet = Settings(**{**cfg.__dict__, "min_days": 0})
+    olds = {c.title: c for c in grants.RoleRefiner(part.model, past.usage, past, quiet).run().changes}
+    part.model.coverage = now
+    for c in mine:
+        if c.title in olds:
+            late = {a for (p, a, _), first in part.usage.first.items() if p in c.principals and first >= cut}
+            missed = late & part.model.expand(c.before) - part.model.expand(olds[c.title].after)
+            _judge_backtest(c, sorted(missed), cut)
+
+
 def _judge_backtest(c, missed, cut):
     c.backtest = {"cutoff": cut[:10], "missed": missed}
     if missed:
@@ -353,7 +476,14 @@ def _judge_backtest(c, missed, cut):
                         "which was used after that")
 
 
-def _findings(project, cluster, audit, changes) -> list[dict]:
+OWNERS = {"aws_": "aws", "google_": "gcp", "azurerm_": "azure", "azuread_": "azure"}
+
+
+def _cloud_of(rtype: str) -> str:
+    return next((c for prefix, c in OWNERS.items() if rtype.startswith(prefix)), "")
+
+
+def _findings(project, cluster, audit, changes, clouds=CLOUDS) -> list[dict]:
     active = {a.user for a in audit.seen}
     workloads = []
     for o in cluster.objects if cluster else []:
@@ -365,7 +495,7 @@ def _findings(project, cluster, audit, changes) -> list[dict]:
                               and spec.get("automountServiceAccountToken") is not False})
     blind = Counter()
     for c in changes:
-        for d in c.decisions:
+        for d in c.decisions if c.cloud == "aws" else ():
             if d.verdict == BLIND and catalog.canonical(d.action):
                 kind, rtype = catalog.visibility(d.action)
                 if kind == catalog.DATA_EVENT:
@@ -373,17 +503,21 @@ def _findings(project, cluster, audit, changes) -> list[dict]:
     resources = [{"address": r["address"], "type": r["type"], "file": r["file"], "line": r["line"],
                   "values": r["values"], "trust": project.principals[r["values"]["arn"]].trust
                   if r["type"] == "aws_iam_role" and r["values"].get("arn") in project.principals else []}
-                 for r in (project.resources if project else [])]
+                 for r in (project.resources if project else []) if _cloud_of(r["type"]) in clouds]
+    types = {r["address"]: _cloud_of(r["type"]) for r in resources}
     data = json.loads(json.dumps({"resources": resources, "workloads": workloads, "blind_types": blind}, default=str))
     found = opa.evaluate("data.trimguard.misconfig.findings", data)
+    for f in found:
+        f["cloud"] = types.get(f["target"], "aws" if not cluster else "kubernetes")
     rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
-    return sorted(found, key=lambda f: (rank[f["severity"]], f["id"], f["target"]))
+    return sorted(found, key=lambda f: (rank[f["severity"]], f["id"], f["target"], f["title"]))
 
 
 def _gate(changes, fresh, extra) -> list[dict]:
     routes = []
     for c in changes:
-        names = {graph.aws_node(p) if p.startswith("arn:") else graph.sa_node(*p.split(":")[2:4])
+        names = {graph.CLOUDS[c.cloud].node(p) if c.cloud in graph.CLOUDS else
+                 graph.aws_node(p) if p.startswith("arn:") else graph.sa_node(*p.split(":")[2:4])
                  if p.startswith("system:serviceaccount:") else p for p in c.principals}
         routes += [{"change": c.title, "route": f"{p['start']} to {p['goal']}"} for p in fresh if p["start"] in names]
     data = {"new_escalations": routes, "changes": [{
@@ -404,21 +538,35 @@ def _granted(statements) -> set:
     return {a for s in statements if s.effect == "Allow" for a in expand(s)}
 
 
-def _stats(changes, usage, audit, before, after, timing, project) -> dict:
+def _stats(changes, usage, audit, before, after, project, parts) -> dict:
     aws = [c for c in changes if c.kind in ("edit", "delete", "replace-managed") and not c.blocked]
     old = sum(len(_granted(c.before)) for c in aws)
     new = sum(len(_granted(c.after)) for c in aws)
     risky = lambda s: sum(1 for a in _granted(s) if catalog.canonical(a) and catalog.level(a) in "WP")
+    totals = {"aws": (old, new, sum(risky(c.before) for c in aws), sum(risky(c.after) for c in aws))}
+    for name, part in parts.items():
+        mine = [c for c in changes if c.cloud == name and not c.blocked]
+        sizes = [[part.model.expand(s) for c in mine for s in [getattr(c, side)]] for side in ("before", "after")]
+        totals[name] = (*(sum(map(len, side)) for side in sizes),
+                        *(sum(1 for x in side for a in x if part.model.is_write(a)) for side in sizes))
+    clouds = {"aws": {"events": usage.events, "days": round(usage.days, 1)},
+              "kubernetes": {"events": audit.events, "days": round(audit.days, 1)}}
+    clouds.update({n: {"events": p.usage.events, "days": round(p.usage.days, 1),
+                       "coverage": p.model.coverage.source if p.model else ""} for n, p in parts.items()})
+    for name, numbers in totals.items():
+        clouds[name].update(zip(("granted_before", "granted_after", "write_before", "write_after"), numbers))
+    old, new, risk_old, risk_new = (sum(t[i] for t in totals.values()) for i in range(4))
     return {
+        "clouds": {n: v for n, v in clouds.items() if v["events"]},
         "events": usage.events, "days": round(usage.days, 1), "audit_events": audit.events,
-        "audit_days": round(audit.days, 1), "denied_ignored": usage.denied + audit.denied,
-        "identities": len(project.principals) if project else 0,
+        "audit_days": round(audit.days, 1), "denied_ignored": usage.denied + audit.denied + sum(p.usage.denied for p in parts.values()),
+        "identities": (len(project.principals) if project else 0)
+        + sum(len({p for g in x.model.grants for p in g.principals}) for x in parts.values() if x.model),
         "granted_before": old, "granted_after": new,
-        "write_before": sum(risky(c.before) for c in aws), "write_after": sum(risky(c.after) for c in aws),
+        "write_before": risk_old, "write_after": risk_new,
         "paths_before": len(before), "paths_after": len(after),
         "admin_before": sum(p["admin"] for p in before), "admin_after": sum(p["admin"] for p in after),
-        "internet_before": sum(p["internet"] for p in before), "internet_after": sum(p["internet"] for p in after),
-        "seconds": timing}
+        "internet_before": sum(p["internet"] for p in before), "internet_after": sum(p["internet"] for p in after)}
 
 
 __all__ = ["Inputs", "Result", "Settings", "Skipped", "run"]

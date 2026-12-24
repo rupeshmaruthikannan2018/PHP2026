@@ -300,7 +300,8 @@ class Module:
         p = self.project
         known = {("aws_caller_identity", "account_id"): p.account, ("aws_partition", "partition"): "aws",
                  ("aws_partition", "dns_suffix"): "amazonaws.com", ("aws_region", "name"): p.region,
-                 ("aws_region", "region"): p.region, ("aws_region", "id"): p.region}
+                 ("aws_region", "region"): p.region, ("aws_region", "id"): p.region,
+                 ("google_project", "project_id"): p.gcp_project, ("google_client_config", "project"): p.gcp_project}
         if (rtype, attr) in known:
             return known[(rtype, attr)]
         state = p.state.get(self.full(f"data.{rtype}.{name}"))
@@ -324,12 +325,17 @@ class Module:
         return self._computed(rtype, addr, attr, block, scope)
 
     def _computed(self, rtype, addr, attr, block, scope):
+        from . import azure, gcp  # they build on this module
         acct, region = self.project.account, self.project.region
 
         def own(key, default=None):
             if key in block.attrs:
                 return self.eval(block.attrs[key].expr, scope)
             return default
+        for prefix, cloud in (("google_", gcp), ("azurerm_", azure)):
+            if rtype.startswith(prefix):
+                value = cloud.computed(self, rtype, addr, attr, own)
+                return Unknown(f"{addr}.{attr}") if value is None or is_unknown(value) and attr == "email" else value
 
         name_key = {"aws_s3_bucket": "bucket", "aws_lambda_function": "function_name"}.get(rtype, "name")
         name = own(name_key)
@@ -399,7 +405,8 @@ class Module:
 
 
 class Project:
-    def __init__(self, root: Path, state: dict | None = None, account: str = "", region: str = ""):
+    def __init__(self, root: Path, state: dict | None = None, account: str = "", region: str = "",
+                 gcp_project: str = ""):
         self.root = Path(root).resolve()
         self.texts: dict[str, str] = {}
         self._parsed: dict[str, Block] = {}
@@ -407,11 +414,15 @@ class Project:
         self.state = _flatten_state(state or {})
         self.account = account or self._account_from_state() or "000000000000"
         self.region = region or "us-east-1"
+        self.gcp_project = gcp_project or "unknown-project"
         self.main = Module(self, self.root, "", {}, None)
         for p in self.main.providers:
             if not region and p.labels[:1] == ["aws"] and "region" in p.attrs and "alias" not in p.attrs:
                 v = self.main.eval(p.attrs["region"].expr, Scope(self.main))
                 self.region = v if isinstance(v, str) and not is_unknown(v) else self.region
+            if not gcp_project and p.labels[:1] == ["google"] and "project" in p.attrs and "alias" not in p.attrs:
+                v = self.main.eval(p.attrs["project"].expr, Scope(self.main))
+                self.gcp_project = v if isinstance(v, str) and not is_unknown(v) else self.gcp_project
         self.modules = [self.main]
         self._load_children(self.main, depth=0)
         self.principals: dict[str, Principal] = {}
@@ -482,7 +493,7 @@ class Project:
                             vals["arn"] = arn
                     self.resources.append({
                         "address": m.full(addr), "type": rtype, "name": name, "values": vals, "file": block.file,
-                        "line": self.texts[block.file].count("\n", 0, block.start) + 1, "block": block, "module": m,
+                        "line": self.texts[block.file].count("\n", 0, block.start) + 1, "block": block, "module": m, "scope": scope,
                         "single": index is None and "[" not in m.address})
         kinds = {"aws_iam_role": "role", "aws_iam_user": "user", "aws_iam_group": "group"}
         for r in self.resources:

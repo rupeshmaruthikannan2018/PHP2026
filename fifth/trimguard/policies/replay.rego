@@ -118,4 +118,30 @@ still_ruled(c, r) if {
 	rule_applies(new, r)
 }
 
+# --- Google Cloud and Azure roles --------------------------------------------------
+# Plain names are looked up, patterns are matched, and what a role subtracts is taken away.
+granted(role, key) if {
+	role.names[key]
+	not subtracted(role, key)
+}
+
+granted(role, key) if {
+	some p in role.patterns
+	glob.match(glob_of(p), null, key)
+	not subtracted(role, key)
+}
+
+subtracted(role, key) if {
+	some p in role["except"]
+	glob.match(glob_of(p), null, key)
+}
+
+broken_roles contains result if {
+	some i, c in input.roles
+	some r in c.requests
+	granted(c.before, r.key)
+	not granted(c.after, r.key)
+	result := {"case": i, "action": r.action, "resource": null, "count": r.count}
+}
+
 checked := sum([count(c.requests) | some c in input.cases]) + sum([count(c.requests) | some c in input.rbac])

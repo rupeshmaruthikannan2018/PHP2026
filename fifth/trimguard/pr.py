@@ -12,7 +12,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .report import rank
+
 BRANCH = "trimguard/least-privilege"
+CLOUD_NAMES = {"aws": "AWS", "gcp": "Google Cloud", "azure": "Azure", "kubernetes": "Kubernetes"}
 TITLES = {"trim": "Remove cloud permissions nobody uses",
           "restore": "Give back permissions that turned out to be needed"}
 
@@ -77,14 +80,14 @@ def body(result, base: Path | None = None) -> str:
     sure = [c for c in ready if c.tier == "verified"]
     look = [c for c in ready if c.tier == "review"]
     out = ["## Remove cloud permissions nobody uses", ""]
-    span = f"{s['events']:,} AWS calls over {s['days']:.0f} days" if s["events"] else ""
-    if s["audit_events"]:
-        span += (" and " if span else "") + f"{s['audit_events']:,} Kubernetes calls over {s['audit_days']:.0f} days"
+    spans = [f"{v['events']:,} {CLOUD_NAMES[n]} calls over {v['days']:.0f} days" for n, v in s["clouds"].items()]
+    span = " and ".join([", ".join(spans[:-1]), spans[-1]] if len(spans) > 1 else spans) or "the code alone"
     out.append(f"Based on {span}. {len(sure)} of these {len(ready)} changes passed every check; {len(look)} need "
                "your judgement first.")
     out += ["", "| | Before | After |", "|---|---|---|",
-            f"| AWS actions granted by the changed policies | {s['granted_before']:,} | {s['granted_after']:,} |",
-            f"| of which can change something | {s['write_before']:,} | {s['write_after']:,} |",
+            *[f"| {CLOUD_NAMES[n]} permissions the changed policies grant | {v['granted_before']:,} | "
+              f"{v['granted_after']:,} |\n| of which can change something | {v['write_before']:,} | "
+              f"{v['write_after']:,} |" for n, v in s["clouds"].items() if v.get("granted_before")],
             f"| Routes to administrator | {s['admin_before']} | {s['admin_after']} |",
             f"| Routes to administrator or sensitive data | {s['paths_before']} | {s['paths_after']} |", ""]
     if look:
@@ -120,8 +123,8 @@ def _change(c, base, box=False) -> list[str]:
     if c.kind == "harden":
         return [*out, "  - Turns on the public access block. " + " ".join(map(_plain, c.notes))]
     used = sorted({d.action for d in c.decisions if d.verdict == "used"})
-    gone = sorted({d.action for d in c.decisions if d.verdict in ("unused", "assumed")})
-    blind = sorted({d.action for d in c.decisions if d.verdict == "blind"})
+    gone = sorted({d.action for d in c.decisions if d.verdict in ("unused", "assumed")}, key=rank)
+    blind = sorted({d.action for d in c.decisions if d.verdict == "blind"}, key=rank)
     if used:
         out.append(f"  - Used: {_short(used)}")
     if gone:

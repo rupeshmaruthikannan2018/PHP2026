@@ -144,9 +144,11 @@ def pod_labels(obj: Obj) -> dict:
 
 
 # ---- audit log -----------------------------------------------------------------
-def read_audit(source: Path) -> AuditUsage:
-    source = Path(source)
-    files = [source] if source.is_file() else sorted(p for p in source.rglob("*") if p.is_file())
+def read_audit(source) -> AuditUsage:
+    """One file, a folder, or a list of files."""
+    files = []
+    for s in map(Path, source if isinstance(source, list) else [source]):
+        files += [s] if s.is_file() else sorted(p for p in s.rglob("*") if p.is_file())
     u = AuditUsage()
     for f in files:
         with (gzip.open if f.suffix == ".gz" else open)(f, "rt", encoding="utf-8") as fh:
@@ -413,7 +415,7 @@ class RbacRefiner:
             self.skipped.append(Skipped(role.title, "nothing in it can be shown to be unused", "nothing-to-do"))
             return
         change = Change(role.title, role.file, role.line, sorted({n for _, n in subjects}), before, after, [],
-                        decisions, 0, kind="rbac", source=role)
+                        decisions, 0, kind="rbac", cloud="kubernetes", source=role)
         if rules_node.flow_style:
             change.blocked = "its rules are written in one-line style; reformat them first"
         else:
@@ -461,7 +463,7 @@ class RbacRefiner:
         change = Change(b.title, b.file, b.line, sorted({n for _, n in subjects}), CLUSTER_ADMIN, after, [
             Edit(b.file, meta["name"].start_mark.index, meta["name"].end_mark.index, name),
             Edit(b.file, ref["name"].start_mark.index, ref["name"].end_mark.index, name),
-            Edit(b.file, end, end, role)], decisions, 0, kind="rbac", source=b)
+            Edit(b.file, end, end, role)], decisions, 0, kind="rbac", cloud="kubernetes", source=b)
         change.review.append(f"Kubernetes cannot repoint a binding, so this creates {name}. The old {b.kind} "
                              f"{b.name} must be deleted (kubectl delete, or pruning in your GitOps tool) or nothing "
                              "is gained")

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import networkx as nx
 
-from . import catalog
+from . import azure, catalog, gcp
 from .iam import allows, as_list, parse_policy
 from .k8s import CLUSTER_ADMIN, Access, pod_labels, pod_spec, rule_allows
 
 AWS_ADMIN, K8S_ADMIN, INTERNET = "AWS administrator", "Cluster administrator", "Internet"
+CLOUDS = {"gcp": gcp, "azure": azure}
+ADMINS = (AWS_ADMIN, K8S_ADMIN, gcp.ADMIN, azure.ADMIN)
 SENSITIVE_TAGS = {"sensitivity", "dataclass", "classification", "data-classification", "data_classification"}
 SENSITIVE_VALUES = {"high", "sensitive", "confidential", "restricted", "pii", "secret"}
 
@@ -47,8 +49,8 @@ def sa_node(ns: str, name: str) -> str:
 class View:
     """What each identity may do, before or after the proposed changes."""
 
-    def __init__(self, project, cluster, changes=()):
-        self.project, self.cluster = project, cluster
+    def __init__(self, project, cluster, changes=(), models=()):
+        self.project, self.cluster, self.models, self.changes = project, cluster, models, changes
         swap = {id(c.source): c for c in changes if not c.blocked and c.source is not None}
         self.statements: dict[str, list] = {}
         self.rules: dict[int, list] = {}
@@ -102,9 +104,20 @@ def build(access: View, sensitive=()) -> nx.DiGraph:
     g = nx.DiGraph()
     if access.project:
         _aws(g, access, sensitive)
+        _mark(g, "aws")
     if access.cluster:
         _k8s(g, access)
+        _mark(g, "kubernetes")
+    for model in access.models:
+        CLOUDS[model.cloud].edges(g, model, access.changes, _edge, sensitive, INTERNET)
+        _mark(g, model.cloud)
     return g
+
+
+def _mark(g, cloud: str):
+    """Remember which cloud drew the new nodes and edges."""
+    for _, _, d in g.edges(data=True):
+        d.setdefault("cloud", cloud)
 
 
 def _edge(g, a, b, why):
@@ -280,7 +293,7 @@ def _k8s(g, access):
 
 def attack_paths(g: nx.DiGraph) -> list[dict]:
     """Shortest route from every starting point to every goal."""
-    goals = [n for n, d in g.nodes(data=True) if d.get("kind") == "data" or n in (AWS_ADMIN, K8S_ADMIN)]
+    goals = [n for n, d in g.nodes(data=True) if d.get("kind") == "data" or n in ADMINS]
     out = []
     for goal in goals:
         paths = nx.single_source_shortest_path(g.reverse(copy=False), goal)
@@ -290,7 +303,8 @@ def attack_paths(g: nx.DiGraph) -> list[dict]:
                 continue
             path = back[::-1]
             out.append({"start": start, "goal": goal, "internet": start == INTERNET,
-                        "admin": goal in (AWS_ADMIN, K8S_ADMIN),
+                        "admin": goal in ADMINS,
+                        "clouds": sorted({g.edges[a, b]["cloud"] for a, b in zip(path, path[1:])}),
                         "steps": [{"from": a, "to": b, "how": g.edges[a, b]["why"]} for a, b in zip(path, path[1:])]})
     out.sort(key=lambda p: (not p["internet"], not p["admin"], len(p["steps"]), p["start"], p["goal"]))
     return out

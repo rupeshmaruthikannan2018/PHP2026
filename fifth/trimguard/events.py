@@ -1,8 +1,6 @@
 """Read CloudTrail files and reduce them to who used which permission on what."""
 from __future__ import annotations
 
-import gzip
-import json
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -11,7 +9,7 @@ from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 
-from . import catalog
+from . import catalog, logs
 
 _TAG_KEYS = {"tag", "tags", "taglist", "tagset", "hostedzonetags"}
 DENIED = ("AccessDenied", "UnauthorizedOperation", "AuthorizationError", "NotAuthorized")
@@ -231,6 +229,7 @@ class Usage:
     dates: set = field(default_factory=set)  # days with at least one event, YYYY-MM-DD
     regions: set = field(default_factory=set)
     shown_since: dict = field(default_factory=dict)  # data event type -> first time the log holds one
+    aliases: dict = field(default_factory=dict)  # another name of a principal -> the one used here
     start: str = "9999"
     end: str = ""
 
@@ -246,6 +245,7 @@ class Usage:
             self.refused[k] = max(self.refused.get(k, ""), v)
         for k, v in other.shown_since.items():
             self.shown_since[k] = min(self.shown_since.get(k, "9999"), v)
+        self.aliases.update(other.aliases)
         self.dates |= other.dates
         self.regions |= other.regions
         self.nameless += other.nameless
@@ -270,7 +270,8 @@ class Usage:
     def before(self, cutoff: str) -> "Usage":
         """The usage a run on `cutoff` would have seen, for back-testing."""
         out = Usage(events=self.events, start=self.start, end=cutoff, unmapped=self.unmapped,
-                    anonymous=self.anonymous, dates=self.dates, regions=self.regions, shown_since=self.shown_since)
+                    anonymous=self.anonymous, dates=self.dates, regions=self.regions, shown_since=self.shown_since,
+                    aliases=self.aliases)
         for k, v in self.first.items():
             if v < cutoff:
                 out.seen[k], out.first[k], out.last[k] = self.seen[k], v, min(self.last[k], cutoff)
@@ -285,6 +286,10 @@ class Usage:
                 full = by_name.get((p.split(":")[4], p.rsplit("/", 1)[-1]))
                 if full:
                     rename[p] = full
+        self.rename(rename)
+
+    def rename(self, rename: dict) -> None:
+        """Give principals another name, joining what both names did."""
         if not rename:
             return
         old = Usage(seen=self.seen, first=self.first, last=self.last, refused=self.refused, unmapped=self.unmapped)
@@ -405,31 +410,15 @@ def _consume(usage: Usage, event: dict):
                   f"arn:{part}:iam::{event.get('recipientAccountId', '*')}:role/{params['roleName']}", when)
 
 
-def _records(path: Path):
-    """Yield events from CloudTrail's {"Records": []}, a JSON list, or one event per line."""
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as fh:
-        if path.name.removesuffix(".gz").endswith((".jsonl", ".ndjson")):
-            for line in fh:
-                if line.strip():
-                    try:
-                        yield json.loads(line)
-                    except ValueError:
-                        yield None
-            return
-        data = json.load(fh)
-    yield from data.get("Records", []) if isinstance(data, dict) else data
-
-
-def read_file(path: Path) -> Usage:
+def read_file(path: Path, consume=_consume) -> Usage:
     usage = Usage()
     try:
-        for event in _records(path):
+        for event in logs.records(path):
             if not isinstance(event, dict):
                 usage.malformed += 1
                 continue
             try:
-                _consume(usage, event)
+                consume(usage, event)
             except (AttributeError, TypeError, KeyError, ValueError):
                 usage.malformed += 1
     except (OSError, ValueError, EOFError):
@@ -442,27 +431,23 @@ def _pack(usage: Usage):
     return usage
 
 
-def _read_packed(path: Path) -> dict:
-    u = read_file(path)
+def _read_packed(job: tuple) -> dict:
+    u = read_file(*job)
     d = dict(u.__dict__)
     d["unmapped"] = dict(u.unmapped)
     return d
 
 
-def read_logs(source: Path, workers: int = 1) -> Usage:
-    """Read one file or a folder tree of CloudTrail files."""
-    source = Path(source)
-    if source.is_file():
-        files = [source]
-    else:
-        files = sorted(p for p in source.rglob("*")
-                       if p.name.endswith((".json", ".json.gz", ".jsonl", ".jsonl.gz", ".ndjson")))
+def read_logs(source, workers: int = 1, consume=_consume) -> Usage:
+    """Read one file, a folder tree or a list of files. `consume` knows one cloud's entries."""
+    files = logs.files(source)
     total = Usage()
     if workers > 1 and len(files) > 1:
         with ProcessPoolExecutor(workers) as pool:
-            for d in pool.map(_read_packed, files, chunksize=max(1, len(files) // (workers * 8))):
+            jobs = [(f, consume) for f in files]
+            for d in pool.map(_read_packed, jobs, chunksize=max(1, len(files) // (workers * 8))):
                 total.merge(_pack(Usage(**d)))
     else:
         for f in files:
-            total.merge(read_file(f))
+            total.merge(read_file(f, consume))
     return total

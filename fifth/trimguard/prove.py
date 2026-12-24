@@ -1,19 +1,22 @@
 """Prove with an SMT solver that a new policy never allows anything the old one did not.
 
 The question put to Z3 is "is there any request the new policy allows and the old one
-refuses?". Only the answer "no such request exists" (unsat) counts as a proof; a timeout
-does not. Actions and resources are strings, so the proof covers every possible ARN, not
+refuses?". Only the answer "no such request exists" (unsat) counts as a proof; running out
+of steps does not. The limit is a number of solver steps, not seconds, so a slow or busy
+computer reaches the same answer as a fast one. Actions and resources are strings, so the proof covers every possible ARN, not
 a sample. A condition is an unknown yes/no value that is the same for the same text, which
 can only make the proof harder to pass, never easier.
 """
 from __future__ import annotations
 
 import re
-import time
 
 import z3
 
 from .iam import Statement, covers
+
+# Solver steps. A proof that works needs a few thousand; ten million take a few seconds.
+SMALL, FIRST, FULL = 1_000_000, 4_000_000, 40_000_000
 
 
 def _glob(pattern: str, fold: bool):
@@ -57,9 +60,9 @@ def _allowed(statements, action, resource):
                   z3.Not(z3.Or(*deny)) if deny else z3.BoolVal(True))
 
 
-def _ask(question, timeout_ms):
+def _ask(question, steps):
     solver = z3.Solver()
-    solver.set("timeout", max(1, int(timeout_ms)))
+    solver.set("rlimit", steps)
     solver.add(question)
     answer = solver.check()
     return answer, solver.model() if answer == z3.sat else None
@@ -76,7 +79,7 @@ def _by_action(statements) -> list[tuple]:
     return out
 
 
-def _inside_one(a: str, r, s: Statement, olds, action, resource, asked: dict, deadline) -> bool:
+def _inside_one(a: str, r, s: Statement, olds, action, resource, asked: dict) -> bool:
     """Is this action and resource pattern proved to lie inside one old Allow statement?
 
     A far smaller question than the whole old policy. `covers` only picks what is worth
@@ -94,28 +97,26 @@ def _inside_one(a: str, r, s: Statement, olds, action, resource, asked: dict, de
         same_action = z3.simplify(z3.And(_member(act, [a], True), z3.Not(_member(act, near[:1], True))))
         key = (n, r, same_action.sexpr())
         if key not in asked:
-            left = (deadline - time.perf_counter()) * 1000
             if old.not_resources:
                 res = z3.Not(_member(resource, old.not_resources, False))
             else:
                 res = _member(resource, [x for x in old.resources if covers(x, r)][:1], False)
             other_resource = z3.simplify(z3.And(_member(resource, [r], False), z3.Not(res)))
-            asked[key] = all(z3.is_false(q) or _ask(q, min(500, left))[0] == z3.unsat
+            asked[key] = all(z3.is_false(q) or _ask(q, SMALL)[0] == z3.unsat
                              for q in (same_action, other_resource))
         if asked[key]:
             return True
     return False
 
 
-def _piecewise(question, s: Statement, action, resource, timeout_ms, olds=()):
+def _piecewise(question, s: Statement, action, resource, steps, olds=()):
     """The same question, asked once per action and resource pattern of the statement.
 
     Together the pieces cover everything the statement allows, so "no" to each is "no" to all.
     `olds` come from `_by_action`, and are given only when every old Deny is still in force.
     """
     if s.not_actions:
-        return _ask(question, timeout_ms)
-    deadline = time.perf_counter() + timeout_ms / 1000
+        return _ask(question, steps)
     asked: dict = {}
     alone: dict = {}
     for a in s.actions:
@@ -124,15 +125,12 @@ def _piecewise(question, s: Statement, action, resource, timeout_ms, olds=()):
         core = z3.simplify(z3.substitute(question, (action, z3.StringVal(a)))) if exact else question
         named = action == z3.StringVal(a) if exact else _member(action, [a], True)
         for r in s.resources or (None,):
-            if r is not None and _inside_one(a, r, s, olds, action, resource, alone, deadline):
+            if r is not None and _inside_one(a, r, s, olds, action, resource, alone):
                 continue
             piece = core if r is None else z3.And(_member(resource, [r], False), core)
             if exact and any(piece.eq(x) for x in asked.get(piece.hash(), ())):
                 continue  # another action met exactly the same old statements
-            left = (deadline - time.perf_counter()) * 1000
-            if left <= 0:
-                return z3.unknown, None
-            answer, m = _ask(z3.And(named, piece), left)
+            answer, m = _ask(z3.And(named, piece), steps)
             if answer != z3.unsat:
                 return answer, m
             if exact:
@@ -140,9 +138,8 @@ def _piecewise(question, s: Statement, action, resource, timeout_ms, olds=()):
     return z3.unsat, None
 
 
-def never_wider(before: list[Statement], after: list[Statement], timeout_ms: int = 20000) -> dict:
-    """{'proved': bool, 'counterexample': {...} | None, 'reason': str, 'ms': int}"""
-    started = time.perf_counter()
+def never_wider(before: list[Statement], after: list[Statement], steps: int = FULL) -> dict:
+    """{'proved': bool, 'counterexample': {...} | None, 'reason': str}"""
     action, resource = z3.String("action"), z3.String("resource")
     result = {"proved": True, "counterexample": None, "reason": ""}
     old = _allowed(before, action, resource)
@@ -155,15 +152,15 @@ def never_wider(before: list[Statement], after: list[Statement], timeout_ms: int
         if s.effect != "Allow" or (s in known and denies_kept):
             continue
         # Most policies are settled by small questions, one per action and resource.
-        alone, deadline = {}, time.perf_counter() + timeout_ms / 1000
+        alone: dict = {}
         if olds and s.actions and s.resources and all(
-                _inside_one(a.lower(), r, s, olds, action, resource, alone, deadline)
+                _inside_one(a.lower(), r, s, olds, action, resource, alone)
                 for a in s.actions for r in s.resources):
             continue
         question = z3.And(_allowed([s, *denies], action, resource), z3.Not(old))
-        answer, m = _ask(question, min(2000, timeout_ms))
+        answer, m = _ask(question, min(FIRST, steps))
         if answer == z3.unknown:
-            answer, m = _piecewise(question, s, action, resource, timeout_ms, olds)
+            answer, m = _piecewise(question, s, action, resource, steps, olds)
         if answer == z3.unsat:
             continue
         result["proved"] = False
@@ -173,9 +170,8 @@ def never_wider(before: list[Statement], after: list[Statement], timeout_ms: int
                 "resource": m.eval(resource, model_completion=True).as_string()}
             result["reason"] = "the new policy would allow something the old one does not"
         else:
-            result["reason"] = f"no answer within {timeout_ms // 1000} s"
+            result["reason"] = f"no answer within {steps:,} solver steps"
         break
-    result["ms"] = round((time.perf_counter() - started) * 1000)
     return result
 
 
@@ -198,13 +194,12 @@ def _rule_applies(rule: dict, verb, group, resource, name, url):
     return z3.And(*parts)
 
 
-def rbac_never_wider(before: list[dict], after: list[dict], timeout_ms: int = 20000) -> dict:
+def rbac_never_wider(before: list[dict], after: list[dict], steps: int = FULL) -> dict:
     """The same question for Kubernetes rules."""
-    started = time.perf_counter()
     names = ("verb", "group", "resource", "name", "url")
     v = [z3.String(n) for n in names]
     solver = z3.Solver()
-    solver.set("timeout", timeout_ms)
+    solver.set("rlimit", steps)
     solver.add(z3.Or(*[_rule_applies(r, *v) for r in after]) if after else z3.BoolVal(False))
     solver.add(z3.Not(z3.Or(*[_rule_applies(r, *v) for r in before])) if before else z3.BoolVal(True))
     answer = solver.check()
@@ -214,6 +209,5 @@ def rbac_never_wider(before: list[dict], after: list[dict], timeout_ms: int = 20
         result["counterexample"] = {n: m.eval(x, model_completion=True).as_string() for n, x in zip(names, v)}
         result["reason"] = "the new rules would allow something the old ones do not"
     elif answer == z3.unknown:
-        result["reason"] = "the solver gave no answer in time"
-    result["ms"] = round((time.perf_counter() - started) * 1000)
+        result["reason"] = f"no answer within {steps:,} solver steps"
     return result

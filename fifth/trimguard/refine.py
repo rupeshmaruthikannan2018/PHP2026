@@ -77,7 +77,8 @@ class Change:
     edits: list
     decisions: list
     limit: int
-    kind: str = "edit"  # edit, delete, replace-managed
+    kind: str = "edit"  # edit, delete, replace-managed, harden, restore, rbac, grant, delete-grant, role
+    cloud: str = "aws"  # aws, gcp, azure, kubernetes
     notes: list = field(default_factory=list)
     review: list = field(default_factory=list)  # reasons a person must look closely
     proof: dict = field(default_factory=dict)
@@ -87,6 +88,7 @@ class Change:
     broken: list = field(default_factory=list)  # logged requests the new policy would refuse
     replayed: int = 0
     backtest: dict = field(default_factory=dict)
+    lives_in: str = ""  # Terraform address of the role that holds the permissions now
 
     def count(self, verdict: str) -> int:
         return len({d.action for d in self.decisions if d.verdict == verdict})
@@ -101,6 +103,7 @@ class Skipped:
     title: str
     reason: str
     kind: str = "held"  # held, unused-principal, nothing-to-do
+    cloud: str = "aws"
 
 
 class Refiner:

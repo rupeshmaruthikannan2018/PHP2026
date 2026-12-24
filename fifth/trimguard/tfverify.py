@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,7 +13,35 @@ from .iam import as_list, parse_policy
 
 ALLOWED = {"aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy", "aws_iam_role",
            "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",
-           "aws_s3_bucket_public_access_block"}
+           "aws_s3_bucket_public_access_block", "azurerm_role_assignment", "azurerm_role_definition",
+           "google_project_iam_custom_role", "google_organization_iam_custom_role"}
+ROLES = {"azurerm_role_definition", "google_project_iam_custom_role", "google_organization_iam_custom_role"}
+
+
+def _allowed(rtype: str) -> bool:
+    return rtype in ALLOWED or bool(re.fullmatch(r"google_\w+_iam_(member|binding)", rtype))
+
+
+def _role_names(after: dict) -> list:
+    """What a planned role allows and subtracts, in the form `Change.pairs` has it."""
+    if "role_id" in after and isinstance(after.get("permissions"), list) and \
+            not any(isinstance(p, dict) for p in after["permissions"]):
+        return [sorted(after["permissions"]), [], [], []]
+    part = next(iter(after.get("permissions") or []), {})
+    return [sorted(a.lower() for a in part.get(k) or []) for k in ("actions", "not_actions", "data_actions",
+                                                                   "not_data_actions")]
+
+
+def _proved_names(change) -> list:
+    out = [sorted(a.lower() if change.cloud == "azure" else a for s in new if s.effect == effect for a in s.actions)
+           for _, new in change.pairs for effect in ("Allow", "Deny")]
+    return (out + [[]] * 4)[:4]
+
+
+def _planned(r: dict) -> tuple:
+    """What Terraform wants to do, to tell a change of ours from one that was waiting anyway."""
+    c = r["change"]
+    return c["actions"], c.get("after"), c.get("after_unknown")
 
 
 def _drifted(before: dict, after: dict) -> set:
@@ -43,9 +72,10 @@ def check(result, base: Path | None = None) -> dict:
                 for f, text in result.files.items():
                     (copy / Path(f).relative_to(top)).write_text(text, encoding="utf-8")
             plans.append(_plan(copy / result.root.relative_to(top), terraform))
-        already = {r["address"]: r["change"]["actions"] for r in plans[0].get("resource_changes", [])
+        already = {r["address"]: _planned(r) for r in plans[0].get("resource_changes", [])
                    if r["change"]["actions"] not in (["no-op"], ["read"])}
-        proved = {}
+        proved, roles = {}, [_proved_names(c) for c in result.accepted if c.kind in ("grant", "role")]
+        owned = {a for c in result.accepted if c.kind in ("grant", "delete-grant") for a in c.source.owners}
         for c in result.accepted:
             if c.kind in ("edit", "delete", "restore"):
                 for addr in c.source.owners:
@@ -54,14 +84,19 @@ def check(result, base: Path | None = None) -> dict:
                 proved[c.source.address.replace("_policy_attachment.", "_policy.")] = c.pairs
         for r in plans[1].get("resource_changes", []):
             acts = r["change"]["actions"]
-            if acts in (["no-op"], ["read"]) or already.get(r["address"]) == acts:
+            if acts in (["no-op"], ["read"]) or already.get(r["address"]) == _planned(r):
                 continue
             seen.append({"address": r["address"], "actions": acts})
-            if r["type"] not in ALLOWED:
+            if not _allowed(r["type"]):
                 problems.append(f"{r['address']} would also change")
             elif r["type"] == "aws_iam_role" and _drifted(r["change"]["before"], r["change"]["after"]) \
                     - {"inline_policy", "managed_policy_arns"}:
                 problems.append(f"{r['address']} would change in more than its policies")
+            if r["type"] in ROLES and r["change"].get("after"):
+                if _role_names(r["change"]["after"]) not in roles:
+                    problems.append(f"{r['address']}: Terraform plans a different role than the one that was proved")
+            elif r["type"] not in ALLOWED - {"azurerm_role_assignment"} and r["address"] not in owned:
+                problems.append(f"{r['address']} would also change")
             planned = (r["change"].get("after") or {}).get("policy")
             if planned and r["type"] != "aws_s3_bucket_public_access_block":
                 now = _norm(parse_policy(planned))
@@ -69,6 +104,7 @@ def check(result, base: Path | None = None) -> dict:
                     problems.append(f"{r['address']}: Terraform plans a different policy than the one that was proved")
         missing = [a for a in proved if a not in {s["address"] for s in seen} and proved[a] and proved[a][0][1]
                    and "inline_policy" not in a]
+        missing += sorted(owned - {s["address"] for s in seen})
         problems += [f"{a}: Terraform plans no change for it" for a in missing]
     return {"ok": not problems, "problems": problems, "changes": seen}
 

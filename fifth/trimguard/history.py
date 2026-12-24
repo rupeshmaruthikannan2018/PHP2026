@@ -17,15 +17,18 @@ def save(usage: Usage, path: Path):
     """One compact file. It names identities and resources, so store it like the logs themselves."""
     data = {
         "version": VERSION, "start": usage.start, "end": usage.end, "events": usage.events,
-        "used": [[p, a, r, n, usage.first[p, a, r], usage.last[p, a, r]] for (p, a, r), n in usage.seen.items()],
-        "refused": [[*k, when] for k, when in usage.refused.items()],
+        "used": [[p, a, r, n, usage.first[p, a, r], usage.last[p, a, r]]
+                 for (p, a, r), n in sorted(usage.seen.items(), key=str)],
+        "refused": [[*k, when] for k, when in sorted(usage.refused.items(), key=str)],
         "unmapped": {p: dict(c) for p, c in usage.unmapped.items()}, "anonymous": dict(usage.anonymous),
-        "dates": sorted(usage.dates), "regions": sorted(usage.regions), "shown_since": usage.shown_since}
+        "dates": sorted(usage.dates), "regions": sorted(usage.regions), "shown_since": usage.shown_since,
+        "aliases": usage.aliases}
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_name(path.name + ".new")
-    with gzip.open(fresh, "wt", encoding="utf-8") as fh:
-        json.dump(data, fh)
+    # No time stamp or file name inside, so the same usage always gives the same bytes.
+    with open(fresh, "wb") as raw, gzip.GzipFile("", "wb", mtime=0, fileobj=raw) as fh:
+        fh.write(json.dumps(data, sort_keys=True).encode())
     fresh.replace(path)  # a run that is stopped half way leaves the old file whole
 
 
@@ -37,6 +40,7 @@ def load(path: Path) -> Usage:
             raise ValueError(f"version {data['version']}")
         u = Usage(events=data["events"], start=data["start"], end=data["end"], anonymous=Counter(data["anonymous"]),
                   dates=set(data["dates"]), regions=set(data["regions"]), shown_since=data["shown_since"],
+                  aliases=data.get("aliases") or {},
                   unmapped=defaultdict(Counter, {p: Counter(c) for p, c in data["unmapped"].items()}))
         for p, a, r, n, first, last in data["used"]:
             u.seen[p, a, r], u.first[p, a, r], u.last[p, a, r] = n, first, last

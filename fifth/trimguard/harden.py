@@ -42,7 +42,7 @@ def buckets(project, usage, coverage, findings, min_days=90) -> tuple[list[Chang
         else:
             changes.append(Change(name, block.file, r["line"], [], [], [],
                                   [Edit(block.file, block.end, block.end, BLOCK.format(name=r["name"]))], [], 0,
-                                  kind="harden", proof={"proved": True, "reason": "", "ms": 0},
+                                  kind="harden", proof={"proved": True, "reason": ""},
                                   review=log_doubts(usage, coverage),
                                   notes=["The logs record every object read and none was anonymous."]))
     return changes, skipped

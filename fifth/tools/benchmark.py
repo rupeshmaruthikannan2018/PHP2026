@@ -78,7 +78,7 @@ def main():
     peak = max(resource.getrusage(w).ru_maxrss for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)) // 1024
     print(json.dumps({"roles": a.roles, "events": a.events, "seconds": round(total, 1), "peak_mb": peak,
                       "changes": len(r.accepted), "blocked": len(r.changes) - len(r.accepted),
-                      "steps": r.stats["seconds"]}, indent=1))
+                      "steps": r.timing}, indent=1))
 
 
 if __name__ == "__main__":
