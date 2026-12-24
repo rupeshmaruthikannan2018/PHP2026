@@ -49,7 +49,8 @@ async def request(method: str, path: str, body: dict | None = None, timeout: flo
     problem = ""
     for attempt in range(attempts):
         if attempt:
-            await asyncio.sleep(2**attempt)
+            # A 429 means too many requests in the last minute, so a quick retry only fails again.
+            await asyncio.sleep(10 * attempt if problem == "HTTP 429" else 2**attempt)
         try:
             status, reply = await send(method, path, body, timeout)
         except (OSError, ValueError) as e:  # TimeoutError is an OSError
