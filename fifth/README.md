@@ -136,7 +136,7 @@ refused, and the next run proposes giving back that one permission. It has not r
 
 ## Does it scale?
 
-One million log events and 500 roles took 16 to 19 seconds on 4 CPU cores (1,000 changes, all proved), and the
+One million log events and 500 roles took 16 to 20 seconds on 4 CPU cores (1,000 changes, all proved), and the
 largest process used 225 MB. Reading the log took 4 to 5 of those seconds. 50,000 events and 50 roles took 2.
 All 1,644 AWS managed policies in the bundled catalogue were trimmed against random usage, and every
 result was proved.
