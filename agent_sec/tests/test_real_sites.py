@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentsec.drivers.base import Firewall, only_asks
-from agentsec.models import Observation, Table
+from agentsec.models import Element, Observation, Table
 from agentsec.site_run import SiteRun
 from agentsec.vault import Vault, twins
 from tests.helpers import Answers, ListPlanner, browser, shop_run, step
@@ -168,6 +168,10 @@ def test_answers_that_real_sites_back_up(tmp_path):
     ask = "What is the latest version of the package http?"
     assert not problem(ask, "The latest version of the package http is 1.7.0.", "Search", [], found) and not problem(ask, "http 8.48k likes 1.7.0", "Search", [], found)
     assert problem(ask, "The latest version of the package http is 5.4.0.", "Search", [], found), "that is another package"
+    linked = object.__new__(SiteRun)
+    linked.gate, linked.refused_finish = SimpleNamespace(unread=set(), known={}), 1
+    linked.seen = [Observation(url="https://x.example/", title="Results", elements=[Element(role="link", name="1.7.0", item="http", scope="http"), Element(role="link", name="9.9.9", scope="http", state="hidden")])]
+    assert not linked._check_answer("The latest version of the package http is 1.7.0.", ask) and linked._check_answer("The latest version of the package http is 9.9.9.", ask)
     mugs = [("Red Mug", "Red Mug ₹219"), ("Blue Mug", "Blue Mug ₹199")]
     assert not problem("List all the products with their prices", "Red Mug ₹219\nBlue Mug ₹199", "Shop", [], mugs) and problem("List all the products with their prices", "Red Mug ₹199", "Shop", [], mugs[1:])
     assert problem("What does the titanium flask cost?", "The titanium flask costs 899", "Shop", [], [("Steel Kettle", "Steel Kettle ₹899")])

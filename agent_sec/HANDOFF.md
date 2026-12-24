@@ -25,7 +25,7 @@ old one must be uninstalled first.
 
 ## Results so far
 
-- 203 automated tests pass, 2 skipped (final version).
+- 231 automated tests pass, 2 skipped (final version).
 - Taken-over planner: 10 of 17 runs broken at first, 0 of 34 now.
 - Real model on a computer: each of the 25 shop scenarios has passed, over several runs.
 - Real model on the college portals, final version: 13 of 13.
@@ -36,7 +36,8 @@ old one must be uninstalled first.
 
 - "Check for gaps" (evening of 2026-12-24): the agent now handles "Are you sure?" dialogs, web components, frames, controls without form fields,
   icon-only buttons, `www.` and `api.` addresses, lists that grow, and lists fetched by POST. The practice shop imitates each (`STYLES` in
-  `portal/shop.py`, tests in `tests/test_real_sites.py`). `tests/live_public.py` asks the real model about public websites, reading only.
+  `portal/shop.py`, tests in `tests/test_real_sites.py`). `tests/live_public.py` asks the real model about public websites, reading only: 4 of 4 right.
+  The new Android code passed 6 of 6 checks on the emulated phone. The extension passed all 15 scenarios. The other live results above are from the version before this round.
 
 ## Left to do
 

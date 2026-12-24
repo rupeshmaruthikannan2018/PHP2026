@@ -465,6 +465,7 @@ class SiteRun(Run):
         for obs in self.seen:
             lines = [f"{t.title} {len(t.rows)} items products entries" for t in obs.tables] + obs.text_blocks
             lines += [" ".join([t.title, *t.headers, *row]) for t in obs.tables for row in t.rows]
+            lines += [f"{e.name} {e.item} {e.scope}" for e in obs.elements if e.role == "link" and e.state == "visible"]  # a version or a price may be a link
             sources += [(site.norm(s).replace(",", ""), site.norm(obs.title)) for s in lines]
         # Words of the question such as "newest version" describe what is asked for. They need not stand beside the figure.
         asking = {w for w in re.findall(r"[^\W\d_]{4,}", site.norm(asked)) if _ASKING.fullmatch(w)}
