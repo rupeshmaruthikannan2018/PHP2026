@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import zipfile
 from datetime import datetime, timedelta, timezone
 
@@ -59,7 +60,9 @@ class Recorder:
                 resources = [{"type": "AWS::S3::Bucket", "ARN": arn}]
                 if "key" in request:
                     resources.insert(0, {"type": "AWS::S3::Object", "ARN": f"{arn}/{request['key']}"})
-            error = (parsed.get("Error") or {}).get("Code")
+            error, said = (parsed.get("Error") or {}).get("Code"), (parsed.get("Error") or {}).get("Message", "")
+            if "<Code>" in said:  # Moto refuses every service in XML, where AWS would answer some in JSON
+                error, said = (re.search(rf"<{tag}>(.*?)</{tag}>", said, re.S)[1] for tag in ("Code", "Message"))
             self.events.append({
                 "eventVersion": "1.11", "userIdentity": identity, "eventTime": self.now,
                 "eventSource": f"{SOURCES[service]}.amazonaws.com",
@@ -68,7 +71,7 @@ class Recorder:
                 "awsRegion": "us-east-1", "requestParameters": request, "resources": resources,
                 "readOnly": model.name.startswith(("Get", "List", "Describe", "Head", "Scan", "Query")),
                 "recipientAccountId": self.account, "eventType": "AwsApiCall",
-                **({"errorCode": error} if error else {})})
+                **({"errorCode": error, "errorMessage": said} if error else {})})
         client.meta.events.register("after-call.*.*", after)
 
 
@@ -150,6 +153,10 @@ class Shop:
             "resize worker reads an image": lambda: self.of("resize", "s3").get_object(Bucket="shop-assets",
                                                                                      Key="seed/1"),
         }
+
+    def yearly(self):
+        """A job too rare for the log window: the API clears an old order."""
+        self.of("api", "dynamodb").delete_item(TableName="shop-orders", Key={"id": {"S": "1"}})
 
     def attacks(self) -> dict:
         """What a thief with each identity's keys would try. None of it is normal work."""

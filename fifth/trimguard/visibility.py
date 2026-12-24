@@ -27,6 +27,8 @@ class Selector:
 class Coverage:
     selectors: list
     source: str = "assumed: management events only (the AWS default)"
+    home: str | None = None  # set when the trail records this one region only ("" = its name is not known)
+    regions_known: bool = False
 
     @classmethod
     def default(cls):
@@ -99,10 +101,16 @@ def _advanced(sel: dict) -> list[Selector]:
 
 
 def from_selectors(doc: dict, source: str) -> Coverage:
-    """`doc` is the output of `aws cloudtrail get-event-selectors`."""
+    """`doc` is the output of `aws cloudtrail get-event-selectors`, and may hold that of `get-trail` too."""
     sels = [s for raw in doc.get("EventSelectors") or [] for s in _basic(raw)]
     sels += [s for raw in doc.get("AdvancedEventSelectors") or [] for s in _advanced(raw)]
-    return Coverage(sels, source)
+    trail = doc.get("Trail") or next(iter(doc.get("trailList") or []), {})
+    if trail.get("IncludeGlobalServiceEvents") is False:
+        for s in sels:
+            s.excluded = {*s.excluded, "iam", "sts", "cloudfront"}
+    known = "IsMultiRegionTrail" in trail
+    home = (trail.get("HomeRegion") or "") if known and not trail["IsMultiRegionTrail"] else None
+    return Coverage(sels, source, home, known)
 
 
 def from_file(path: Path) -> Coverage:
@@ -112,7 +120,10 @@ def from_file(path: Path) -> Coverage:
 def from_terraform(attrs: dict, address: str) -> Coverage:
     """Read an aws_cloudtrail resource."""
     one = lambda v: (v[0] if v else {}) if isinstance(v, list) else (v or {})
-    doc: dict = {"EventSelectors": [], "AdvancedEventSelectors": []}
+    doc: dict = {"EventSelectors": [], "AdvancedEventSelectors": [], "Trail": {
+        "IsMultiRegionTrail": attrs.get("is_multi_region_trail") is True,
+        "HomeRegion": attrs.get("home_region") if isinstance(attrs.get("home_region"), str) else "",
+        "IncludeGlobalServiceEvents": attrs.get("include_global_service_events") is not False}}
     for s in as_list(attrs.get("event_selector")):
         doc["EventSelectors"].append({
             "ReadWriteType": s.get("read_write_type") or "All",

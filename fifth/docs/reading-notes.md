@@ -54,3 +54,19 @@ TrimGuard gives each permission one of these answers, and shows the reason:
 * **unused**: the logs would have shown it, and did not. It is removed.
 * **assumed**: granted only through a wildcard and no record type is known. It is removed, but
   the change is marked as needing a person.
+
+## Traps found by testing
+
+Each of these would have removed something in use, and has a test now.
+
+* Mounting an EFS file system, reaching an EKS cluster and cloning a CodeCommit repository leave no CloudTrail
+  event. Asked for by name, they are kept.
+* Creating something with tags also needs the service's tagging permission. AWS checks it and writes no event
+  for it, so the tags in the request count as evidence.
+* Trail settings say what is logged today, not since when. The log itself now has to show it.
+* Some events leave out the role's ARN, and a federated session acts with its user's permissions.
+* Terraform's state can still list a policy that the code no longer attaches.
+
+The event reader was also run on 445 sample events from the public tests of
+[panther-analysis](https://github.com/panther-labs/panther-analysis). None failed to parse. They are not
+copied here; the tests use made-up values in the same shapes.

@@ -45,6 +45,7 @@ class Settings:
     keep_principals: list = field(default_factory=list)
     last_accessed: dict = field(default_factory=dict)  # principal ARN -> services used, any call type
     sensitive: list = field(default_factory=list)
+    forget_days: float = 400  # how long --history remembers a call
 
 
 @dataclass
@@ -201,16 +202,24 @@ class Refiner:
             if all(t is not None for t in tracked) and not any(svc in t for t in tracked):
                 out.append(Decision(a, UNUSED, f"AWS last-accessed data shows no {svc} call of any kind"))
                 continue
+            literal = any(a.lower() == q.lower() for q in patterns)
+            if a in catalog.SILENT:
+                if literal:
+                    out.append(Decision(a, BLIND, "CloudTrail never records it, and it is used without other calls"))
+                else:
+                    out.append(Decision(a, ASSUMED, "nobody asked for it by name, only a wildcard grants it, and "
+                                                    "CloudTrail has no record type for it"))
+                continue
             if a in PARTNERS:
                 idle = all((not self._trusted_by(arns, p[8:])) if p.startswith("service:") else
                            (p not in used and self.coverage.sees(p, resources)[0]) for p in PARTNERS[a])
                 if idle:
                     out.append(Decision(a, UNUSED, "only checked together with calls that never happened"))
                     continue
-            elif catalog.visibility(a)[0] == catalog.NEVER and svc not in busy and svc not in data_blind:
+            elif catalog.visibility(a)[0] == catalog.NEVER and not (literal and by_author) and svc not in busy \
+                    and svc not in data_blind:
                 out.append(Decision(a, UNUSED, f"only checked together with other {svc} calls, and there were none"))
                 continue
-            literal = any(a.lower() == q.lower() for q in patterns)
             if catalog.visibility(a)[0] == catalog.NEVER and not literal:
                 out.append(Decision(a, ASSUMED, "nobody asked for it by name, only a wildcard grants it, and "
                                                 "CloudTrail has no record type for it"))
@@ -407,6 +416,13 @@ class Refiner:
                                  "asked for")
         if u.malformed:
             change.review.append(f"{u.malformed} log entries or files could not be read, so evidence may be missing")
+        if u.nameless:
+            change.review.append(f"{u.nameless} calls do not say which role or user made them")
+        change.review += log_doubts(u, self.coverage)
+        change.review += data_doubts(u, self.cfg.min_days, {
+            catalog.visibility(d.action)[1] for d in change.decisions
+            if d.verdict == UNUSED and catalog.canonical(d.action) and not d.reason.startswith("AWS last-accessed")
+            and catalog.visibility(d.action)[0] == catalog.DATA_EVENT})
         assumed = {d.action for d in change.decisions if d.verdict == ASSUMED}
         busy = {d.action.split(":")[0] for d in change.decisions if d.verdict == USED}
         idle = {a for a in assumed if a.split(":")[0] not in busy}
@@ -487,6 +503,36 @@ class Refiner:
             change.notes.append("Terraform swaps the attachment for an inline policy. There can be a second or two "
                                 "between the two steps, so apply it in a quiet moment.")
         self._finish(change)
+
+
+QUIET_DAYS = 14
+
+
+def log_doubts(usage, coverage) -> list[str]:
+    """Holes in the log itself, which no single permission shows."""
+    out = []
+    gap, last, back = usage.silence()
+    if gap > QUIET_DAYS:
+        out.append(f"the log holds nothing at all for {gap} days after {last}, until {back}. The trail may have been "
+                   "off, or files may be missing")
+    others = usage.regions - {coverage.home, "us-east-1"}  # global services report to us-east-1
+    if coverage.home is not None and len(others) <= (0 if coverage.home else 1):
+        out.append("the trail records one region only, so work in other regions would not show")
+    return out
+
+
+def data_doubts(usage, min_days: float, types) -> list[str]:
+    """Trail settings say what is logged now. The log itself shows since when."""
+    out = []
+    for t in sorted(types):
+        since = usage.shown_since.get(t)
+        if since is None:
+            out.append(f"the trail is set to log {t} data events, but this log holds none from anyone. Check that it "
+                       "really does")
+        elif usage.since(since) < min(min_days, usage.days * 0.9):
+            out.append(f"{t} data events only appear from {since[:10]}, {usage.since(since):.0f} days before the end "
+                       "of the log. Logging may have been switched on then")
+    return out
 
 
 POLICY_BY_KIND = {"role": 10240, "user": 2048, "group": 5120}
@@ -653,9 +699,45 @@ def write_document(project, doc, plan: list, known: dict) -> list[Edit]:
     return edits
 
 
-def _write_json(text, doc, plan, known) -> Edit:
+def add_statements(project, doc, new: list[Statement], known: dict) -> list[Edit]:
+    """Edits that put statements after the last one, marked so that a later run leaves them alone."""
+    text = project.texts[doc.file]
+    if doc.kind in ("heredoc", "jsonfile", "string"):
+        return [_write_json(text, doc, [None] * len(doc.statements), known, new)]
+    last = max(doc.statements, key=lambda s: s.end)
+    pad = _line_indent(text, last.start)
+    mark = f"# {KEEP_MARK}: given back after the call was refused"
+    if doc.kind == "block":
+        return [Edit(doc.file, last.end, last.end, "".join(
+            f"\n\n{pad}{mark}\n{pad}{_block_statement(s, known, pad)}" for s in new))]
+    items = "".join(f",\n{pad}{mark}\n{pad}{_hcl_statement(s, known, pad)}" for s in new)
+    if doc.container.kind == "tup":
+        return [Edit(doc.file, last.end, last.end, items)]
+    return [Edit(doc.file, last.start, last.start, "["), Edit(doc.file, last.end, last.end, items + "]")]
+
+
+def _block_statement(s: Statement, known, pad) -> str:
+    out = ["statement {"]
+    for key, vals in (("actions", s.actions), ("resources", s.resources), ("not_resources", s.not_resources)):
+        if vals:
+            texts = [hcl.quote(v) if key == "actions" else _hcl_value(v, known, {}, ampersand=True) for v in vals]
+            out.append(f"  {key} = {_hcl_list(texts, pad + '  ', always=True)}")
+    for test, keys in (json.loads(s.condition) if s.condition else {}).items():
+        for variable, values in keys.items():
+            out += ["  condition {", f"    test = {hcl.quote(test)}", f"    variable = {hcl.quote(variable)}",
+                    "    values = [" + ", ".join(_hcl_value(v, {}, {}, ampersand=True) for v in as_list(values)) + "]",
+                    "  }"]
+    return f"\n{pad}".join([*out, "}"])
+
+
+def _write_json(text, doc, plan, known, extra=()) -> Edit:
     body = {k: v for k, v in doc.container.items() if k != "Statement"}
     statements = []
+
+    def written(r):
+        ref = _reference(r, known, {}) if doc.kind == "heredoc" else None
+        literal = r.replace("${", "$${") if doc.kind == "heredoc" else r
+        return "${" + ref[0] + "}" + ref[1] if ref else literal
     for st, new in zip(doc.statements, plan):
         old = st.values[0]
         for s in new if new is not None else [old]:
@@ -664,15 +746,13 @@ def _write_json(text, doc, plan, known) -> Edit:
                 raw = {("Action" if k == "NotAction" else k): v for k, v in raw.items()}
                 raw["Action"] = list(s.actions) if len(s.actions) > 1 else s.actions[0]
             if s.resources != old.resources:
-                res = []
-                for r in s.resources:
-                    ref = _reference(r, known, {}) if doc.kind == "heredoc" else None
-                    literal = r.replace("${", "$${") if doc.kind == "heredoc" else r
-                    res.append(st.raw_resources.get(r) or ("${" + ref[0] + "}" + ref[1] if ref else literal))
+                res = [st.raw_resources.get(r) or written(r) for r in s.resources]
                 raw["Resource"] = res if len(res) > 1 else res[0]
             if s.sid != old.sid:
                 raw["Sid"] = s.sid
             statements.append(raw)
+    for s in extra:
+        statements.append({**s.to_json(), **({"Resource": [written(r) for r in s.resources]} if s.resources else {})})
     body["Statement"] = statements
     if doc.kind == "string":
         return Edit(doc.file, *doc.span, hcl.quote(json.dumps(body)))
@@ -683,25 +763,28 @@ def _write_json(text, doc, plan, known) -> Edit:
     return Edit(doc.file, *doc.span, dumped + ("\n" if old_text.endswith("\n") or doc.kind == "heredoc" else ""))
 
 
+def _hcl_statement(s: Statement, known, pad: str) -> str:
+    out = ["{\n"]
+    if s.sid:
+        out.append(f"{pad}  Sid = {hcl.quote(s.sid)}\n")
+    out.append(f"{pad}  Effect = {hcl.quote(s.effect)}\n")
+    for key, vals in (("Action", s.actions), ("NotAction", s.not_actions)):
+        if vals:
+            out.append(f"{pad}  {key} = {_hcl_list([hcl.quote(v) for v in vals], pad + '  ')}\n")
+    for key, vals in (("Resource", s.resources), ("NotResource", s.not_resources)):
+        if vals:
+            out.append(f"{pad}  {key} = {_hcl_list([_hcl_value(v, known, {}) for v in vals], pad + '  ')}\n")
+    if s.condition:
+        cond = "\n".join((f"{pad}  " + x if i else x) for i, x in
+                         enumerate(json.dumps(json.loads(s.condition), indent=2).split("\n")))
+        out.append(f"{pad}  Condition = {cond.replace('${', '$${')}\n")
+    return "".join(out) + pad + "}"
+
+
 def _hcl_policy(statements, known) -> str:
-    out = ['jsonencode({\n    Version = "2012-10-17"\n    Statement = [\n']
-    for s in statements:
-        out.append("      {\n")
-        if s.sid:
-            out.append(f"        Sid = {hcl.quote(s.sid)}\n")
-        out.append(f"        Effect = {hcl.quote(s.effect)}\n")
-        for key, vals in (("Action", s.actions), ("NotAction", s.not_actions)):
-            if vals:
-                out.append(f"        {key} = {_hcl_list([hcl.quote(v) for v in vals], ' ' * 8)}\n")
-        for key, vals in (("Resource", s.resources), ("NotResource", s.not_resources)):
-            if vals:
-                out.append(f"        {key} = {_hcl_list([_hcl_value(v, known, {}) for v in vals], ' ' * 8)}\n")
-        if s.condition:
-            cond = "\n".join(("        " + x if i else x) for i, x in
-                             enumerate(json.dumps(json.loads(s.condition), indent=2).split("\n")))
-            out.append(f"        Condition = {cond.replace('${', '$${')}\n")
-        out.append("      },\n")
-    return "".join(out) + "    ]\n  })"
+    pad = " " * 6
+    items = "".join(f"{pad}{_hcl_statement(s, known, pad)},\n" for s in statements)
+    return 'jsonencode({\n    Version = "2012-10-17"\n    Statement = [\n' + items + "    ]\n  })"
 
 
 def apply_edits(texts: dict[str, str], edits: list[Edit]) -> dict[str, str]:

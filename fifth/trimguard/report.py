@@ -17,23 +17,61 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
     changes = []
     for c in result.changes:
         diff = "" if c.blocked else _own_diff(result, c)
-        order = {"used": 0, "blind": 1, "keep": 2, "assumed": 3, "unused": 4}
+        order = {"used": 0, "blind": 1, "keep": 2, "assumed": 3, "unused": 4, "restored": 5}
         rows = {}
         for d in sorted(c.decisions, key=lambda d: (order[d.verdict], d.action)):
             rows.setdefault((d.action, d.verdict), {"action": d.action, "verdict": d.verdict, "why": d.reason,
                                                     "count": d.count, "last": d.last[:10]})
         changes.append({
+            "owners": _owners(c), "principals": c.principals,
+            "originals": [] if c.kind in ("rbac", "harden") else [[s.to_json() for s in old] for old, _ in c.pairs],
             "title": c.title, "tier": c.tier, "kind": c.kind, "file": _rel(c.file, base), "line": c.line,
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
             "review": c.review, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
             "broken": len(c.broken), "backtest": c.backtest, "verdicts": Counter(r["verdict"] for r in rows.values()),
             "decisions": list(rows.values())[:400], "decision_count": len(rows), "diff": diff})
     return {
+        "kind": result.kind, "until": result.until,
         "stats": result.stats, "coverage": _rel(result.coverage, base), "changes": changes,
         "skipped": [{"title": s.title, "reason": s.reason, "kind": s.kind} for s in result.skipped],
         "findings": [{**f, "file": _rel(f["file"], base)} for f in result.findings],
         "warnings": result.warnings, "notes": result.notes, "terraform_plan": plan,
         "paths": [{**p, "closed": (p["start"], p["goal"]) not in still} for p in result.paths_before]}
+
+
+def _owners(c) -> list:
+    """Terraform addresses that hold the policy once the change is in."""
+    if c.kind == "replace-managed":
+        return [c.source.address.replace("_policy_attachment.", "_policy.")]
+    return sorted(getattr(c.source, "owners", None) or [])
+
+
+def sarif(report: dict, version: str) -> dict:
+    """The findings and changes for GitHub code scanning and other tools that read SARIF 2.1.0."""
+    levels = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+    score = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0"}
+    rules, results = {}, []
+
+    def add(rule, name, severity, text, file, line, what):
+        rules.setdefault(rule, {"id": rule, "shortDescription": {"text": name}, "defaultConfiguration": {
+            "level": levels[severity]}, "properties": {"security-severity": score[severity], "tags": ["security"]}})
+        results.append({"ruleId": rule, "level": levels[severity], "message": {"text": text},
+                        "partialFingerprints": {"trimguard/v1": f"{rule}:{what}"},
+                        "locations": [{"physicalLocation": {"artifactLocation": {"uri": file},
+                                                            "region": {"startLine": max(1, line or 1)}}}]})
+    for f in report["findings"]:
+        if f["file"]:
+            add(f["id"], f["title"], f["severity"], f"{f['title']}: {f['target']}. {f['fix']}.", f["file"], f["line"],
+                f["target"])
+    for c in report["changes"]:
+        gone = c["verdicts"].get("unused", 0) + c["verdicts"].get("assumed", 0)
+        if not c["blocked"] and gone:
+            add("UNUSED_PERMISSIONS", "Policy grants permissions nobody uses", "high",
+                f"{c['title']} grants {gone} permissions that the logs do not show anyone using.", c["file"], c["line"],
+                c["title"])
+    return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{
+        "tool": {"driver": {"name": "TrimGuard", "version": version, "rules": list(rules.values())}},
+        "results": results}]}
 
 
 def _own_diff(result, c) -> str:

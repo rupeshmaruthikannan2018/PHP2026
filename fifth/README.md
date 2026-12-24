@@ -9,7 +9,7 @@ and uses no AI model.
 trimguard --terraform infra --cloudtrail logs --trail trail.json --state state.json --terraform-plan
 ```
 
-You get `report.html`, `report.json`, `changes.patch` and the pull request text. Your files change only
+You get `report.html`, `report.json`, `report.sarif`, `changes.patch` and the pull request text. Your files change only
 with `--apply`; `--open-pr OWNER/REPO` pushes a branch and opens a draft pull request.
 
 ## Results in the lab
@@ -48,6 +48,12 @@ default. That difference is the reason this project exists.
 4. **AWS and Kubernetes share one attack graph.** It shows the routes to administrator or sensitive data
    that the change closes, and those it leaves open.
 
+5. **It doubts its own evidence.** A change is sent to a person, not marked as verified, when the log has a
+   silent stretch, when object or table events only start late in the log, when the trail covers one
+   region, or when calls do not say who made them.
+6. **It can take a mistake back.** After a merge, `--restore` finds calls that are refused since, and gives
+   back only that permission on only that resource, proved to be no more than was allowed before.
+
 [docs/reading-notes.md](docs/reading-notes.md) compares it with AWS Access Analyzer, an AWS sample that
 writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audit2rbac and others.
 
@@ -66,20 +72,34 @@ pip install ./fifth
 | Option | Where it comes from |
 |---|---|
 | `--cloudtrail` | the trail's S3 folder, copied down (`.json.gz` is fine) |
-| `--trail` | `aws cloudtrail get-event-selectors --trail-name NAME`. Without it, only management events count as visible |
+| `--trail` | `aws cloudtrail get-event-selectors --trail-name NAME`, ideally joined with `get-trail` as in the sample workflow. Without it, only management events count as visible |
 | `--state` | `terraform show -json`. Gives real names for values only Terraform knows |
 | `--last-accessed` | optional: IAM service last-accessed details, by role ARN |
 | `--k8s`, `--k8s-audit`, `--audit-policy` | rendered YAML, the audit log and the API server's audit policy |
 
+## Rare jobs
+
+A job that runs once a year is the classic way such clean-ups go wrong. Three things help:
+
+* `--history FILE` remembers who used what between runs, so evidence can be older than your log retention.
+  Calls are forgotten after 400 days (`forget_days`). The file names identities and resources, so keep it as
+  private as the logs.
+* `trimguard --restore REPORT --terraform infra --cloudtrail logs` gives back what is refused since that
+  report. `REPORT` is one `report.json` or a folder of them. A restored statement carries a `trimguard:keep`
+  comment, so the next run leaves it alone. Always check that you know the job: a stolen key trying doors
+  leaves the same trace, so these changes are never marked as verified.
+* `keep_actions` and `trimguard:keep` protect what you already know about.
+
 To protect something, put `trimguard:keep` in a comment on a policy, or list actions and identities
 in a `--config` file (`keep_actions`, `keep_principals`, `min_days`, `sensitive`).
-[examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job. It has not been run on a
-live account.
+[examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job that does all of this. Its shell
+steps pass a two-week run against emulators (`lab/weekly.py`): the clean-up is merged, a yearly job is
+refused, and the next run proposes giving back that one permission. It has not run on GitHub itself.
 
 ## Does it scale?
 
-One million log events and 500 roles took 19 seconds on 4 CPU cores (1,000 changes, all proved), and the
-largest process used 225 MB. Reading the log took 4 of those seconds. 50,000 events and 50 roles took 2.
+One million log events and 500 roles took 16 to 19 seconds on 4 CPU cores (1,000 changes, all proved), and the
+largest process used 225 MB. Reading the log took 4 to 5 of those seconds. 50,000 events and 50 roles took 2.
 All 1,644 AWS managed policies in the bundled catalogue were trimmed against random usage, and every
 result was proved.
 
@@ -91,12 +111,15 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
 ## Limits
 
 * AWS and Kubernetes only. No Azure or Google Cloud.
-* It judges the window the logs cover. A yearly job outside it looks unused. Changes need 90 days of
+* It judges the window the logs cover, plus what `--history` remembers. A rarer job looks unused until it is
+  refused and given back. Changes need 90 days of
   history to count as verified, and an identity with no activity is never emptied automatically.
 * The lab's log events come from real API calls to emulators, but are written in CloudTrail's format by the lab,
   since the free emulators have no CloudTrail. It has not been run on a live AWS account.
 * Moto passes "*" as the resource for most services, so `lab/moto_server.py` hands it the real name.
   Moto's own policy check is unchanged.
+* `--restore` works for AWS policies written in Terraform. A policy that was deleted whole, and Kubernetes roles,
+  are not given back automatically.
 * Service control policies, permission boundaries and bucket policies are not trimmed.
 * Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
   knows need `--state`; otherwise they are skipped and listed.
@@ -115,6 +138,7 @@ python lab/run.py --kube-bin DIR                   # DIR holds kube-apiserver, e
 
 LocalStack 4.14.0 is the last version found that needs no account. On a machine that cannot resolve
 `*.localhost`, add `127.0.0.1 000000000000.localhost 123456789012.localhost` to `/etc/hosts`.
-Use `--only aws` or `--only k8s` for one half.
+Use `--only aws` or `--only k8s` for one half. After the AWS half,
+`python lab/weekly.py --log /tmp/trimguard-lab/cloudtrail.json` runs the weekly job for two simulated weeks.
 
 Bundled AWS data comes from Policy Sentry, botocore and Moto; see [NOTICE](NOTICE).

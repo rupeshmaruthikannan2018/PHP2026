@@ -34,6 +34,7 @@ def operations():
     for svc in session.get_available_services():
         model = session.get_service_model(svc)
         prefix = model.signing_name or model.endpoint_prefix
+        prefix = {"monitoring": "cloudwatch"}.get(prefix, prefix)
         for key in {prefix, model.endpoint_prefix}:
             ops.setdefault(key, set()).update(o.lower() for o in model.operation_names)
         sources[model.endpoint_prefix] = prefix

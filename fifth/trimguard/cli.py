@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, pr, report
+from . import __version__, pr, report, restore
 from .engine import Inputs, run
 from .refine import Settings
 from .tfverify import tidy
@@ -23,6 +23,8 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--cloudtrail", type=Path, help="CloudTrail file or folder (.json, .json.gz, .jsonl)")
     g.add_argument("--state", type=Path, help="output of `terraform show -json`, for real names and ARNs")
     g.add_argument("--trail", type=Path, help="output of `aws cloudtrail get-event-selectors`")
+    g.add_argument("--history", type=Path, help="file that remembers usage between runs, so evidence can be older "
+                                                "than your log retention. Created when missing")
     g.add_argument("--last-accessed", type=Path, help="JSON: role ARN to its service last-accessed details")
     g.add_argument("--k8s", type=Path, help="folder with Kubernetes YAML")
     g.add_argument("--k8s-audit", type=Path, help="Kubernetes audit log (JSON lines)")
@@ -39,6 +41,8 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--out", type=Path, default=Path("trimguard-out"), help="folder for the report and the patch")
     g.add_argument("--terraform-plan", action="store_true", help="also check the result with `terraform plan`")
     g.add_argument("--apply", action="store_true", help="write the changes into your files")
+    g.add_argument("--restore", type=Path, metavar="REPORT_JSON", help="after a merge: find calls refused since that "
+                   "report (or a folder of them) was made, and give back only those permissions")
     g.add_argument("--open-pr", metavar="OWNER/REPO", help="push a branch and open a draft pull request "
                                                            "(needs GITHUB_TOKEN)")
     g.add_argument("--base", default="main", help="branch the pull request goes into")
@@ -50,7 +54,7 @@ def _parser() -> argparse.ArgumentParser:
 def _settings(args) -> Settings:
     raw = (yaml.safe_load(args.config.read_text()) or {}) if args.config else {}
     unknown = set(raw) - {"min_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
-                          "sensitive"}
+                          "sensitive", "forget_days"}
     if unknown:
         raise ValueError(f"{args.config}: unknown settings {', '.join(sorted(unknown))}")
     s = Settings(**raw)
@@ -66,8 +70,11 @@ def main(argv=None) -> int:
     if not args.terraform and not args.k8s:
         print("Give at least --terraform or --k8s. See trimguard --help.", file=sys.stderr)
         return 2
-    for name in ("terraform", "cloudtrail", "state", "trail", "last_accessed", "k8s", "k8s_audit", "audit_policy",
-                 "config"):
+    if args.restore and not (args.terraform and args.cloudtrail):
+        print("--restore needs --terraform and --cloudtrail.", file=sys.stderr)
+        return 2
+    for name in ("restore", "terraform", "cloudtrail", "state", "trail", "last_accessed", "k8s", "k8s_audit",
+                 "audit_policy", "config"):
         path = getattr(args, name)
         if path and not path.exists():
             print(f"{path} does not exist.", file=sys.stderr)
@@ -81,9 +88,12 @@ def main(argv=None) -> int:
 
 def _work(args) -> int:
     say = lambda m: print(m, file=sys.stderr)
-    result = run(Inputs(args.terraform, args.cloudtrail, args.k8s, args.k8s_audit, args.state, args.trail,
-                        args.audit_policy, args.last_accessed, args.policy_dir, args.account, args.region,
-                        args.workers, _settings(args), args.verified_only), say)
+    inputs = Inputs(
+        terraform=args.terraform, cloudtrail=args.cloudtrail, manifests=args.k8s, k8s_audit=args.k8s_audit,
+        state=args.state, trail=args.trail, history=args.history, audit_policy=args.audit_policy,
+        last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
+        workers=args.workers, settings=_settings(args), verified_only=args.verified_only)
+    result = restore.run(inputs, args.restore, say) if args.restore else run(inputs, say)
     tidy(result)
     base = pr.repo_root(result.root)
     if not all(Path(f).is_relative_to(base) for f in result.files):
@@ -99,8 +109,12 @@ def _work(args) -> int:
     (args.out / "pull-request.md").write_text(pr.body(result, base), encoding="utf-8")
     data = report.data(result, base, diff, plan)
     (args.out / "report.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
-    (args.out / "report.html").write_text(report.html(data), encoding="utf-8")
-    say(f"Report: {args.out / 'report.html'}")
+    if args.restore:
+        say(f"What to give back: {args.out / 'pull-request.md'}")
+    else:
+        (args.out / "report.html").write_text(report.html(data), encoding="utf-8")
+        (args.out / "report.sarif").write_text(json.dumps(report.sarif(data, __version__), indent=1), encoding="utf-8")
+        say(f"Report: {args.out / 'report.html'}")
     if plan and not plan["ok"]:
         say("Nothing was applied or pushed.")
         return 1

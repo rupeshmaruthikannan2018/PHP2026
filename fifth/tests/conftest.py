@@ -38,7 +38,7 @@ def shop(tmp_path):
             (src / name).parent.mkdir(parents=True, exist_ok=True)
             (src / name).write_text(text)
         # An unrelated identity marks the start and the end of the log.
-        ends = [event("other", "sts", "GetCallerIdentity", day=d) for d in (0, days)]
+        ends = [event("other", "sts", "GetCallerIdentity", day=d) for d in [*range(0, days, 10), days]]
         (tmp_path / "log.json").write_text(json.dumps({"Records": events + ends}))
         path = None
         if trail is not None:

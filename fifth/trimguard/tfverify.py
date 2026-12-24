@@ -47,7 +47,7 @@ def check(result, base: Path | None = None) -> dict:
                    if r["change"]["actions"] not in (["no-op"], ["read"])}
         proved = {}
         for c in result.accepted:
-            if c.kind in ("edit", "delete"):
+            if c.kind in ("edit", "delete", "restore"):
                 for addr in c.source.owners:
                     proved[addr] = c.pairs
             elif c.kind == "replace-managed":

@@ -63,6 +63,24 @@ _RENAMED = {
 # No event of their own, but events.py infers them from the calls that use them.
 INFERRED = {("iam", "passrole"), ("sts", "tagsession"), ("sts", "setsourceidentity"),
             ("kms", "reencryptfrom"), ("kms", "reencryptto")}
+# Never recorded, and used without any other call to the same service: mounting a file system,
+# reaching a cluster, cloning a repository, agents reporting in. Silence says nothing about these.
+_SILENT = {
+    "elasticfilesystem": "ClientMount ClientWrite ClientRootAccess Backup Restore ReplicationRead ReplicationWrite",
+    "eks": "AccessKubernetesApi MutateViaKubernetesApi", "elasticache": "Connect",
+    "codecommit": "GitPull GitPush", "lambda": "InvokeWebFunctionEndpoint ConnectMicrovm",
+    "ecs": "Poll PutSystemLogEvents StartTelemetrySession", "ecr": "BatchImportUpstreamImage ReplicateImage",
+    "events": "InvokeApiDestination PutWebhookEvents RetrieveConnectionCredentials",
+    "states": "InvokeHTTPEndpoint RevealSecrets", "sts": "GetServiceBearerToken",
+    "cloudwatch": "CallWithBearerToken", "logs": "CallWithBearerToken Link",
+    "xray": "PutSpans PutSpansForIndexing CallWithBearerToken", "guardduty": "SendSecurityTelemetry",
+    "backup": "CopyFromBackupVault CopyIntoBackupVault",
+    "dynamodb": "ReadDataForReplication WriteDataForReplication ReplicateSettings",
+    "glue": "PassConnection NotifyEvent ManagedConnector",
+    "ssm": """ExecuteAPI GetManifest ListInstanceAssociations PutConfigurePackageResult RegisterManagedInstance
+        RequestManagedInstanceRoleToken UpdateInstanceAssociationStatus UpdateManagedInstancePublicKey""",
+}
+SILENT = {f"{s}:{a}" for s, names in _SILENT.items() for a in names.split()}
 _RENAMED_SET = {(s, a.lower()) for s, names in _RENAMED.items() for a in names.split()}
 
 

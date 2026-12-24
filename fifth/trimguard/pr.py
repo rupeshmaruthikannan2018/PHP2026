@@ -13,6 +13,8 @@ import urllib.request
 from pathlib import Path
 
 BRANCH = "trimguard/least-privilege"
+TITLES = {"trim": "Remove cloud permissions nobody uses",
+          "restore": "Give back permissions that turned out to be needed"}
 
 
 def repo_root(path: Path) -> Path:
@@ -45,8 +47,32 @@ def _short(names, limit=8) -> str:
     return ", ".join(map(_code, names[:limit])) + (f" and {len(names) - limit} more" if len(names) > limit else "")
 
 
+def restore_body(result, base: Path) -> str:
+    if not result.accepted and not result.skipped:
+        return "Nothing that an earlier clean-up removed has been refused since.\n"
+    out = ["## Give back permissions that turned out to be needed", "",
+           "These calls worked before the least-privilege change and were refused after it. Each one gets back only "
+           "what it asked for.", "",
+           "**Check first that you know the job.** A stolen key trying doors leaves the same trace.", ""]
+    for c in result.accepted:
+        out.append(f"- [ ] **{_plain(c.title)}** ({_plain(Path(c.file).relative_to(base).as_posix())})")
+        for d in c.decisions:
+            out.append(f"  - {_code(d.action)}, last refused {d.last[:16].replace('T', ' ')} UTC")
+        out += [f"  - Now allowed again for {_code(', '.join(s.resources) or 'the same resources as before')}"
+                for s in c.added]
+        out.append(f"  - Asked for by {_short(p.split(':', 5)[-1] for p in c.principals)}")
+        out += [f"  - Note: {_plain(n)}" for n in c.notes]
+    out += ["", "Z3 proved that nothing here goes beyond what was allowed before the change, and Open Policy Agent "
+                "confirmed that the refused calls would work again.", ""]
+    if result.skipped:
+        out += ["### To do by hand", ""] + [f"- {_code(x.title)}: {_plain(x.reason)}" for x in result.skipped] + [""]
+    return "\n".join(out)
+
+
 def body(result, base: Path | None = None) -> str:
     base = base or repo_root(result.root)
+    if result.kind == "restore":
+        return restore_body(result, base)
     s, ready = result.stats, result.accepted
     sure = [c for c in ready if c.tier == "verified"]
     look = [c for c in ready if c.tier == "review"]
@@ -134,7 +160,7 @@ def push_branch(result, base_branch: str, branch: str = BRANCH, remote: str = "o
             # A CI runner has no git identity of its own.
             known = subprocess.run(["git", "-C", str(tree), "config", "user.email"], capture_output=True).stdout.strip()
             who = [] if known else ["-c", "user.name=trimguard", "-c", "user.email=trimguard@localhost"]
-            _git(tree, *who, "commit", "--quiet", "-m", "Remove unused cloud permissions")
+            _git(tree, *who, "commit", "--quiet", "-m", TITLES[result.kind])
             commit = _git(tree, "rev-parse", "HEAD")
             # Only this tool writes to this branch, and only over what it last saw there.
             _git(tree, "fetch", "--quiet", remote, "+refs/heads/*:refs/remotes/" + remote + "/*")
@@ -160,6 +186,7 @@ def _api(method: str, path: str, token: str, data: dict | None = None):
 
 def open_pull_request(result, repo: str, token: str, base_branch: str, branch: str = BRANCH, draft=True) -> str:
     """Push the branch and open the pull request, or refresh the one that is already open."""
+    branch = branch if result.kind == "trim" else branch.replace("least-privilege", "give-back")
     push_branch(result, base_branch, branch)
     owner = repo.split("/")[0]
     text = body(result)
@@ -168,5 +195,5 @@ def open_pull_request(result, repo: str, token: str, base_branch: str, branch: s
     if existing:
         return _api("PATCH", f"/repos/{repo}/pulls/{existing[0]['number']}", token, {"body": text})["html_url"]
     return _api("POST", f"/repos/{repo}/pulls", token, {
-        "title": "Remove cloud permissions nobody uses", "head": branch, "base": base_branch, "body": text,
+        "title": TITLES[result.kind], "head": branch, "base": base_branch, "body": text,
         "draft": draft})["html_url"]

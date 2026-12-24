@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import catalog, graph, harden, k8s, opa, visibility
+from . import catalog, graph, harden, history, k8s, opa, visibility
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
@@ -26,6 +26,7 @@ class Inputs:
     k8s_audit: Path | None = None
     state: Path | None = None
     trail: Path | None = None
+    history: Path | None = None
     audit_policy: Path | None = None
     last_accessed: Path | None = None
     policy_dirs: list = field(default_factory=list)
@@ -50,6 +51,8 @@ class Result:
     paths_after: list
     stats: dict
     coverage: str = ""
+    until: str = ""  # the last moment the logs cover
+    kind: str = "trim"  # or "restore"
 
     @property
     def accepted(self) -> list:
@@ -67,6 +70,14 @@ def load_last_accessed(path: Path | None) -> dict:
                      if s.get("LastAuthenticated") or s.get("TotalAuthenticatedEntities")]
         out[arn] = set(value)
     return out
+
+
+def read_usage(inputs: Inputs) -> Usage:
+    """The logs, joined with what earlier runs remembered."""
+    usage = read_logs(inputs.cloudtrail, inputs.workers) if inputs.cloudtrail else Usage()
+    if inputs.history and inputs.history.exists():
+        usage = history.combine(history.load(inputs.history), usage, inputs.settings.forget_days)
+    return usage
 
 
 def _coverage(inputs: Inputs, project: Project | None):
@@ -90,7 +101,9 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     cfg = inputs.settings
     cfg.last_accessed = cfg.last_accessed or load_last_accessed(inputs.last_accessed)
     opa.binary()  # fail before the long part
-    usage = read_logs(inputs.cloudtrail, inputs.workers) if inputs.cloudtrail else Usage()
+    usage = read_usage(inputs)
+    if inputs.history:
+        history.save(usage, inputs.history)
     log(f"Read {usage.events:,} AWS events covering {usage.days:.0f} days")
     lap("read logs")
 
@@ -99,6 +112,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         state = json.loads(inputs.state.read_text()) if inputs.state else None
         account = inputs.account or ("" if state else _account(usage))
         project = Project(inputs.terraform, state, account, inputs.region)
+        usage.adopt(project.principals)
         log(f"Read {len(project.resources)} Terraform resources and {len(project.principals)} identities")
     coverage = _coverage(inputs, project)
     lap("read terraform")
@@ -123,7 +137,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     lap("find unused")
 
     texts = {**(project.texts if project else {}), **(cluster.texts if cluster else {})}
-    _reread(inputs, project, cluster, changes, texts)
+    reread(inputs, project, cluster, changes, texts)
     lap("write and re-read")
     for c in changes:
         c.proof = _prove(c)
@@ -141,7 +155,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
 
     findings = _findings(project, cluster, audit, changes)
     if project and inputs.cloudtrail:
-        extra, held = harden.buckets(project, usage, coverage, findings)
+        extra, held = harden.buckets(project, usage, coverage, findings, cfg.min_days)
         changes += extra
         skipped += held
         fixed = {c.title.removeprefix("Public access block for ") for c in extra}
@@ -161,7 +175,8 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         f"{len(skipped)} policies left alone")
     root = Path(inputs.terraform or inputs.manifests).resolve()
     return Result(root, changes, skipped, findings, warnings, notes, files, {f: texts[f] for f in files},
-                  before, after, _stats(changes, usage, audit, before, after, timing, project), coverage.source)
+                  before, after, _stats(changes, usage, audit, before, after, timing, project), coverage.source,
+                  usage.end)
 
 
 def _account(usage: Usage) -> str:
@@ -177,7 +192,7 @@ def _same(a: list, b: list) -> bool:
     return norm(a) == norm(b)
 
 
-def _reread(inputs, project, cluster, changes, texts):
+def reread(inputs, project, cluster, changes, texts):
     """Write the edits to a scratch copy, read that copy back, and make sure it says what was planned.
 
     From here on the checks use the policy as read from the new file, not the one held in memory.

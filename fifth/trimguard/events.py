@@ -7,12 +7,16 @@ import re
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 
 from . import catalog
 
+_TAG_KEYS = {"tag", "tags", "taglist", "tagset", "hostedzonetags"}
 DENIED = ("AccessDenied", "UnauthorizedOperation", "AuthorizationError", "NotAuthorized")
 _SUFFIX = re.compile(r"(20\d{6}(_\d+)?(v\d+)?)$")  # Lambda: CreateFunction20150331, ...20150331v2
+_REFUSED = re.compile(r"not authorized to perform: ([\w-]+:\w+)(?: on resource: (arn:\S+))?")
 _ROLE = re.compile(r"arn:aws[\w-]*:iam::\d{12}:role/[\w+=,.@/-]+")
 
 S3_ACTIONS = {
@@ -41,6 +45,7 @@ S3_ACTIONS = {
     "GetPublicAccessBlock": ["GetBucketPublicAccessBlock"],
     "PutPublicAccessBlock": ["PutBucketPublicAccessBlock"],
     "DeletePublicAccessBlock": ["PutBucketPublicAccessBlock"],
+    "DeleteBucketPublicAccessBlock": ["PutBucketPublicAccessBlock"],
     "GetBucketAccelerateConfiguration": ["GetAccelerateConfiguration"],
     "PutBucketAccelerateConfiguration": ["PutAccelerateConfiguration"],
     "GetBucketNotificationConfiguration": ["GetBucketNotification"],
@@ -66,6 +71,31 @@ OTHER_ACTIONS = {
 }
 OTHER_ACTIONS[("dynamodb", "BatchExecuteStatement")] = OTHER_ACTIONS[("dynamodb", "ExecuteTransaction")] = \
     OTHER_ACTIONS[("dynamodb", "ExecuteStatement")]
+
+
+def tag_actions(action: str, params: dict) -> list[str]:
+    """Creating something with tags also needs the service's tagging permission.
+
+    AWS checks it but writes no event for it, so the tags in the request are the evidence.
+    """
+    svc, _, name = action.partition(":")
+    if svc in ("s3", "ec2", "sts") or not any(k.lower() in _TAG_KEYS and v for k, v in params.items()):
+        return []
+    adders = [a for a in _taggers(svc) if a != action]
+    if svc == "iam":  # iam:CreateRole goes with iam:TagRole
+        adders = [a for a in adders if a == "iam:Tag" + re.sub("^(Create|Upload)", "", name)]
+    return adders
+
+
+@lru_cache(None)
+def _taggers(svc: str) -> tuple:
+    return tuple(a for a in catalog.all_actions() if a.startswith(svc + ":") and catalog.level(a) == "T"
+                 and catalog.visibility(a)[0] != catalog.NEVER
+                 and a.split(":")[1].startswith(("Tag", "AddTags", "CreateTags", "CreateOrUpdateTags")))
+
+
+def partition(region: str) -> str:
+    return "aws-cn" if region.startswith("cn-") else "aws-us-gov" if region.startswith("us-gov-") else "aws"
 
 
 def actions_for(event: dict) -> list[str]:
@@ -94,7 +124,7 @@ def actions_for(event: dict) -> list[str]:
             acts.append("sts:SetSourceIdentity")
     if svc == "ec2" and params.get("tagSpecificationSet"):
         acts.append("ec2:CreateTags")
-    return acts
+    return acts + tag_actions(acts[0], params)
 
 
 def _strings(value):
@@ -111,15 +141,16 @@ def _strings(value):
 def _derived_arns(svc: str, event: dict) -> list[str]:
     """ARNs implied by the request, for the common services that log names instead of ARNs."""
     p = event.get("requestParameters") or {}
-    region, acct = event.get("awsRegion", "*"), event.get("recipientAccountId") or "*"
-    base = f"arn:aws:{svc}:{region}:{acct}:"
+    region, acct = event.get("awsRegion") or "*", event.get("recipientAccountId") or "*"
+    part = f"arn:{partition(region)}"
+    base = f"{part}:{svc}:{region}:{acct}:"
     get = p.get
 
     def full(value, prefix):
         return value if value.startswith("arn:") else base + prefix + value
 
     if svc == "s3" and get("bucketName"):
-        bucket = f"arn:aws:s3:::{p['bucketName']}"
+        bucket = f"{part}:s3:::{p['bucketName']}"
         return [bucket] + ([f"{bucket}/{p['key']}"] if get("key") else [])
     if svc == "dynamodb":
         names = [get("tableName")] if get("tableName") else list(get("requestItems") or {})
@@ -151,7 +182,7 @@ def _derived_arns(svc: str, event: dict) -> list[str]:
         for key, kind in (("roleName", "role"), ("userName", "user"), ("groupName", "group"),
                           ("instanceProfileName", "instance-profile")):
             if get(key):
-                return [f"arn:aws:iam::{acct}:{kind}/{p[key]}"]
+                return [f"{part}:iam::{acct}:{kind}/{p[key]}"]
         return [get("policyArn")] if get("policyArn") else []
     if svc == "sts" and get("roleArn"):
         return [get("roleArn")]
@@ -170,13 +201,18 @@ def resources_for(event: dict, action: str) -> list[str | None]:
         return ["*"]
     from .iam import match_resource
     svc = catalog.prefix_for_source(event.get("eventSource", ""))
-    named = [r["ARN"] for r in event.get("resources") or [] if r.get("ARN")]
+    listed = [r for r in event.get("resources") or [] if isinstance(r, dict)]
+    named = [r.get("ARN") or r["arn"] for r in listed if r.get("ARN") or r.get("arn")]
     hits = [a for a in dict.fromkeys(named + _derived_arns(svc, event))
             if any(match_resource(s, a) for s in shapes)]
     if svc == "s3":  # arn:aws:s3:::*  also matches object ARNs, so choose by the action's own shape
         wants_object = any("/*" in s and ":::" in s for s in shapes)
         hits = [h for h in hits if ("/" in h.split(":::")[-1]) == wants_object]
     return hits or [None]
+
+
+def _time(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 @dataclass
@@ -190,6 +226,11 @@ class Usage:
     events: int = 0
     denied: int = 0
     malformed: int = 0
+    nameless: int = 0  # calls by a role or user the event does not identify
+    refused: dict = field(default_factory=dict)  # (principal, action, resource) -> last time it was refused
+    dates: set = field(default_factory=set)  # days with at least one event, YYYY-MM-DD
+    regions: set = field(default_factory=set)
+    shown_since: dict = field(default_factory=dict)  # data event type -> first time the log holds one
     start: str = "9999"
     end: str = ""
 
@@ -201,6 +242,13 @@ class Usage:
 
     def merge(self, other: "Usage"):
         self.seen.update(other.seen)
+        for k, v in other.refused.items():
+            self.refused[k] = max(self.refused.get(k, ""), v)
+        for k, v in other.shown_since.items():
+            self.shown_since[k] = min(self.shown_since.get(k, "9999"), v)
+        self.dates |= other.dates
+        self.regions |= other.regions
+        self.nameless += other.nameless
         for k, v in other.first.items():
             self.first[k] = min(self.first.get(k, "9999"), v)
         for k, v in other.last.items():
@@ -222,30 +270,84 @@ class Usage:
     def before(self, cutoff: str) -> "Usage":
         """The usage a run on `cutoff` would have seen, for back-testing."""
         out = Usage(events=self.events, start=self.start, end=cutoff, unmapped=self.unmapped,
-                    anonymous=self.anonymous)
+                    anonymous=self.anonymous, dates=self.dates, regions=self.regions, shown_since=self.shown_since)
         for k, v in self.first.items():
             if v < cutoff:
                 out.seen[k], out.first[k], out.last[k] = self.seen[k], v, min(self.last[k], cutoff)
         return out
 
+    def adopt(self, known) -> None:
+        """Give calls whose event left out the role's path to the role of that name in `known` ARNs."""
+        by_name = {(a.split(":")[4], a.rsplit("/", 1)[-1]): a for a in known if ":role/" in a}
+        rename = {}
+        for p in {k[0] for k in [*self.seen, *self.refused]} | set(self.unmapped):
+            if p not in known and ":role/" in p and p.count("/") == 1:
+                full = by_name.get((p.split(":")[4], p.rsplit("/", 1)[-1]))
+                if full:
+                    rename[p] = full
+        if not rename:
+            return
+        old = Usage(seen=self.seen, first=self.first, last=self.last, refused=self.refused, unmapped=self.unmapped)
+        self.seen, self.first, self.last = Counter(), {}, {}
+        self.refused, self.unmapped = {}, defaultdict(Counter)
+        for (p, a, r), n in old.seen.items():
+            key = (rename.get(p, p), a, r)
+            self.seen[key] += n
+            self.first[key] = min(self.first.get(key, "9999"), old.first[(p, a, r)])
+            self.last[key] = max(self.last.get(key, ""), old.last[(p, a, r)])
+        for (p, a, r), when in old.refused.items():
+            key = (rename.get(p, p), a, r)
+            self.refused[key] = max(self.refused.get(key, ""), when)
+        for p, c in old.unmapped.items():
+            self.unmapped[rename.get(p, p)].update(c)
+
+    def silence(self) -> tuple[int, str, str]:
+        """The longest stretch with no event from anyone: (days, last day before it, first day after)."""
+        days = sorted(self.dates)
+        gaps = [((date.fromisoformat(b) - date.fromisoformat(a)).days - 1, a, b) for a, b in zip(days, days[1:])]
+        return max(gaps, default=(0, "", ""))
+
+    def since(self, moment: str) -> float:
+        """Days from `moment` to the end of the log."""
+        return (_time(self.end) - _time(moment)).total_seconds() / 86400
+
     @property
     def days(self) -> float:
         if not self.end or self.start == "9999":
             return 0.0
-        from datetime import datetime
-        parse = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return (parse(self.end) - parse(self.start)).total_seconds() / 86400
+        return self.since(self.start)
 
 
 def principal_of(event: dict) -> str | None:
     ident = event.get("userIdentity") or {}
     kind = ident.get("type")
-    if kind == "AssumedRole":
+    if kind in ("AssumedRole", "FederatedUser"):
+        # A federated session acts with the permissions of the user who asked for it.
         issuer = (ident.get("sessionContext") or {}).get("sessionIssuer") or {}
-        return issuer.get("arn")
+        if issuer.get("arn"):
+            return issuer["arn"]
+        # Some events leave the issuer out. The session's ARN still names the role, without its path.
+        parts = str(ident.get("arn") or "").split(":", 5)
+        if len(parts) == 6 and parts[5].startswith("assumed-role/"):
+            return f"{parts[0]}:{parts[1]}:iam::{parts[4]}:role/{parts[5].split('/')[1]}"
+        return None
     if kind == "IAMUser":
         return ident.get("arn")
     return None
+
+
+def _refusal(usage: Usage, event: dict, acts: list, when: str):
+    """Remember what was refused. The error text names the exact permission, the event name may not."""
+    who = principal_of(event)
+    if not who:
+        return
+    said = _REFUSED.search(event.get("errorMessage") or "")
+    action = catalog.canonical(said[1]) if said else None
+    for a in [action] if action else acts[:1]:
+        named = [said[2]] if said and said[2] else resources_for(event, a)
+        for r in named:
+            key = (who, a, r)
+            usage.refused[key] = max(usage.refused.get(key, ""), when)
 
 
 def _consume(usage: Usage, event: dict):
@@ -253,10 +355,19 @@ def _consume(usage: Usage, event: dict):
     when = event.get("eventTime", "")
     if when:
         usage.start, usage.end = min(usage.start, when), max(usage.end, when)
+        usage.dates.add(when[:10])
+    if event.get("awsRegion"):
+        usage.regions.add(event["awsRegion"])
     ident = event.get("userIdentity") or {}
+    acts = actions_for(event)
+    for action in acts:
+        kind, rtype = catalog.visibility(action)
+        if kind == catalog.DATA_EVENT:
+            usage.shown_since[rtype] = min(usage.shown_since.get(rtype, "9999"), when)
     code = event.get("errorCode") or ""
     if any(d in code for d in DENIED):
         usage.denied += 1  # a refused call never needed the permission
+        _refusal(usage, event, acts, when)
         return
     if ident.get("accountId") == "anonymous" or ident.get("principalId") == "anonymous":
         for r in resources_for(event, "s3:GetObject"):
@@ -265,8 +376,8 @@ def _consume(usage: Usage, event: dict):
         return
     who = principal_of(event)
     if not who:
+        usage.nameless += ident.get("type") in ("AssumedRole", "IAMUser", "FederatedUser")
         return
-    acts = actions_for(event)
     svc = catalog.prefix_for_source(event.get("eventSource", ""))
     if not acts:
         usage.unmapped[who][svc] += 1
@@ -277,7 +388,7 @@ def _consume(usage: Usage, event: dict):
     params = event.get("requestParameters")
     if svc == "s3" and isinstance(params, dict) and params.get("x-amz-copy-source"):
         source = params["x-amz-copy-source"].lstrip("/").split("?")[0]
-        usage.add(who, "s3:GetObject", f"arn:aws:s3:::{source}", when)
+        usage.add(who, "s3:GetObject", f"arn:{partition(event.get('awsRegion') or '')}:s3:::{source}", when)
     if svc not in ("iam", "sts") and not event.get("readOnly", False) and params:
         # iam:PassRole is never logged; the role handed over in the request is the evidence.
         roles = {m for s in _strings(params) for m in _ROLE.findall(s)}
@@ -289,8 +400,9 @@ def _consume(usage: Usage, event: dict):
             name = profile.get("name") or str(profile.get("arn", "")).rsplit("/", 1)[-1]
             usage.add(who, "iam:PassRole", f"instance-profile:{name}", when)
     elif svc == "iam" and event.get("eventName") == "AddRoleToInstanceProfile" and params.get("roleName"):
+        part = partition(event.get("awsRegion") or "")
         usage.add(who, "iam:PassRole",
-                  f"arn:aws:iam::{event.get('recipientAccountId', '*')}:role/{params['roleName']}", when)
+                  f"arn:{part}:iam::{event.get('recipientAccountId', '*')}:role/{params['roleName']}", when)
 
 
 def _records(path: Path):

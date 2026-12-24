@@ -519,7 +519,8 @@ class Project:
                 doc = self._document(m, inline.attrs.get("policy"), scope, f"{addr}.inline_policy[{i}]",
                                      "inline_policy", b.file)
                 self._attach(doc, "role", self.principals[role["arn"]].name, addr)
-            for arn in as_list(role.get("managed_policy_arns")):
+            # Only when the code sets it: in a state file it is a copy that can be older than the code.
+            for arn in as_list(role.get("managed_policy_arns")) if "managed_policy_arns" in b.attrs else ():
                 self._attach_arn(policy_docs, arn, "role", self.principals[role["arn"]].name, addr, b, m,
                                  editable=False)
         for _, _, _, addr in self._each("aws_iam_role", "aws_iam_user"):

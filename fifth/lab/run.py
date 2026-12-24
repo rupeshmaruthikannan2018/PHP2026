@@ -57,6 +57,16 @@ def wait(url: str):
     raise RuntimeError(f"{url} did not come up")
 
 
+def moto_server() -> subprocess.Popen | None:
+    """Start Moto unless it is already up."""
+    if up(f"{MOTO}/moto-api/"):
+        return None
+    server = subprocess.Popen([sys.executable, str(HERE / "moto_server.py"), "-p", "5000"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, env={**os.environ, "MOTO_IAM_LOAD_MANAGED_POLICIES": "true"})
+    wait(f"{MOTO}/moto-api/")
+    return server
+
+
 def restart_localstack():
     """LocalStack keeps its state in memory, so a restart empties it."""
     health = f"{LOCALSTACK}/_localstack/health"
@@ -188,11 +198,7 @@ def main() -> int:
     if args.only != "k8s":
         if not up(f"{LOCALSTACK}/_localstack/health"):
             raise SystemExit("LocalStack is not running. See the README for the docker command.")
-        if not up(f"{MOTO}/moto-api/"):
-            started.append(subprocess.Popen([sys.executable, str(HERE / "moto_server.py"), "-p", "5000"],
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                            env={**os.environ, "MOTO_IAM_LOAD_MANAGED_POLICIES": "true"}))
-            wait(f"{MOTO}/moto-api/")
+        started += filter(None, [moto_server()])
     try:
         if args.only != "k8s":
             results["aws"] = aws(args.work, args.days)

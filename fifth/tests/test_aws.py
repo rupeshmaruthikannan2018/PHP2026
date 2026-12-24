@@ -252,7 +252,10 @@ def test_anonymous_readers_stop_the_public_block(shop):
     tf = 'resource "aws_s3_bucket" "b" {\n  bucket = "data"\n}\n'
     anon = {**event("x", "s3", "GetObject", GET), "userIdentity": {"type": "AWSAccount", "accountId": "anonymous"}}
     assert not shop(tf, [anon])[0].files
-    result, new = shop(tf, [])
+    # No object read in the whole log: the trail's settings may not tell the truth, so nothing is claimed.
+    held = shop(tf, [])[0]
+    assert not held.files and "holds none from anyone" in held.skipped[0].reason
+    result, new = shop(tf, [event("x", "s3", "GetObject", GET)])
     assert "aws_s3_bucket_public_access_block" in new and result.changes[0].kind == "harden"
     assert not shop(tf, [], trail=None)[0].files
 

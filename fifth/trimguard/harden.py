@@ -1,7 +1,7 @@
 """Fix one storage misconfiguration, and only when the logs show nobody relies on it."""
 from __future__ import annotations
 
-from .refine import Change, Edit, Skipped
+from .refine import Change, Edit, Skipped, data_doubts, log_doubts
 
 BLOCK = '''
 
@@ -14,7 +14,7 @@ resource "aws_s3_bucket_public_access_block" "{name}" {{
 }}'''
 
 
-def buckets(project, usage, coverage, findings) -> tuple[list[Change], list[Skipped]]:
+def buckets(project, usage, coverage, findings, min_days=90) -> tuple[list[Change], list[Skipped]]:
     changes, skipped, done = [], [], set()
     wanted = {f["target"] for f in findings if f["id"] == "S3_NO_PUBLIC_ACCESS_BLOCK"}
     for r in project.resources:
@@ -37,9 +37,12 @@ def buckets(project, usage, coverage, findings) -> tuple[list[Change], list[Skip
                 ("aws_s3_bucket_public_access_block", r["name"]) in r["module"].resources:
             skipped.append(Skipped(name, "the bucket is created in a loop or already has a partial block; add the "
                                          "settings by hand"))
+        elif data_doubts(usage, min_days, {"AWS::S3::Object"}):
+            skipped.append(Skipped(name, data_doubts(usage, min_days, {"AWS::S3::Object"})[0]))
         else:
             changes.append(Change(name, block.file, r["line"], [], [], [],
                                   [Edit(block.file, block.end, block.end, BLOCK.format(name=r["name"]))], [], 0,
                                   kind="harden", proof={"proved": True, "reason": "", "ms": 0},
+                                  review=log_doubts(usage, coverage),
                                   notes=["The logs record every object read and none was anonymous."]))
     return changes, skipped
