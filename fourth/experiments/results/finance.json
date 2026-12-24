@@ -5,107 +5,115 @@
    "received": 1485,
    "admitted": 1242,
    "refused": {
-    "quarantined": 16,
-    "fields": 38,
-    "no consent": 56,
-    "revoked": 40,
-    "purpose": 62,
-    "expired": 31
+    "purpose": 64,
+    "no consent": 51,
+    "revoked": 36,
+    "expired": 24,
+    "fields": 55,
+    "quarantined": 13
    },
    "masked": {
-    "DATE": 237,
-    "NAME": 1019,
-    "EMAIL": 256,
-    "PHONE": 513,
-    "UPI": 243,
-    "AADHAAR": 500,
-    "ADDRESS": 249
+    "DATE": 247,
+    "NAME": 995,
+    "UPI": 263,
+    "AADHAAR": 496,
+    "EMAIL": 251,
+    "PHONE": 484,
+    "ADDRESS": 248
    }
   },
   "bank-b": {
    "received": 1485,
-   "admitted": 1270,
+   "admitted": 1249,
    "refused": {
-    "fields": 42,
-    "no consent": 47,
-    "revoked": 29,
-    "expired": 24,
-    "purpose": 65,
-    "quarantined": 8
+    "no consent": 74,
+    "fields": 43,
+    "expired": 32,
+    "quarantined": 13,
+    "purpose": 51,
+    "revoked": 23
    },
    "masked": {
-    "EMAIL": 229,
-    "PHONE": 486,
-    "NAME": 1040,
-    "AADHAAR": 533,
-    "UPI": 276,
-    "ADDRESS": 254,
-    "DATE": 254
+    "UPI": 227,
+    "AADHAAR": 495,
+    "EMAIL": 240,
+    "PHONE": 508,
+    "ADDRESS": 261,
+    "NAME": 1060,
+    "DATE": 253
    }
   },
   "nbfc-c": {
    "received": 1484,
-   "admitted": 1256,
+   "admitted": 1263,
    "refused": {
-    "purpose": 61,
-    "revoked": 45,
-    "quarantined": 6,
-    "fields": 46,
-    "no consent": 49,
-    "expired": 21
+    "expired": 26,
+    "purpose": 57,
+    "no consent": 61,
+    "fields": 44,
+    "quarantined": 14,
+    "revoked": 19
    },
    "masked": {
-    "DATE": 255,
-    "NAME": 1076,
+    "UPI": 247,
+    "AADHAAR": 504,
+    "DATE": 253,
+    "NAME": 1040,
+    "PHONE": 511,
     "EMAIL": 254,
-    "PHONE": 524,
-    "UPI": 216,
-    "AADHAAR": 486,
-    "ADDRESS": 261
+    "ADDRESS": 252
    }
   }
  },
- "trainSeconds": 3.5,
+ "trainSeconds": 5.5,
+ "releaseSeconds, with the auditor redoing everything": 1.6,
+ "groups": {
+  "Age: 44 and over": 0.8205,
+  "Age: under 44": 0.7805,
+  "Home: owner": 0.7901,
+  "Home: rent": 0.7413,
+  "Home: parents": 0.6893
+ },
  "people": {
-  "train": 3033,
-  "test": 735
+  "train": 3021,
+  "test": 733
  },
  "auc": {
-  "pooled, no privacy": 0.8304782750262292,
-  "federated, private, 4 shards": 0.8032361347273977,
-  "trained on synthetic rows": 0.7787525776925581
+  "pooled, no privacy": 0.8404835794427582,
+  "federated, private, 4 shards": 0.7900624083483955,
+  "trained on synthetic rows": 0.7966101694915254
  },
  "epsilon": {
   "model users": 0.9763567800174506,
-  "receipt readers": 4.948040836819822
+  "receipt readers": 4.62128664235448
  },
  "audit": {
-  "seconds": 0.9,
+  "seconds": 1.1,
   "batches": 723,
-  "traced": 20965
+  "traced": 21000
  },
  "one withdrawal": {
-  "seconds": 1.4,
+  "seconds": 2.8,
   "rebuilt": {
-   "0": 59
+   "0": 56
   },
-  "share of training redone": 0.24583333333333332,
-  "auc after": 0.7981711949640028,
-  "epsilon after": 1.4027855969380383
+  "share of training redone": 0.23333333333333334,
+  "auc after": 0.7948538689765713,
+  "epsilon after": 1.3893224382241094
  },
  "one percent withdraw together": {
   "people": 37,
-  "seconds": 4.4,
+  "seconds": 8.5,
   "rebuilt": {
    "0": 59,
-   "1": 60,
-   "2": 58,
+   "1": 59,
+   "2": 60,
    "3": 60
   },
   "retired": [],
   "synthetic": "replaced",
-  "epsilon after": 1.7411708984165273,
-  "auc after": 0.7718515972649326
+  "epsilon after": 1.729926535062533,
+  "auc after": 0.7989206424990621
  },
  "epsilon by full rebuilds": {
   "0": 0.98,
@@ -116,7 +124,7 @@
   "16": 4.58
  },
  "noise reuse": {
-  "mean cosine to the true gradient, same noise": 0.9999999999999964,
-  "mean cosine to the true gradient, fresh noise": 0.04400280503082961
+  "mean cosine to the true gradient, same noise": 0.99999942468674,
+  "mean cosine to the true gradient, fresh noise": 0.024881676624614695
  }
 }

@@ -7,7 +7,7 @@ import pytest
 from conftest import SMALL, someone_trained
 from consenttrace import bundle, verify
 from consenttrace.consent import ConsentManager
-from consenttrace.coordinator import Offline
+from consenttrace.coordinator import Offline, TrainingError
 from consenttrace.crypto import Signer
 from consenttrace.remote import Remote, make_party_server
 from consenttrace.scenario import Run
@@ -21,7 +21,7 @@ def test_full_run_with_separate_programs(tmp_path, monkeypatch):
     try:
         run.set_up(400, SMALL)
         co = run.coordinator
-        assert len({p.process.pid for p in run.processes.values()}) == 4
+        assert len({p.process.pid for p in run.processes.values()}) == 5
         co.train()
         co.synthesise()
         co.release()
@@ -31,6 +31,17 @@ def test_full_run_with_separate_programs(tmp_path, monkeypatch):
         for method in ("evidence", "open_steps", "record_of", "sealed_copy", "ingest"):
             with pytest.raises(AttributeError):
                 getattr(co.providers["hospital-a"], method)
+
+        # Only the auditor's own key opens records for inspection, and only the trainer asks it to.
+        for party, method in ((run.provider("hospital-a"), "open_steps"), (co.auditor, "sign")):
+            with pytest.raises(AttributeError):
+                getattr(party, method)
+        run.processes["data-auditor"].process.kill()
+        run.processes["data-auditor"].process.wait()
+        with pytest.raises(TrainingError, match="data-auditor did not answer"):
+            co._inspect(co.log[1:2])
+        run.start_party("data-auditor")
+        assert co._inspect(co.log[1:2]) == []
 
         # Kill one provider for real. The model pauses on a withdrawal, then recovers.
         run.processes["hospital-c"].process.kill()

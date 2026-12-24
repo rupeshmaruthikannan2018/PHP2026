@@ -3,33 +3,43 @@
 Train a model on hospital or bank data only where each person has a live consent, and give an
 auditor a file that proves it for every training batch.
 
-When someone withdraws, their record is erased at once and the part of the model that used it
-stops answering. That part is then retrained without them. An independent checker, which shares
-no code with the pipeline, can confirm all of this offline.
+When someone withdraws, their record leaves training at once and the part of the model that used it
+stops answering. That part is then retrained without them. Before any release, an independent
+auditor redoes every training step. A separate checker, which shares no code with the pipeline, can
+confirm the result offline.
 
-It follows India's DEPA design and the DPDP Act and Rules. It is a working prototype that runs on
-one computer, not a certified product. See [what it does not prove](#what-it-does-not-prove).
+It follows India's DPDP Act and Rules and the DEPA design. It is a working prototype, not a
+certified product. See [what remains](#what-remains).
 
-## Run it
+## Run it on Windows
 
-Tested with Python 3.13 on Linux.
+Install Python 3.11 or newer from [python.org](https://www.python.org/downloads/), and tick "Add
+python.exe to PATH". Then double-click `start.bat` in this folder.
+
+The first start installs three packages and trains two models: mortality risk across three
+hospitals, and loan default across three lenders. That takes a few minutes. Your browser then opens
+the dashboard. Close the black window to stop everything.
+
+## Run it on Linux or a Mac
 
 ```
 cd fourth
 pip install -r requirements.txt
-python -m consenttrace serve
+python -m consenttrace serve --open
 ```
 
-The first start takes about 20 seconds, because it trains two models: mortality risk across three
-hospitals, and loan default across three lenders. Open the link it prints.
+Tested on Windows Server (Python 3.11 and 3.13, with Microsoft Edge) and Linux (3.13) by the
+[workflow](../.github/workflows/fourth.yml). Macs are untested.
 
-To see the whole story in the terminal instead:
+## Other ways to use it
 
-```
-python -m consenttrace demo
-```
+| | On Windows | Elsewhere |
+|---|---|---|
+| Whole story in the terminal | `start.bat demo` | `python -m consenttrace demo` |
+| Train a neural network | add `--network` | add `--network` |
+| Save evidence files | `start.bat export --out evidence` | `python -m consenttrace export --out evidence` |
 
-To check an evidence file as an auditor would, with only `verify.py` and the `cryptography` package:
+An auditor needs only one file and the `cryptography` package to check the evidence:
 
 ```
 python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json
@@ -37,48 +47,74 @@ python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json
 
 ## How it works
 
-1. **Contract.** The providers and the model builder sign machine-readable terms: purpose, fields,
-   privacy budget and training settings.
-2. **Consent.** The consent manager signs one consent per person and provider. It also publishes a
-   single signed list of withdrawals that everyone downloads. No one has to ask about a particular
-   person, so the consent manager does not learn whose data is being used.
+1. **Contract.** The providers, the model builder and the auditor sign machine-readable terms:
+   purpose, fields, privacy budget and training settings.
+2. **Notice and consent.** Each person sees a notice in English, Hindi or Tamil. The consent manager
+   signs one consent per person and provider, tied to the exact notice shown. It also publishes one
+   signed list of withdrawals for everyone, so it does not learn whose data is being used.
 3. **Intake.** A record without a matching consent is refused and not stored. Notes are masked for
    Aadhaar, PAN, ABHA, UPI, phone, name, address and other identifiers. If something still looks
    like an identifier, the whole record is held back. Only the contract's fields are kept, encrypted
    with one key per person. The note is discarded.
 4. **Training.** Data stays with each provider. For every batch the provider checks consent again,
-   adds noise (differential privacy), masks its update so that only the sum of all providers can be
-   read, and signs a receipt that commits to the exact consents used.
-5. **Synthetic data.** Optionally, noisy tables are published and artificial rows drawn from them,
-   under the same consent checks and the same privacy budget.
+   adds noise (differential privacy), masks its update so that only the sum can be read, and signs a
+   receipt that commits to the exact consents used.
+5. **Inspection.** The auditor visits each provider, redoes every step from the records, and signs a
+   report. Nothing is released without it. Scores are also compared between groups of people.
 6. **Withdrawal.** The model is an average of four parts, and each person is in only one. A
    withdrawal pauses that part, rolls it back to before the person's first batch, and retrains it
    with fresh noise. If the privacy budget cannot pay for that, the part is dropped.
 7. **Evidence.** The checker recomputes the model from the signed updates, ties every batch to its
    consents, and checks each against the withdrawal list in force at that moment.
 
-Each withdrawal list also signs the current length and hash of the training log. So a batch run
-after a withdrawal cannot be passed off as an earlier one, even if the trainer and a provider
-agree to backdate it.
+The consent manager, the auditor and each provider run as separate programs with their own keys and
+storage, and calls between them are signed.
+If one provider goes offline, training continues with the rest. If consents are withdrawn while a
+provider is unreachable, the whole model pauses, because nobody can say which parts are affected.
 
-## What it does not prove
+## Legal duties it covers
 
-- **That a provider computed its update from the listed records.** The provider can recompute any
-  batch from its encrypted records, but an outsider has to trust it. Closing this gap needs secure
-  hardware or zero-knowledge proofs. DEPA expects secure hardware rooms, and this project has none.
-- **That nobody kept a copy.** Erasure covers this system's own stores. It cannot reach backups or
-  a provider's original systems.
-- **That a person really gave consent.** It proves the consent manager signed it. In the demo, one
-  program plays every party, and all people and consents are simulated.
-- **Legal compliance.** It produces evidence for a review. A lawyer has to judge the rest,
-  especially how the one-year retention rule fits with erasure.
-- **That every name in a note is found.** See the masking results. This is why notes are discarded
-  and never reach training.
-- **Large models.** It trains logistic regression. The consent, receipt and checking parts do not
-  depend on the model, but deep networks are untested.
+The Rules tab shows each rule, what the program does, and what is left to you. It downloads as a
+report with a draft impact assessment. The Duties tab handles requests and breaches: it finds who is
+affected, drafts the notices and tracks the 6-hour, 72-hour and 90-day deadlines. It sends nothing.
 
-Two further limits: if one provider is offline the round stops, and the noise uses ordinary
-floating-point sampling, which has known theoretical weaknesses.
+Two choices to know about:
+
+- **One year of sealed storage.** Rule 8(3) asks for personal data and logs to be kept for a year.
+  So a withdrawn record is sealed for 365 days, readable only by a named retention officer, and then
+  deleted. The rule does not plainly say how it applies after a withdrawal. Set `retention` to 0
+  days to erase at once, and ask a lawyer which is right for you.
+- **Children are refused** unless the contract allows them. Then a parent must be verified by one of
+  the checks in rule 10.
+
+## What remains
+
+Software alone cannot close these:
+
+- **A provider and the auditor working together** could still certify a false step. The auditor must
+  be independent. A provider's own staff can also read its data, which only secure hardware prevents.
+- **Truth at the source.** The program proves what was recorded. It cannot tell whether the person
+  who ticked the box was really that person, or whether a hospital entered the right value. A real
+  service needs a login or e-signature. In the demo all people and consents are invented.
+- **Copies outside the system,** such as backups or the provider's own patient records.
+- **Legal compliance itself.** Registration, appointing officers, sending notices and a lawyer's
+  opinion are yours. The Hindi and Tamil wording needs a native reviewer.
+
+And these are limits of this version:
+
+- Models are small: logistic regression and a one-layer neural network. The auditor redoes all the
+  training, so its cost grows with the model.
+- Names in notes can be missed. That is why notes are discarded and never reach training.
+- Each full rebuild spends privacy budget. About seven fit. Rebuild monthly rather than after each
+  withdrawal. The affected parts stay paused until then.
+- On Windows, key files are protected only by your user account. Turn on BitLocker.
+- No outside security review has been done.
+
+## Running a party on another computer
+
+`python -m consenttrace party --help` shows how to start one party alone, and `Run(..., parties=...)` in
+`scenario.py` connects to parties by address and key. Off this computer a TLS certificate is
+required. This has been tested between programs on one computer, not across a real network.
 
 ## Documents
 

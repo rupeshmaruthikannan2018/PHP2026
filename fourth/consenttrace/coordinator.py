@@ -246,7 +246,10 @@ class Coordinator:
         payloads = {str(e["index"]): self.store.get("payload", e["index"]) for e in entries}
         weights = {str(e["index"]): self.weights(e["shard"], e["round"] - 1)
                    for e in entries if e["type"] == "Round"}
-        return self.auditor.inspect(self.contract, entries, payloads, weights)
+        try:
+            return self.auditor.inspect(self.contract, entries, payloads, weights)
+        except Offline as error:
+            raise TrainingError(f"{error}, and nothing is released without an inspection") from error
 
     # --- Release and revocation
 

@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .auditor import Auditor
 from .consent import ConsentError, ConsentManager
 from .coordinator import Offline
 from .crypto import Signer, b64, canonical, sha, unb64, verify_detached
@@ -27,16 +28,21 @@ from .store import Store
 ROLES = {
     "provider": {
         "trainer": {"ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted"},
-        "auditor": {"ping", "open_steps", "evidence", "proof", "batches_of", "step_sizes",
-                    "summary", "custody"},
+        "auditor": {"open_steps"},
+        "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody"},
         "desk": {"identity", "sign_terms", "accept", "ingest", "record_of", "correct", "consent_ids", "purge"},
         "officer": {"sealed_copy"},
     },
     "manager": {
         "trainer": {"ping", "record", "latest", "publish"},
-        "auditor": {"heads", "snapshots", "artefact", "artefacts", "notices", "revoked_at",
-                    "withdrawn_ids", "counts"},
+        "evidence": {"heads", "snapshots", "artefact", "artefacts", "notices", "revoked_at",
+                     "withdrawn_ids", "counts"},
         "desk": {"issue_many", "revoke", "refuse", "add_notice", "publish", "latest"},
+    },
+    "auditor": {
+        "trainer": {"ping", "inspect"},
+        "evidence": {"reports", "done"},
+        "desk": {"sign_terms"},
     },
 }
 ERRORS = {e.__name__: e for e in (ConsentError, ProviderError, ValueError, KeyError)}
@@ -66,7 +72,7 @@ def _unpack(value):
 
 
 class Remote:
-    """Stands in for a Provider or ConsentManager that runs elsewhere."""
+    """Stands in for a party that runs elsewhere."""
 
     def __init__(self, kind, name, url, key, signers, ca=None):
         self.name, self.public = name, key
@@ -164,11 +170,21 @@ def make_party_server(kind, party, peers, host="127.0.0.1", port=0, cert=None, k
     return server
 
 
+def reach_provider(directory, name, key, signer):
+    """The address may change or be wrong. The key comes from the contract the auditor signed."""
+    where = json.loads(Path(directory).read_text(encoding="utf-8"))[name]
+    return Remote("provider", name, where["url"], key, {"auditor": signer}, where.get("ca"))
+
+
 def run_party(args):
     """Entry point of a party's own process."""
     clock = lambda: round(time.time(), 3)  # noqa: E731
     store = Store(args.store)
-    party = (ConsentManager if args.kind == "manager" else Provider)(args.name, store, clock)
+    if args.kind == "auditor":
+        party = Auditor(args.name, store, clock)
+        party.reach = lambda name, key: reach_provider(args.providers, name, key, party.signer)
+    else:
+        party = {"manager": ConsentManager, "provider": Provider}[args.kind](args.name, store, clock)
     peers = json.loads(Path(args.peers).read_text(encoding="utf-8"))
     server = make_party_server(args.kind, party, peers, args.host, args.port, args.cert, args.key)
     print(json.dumps({"name": args.name, "port": server.server_address[1],
@@ -188,12 +204,13 @@ def run_party(args):
 class LocalParty:
     """A party started by us as a separate process on this computer."""
 
-    def __init__(self, kind, name, store, peers, port=0):
+    def __init__(self, kind, name, store, peers, port=0, providers=None):
         root = str(Path(__file__).resolve().parents[1])
         path = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
         self.process = subprocess.Popen(
             [sys.executable, "-m", "consenttrace", "party", "--kind", kind, "--name", name,
-             "--store", str(store), "--peers", str(peers), "--port", str(port), "--follow-parent"],
+             "--store", str(store), "--peers", str(peers), "--port", str(port), "--follow-parent",
+             *(["--providers", str(providers)] if providers else [])],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, "PYTHONPATH": path})
         line = self.process.stdout.readline()
         if not line:

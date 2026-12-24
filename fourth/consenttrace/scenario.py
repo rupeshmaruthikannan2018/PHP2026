@@ -43,6 +43,8 @@ DEFAULTS = {
 NETWORK = {"model": {"kind": "network", "hidden": 6, "seed": "consenttrace"},
            "training": {"learningRate": 1.5}}
 
+KINDS = {"consent-manager": "manager", "data-auditor": "auditor"}
+
 
 class NotPossible(Exception):
     pass
@@ -64,7 +66,6 @@ class Run:
         self.clock = lambda: round(clock(), 3)
         self.stores, self.processes = {}, {}
         self.coordinator = Coordinator(self.spec["consumer"], self._store("consumer"), self.clock)
-        self.auditor = Auditor("data-auditor", self._store("data-auditor"), self.clock)
         self.custodian = Custodian(self._store("retention-officer"), self.clock)
         self.desk = RightsDesk(self._store("rights-desk"), self.clock)
         if separate or parties:
@@ -74,7 +75,8 @@ class Run:
                 "consent-manager", self._store("consent-manager"), self.clock)
             self.providers = [Provider(n, self._store(n), self.clock)
                               for n in self.spec["providers"]]
-            self.auditor.providers = {p.name: p for p in self.providers}
+            self.auditor = Auditor("data-auditor", self._store("data-auditor"), self.clock)
+            self.auditor.reach = lambda name, key: self.provider(name)
             self.coordinator.connect(self.manager, self.providers, self.auditor)
 
     def _store(self, name):
@@ -83,36 +85,42 @@ class Run:
 
     def _join(self, parties):
         store = self._store("operator")
-        signers = {"trainer": self.coordinator.signer, "auditor": self.auditor.signer,
+        signers = {"trainer": self.coordinator.signer, "evidence": role_signer(store, "evidence"),
                    "desk": role_signer(store, "desk"), "officer": role_signer(store, "officer")}
-        self.peers = self.folder / "peers.json"
-        self.peers.write_text(json.dumps({r: s.public for r, s in signers.items()}),
-                              encoding="utf-8")
+        self.peers, self.directory = self.folder / "peers.json", self.folder / "providers.json"
+        peers = {r: s.public for r, s in signers.items()}
         self._where = {}
-        for name in ["consent-manager", *self.spec["providers"]]:
-            kind = "manager" if name == "consent-manager" else "provider"
+        for name in ["data-auditor", "consent-manager", *self.spec["providers"]]:
+            kind = KINDS.get(name, "provider")
+            self.peers.write_text(json.dumps(peers), encoding="utf-8")
             if parties:
                 self._where[name] = (kind, parties[name]["url"], parties[name]["key"],
                                      parties[name].get("ca"))
             else:
                 self.start_party(name)
+            if kind == "auditor":
+                peers["auditor"] = self._where[name][2]  # so providers open records only to it
         self._check_keys()
+        self.directory.write_text(json.dumps(
+            {n: {"url": self._where[n][1], "ca": self._where[n][3]} for n in self.spec["providers"]}),
+            encoding="utf-8")
 
         def reach(name, roles):
             kind, url, key, ca = self._where[name]
             return Remote(kind, name, url, key, {r: signers[r] for r in roles}, ca)
 
         names = self.spec["providers"]
-        self.manager = reach("consent-manager", ("auditor", "desk"))
-        self.providers = [reach(n, ("auditor", "desk", "officer")) for n in names]
-        self.auditor.providers = {n: reach(n, ("auditor",)) for n in names}
+        self.manager = reach("consent-manager", ("evidence", "desk"))
+        self.providers = [reach(n, ("evidence", "desk", "officer")) for n in names]
+        self.auditor = reach("data-auditor", ("trainer", "evidence", "desk"))
         self.coordinator.connect(reach("consent-manager", ("trainer",)),
                                  [reach(n, ("trainer",)) for n in names], self.auditor)
 
     def start_party(self, name):
-        kind = "manager" if name == "consent-manager" else "provider"
+        kind = KINDS.get(name, "provider")
         port = self.processes[name].port if name in self.processes else 0  # keep its address
-        party = LocalParty(kind, name, self.folder / f"{name}.db", self.peers, port)
+        party = LocalParty(kind, name, self.folder / f"{name}.db", self.peers, port,
+                           self.directory if kind == "auditor" else None)
         self.processes[name] = party
         self._where[name] = (kind, party.url, party.key, None)
 
@@ -122,6 +130,7 @@ class Run:
         if contract:
             keys = {p["id"]: p["key"] for p in contract["providers"]}
             keys["consent-manager"] = contract["consentManager"]["key"]
+            keys["data-auditor"] = contract["auditor"]["key"]
             for name, (_, _, key, _) in self._where.items():
                 if keys[name] != key:
                     raise NotPossible(f"{name} no longer has the key in the contract")
@@ -168,7 +177,7 @@ class Run:
             "consumer": {"id": s["consumer"], "key": self.coordinator.signer.public},
             "providers": [p.identity() for p in self.providers],
             "consentManager": {"id": "consent-manager", "key": self.manager.public},
-            "auditor": {"id": self.auditor.name, "key": self.auditor.signer.public},
+            "auditor": {"id": self.auditor.name, "key": self.auditor.public},
             "features": s["features"], "label": s["label"], "consentFields": sorted(fields),
             **parts,
         }
@@ -186,10 +195,9 @@ class Run:
         return origin
 
     def _sign(self, terms):
-        contract = sign_contract(terms, {self.spec["consumer"]: self.coordinator.signer,
-                                         self.auditor.name: self.auditor.signer})
-        for provider in self.providers:
-            contract["signatures"][provider.name] = provider.sign_terms(terms)
+        contract = sign_contract(terms, {self.spec["consumer"]: self.coordinator.signer})
+        for party in [self.auditor, *self.providers]:
+            contract["signatures"][party.name] = party.sign_terms(terms)
         return contract
 
     def notice(self, provider, language):

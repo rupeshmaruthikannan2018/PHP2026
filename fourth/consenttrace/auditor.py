@@ -26,7 +26,22 @@ class Auditor:
             key = Signer().private_bytes.hex()
             store.put("meta", "key", key)
         self.signer = Signer(bytes.fromhex(key))
-        self.providers = {}
+        self.reach = None  # reach(provider name, its key in the contract) connects to it
+
+    @property
+    def public(self):
+        return self.signer.public
+
+    def ping(self):
+        return True
+
+    def sign_terms(self, terms):
+        if terms["auditor"] != {"id": self.name, "key": self.public}:
+            raise ValueError("these terms do not name this auditor")
+        if self.store.get("meta", "contract"):
+            raise ValueError("this auditor already has a contract")
+        self.store.put("meta", "contract", digest(terms))
+        return self.signer.sign_detached(terms)
 
     def reports(self):
         return list(self.store.all("report").values())
@@ -43,12 +58,15 @@ class Auditor:
 
         `payloads` maps an entry index to its masked updates, `weights` to its input weights.
         """
+        if contract_hash(contract) != self.store.get("meta", "contract"):
+            raise ValueError("this is not the contract the auditor signed")
+        keys = {p["id"]: p["key"] for p in contract["providers"]}
         done, todo = self.done(), {}
         for e in entries:
             for r in e["receipts"]:
                 if done.get(r["provider"], {}).get(step_key(e)) != r["update"]:
                     todo.setdefault(r["provider"], []).append((e, r))
-        opened = {n: self.providers[n].open_steps([step_key(e) for e, _ in work])
+        opened = {n: self.reach(n, keys[n]).open_steps([step_key(e) for e, _ in work])
                   for n, work in todo.items()}
         problems = []
         for name, work in todo.items():

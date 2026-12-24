@@ -3,109 +3,116 @@
  "intake": {
   "hospital-a": {
    "received": 2625,
-   "admitted": 2184,
+   "admitted": 2194,
    "refused": {
-    "quarantined": 29,
-    "fields": 68,
-    "no consent": 107,
-    "revoked": 64,
-    "purpose": 106,
-    "expired": 67
+    "purpose": 115,
+    "no consent": 101,
+    "revoked": 62,
+    "expired": 44,
+    "fields": 82,
+    "quarantined": 27
    },
    "masked": {
-    "DATE": 441,
-    "NAME": 1790,
-    "EMAIL": 430,
-    "PHONE": 893,
-    "UPI": 428,
-    "AADHAAR": 891,
-    "ADDRESS": 422
+    "DATE": 416,
+    "NAME": 1720,
+    "UPI": 461,
+    "AADHAAR": 901,
+    "EMAIL": 463,
+    "PHONE": 903,
+    "ADDRESS": 414
    }
   },
   "hospital-b": {
    "received": 2625,
-   "admitted": 2216,
+   "admitted": 2205,
    "refused": {
-    "fields": 80,
-    "no consent": 89,
-    "revoked": 62,
-    "expired": 50,
-    "purpose": 111,
-    "quarantined": 17
+    "no consent": 117,
+    "fields": 84,
+    "expired": 63,
+    "quarantined": 21,
+    "purpose": 91,
+    "revoked": 44
    },
    "masked": {
-    "EMAIL": 417,
-    "PHONE": 885,
-    "NAME": 1813,
-    "AADHAAR": 923,
-    "UPI": 455,
-    "ADDRESS": 430,
-    "DATE": 446
+    "UPI": 416,
+    "AADHAAR": 869,
+    "EMAIL": 441,
+    "PHONE": 894,
+    "ADDRESS": 452,
+    "NAME": 1835,
+    "DATE": 443
    }
   },
   "hospital-c": {
    "received": 2624,
-   "admitted": 2215,
+   "admitted": 2231,
    "refused": {
-    "purpose": 100,
-    "revoked": 63,
-    "quarantined": 20,
-    "fields": 86,
-    "no consent": 98,
-    "expired": 42
+    "expired": 55,
+    "purpose": 86,
+    "no consent": 104,
+    "fields": 77,
+    "quarantined": 30,
+    "revoked": 41
    },
    "masked": {
-    "DATE": 444,
-    "NAME": 1825,
-    "EMAIL": 452,
-    "PHONE": 924,
-    "UPI": 414,
-    "AADHAAR": 886,
-    "ADDRESS": 433
+    "UPI": 434,
+    "AADHAAR": 874,
+    "DATE": 458,
+    "NAME": 1863,
+    "PHONE": 880,
+    "EMAIL": 440,
+    "ADDRESS": 459
    }
   }
  },
- "trainSeconds": 4.0,
+ "trainSeconds": 6.4,
+ "releaseSeconds, with the auditor redoing everything": 3.1,
+ "groups": {
+  "sex: F": 0.8211,
+  "sex: M": 0.8134,
+  "age: 75 and over": 0.7227,
+  "age: under 75": 0.7279
+ },
  "people": {
-  "train": 5292,
-  "test": 1323
+  "train": 5267,
+  "test": 1363
  },
  "auc": {
-  "pooled, no privacy": 0.8743766578249337,
-  "federated, private, 4 shards": 0.8737813144709696,
-  "trained on synthetic rows": 0.8479958738579428
+  "pooled, no privacy": 0.8165537890068367,
+  "federated, private, 4 shards": 0.8160360995031248,
+  "trained on synthetic rows": 0.8060452257820047
  },
  "epsilon": {
   "model users": 0.9763567800174506,
   "receipt readers": 4.948040836819822
  },
  "audit": {
-  "seconds": 1.7,
+  "seconds": 1.6,
   "batches": 723,
-  "traced": 37017
+  "traced": 36980
  },
  "one withdrawal": {
-  "seconds": 1.5,
+  "seconds": 3.0,
   "rebuilt": {
-   "0": 59
+   "0": 57
   },
-  "share of training redone": 0.24583333333333332,
-  "auc after": 0.8755142941349838,
-  "epsilon after": 1.4027855969380383
+  "share of training redone": 0.2375,
+  "auc after": 0.8167005566496416,
+  "epsilon after": 1.3938101577954192
  },
  "one percent withdraw together": {
   "people": 66,
-  "seconds": 4.8,
+  "seconds": 8.9,
   "rebuilt": {
    "0": 60,
-   "1": 60,
-   "2": 60,
-   "3": 59
+   "1": 59,
+   "2": 59,
+   "3": 60
   },
   "retired": [],
   "synthetic": "replaced",
-  "epsilon after": 1.7449190195345254,
-  "auc after": 0.866875921013852
+  "epsilon after": 1.7374227772985293,
+  "auc after": 0.8158332933057943
  },
  "epsilon by full rebuilds": {
   "0": 0.98,
@@ -116,7 +123,7 @@
   "16": 4.58
  },
  "noise reuse": {
-  "mean cosine to the true gradient, same noise": 0.9999999999999986,
-  "mean cosine to the true gradient, fresh noise": 0.03877512483900354
+  "mean cosine to the true gradient, same noise": 0.9999996255599849,
+  "mean cosine to the true gradient, fresh noise": 0.09091802746049599
  }
 }
