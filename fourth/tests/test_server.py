@@ -154,4 +154,28 @@ def test_withdrawal_counts_even_if_a_provider_is_offline(client):
 def test_consent_form_is_in_the_persons_language(client):
     call, _ = client
     words = call("/api/state?run=health")[1]["languages"]
-    assert {len(v) for v in words.values()} == {5} and len({v["yes"] for v in words.values()}) == 3
+    assert {len(v) for v in words.values()} == {10} and len({v["yes"] for v in words.values()}) == 3
+
+
+def test_choices_renewal_and_proof_of_removal(client):
+    call, run = client
+    _, _, consent_id = someone_trained(run)
+    state = call("/api/state?run=health")[1]
+    assert state["plan"] is None and state["useLimits"] == [2, 5] and state["endingSoon"]
+    listed = call("/api/consents?run=health&only=ending")[1]
+    assert listed["total"] == state["endingSoon"]
+    assert call(f"/api/person?run=health&id={listed['items'][0]['consentId']}")[1]["endsSoon"]
+    renew = {"run": "health", "id": consent_id, "language": "en", "synthetic": True}
+    assert call("/api/renew", {**renew, "maxUses": 7})[0] == 409
+    new = call("/api/renew", {**renew, "maxUses": 5})[1]["consentId"]
+    who = call(f"/api/person?run=health&id={new}")[1]
+    assert who["check"]["ok"] and who["receipt"]["consent"]["permission"]["maxUses"] == 5
+    assert call(f"/api/standard?run=health&id={new}")[1]["dct:identifier"] == new
+    call("/api/request", {"run": "health", "kind": "erasure", "id": new})
+    assert call("/api/state?run=health")[1]["plan"]["steps"] > 0
+    assert call("/api/removal", {"run": "health", "id": new})[0] == 409
+    call("/api/rebuild", {"run": "health"})
+    assert call("/api/removal", {"run": "health", "id": new})[0] == 200
+    who = call(f"/api/person?run=health&id={new}")[1]
+    assert who["check"]["ok"] and who["receipt"]["removal"]
+    assert call("/api/state?run=health")[1]["before"]

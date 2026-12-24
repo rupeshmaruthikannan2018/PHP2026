@@ -67,6 +67,17 @@ python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json
 7. **Evidence.** The checker recomputes the model from the signed updates, ties every batch to its
    consents, and checks each against the withdrawal list in force at that moment.
 
+## What a person can do
+
+On their own page a person can:
+
+- **Set a limit**, such as at most 2 or 5 training steps. It counts every rebuild too.
+- **Say no to synthetic data** while still allowing training.
+- **Renew or change the consent.** The notice is shown again, and a reminder appears for the last 30 days.
+- **Withdraw**, and then **get a proof of removal** that the auditor signs once the model is rebuilt.
+- **Download a receipt** that `verify.py` checks offline, or a record in a standard format.
+- See the record, correct it, and send a grievance with a reference number.
+
 The consent manager, the auditor and each provider run as separate programs with their own keys and
 storage, and calls between them are signed.
 If one provider goes offline, training continues with the rest. If consents are withdrawn while a
@@ -74,8 +85,9 @@ provider is unreachable, the whole model pauses, because nobody can say which pa
 
 ## Legal duties it covers
 
-The dashboard has four pages: Overview, People, Duties and Proof. Under Proof, Rules shows each rule, what the program does, and what is left to you. It downloads as a
-report with a draft impact assessment. Duties handles requests and breaches: it finds who is
+The dashboard has four pages: Overview, People, Duties and Proof. Under Proof, Rules shows each rule,
+what the program does, and what is left to you. It downloads as a report with a draft impact
+assessment. Duties handles requests and breaches: it finds who is
 affected, drafts the notices and tracks the 6-hour, 72-hour and 90-day deadlines. It sends nothing.
 
 Two choices to know about:
@@ -92,7 +104,9 @@ Two choices to know about:
 Software alone cannot close these:
 
 - **A provider and the auditor working together** could still certify a false step. The auditor must
-  be independent. A provider that never declares a record can also leave that person out. A provider's own staff can also read its data, which only secure hardware prevents.
+  be independent. A provider that
+  never declares a record can also leave that person out. A provider's own staff can also read its
+  data, which only secure hardware prevents.
 - **Truth at the source.** The program proves what was recorded. It cannot tell whether the person
   who ticked the box was really that person, or whether a hospital entered the right value. A real
   service needs a login or e-signature. In the demo all people and consents are invented.
@@ -102,6 +116,8 @@ Software alone cannot close these:
 
 And these are limits of this version:
 
+- The program shows reminders on the person's page. It does not send SMS or email.
+- A proof of removal covers the model released here, not copies someone took earlier.
 - Models are small: logistic regression and a one-layer neural network. The auditor redoes all the
   training, so its cost grows with the model.
 - Names in notes can be missed. That is why notes are discarded and never reach training.

@@ -257,7 +257,7 @@ def check_audit(b, trust=None):
 
     report.section("Every person in every batch had a live, matching consent")
     leaf_hashes = {(p, u): leaf_hash(leaf) for p, t in b["leaves"].items() for u, leaf in t.items()}
-    seen, participation, traced = set(), {}, 0
+    seen, participation, traced, choices = set(), {}, 0, []
     for e in steps:
         synthetic = e["type"] == "Synthetic"
         key = f"synthetic/{e['run']}" if synthetic else f"{e['shard']}/{e['round']}/{e['gen']}"
@@ -300,10 +300,28 @@ def check_audit(b, trust=None):
                     why = "was already revoked"
                 report.test(why is None, f"{where}: consent {leaf['consentId'][:12]} {why}")
                 if not synthetic:
+                    choices.append((where, r["provider"], c, r["at"]))
                     report.test(shard_of(contract["id"], u, training["shards"]) == e["shard"],
                                 f"{where}: person {u[:12]} is in the wrong shard")
                     participation[r["provider"], u] = participation.get((r["provider"], u), 0) + 1
     report.traced = traced
+
+    report.section("Each person's own use limit and latest choice were kept")
+    newest, count = {}, {}
+    for c in b["consents"].values():
+        newest.setdefault(c["principal"]["ref"], []).append(c)
+    for versions in newest.values():
+        versions.sort(key=lambda c: c["createdAt"])
+        report.test(all(new["replaces"] == old["consentId"] for old, new in zip(versions, versions[1:])),
+                    f"the versions of consent {versions[-1]['consentId'][:12]} do not follow each other")
+    for where, provider, c, at in choices:
+        unit, limit = c["principal"]["ref"], c["permission"]["maxUses"]
+        report.test(limit is None or count.get(unit, 0) < limit,
+                    f"{where}: consent {c['consentId'][:12]} allows only {limit} training steps")
+        count[unit] = count.get(unit, 0) + 1
+        later = [v for v in newest[unit] if v["createdAt"] > c["createdAt"]]
+        report.test(not later or at <= later[0]["createdAt"] + contract["consent"]["clockSkewSeconds"],
+                    f"{where}: consent {c['consentId'][:12]} had been replaced")
 
     report.section("Model weights follow from the logged updates and nothing else")
     start = starting_weights(contract)
@@ -383,8 +401,10 @@ def check_audit(b, trust=None):
         for p, table in b["batches"].items():
             for i in table.get(key, []):
                 c = b["consents"].get(b["leaves"][p].get(i, {}).get("consentId"))
-                bad += c is None or revoked(now, c["statusIndex"])
-        report.test(not bad, f"step {key} used {bad} since-revoked consent(s) and is still in use")
+                bad += c is None or revoked(now, c["statusIndex"]) or (
+                    key.startswith("synthetic/")
+                    and "synthetic" not in newest[c["principal"]["ref"]][-1]["permission"]["uses"])
+        report.test(not bad, f"step {key} used {bad} since-ended consent(s) and is still in use")
 
     report.section("An independent auditor redid every step in use")
     correct = {}
@@ -419,12 +439,19 @@ def check_audit(b, trust=None):
 def check_person(b, trust=None):
     """Check one person's receipt without learning about anyone else."""
     report = Report()
-    contract, consent = b["contract"], b["consent"]
+    contract, consent, versions = b["contract"], b["consent"], b["versions"]
     chash = check_contract(contract, b["keys"], trust, report)
     keys = {p["id"]: p["key"] for p in contract["providers"]}
-    report.section("The consent is genuine")
-    report.test(signed_by(contract["consentManager"]["key"], consent), "bad consent signature")
+    report.section("The consent is genuine, and so is every earlier version")
+    report.test(bool(versions) and versions[-1] == consent, "the versions do not end with this consent")
+    for i, v in enumerate(versions):
+        report.test(signed_by(contract["consentManager"]["key"], v)
+                    and v["principal"]["ref"] == consent["principal"]["ref"]
+                    and v["replaces"] == (versions[i - 1]["consentId"] if i else None),
+                    f"consent {v['consentId'][:12]} does not hold")
     report.test(digest(b["notice"]) == consent["notice"]["hash"], "this is not the notice shown")
+    by_hash, trained = {digest(v): i for i, v in enumerate(versions)}, 0
+    skew = contract["consent"]["clockSkewSeconds"]
     report.section("Each listed batch really contains this consent")
     for use in b["uses"]:
         r, leaf, value = use["receipt"], use["leaf"], leaf_hash(use["leaf"])
@@ -432,17 +459,36 @@ def check_person(b, trust=None):
             other = bytes.fromhex(other)
             value = node(value, other) if side == "R" else node(other, value)
         report.test(signed_by(keys.get(r["provider"], ""), r) and r["contract"] == chash
-                    and value.hex() == r["batchRoot"] and leaf["consentHash"] == digest(consent)
+                    and value.hex() == r["batchRoot"] and leaf["consentHash"] in by_hash
                     and leaf["unit"] == consent["principal"]["ref"],
                     f"step {use['step']} does not hold")
         report.test(b["revokedAt"] is None
-                    or r["at"] <= b["revokedAt"] + contract["consent"]["clockSkewSeconds"],
+                    or r["at"] <= b["revokedAt"] + skew,
                     f"step {use['step']} ran after the consent was withdrawn")
+        i = by_hash.get(leaf["consentHash"])
+        if i is None:
+            continue
+        report.test(i + 1 == len(versions) or r["at"] <= versions[i + 1]["createdAt"] + skew,
+                    f"step {use['step']} used a consent that had been replaced")
+        if r["type"] == "BatchReceipt":
+            limit = versions[i]["permission"]["maxUses"]
+            report.test(limit is None or trained < limit,
+                        f"step {use['step']} went over the limit of {limit} training steps")
+            trained += 1
     if b["revokedAt"] is not None:
         report.section("After withdrawal, the data is out of use and out of the current model")
         report.test(b["custody"]["state"] != "in use", "the provider still uses the record")
         report.test(not any(u["inCurrentModel"] for u in b["uses"]),
                     "the current model still depends on this consent")
+    if b["removal"]:
+        report.section("The auditor signed that this person is not in the released model")
+        proof = b["removal"]
+        report.test(signed_by(contract["auditor"]["key"], proof)
+                    and proof["type"] == "RemovalCertificate" and proof["contract"] == chash
+                    and proof["consentId"] == consent["consentId"]
+                    and proof["person"] == consent["principal"]["ref"]
+                    and b["revokedAt"] is not None and proof["at"] >= b["revokedAt"] - skew,
+                    "the proof of removal does not hold")
     return report
 
 
@@ -457,9 +503,9 @@ def load(path):
 
 def check(bundle, trust=None):
     try:
-        if bundle.get("format") == "consenttrace-person/2":
+        if bundle.get("format") == "consenttrace-person/3":
             return check_person(bundle, trust)
-        if bundle.get("format") == "consenttrace-audit/2":
+        if bundle.get("format") == "consenttrace-audit/3":
             return check_audit(bundle, trust)
         problem = "unknown file format"
     except (KeyError, TypeError, ValueError, AttributeError, IndexError, struct.error) as error:

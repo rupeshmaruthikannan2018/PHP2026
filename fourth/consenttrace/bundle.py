@@ -28,10 +28,10 @@ def audit_bundle(run):
     parts = {p.name: p.evidence(steps) for p in run.providers}
     used = sorted({leaf["consentId"] for part in parts.values()
                    for leaf in part["leaves"].values()})
-    heads, consents = manager.heads(), manager.artefacts(used)
+    heads, consents = manager.heads(), manager.versions(used)
     shown = {c["notice"]["hash"] for c in consents.values()}
     return {
-        "format": "consenttrace-audit/2",
+        "format": "consenttrace-audit/3",
         "contract": coordinator.contract,
         "keys": trust_file(run),
         "heads": heads,
@@ -50,7 +50,8 @@ def audit_bundle(run):
 def personal_receipt(run, consent_id):
     """What one person can check alone: their batches, with no one else's identifiers."""
     coordinator, manager = run.coordinator, run.manager
-    artefact = manager.artefact(consent_id)
+    versions = manager.history(consent_id)
+    artefact = versions[-1] if versions else None
     provider = coordinator.providers.get(artefact["dataProvider"]) if artefact else None
     if provider is None:
         return None
@@ -69,10 +70,11 @@ def personal_receipt(run, consent_id):
             uses.append({"step": step_key(entry), "inCurrentModel": step_key(entry) in live,
                          "leaf": leaf, "proof": proof, "receipt": receipt})
     return {
-        "format": "consenttrace-person/2", "contract": coordinator.contract,
+        "format": "consenttrace-person/3", "contract": coordinator.contract,
         "keys": trust_file(run), "consent": artefact,
         "notice": manager.notices().get(artefact["notice"]["hash"]),
-        "revokedAt": manager.revoked_at(consent_id),
+        "versions": versions, "removal": run.auditor.certificate(artefact["consentId"]),
+        "revokedAt": manager.revoked_at(artefact["consentId"]),
         "custody": provider.custody(unit), "latestHead": digest(head), "uses": uses,
     }
 

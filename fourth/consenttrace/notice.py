@@ -21,7 +21,10 @@ TEXT = {
         "board": "If we do not resolve your grievance, you can complain to the Data Protection "
                  "Board of India: dpbi.gov.in",
         "form": {"adult": "I am 18 or older", "yes": "Give consent", "no": "No, I do not agree",
-                 "agree": "I have read the notice and agree to this use of my data"},
+                 "agree": "I have read the notice and agree to this use of my data",
+                 "limit": "How many training steps may use my record?", "most": "At most {n}",
+                 "any": "No limit", "synthetic": "Also use it to make synthetic (invented) data",
+                 "ends": "Your consent ends on {date}. If you do nothing, we stop using your data then."},
     },
     "hi": {
         "name": "हिन्दी", "title": "क्या हम AI मॉडल के प्रशिक्षण के लिए आपके डेटा का उपयोग कर सकते हैं?",
@@ -38,7 +41,11 @@ TEXT = {
         "contact": "प्रश्न: {contact}",
         "board": "यदि हम आपकी शिकायत हल न करें, तो आप भारतीय डेटा संरक्षण बोर्ड से शिकायत कर सकते हैं: dpbi.gov.in",
         "form": {"adult": "मेरी आयु 18 वर्ष या अधिक है", "yes": "सहमति दें", "no": "नहीं, मैं सहमत नहीं हूँ",
-                 "agree": "मैंने सूचना पढ़ ली है और अपने डेटा के इस उपयोग से सहमत हूँ"},
+                 "agree": "मैंने सूचना पढ़ ली है और अपने डेटा के इस उपयोग से सहमत हूँ",
+                 "limit": "मेरे रिकॉर्ड का उपयोग कितने प्रशिक्षण चरणों में हो सकता है?", "most": "अधिकतम {n}",
+                 "any": "कोई सीमा नहीं", "synthetic": "इससे कृत्रिम (बनावटी) डेटा भी बनाया जा सकता है",
+                 "ends": "आपकी सहमति {date} को समाप्त हो रही है। यदि आप कुछ नहीं करते, तो हम तब आपके डेटा का उपयोग "
+                         "बंद कर देंगे।"},
     },
     "ta": {
         "name": "தமிழ்", "title": "AI மாதிரியைப் பயிற்றுவிக்க உங்கள் தரவைப் பயன்படுத்தலாமா?",
@@ -59,7 +66,11 @@ TEXT = {
                  "dpbi.gov.in",
         "form": {"adult": "எனக்கு 18 வயது அல்லது அதற்கு மேல்", "yes": "ஒப்புதல் அளிக்கிறேன்",
                  "no": "இல்லை, நான் ஒப்புக்கொள்ளவில்லை",
-                 "agree": "அறிவிப்பைப் படித்தேன், என் தரவை இவ்வாறு பயன்படுத்த ஒப்புக்கொள்கிறேன்"},
+                 "agree": "அறிவிப்பைப் படித்தேன், என் தரவை இவ்வாறு பயன்படுத்த ஒப்புக்கொள்கிறேன்",
+                 "limit": "எத்தனை பயிற்சிப் படிகள் என் பதிவைப் பயன்படுத்தலாம்?", "most": "அதிகபட்சம் {n}",
+                 "any": "வரம்பு இல்லை", "synthetic": "செயற்கைத் தரவு உருவாக்கவும் இதைப் பயன்படுத்தலாம்",
+                 "ends": "உங்கள் ஒப்புதல் {date} அன்று முடிகிறது. நீங்கள் எதுவும் செய்யாவிட்டால், அப்போது உங்கள் "
+                         "தரவைப் பயன்படுத்துவதை நிறுத்துவோம்."},
     },
 }
 ORDER = ("who", "how", "keep", "none", "rights", "contact", "board")

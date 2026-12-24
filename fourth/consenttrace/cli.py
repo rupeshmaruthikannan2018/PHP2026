@@ -10,11 +10,18 @@ from pathlib import Path
 from . import bundle, compliance, verify
 from .demo_data import SCENARIOS
 from .remote import run_party
-from .scenario import NETWORK, Run
+from .scenario import CONTRACT_VERSION, NETWORK, Run
 
 
 def build(folder, name, limit=None, separate=False, network=False):
     run = Run(folder, name, separate=separate)
+    contract = run.coordinator.contract
+    if contract and contract["version"] != CONTRACT_VERSION:
+        run.close()  # made by an earlier ConsentTrace: keep it, and start a new one
+        old = Path(folder) / f"{name}-old-{time.strftime('%Y%m%d-%H%M%S')}"
+        (Path(folder) / name).rename(old)
+        print(f"[{name}] the data of an earlier version was moved to {old}", flush=True)
+        run = Run(folder, name, separate=separate)
     if run.ready:
         return run
     if run.coordinator.log:

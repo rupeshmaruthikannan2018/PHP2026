@@ -157,7 +157,7 @@ const $ = id => document.getElementById(id), view = $("view"), runBox = $("run")
 const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof" };
 let S = null, run = sessionStorage.getItem("run") || "", page = "overview", sub = "", held = {};
 const fresh = () => ({ picked: null, person: null, found: null, notice: null, duties: null, rules: null, report: null,
-  drills: null, query: "", onlyGone: false, lang: "en", at: "", sure: false, open: new Set() });
+  drills: null, query: "", only: "", lang: "en", at: "", renewal: null, sure: false, open: new Set() });
 held = fresh();
 
 function h(tag, attrs, ...kids) {
@@ -226,7 +226,7 @@ function hero() {
     const some = off.length < parts.length;
     return card(true, S.shards.some(s => s.cells.some(c => c.bad)) ? "Someone withdrew their consent" : "Part of the model is paused",
       `${plural(off.length, "part")} of the model ${off.length > 1 ? "are" : "is"} paused. ` +
-      (some ? "The rest still works." : "No model is in use.") + (S.rebuildBy ? ` Rebuild by ${day(S.rebuildBy)}.` : ""),
+      (some ? "The rest still works. " : "No model is in use. ") + planText(),
       button("", "Rebuild without them", "Rebuilding…", async () => {
         const r = await api("/api/rebuild", {}, {}), done = Object.keys(r.rebuilt).length;
         changed(); await reload(); draw();
@@ -237,6 +237,14 @@ function hero() {
   return card(false, "Every batch has live consent", dropped ? `${dropped} of ${S.shards.length} parts were dropped when the privacy limit was reached.` :
     `Checked against the withdrawal list signed ${when(S.list.at)}.`,
     button("", "Try a withdrawal", "Withdrawing…", async () => { const r = await api("/api/try", {}, {}); changed(); await reload(); draw(); say(r.said); }));
+}
+const share = eps => Math.round(100 * eps / S.contract.privacy.epsilonCap);
+function planText() {
+  const p = S.plan;
+  if (!p) return "";
+  return (p.steps ? `A rebuild repeats ${plural(p.steps, "step")} and takes the privacy limit from ${share(S.epsilon)}% to ${share(p.epsilonAfter)}%. ` : "") +
+    (p.drops.length ? `${plural(p.drops.length, "part")} would be dropped, because the privacy limit does not allow more. ` : "") +
+    (S.rebuildBy ? `You can wait until ${day(S.rebuildBy)} to combine several withdrawals.` : "");
 }
 function journey() {
   const refusedWords = { "no consent": "No consent", purpose: "Consent for another purpose", fields: "Consent misses a field",
@@ -302,7 +310,10 @@ function quality() {
   return h("div", { class: "three" },
     h("section", {}, h("h2", {}, "Accuracy"), h("div", { class: "big" }, r.auc == null ? "–" : `${Math.round(100 * r.auc)}%`),
       muted("Shown two people, one with the outcome and one without, the model gives the right one a higher risk this often. Guessing gets 50%."),
-      h("p", { class: "small muted" }, S.synthetic ? "Synthetic data is also ready to use." : "Synthetic data is withdrawn until the rebuild.")),
+      S.before && S.before.auc != null && h("p", { class: "small" }, `Before the last rebuild it was ${Math.round(100 * S.before.auc)}%.`),
+      h("p", { class: "small muted" }, S.synthetic ? "Synthetic data is also ready to use." : "Synthetic data is out of use, because someone in it ended that use."),
+      !S.synthetic && S.shards.every(s => s.retired || s.inUse) && button("plain", "Make it again", "Making…", async () => {
+        await api("/api/rebuild", {}, {}); changed(); await reload(); draw(); say(S.synthetic ? "New synthetic data is ready." : "The privacy limit does not allow another set."); })),
     h("section", {}, h("h2", {}, "Privacy limit"), h("div", { class: "big" }, `${Math.round(used)}% used`),
       h("div", { class: "meter", role: "meter", "aria-valuenow": Math.round(used), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Privacy limit used" }, h("i", { style: `width:${used}%` })),
       muted("Noise hides each person. Every rebuild uses more of the limit. At 100%, parts are dropped instead."),
@@ -323,7 +334,7 @@ const overview = () => [hero(), journey(), batchMap(), quality(), programs(),
 
 // ---- People
 async function search() {
-  held.found = await api("/api/consents", { q: held.query.trim().toLowerCase(), only: held.onlyGone ? "withdrawn" : "" });
+  held.found = await api("/api/consents", { q: held.query.trim().toLowerCase(), only: held.only });
 }
 const tabs = items => h("div", { class: "tabs" }, items.map(([to, name]) =>
   h("a", { href: "#/" + to, "aria-current": to === (sub ? `${page}/${sub}` : page) && "page" }, name)));
@@ -336,8 +347,8 @@ function people() {
   return [peopleTabs(), h("section", {}, h("h2", {}, "Find a person"),
     muted("People are listed by consent ID. Their names are not stored."),
     h("div", { class: "row", style: "margin:14px 0" }, box, h("button", { class: "act", onclick: go }, "Find"),
-      h("label", { class: "row" }, h("input", { type: "checkbox", checked: held.onlyGone,
-        onchange: e => { held.onlyGone = e.target.checked; go(); } }), "Withdrawn only")),
+      h("select", { "aria-label": "Show", onchange: e => { held.only = e.target.value; go(); } },
+        [["", "Everyone"], ["ending", "Ends within 30 days"], ["withdrawn", "Withdrawn"]].map(([k, v]) => h("option", { value: k, selected: held.only === k }, v)))),
     f.total ? consentTable(f.items) : muted("No consent matches."),
     f.total > f.items.length && h("p", { class: "muted small", style: "margin-top:12px" }, `Showing ${f.items.length} of ${n(f.total)}. Type more of the ID to narrow it down.`))];
 }
@@ -354,28 +365,37 @@ function personPage() {
     const r = await api("/api/request", {}, { kind, id: c.consentId, ...extra() }); changed(); held.found = null;
     await show(); say(done || r.answer);
   };
+  const max = c.permission.maxUses, trained = r.uses.filter(u => u.receipt.type === "BatchReceipt").length;
+  const words = S.languages[r.notice.language];
   const box = h("textarea", { "aria-label": "Your message", placeholder: "Your complaint, or the name and contact of someone who may act for you" });
   const state = gone ? "Withdrawn" : where.state === "in use" ? "Live" : "Ended";
   return [h("p", { style: "margin:22px 0 0" }, link("people", "← All people")),
     h("section", {}, h("div", { class: "row apart" }, h("div", {}, h("h2", {}, `Consent ${short(c.consentId)}`),
         h("p", { class: "muted", style: "margin:0" }, gone ? `Withdrawn ${when(r.revokedAt)}` : `Until ${day(c.permission.expiresAt)}`)),
       h("span", { class: "tag" + (state === "Live" ? "" : " gone") }, state)),
+    held.person.endsSoon && h("div", { class: "notice", style: "padding-bottom:18px", lang: r.notice.language }, words.ends.replace("{date}", day(c.permission.expiresAt))),
     !gone && (held.sure ? h("div", { class: "ask" }, h("b", {}, "Withdraw this consent?"),
         h("p", {}, live ? "The record leaves training now, and the model part that used it pauses until it is rebuilt." : "The record leaves training now."),
         h("div", { class: "row" }, button("danger", "Yes, withdraw", "Withdrawing…", ask("erasure", () => ({}))),
           h("button", { class: "plain", onclick: () => { held.sure = false; draw(); } }, "Keep it"))) :
       h("p", { style: "margin-top:14px" }, h("button", { class: "danger", onclick: () => { held.sure = true; draw(); } }, "Withdraw consent"))),
+    held.renewal && fold("renew", "Renew, or change what is allowed", renewal(c)),
     gone && live > 0 && h("div", { class: "ask" }, "The model part that used this record is paused. ", link("overview", "Rebuild it without this person"), "."),
     h("h3", {}, "How the data was used"),
     h("dl", { class: "pair" }, h("dt", {}, "Purpose"), h("dd", {}, S.contract.purpose.text),
-      h("dt", {}, "Training steps"), h("dd", {}, r.uses.length ? `${r.uses.length}, of which ${live} are behind today's model or synthetic data` : "None yet"),
+      h("dt", {}, "Training steps"), h("dd", {}, max ? h("b", {}, `${trained} of at most ${max}`) : `${trained}, no limit set`),
+      h("dt", {}, "Synthetic data"), h("dd", {}, c.permission.uses.includes("synthetic") ? "Allowed" : "Not allowed"),
+      h("dt", {}, "In today's model"), h("dd", {}, live ? "Yes" : "No"),
       h("dt", {}, "Record now"), h("dd", {}, where.state === "in use" ? `Encrypted at ${c.dataProvider}` :
         where.state === "sealed" ? `Sealed until ${day(where.until)} because the law requires it, then deleted` : "Deleted"),
       own.sharedWith.map(x => [h("dt", {}, `Seen by ${x.who}`), h("dd", {}, x.what)]),
       h("dt", {}, "Notice shown"), h("dd", { lang: r.notice.language }, r.notice.title)),
     h("p", { class: check.ok ? "ok-t" : live && gone ? "muted" : "bad-t" }, check.ok ? "✓ This person's receipt checks out" :
       live && gone ? "The receipt will check out after the rebuild" : "✕ " + check.checks.flatMap(x => x.problems)[0]),
-    button("plain", "Download receipt", "Preparing…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json"))),
+    h("div", { class: "row" }, button("plain", "Download receipt", "Preparing…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json")),
+      button("plain", "Download in standard format", "Preparing…", async () =>
+        save(new Blob([JSON.stringify(await api("/api/standard", { id: c.consentId }), null, 1)], { type: "application/ld+json" }), "consent-record.jsonld")))),
+  gone && !live && removal(r),
   own.record && h("section", {}, h("h2", {}, "The record"),
     h("dl", { class: "pair" }, fields().map(f => [h("dt", {}, f.meaning || f.name), h("dd", {}, shown(f, own.record[f.name]))])),
     fold("fix", "Correct a mistake", correction(ask))),
@@ -384,6 +404,33 @@ function personPage() {
       button("act", "Send grievance", "Sending…", ask("grievance", () => ({ text: box.value }), "Grievance sent.")),
       button("plain", "Name this person", "Sending…", ask("nomination", () => ({ text: box.value }), "Request sent."))),
     own.requests.length > 0 && [h("h3", {}, "Requests so far"), requestList(own.requests)])];
+}
+function removal(r) {
+  const p = r.removal, current = p && p.release === S.release.index;
+  return h("section", {}, h("h2", {}, "Proof of removal"),
+    current ? [h("p", { class: "ok-t" }, "✓ The auditor signed that this person is not in today's model"),
+        muted(`It followed all ${n(p.stepsChecked)} steps behind the model and read each list of people. Signed ${when(p.at)}. The proof is inside the receipt, so anyone can check it.`)] :
+      [muted("The independent auditor follows every step behind today's model and signs that this person is in none of them."),
+        button("act", "Get proof of removal", "The auditor is checking…", async () => { await api("/api/removal", {}, { id: r.consent.consentId }); await show(); })]);
+}
+// The two choices a person has besides yes and no. `read` gives them back for the request.
+function choices(lang, max, synthetic) {
+  const words = S.languages[lang], tick = h("input", { type: "checkbox", checked: synthetic });
+  const pick = h("select", { "aria-label": "Use limit", style: "width:100%;max-width:320px" }, S.useLimits.map(k => h("option", { value: k, selected: max === k }, words.most.replace("{n}", k))),
+    h("option", { value: "", selected: !max }, words.any));
+  return { view: h("div", { lang }, h("label", { style: "display:grid;gap:6px;margin-top:14px" }, words.limit, pick), h("label", { class: "tick" }, tick, words.synthetic)),
+    read: () => ({ maxUses: pick.value ? Number(pick.value) : null, synthetic: tick.checked }) };
+}
+const noticeBox = (t, lang) => h("div", { class: "notice", lang }, h("h3", {}, t.title), h("p", {}, t.who), h("b", {}, t.itemsTitle), h("ul", {}, t.items.map(i => h("li", {}, i))),
+  h("p", {}, h("b", {}, t.useTitle), h("br"), t.use), [t.how, t.keep, t.none, t.rights, t.contact, t.board].map(x => h("p", {}, x)));
+function renewal(c) {
+  const lang = held.renewal.language, chosen = choices(lang, c.permission.maxUses, c.permission.uses.includes("synthetic"));
+  return [muted("This replaces the current consent with a new one for a year. Training already done stays, except synthetic data if you stop allowing it."),
+    noticeBox(held.renewal, lang), chosen.view,
+    button("act", S.languages[lang].yes, "…", async () => {
+      const r = await api("/api/renew", {}, { id: c.consentId, language: lang, ...chosen.read() });
+      changed(); held.found = null; held.open.delete("renew"); history.replaceState(null, "", `#/people/${r.consentId}`);
+      await show(); scrollTo(0, 0); say("Saved. The new choices apply from now on."); })];
 }
 function field(f, value) {
   const choices = f.values || (f.min == null ? [0, 1] : null);
@@ -409,7 +456,8 @@ function requestList(items, desk) {
   return items.map(r => {
     const words = h("input", { placeholder: "Write an answer", "aria-label": "Answer", style: "flex:1 1 220px" });
     return h("div", { class: "rule" }, h("div", { class: "row apart" }, h("b", {}, upper(r.kind)),
-        h("span", { class: "tag" + (r.answeredAt ? "" : r.late ? " gone" : " part") }, r.answeredAt ? "Answered" : r.late ? `Late since ${day(r.due)}` : `Answer by ${day(r.due)}`)),
+        h("span", { class: "tag" + (r.answeredAt ? "" : r.late || r.escalated ? " gone" : " part") }, r.answeredAt ? "Answered" : r.late ? `Late since ${day(r.due)}` : `Answer by ${day(r.due)}`)),
+      h("div", { class: "muted small" }, `Reference ${r.id}`, r.escalated && ". Passed to the Data Protection Officer, because little time is left"),
       h("div", {}, r.text), desk && h("div", { class: "small" }, "From ", link(`people/${r.consentId}`, `consent ${short(r.consentId)}`)),
       r.answer ? h("div", { class: "muted" }, r.answer) : desk && h("div", { class: "row", style: "margin-top:8px" }, words,
         button("act", "Answer", "Sending…", async () => { await api("/api/answer", {}, { id: r.id, text: words.value }); await reload(); await loadDuties(); draw(); say("Answer saved. The person sees it on their page."); })));
@@ -426,6 +474,7 @@ function join() {
   const pick = (value, items, key, label) => h("label", {}, label, h("select", { "aria-label": label, onchange: e => busy(null, "", async () => { held[key] = e.target.value; await loadNotice(); draw(); }) },
     items.map(([k, v]) => h("option", { value: k, selected: value === k }, v))));
   const name = h("input", { autocomplete: "off" }), note = h("textarea", { placeholder: S.scenario === "health" ? "For example: Creatinine 1.1 mg/dL" : "For example: Monthly expenses 60" });
+  const chosen = choices(held.lang, S.useLimits[1], false);  // the careful choice comes first
   const adult = h("input", { type: "checkbox" }), agree = h("input", { type: "checkbox" });
   const form = h("div", { class: "form" }, h("label", {}, "Name (only used to mask the note)", name),
     fields().filter(f => !f.fromNote).map(f => h("label", {}, f.meaning || f.name, field(f))), h("label", { class: "wide" }, "Note", note));
@@ -434,7 +483,7 @@ function join() {
     if (yes && !agree.checked) throw new Error("tick the second box to agree, or choose no");
     if (yes && !name.value.trim()) throw new Error("please fill in the name");
     const r = await api("/api/enrol", {}, { provider: held.at, language: held.lang, agree: yes, adult: adult.checked,
-      name: yes ? name.value : "-", note: note.value, values: yes ? readFields(form) : {} });
+      name: yes ? name.value : "-", note: note.value, values: yes ? readFields(form) : {}, ...chosen.read() });
     changed(); held.found = null; await reload();
     if (yes) { location.hash = `#/people/${r.consentId}`; return; }
     draw(); scrollTo(0, 0); say("Your answer was recorded. Nothing about you was stored.");
@@ -442,9 +491,9 @@ function join() {
   return [peopleTabs(), h("section", {}, h("h2", {}, "Give or refuse consent"), muted("This is what a person sees before deciding. Use made-up values here."),
     h("div", { class: "form" }, pick(held.lang, Object.entries(S.languages).map(([k, v]) => [k, v.name]), "lang", "Language"),
       pick(held.at, S.parties.map(p => [p.name, p.name]), "at", "Asked by")),
-    h("div", { class: "notice", lang: held.lang }, h("h3", {}, t.title), h("p", {}, t.who), h("b", {}, t.itemsTitle), h("ul", {}, t.items.map(i => h("li", {}, i))),
-      h("p", {}, h("b", {}, t.useTitle), h("br"), t.use), [t.how, t.keep, t.none, t.rights, t.contact, t.board].map(x => h("p", {}, x))),
+    noticeBox(t, held.lang),
     h("h3", {}, "The person's details"), form,
+    chosen.view,
     h("div", { lang: held.lang }, h("label", { class: "tick" }, adult, words.adult), h("label", { class: "tick" }, agree, words.agree),
       h("div", { class: "row", style: "margin-top:16px" }, button("act", words.yes, "…", () => send(true)), button("plain", words.no, "…", () => send(false)))))];
 }
@@ -458,6 +507,9 @@ function dutiesPage() {
   const boxes = Object.fromEntries(Object.keys(ask).map(k => [k, h("textarea", {})]));
   return [h("section", {}, h("h2", {}, "Requests from people"), D.requests.length ? requestList(D.requests, true) :
       muted(`None yet. Each one must be answered within ${S.contract.rights.answerWithinDays} days.`)),
+    h("section", {}, h("h2", {}, "Consents ending soon"), S.endingSoon ?
+      [muted(`${plural(S.endingSoon, "consent")} will end within 30 days. Each person sees a reminder on their page. If they do nothing, their record leaves training on that day.`),
+        h("button", { class: "plain", onclick: () => { held.only = "ending"; held.found = null; location.hash = "#/people"; } }, "See who")] : muted("None in the next 30 days.")),
     D.breaches.map(breachCard),
     h("section", {}, h("h2", {}, "Data breach"), muted("Finds who is affected, drafts each notice the law asks for, and tracks the deadlines. It does not send anything."),
       fold("breach", "Report a breach", h("div", { class: "form" }, h("label", { class: "wide" }, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
@@ -520,7 +572,12 @@ const log = () => [proofTabs(), h("section", {}, h("h2", {}, "Recent events"), m
 async function prepare() {
   if (page === "people" && !sub) { if (!held.found) await search(); }
   else if (page === "people" && sub === "join") await loadNotice();
-  else if (page === "people") { held.sure = false; held.person = await api("/api/person", { id: sub }); }
+  else if (page === "people") {
+    held.sure = false; held.person = await api("/api/person", { id: sub });
+    const { consent: c, notice, revokedAt } = held.person.receipt;
+    held.renewal = revokedAt == null && held.person.access.custody.state === "in use" ?
+      await api("/api/notice", { provider: c.dataProvider, language: notice.language }) : null;
+  }
   if (page === "duties") await loadDuties();
   if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
 }

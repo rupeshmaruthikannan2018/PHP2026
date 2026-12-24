@@ -1,13 +1,14 @@
 import numpy as np
 import pytest
 from conftest import someone_trained
-from consenttrace import bundle, verify
+from consenttrace import bundle, standard, verify
+from consenttrace.bundle import step_key
 from consenttrace.consent import ConsentError, refusal
 from consenttrace.coordinator import Offline, TrainingError, apply_update
 from consenttrace.crypto import b64, discrete_gaussian, lot, prf
 from consenttrace.models import gradients, initial, predict
 from consenttrace.privacy import epsilon
-from consenttrace.scenario import NETWORK
+from consenttrace.scenario import NETWORK, NotPossible
 
 
 def audit(run):
@@ -141,6 +142,10 @@ def test_rebuilt_model_equals_one_that_never_saw_the_person(make_run):
         for p in run.providers:
             data = p._load()
             assert unit not in data["index"]
+            p._uses = {}  # count each person's use limit as it stood at this step
+            for e in co.log[:entry["index"]]:
+                if e["type"] == "Round":
+                    p._count(step_key(e), p.leaves(step_key(e)))
             seed = prf(p._noise, "sample", c["id"], 0, round_no, gen)
             batch = p._allowed([i for i, u in enumerate(data["units"]) if data["shard"][i] == 0
                                 and not data["holdout"][i] and lot(seed, u) < limit],
@@ -410,3 +415,132 @@ def test_a_stop_between_registering_and_saving_is_repaired(make_run):
     again = Run(run.folder.parent, "health", run.test_clock)
     assert again.coordinator.log[-1]["contract"] == "again" and len(again.coordinator.log) == 2
     again.close()
+
+
+# --- What a person can choose, and prove
+
+
+def steps_of(run, unit):
+    return [e for e in run.coordinator.log if e["type"] == "Round" for p in run.providers
+            if any(v["unit"] == unit for v in p.leaves(bundle.step_key(e)))]
+
+
+def test_a_persons_own_use_limit_is_never_passed(make_run):
+    often = {"privacy": {"epsilonCap": 400.0, "sampleRate": 0.9}}
+    run = make_run(overrides=often)
+    limited = [(p, c) for p in run.providers for c in p._artefacts.values()
+               if c["permission"]["maxUses"]]
+    counts = [(len(steps_of(run, c["principal"]["ref"])), c["permission"]["maxUses"])
+              for _, c in limited]
+    assert {k for _, k in counts} == {2, 5} and all(n <= k for n, k in counts)
+    assert sum(n == k for n, k in counts) > len(counts) / 2  # the limit was really reached
+    # A rebuild counts the old steps too.
+    _, victim = next((p, c) for p, c in limited if steps_of(run, c["principal"]["ref"]))
+    run.withdraw([victim["consentId"]])
+    run.coordinator.remediate()
+    assert all(len(steps_of(run, c["principal"]["ref"])) <= c["permission"]["maxUses"] for _, c in limited)
+    assert verify.check(bundle.audit_bundle(run), bundle.trust_file(run)).ok
+
+
+def test_the_auditor_notices_a_person_left_out_without_a_reason(make_run):
+    run = make_run(train=False, overrides={"privacy": {"epsilonCap": 400.0, "sampleRate": 0.9}})
+    provider = run.providers[0]
+    unit = next(u for u, c in provider._artefacts.items() if c["permission"]["maxUses"] is None
+                and not provider._load()["holdout"][provider._load()["index"][u]])
+    allowed = provider._allowed
+    provider._allowed = lambda *a: [i for i in allowed(*a) if provider._load()["units"][i] != unit]
+    run.coordinator.train()
+    with pytest.raises(TrainingError, match="left out"):
+        run.coordinator.release()
+
+
+def test_renewing_and_changing_a_consent(make_run):
+    run = make_run()
+    _, unit, first = someone_trained(run)
+    used = len(steps_of(run, unit))
+    second = run.renew(first, "hi", max_uses=2, synthetic=False)
+    assert run.coordinator.live_synthetic() is None  # that use was ended, the model was not
+    assert run.coordinator.model()
+    run.coordinator.remediate()
+    assert run.coordinator.live_synthetic()
+    receipt = bundle.personal_receipt(run, first)  # the old ID still leads to the person
+    assert receipt["consent"]["consentId"] == second and len(receipt["versions"]) == 2
+    assert len([u for u in receipt["uses"] if u["receipt"]["type"] == "BatchReceipt"]) == used
+    trust = bundle.trust_file(run)
+    assert verify.check(receipt, trust).ok and verify.check(bundle.audit_bundle(run), trust).ok
+    with pytest.raises(ConsentError):  # an old version cannot be replaced twice
+        run.manager.issue_many([{**request_like(run, first), "replaces": first}])
+    # Withdrawing the new version reaches training done under the old one.
+    run.withdraw([second])
+    assert run.manager.revoked_at(first) and run.coordinator.blockers()
+    with pytest.raises(NotPossible):
+        run.renew(second, "en")
+    run.coordinator.remediate()
+    assert verify.check(bundle.audit_bundle(run), trust).ok
+
+
+def request_like(run, consent_id):
+    c = run.manager.artefact(consent_id)
+    return {"provider": c["dataProvider"], "consumer": c["dataConsumer"], "purpose": c["purpose"],
+            "principal": c["principal"]["ref"], "fields": c["fields"], "created_at": 0,
+            "expires_at": 1, "notice": c["notice"]}
+
+
+def test_proof_of_removal(make_run):
+    run = make_run()
+    provider, unit, consent_id = someone_trained(run)
+    with pytest.raises(NotPossible, match="not been withdrawn"):
+        run.prove_removal(consent_id)
+    run.withdraw([consent_id])
+    with pytest.raises(NotPossible, match="rebuilt first"):
+        run.prove_removal(consent_id)
+    co, consent = run.coordinator, run.manager.artefact(consent_id)
+    old = co.last_release()
+    chain = [e for e in co.log if e["type"] == "Round"]
+    with pytest.raises(ValueError, match="still in the model"):
+        run.auditor.certify_removal(co.contract, consent, old, chain, *run.fresh_list())
+    hidden = [e for e in chain if not any(v["unit"] == unit for v in provider.leaves(bundle.step_key(e)))]
+    with pytest.raises(ValueError, match="missing|do not lead"):
+        run.auditor.certify_removal(co.contract, consent, old, hidden, *run.fresh_list())
+    co.remediate()
+    proof = run.prove_removal(consent_id)
+    assert proof["release"] == co.last_release()["index"] > old["index"]
+    receipt, trust = bundle.personal_receipt(run, consent_id), bundle.trust_file(run)
+    assert receipt["removal"] == proof and verify.check(receipt, trust).ok
+    receipt["removal"] = {**proof, "person": "someone else"}
+    assert not verify.check(receipt, trust).ok
+
+
+def test_rebuild_plan_matches_what_happens(make_run):
+    run = make_run()
+    _, _, consent_id = someone_trained(run)
+    run.withdraw([consent_id])
+    plan = run.coordinator.plan()
+    report = run.coordinator.remediate()
+    assert plan["steps"] == sum(report["rebuilt"].values()) and plan["drops"] == report["retired"]
+    assert plan["epsilonAfter"] == pytest.approx(run.coordinator.epsilon())
+
+
+def test_consents_ending_soon_and_escalation(make_run):
+    run = make_run()
+    ending = run.ending()
+    ends = [run.manager.artefact(c)["permission"]["expiresAt"] for c in ending]
+    assert ends and ends == sorted(ends) and ends[-1] < run.clock() + 30 * 86400
+    renewed = run.renew(ending[0], "en")
+    assert ending[0] not in run.ending() and renewed not in run.ending()
+    run.request("grievance", renewed, "Too slow")
+    assert not run.desk.requests()[0]["escalated"]
+    run.test_clock.now += 61 * 86400
+    assert run.desk.requests()[0]["escalated"] and not run.desk.requests()[0]["late"]
+
+
+def test_standard_consent_record(make_run):
+    run = make_run()
+    _, _, consent_id = someone_trained(run)
+    run.renew(consent_id, "ta", max_uses=5)
+    run.withdraw([consent_id])
+    record = standard.consent_record(bundle.personal_receipt(run, consent_id), run.clock())
+    assert [e["@type"] for e in record["dpv:hasConsentStatus"]] == [
+        "dpv:ConsentGiven", "dpv:ConsentGiven", "dpv:ConsentWithdrawn"]
+    assert record["dpv:hasProcess"]["ct:maxTrainingSteps"] == 5
+    assert verify.signed_by(run.manager.public, record["ct:signedConsent"])

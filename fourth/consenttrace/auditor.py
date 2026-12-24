@@ -11,8 +11,22 @@ import math
 import numpy as np
 
 from .bundle import step_key
+from .consent import is_revoked
 from .contract import contract_hash
-from .crypto import Signer, digest, discrete_gaussian, lot, prf, sha, unb64
+from .crypto import (
+    Signer,
+    digest,
+    discrete_gaussian,
+    leaf_hash,
+    lot,
+    merkle_root,
+    prf,
+    sha,
+    unb64,
+    verify,
+    weights_hash,
+)
+from .models import initial
 from .provider import bin_of, featurise, pair_pad, shard_of, synthetic_sigma, table_size
 
 
@@ -88,6 +102,53 @@ class Auditor:
             self.store.put("report", digest(report), report)
         return problems
 
+    def certificate(self, consent_id):
+        return self.store.get("certificate", consent_id)
+
+    def certify_removal(self, contract, consent, release, entries, head, bits):
+        """Sign that a withdrawn person is in no step behind the released model.
+
+        `entries` must be the whole chain of steps from the starting weights to each released
+        part, plus the synthetic set if one is in use. The auditor follows the chain itself and
+        reads the batch lists at the provider, so the trainer cannot leave a step out.
+        """
+        if contract_hash(contract) != self.store.get("meta", "contract"):
+            raise ValueError("this is not the contract the auditor signed")
+        manager, consumer = contract["consentManager"]["key"], contract["consumer"]["key"]
+        name = consent["dataProvider"]
+        key = next(p["key"] for p in contract["providers"] if p["id"] == name)
+        if not (verify(manager, consent) and verify(manager, head) and sha(bits) == head["listHash"]
+                and verify(consumer, release) and all(verify(consumer, e) for e in entries)):
+            raise ValueError("a signature does not hold")
+        if not is_revoked(bits, consent["statusIndex"]):
+            raise ValueError("this consent has not been withdrawn")
+        for shard, final in release["models"].items():
+            chain = sorted((e for e in entries if e["type"] == "Round" and str(e["shard"]) == shard),
+                           key=lambda e: e["round"])
+            at = weights_hash(initial(contract))
+            for e in chain:
+                if e["weightsIn"] != at:
+                    raise ValueError("a step is missing")
+                at = e["weightsOut"]
+            if at != final or len(chain) != contract["training"]["rounds"]:
+                raise ValueError("these steps do not lead to the released model")
+        mine = [(e, r) for e in entries for r in e["receipts"] if r["provider"] == name]
+        lists = self.reach(name, key).people_in([step_key(e) for e, _ in mine])
+        for e, r in mine:
+            leaves = lists[step_key(e)]
+            if not verify(key, r) or merkle_root([leaf_hash(v) for v in leaves]).hex() != r["batchRoot"]:
+                raise ValueError(f"the list of people in step {step_key(e)} was changed")
+            if any(v["unit"] == consent["principal"]["ref"] for v in leaves):
+                raise ValueError("this person is still in the model")
+        certificate = self.signer.sign({
+            "type": "RemovalCertificate", "auditor": self.name, "contract": contract_hash(contract),
+            "consentId": consent["consentId"], "person": consent["principal"]["ref"],
+            "at": self.clock(), "listSeq": head["seq"], "release": release["index"],
+            "models": release["models"], "stepsChecked": len(entries),
+            "synthetic": any(e["type"] == "Synthetic" for e in entries)})
+        self.store.put("certificate", consent["consentId"], certificate)
+        return certificate
+
     @staticmethod
     def _keys_hold(contract, name, opened):
         """The provider's secrets must be the ones it was committed to before training."""
@@ -136,7 +197,7 @@ class Auditor:
                                       table_size(contract), synthetic_sigma(contract))
             expected, slack = self._tables(contract, rows), 0
         else:
-            wrong = self._sampling(contract, entry, noise_key, leaves, opened["eligible"])
+            wrong = self._sampling(contract, entry, receipt, noise_key, leaves, opened["eligible"])
             if wrong:
                 return wrong
             p = contract["privacy"]
@@ -151,16 +212,19 @@ class Auditor:
         return None
 
     @staticmethod
-    def _sampling(contract, entry, noise_key, leaves, eligible):
+    def _sampling(contract, entry, receipt, noise_key, leaves, eligible):
         seed = prf(noise_key, "sample", contract["id"], entry["shard"], entry["round"], entry["gen"])
         limit = int(contract["privacy"]["sampleRate"] * 2.0**64)
         listed = {leaf["unit"] for leaf in leaves}
         if any(lot(seed, u) >= limit for u in listed):
             return "someone was added who was not drawn"
         shards = contract["training"]["shards"]
-        if any(u not in listed and lot(seed, u) < limit
-               and shard_of(contract["id"], u, shards) == entry["shard"] for u in eligible):
-            return "someone who was drawn was left out"
+        for u, person in eligible.items():
+            if (u in listed or lot(seed, u) >= limit or person["since"] > receipt["at"]
+                    or shard_of(contract["id"], u, shards) != entry["shard"]):
+                continue
+            if person["limit"] is None or len(person["uses"]) < person["limit"]:
+                return "someone who was drawn was left out"
         return None
 
     @staticmethod

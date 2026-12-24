@@ -253,6 +253,10 @@ class Coordinator:
 
     # --- Release and revocation
 
+    def forget_answers(self):
+        """Ask the providers again. Needed after a consent was replaced, not withdrawn."""
+        self._tainted.clear()
+
     def blockers(self):
         """Batches behind the current model or synthetic set that a revocation has reached.
 
@@ -381,6 +385,19 @@ class Coordinator:
         self._append({"type": "SyntheticWithdrawn", "headSeq": seq})
         self.store.delete("payload", index)
         self.store.delete("synthetic", "rows")
+
+    def plan(self):
+        """What a rebuild would redo and cost, before anyone starts it."""
+        rounds, cap = self.contract["training"]["rounds"], self.contract["privacy"]["epsilonCap"]
+        blockers = self.blockers()
+        steps = {int(s): rounds - min(bad) + 1 for s, bad in blockers.items() if s != "synthetic"}
+        dropped = [s for s, again in steps.items() if self.epsilon(again, s) > cap]
+        kept = [s for s in self.lineage() if s not in dropped]
+        redo = int("synthetic" in blockers or bool(self.synthetic_runs() and not self.live_synthetic()))
+        after = [max((self.epsilon(steps.get(s, 0), s, extra) for s in kept), default=0.0)
+                 for extra in (redo, 0)]
+        return {"steps": sum(v for s, v in steps.items() if s in kept), "drops": dropped,
+                "epsilonAfter": after[0] if after[0] <= cap else after[1]}
 
     def remediate(self, progress=None):
         """React, then rebuild only what ended consents touched, and release again.

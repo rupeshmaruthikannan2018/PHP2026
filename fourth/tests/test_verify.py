@@ -180,3 +180,25 @@ def test_checker_runs_alone(evidence, tmp_path):
     done = subprocess.run([sys.executable, "-I", str(script), str(tmp_path / "a.json.gz"),
                            "--trust", str(tmp_path / "t.json")], capture_output=True, text=True)
     assert done.returncode == 0 and "RESULT: PASS" in done.stdout, done.stdout + done.stderr
+
+
+def test_ignoring_a_persons_use_limit(make_run):
+    """A dishonest provider keeps using someone past the limit in their consent."""
+    run = make_run(train=False, overrides={"privacy": {"epsilonCap": 400.0, "sampleRate": 0.9}})
+    for p in run.providers:
+        p._count = lambda *args: None  # it stops counting
+    run.coordinator.train()
+    assert problems(bundle.audit_bundle(run), bundle.trust_file(run))[0] == \
+        "Each person's own use limit and latest choice were kept"
+
+
+def test_training_under_a_replaced_consent(make_run):
+    run = make_run(train=False)
+    provider = run.providers[0]
+    provider.replace_consent = lambda *args: None  # it keeps the old version
+    for c in list(provider.consent_ids())[:40]:
+        run.renew(c, "en", max_uses=2)
+    run.test_clock.now += 10
+    run.coordinator.train()
+    assert "Each person's own use limit and latest choice were kept" in problems(
+        bundle.audit_bundle(run), bundle.trust_file(run))

@@ -21,7 +21,10 @@ from .store import Store
 
 DAY = 86400
 IST = timezone(timedelta(hours=5, minutes=30))
+CONTRACT_VERSION = "3.0"
 CONSENT_DAYS = 365
+REMIND_DAYS = 30
+USE_LIMITS = (2, 5)  # what a person can pick on the consent form, besides no limit
 
 DEFAULTS = {
     "model": {"kind": "logistic"},
@@ -170,7 +173,7 @@ class Run:
         parts["fairness"]["groups"] = s["groups"]
         fields = [f["name"] for f in s["features"]] + [s["label"]["name"], "note"]
         return {
-            "type": "ElectronicContract", "version": "2.0",
+            "type": "ElectronicContract", "version": CONTRACT_VERSION,
             "id": f"{self.scenario}-{secrets.token_hex(4)}", "createdAt": self.clock(),
             "title": s["title"],
             "purpose": {"code": TRAINING_PURPOSE, "text": s["purpose"]},
@@ -208,6 +211,7 @@ class Run:
     def _ingest(self, rows, contract, rng):
         now = self.clock()
         requests, slots, revoke = [], [], []
+        choices = random.Random(1)  # separate, so the other draws stay the same
         notices = {(p.name, lang): self.manager.add_notice(self.notice(p.name, lang))
                    for p in self.providers for lang in TEXT}
         intake = {p.name: [] for p in self.providers}
@@ -226,7 +230,8 @@ class Run:
                 "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
                 "fields": contract["consentFields"], "created_at": now - DAY,
                 "expires_at": now + CONSENT_DAYS * DAY,
-                "notice": notices[name, rng.choice(list(TEXT))], "adult": age >= 18}
+                "notice": notices[name, rng.choice(list(TEXT))], "adult": age >= 18,
+                **self._demo_choices(choices, now)}
             if kind < 0.08:
                 request["purpose"] = "CAREMGT" if self.scenario == "health" else "LOANSERVICE"
             elif kind < 0.11:
@@ -245,14 +250,28 @@ class Run:
         for provider in self.providers:
             provider.ingest(intake[provider.name], head, bits)
 
+    @staticmethod
+    def _demo_choices(rng, now):
+        """Give some invented people a use limit, no synthetic use, or a consent ending soon."""
+        out, pick = {}, rng.random()
+        if pick < 0.2:
+            out["max_uses"] = USE_LIMITS[pick < 0.1]
+        if rng.random() < 0.1:
+            out["uses"] = ("federated",)
+        if rng.random() < 0.02:
+            out["expires_at"] = now + rng.randint(5, 25) * DAY
+        return out
+
     # --- What people can do
 
-    def enrol(self, provider, language, agree, values, name, note, adult):
+    def enrol(self, provider, language, agree, values, name, note, adult, max_uses=None,
+              synthetic=True):
         """One person's answer to the notice. Returns the consent ID, or None if they said no."""
         contract = self.coordinator.contract
         known = {p.name for p in self.providers}
         if provider not in known or language not in TEXT or not name.strip():
             raise NotPossible("please fill in every field")
+        self._check_limit(max_uses)
         shown = self.manager.add_notice(self.notice(provider, language))
         if not agree:
             self.manager.refuse(provider, shown)
@@ -270,7 +289,8 @@ class Run:
             "provider": provider, "consumer": contract["consumer"]["id"],
             "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
             "fields": contract["consentFields"], "created_at": now,
-            "expires_at": now + CONSENT_DAYS * DAY, "notice": shown, "adult": True}])[0]
+            "expires_at": now + CONSENT_DAYS * DAY, "notice": shown, "adult": True,
+            "max_uses": max_uses, "uses": self._uses(synthetic)}])[0]
         row = {"identity": {"name": name}, "record": values, "note": note, "consent": consent}
         report = self.provider(provider).ingest([row], *self.fresh_list())
         if consent["consentId"] not in self.provider(provider).consent_ids():
@@ -279,6 +299,58 @@ class Run:
             why = "the note looks like it holds an ID number" if report else "it was refused"
             raise NotPossible(f"the record was not taken in: {why}")
         return consent["consentId"]
+
+    @staticmethod
+    def _uses(synthetic):
+        return ("federated", "synthetic") if synthetic else ("federated",)
+
+    @staticmethod
+    def _check_limit(max_uses):
+        if max_uses not in (None, *USE_LIMITS):
+            raise NotPossible("please choose one of the listed limits")
+
+    def renew(self, consent_id, language, max_uses=None, synthetic=True):
+        """Replace a live consent with a new one for a year, with the person's new choices.
+
+        The notice is shown again, because this is a fresh consent. Returns the new ID.
+        """
+        self._check_limit(max_uses)
+        versions, now = self.manager.history(consent_id), self.clock()
+        if not versions or language not in TEXT:
+            raise NotPossible("no such consent")
+        old = versions[-1]
+        provider, unit = self.provider(old["dataProvider"]), old["principal"]["ref"]
+        if (self.manager.revoked_at(old["consentId"]) or now >= old["permission"]["expiresAt"]
+                or provider.custody(unit)["state"] != "in use"):
+            raise NotPossible("this consent has ended, so please give a new one")
+        new = self.manager.issue_many([{
+            "provider": old["dataProvider"], "consumer": old["dataConsumer"], "principal": unit,
+            "purpose": old["purpose"], "fields": old["fields"], "created_at": now,
+            "expires_at": now + CONSENT_DAYS * DAY,
+            "notice": self.manager.add_notice(self.notice(old["dataProvider"], language)),
+            "adult": old["principal"]["adult"], "guardian": old["principal"]["guardian"],
+            "max_uses": max_uses, "uses": self._uses(synthetic), "replaces": old["consentId"]}])[0]
+        provider.replace_consent(new, *self.fresh_list())
+        self.coordinator.forget_answers()
+        self.coordinator.react()
+        return new["consentId"]
+
+    def ending(self):
+        return self.manager.ending(self.clock() + REMIND_DAYS * DAY)
+
+    def prove_removal(self, consent_id):
+        """Ask the auditor to confirm that a withdrawn person is not in today's model."""
+        co, versions = self.coordinator, self.manager.history(consent_id)
+        if not versions or not self.manager.revoked_at(versions[-1]["consentId"]):
+            raise NotPossible("this consent has not been withdrawn")
+        release, served = co.last_release(), co.store.get("served", "models", {})
+        if co.blockers() or set(served) != set(release["models"]):
+            raise NotPossible("the model must be rebuilt first")
+        entries = [e for shard, done in co.lineage().items() if str(shard) in served
+                   for e in done.values()]
+        live = co.live_synthetic()
+        return self.auditor.certify_removal(co.contract, versions[-1], release,
+                                            entries + ([live] if live else []), *self.fresh_list())
 
     def withdraw(self, consent_ids):
         self.manager.revoke(consent_ids)
@@ -294,9 +366,10 @@ class Run:
 
     def request(self, kind, consent_id, text="", changes=None):
         """Handle a rights request. What can be done by the system is done at once."""
-        consent = self.manager.artefact(consent_id)
-        if consent is None:
+        versions = self.manager.history(consent_id)
+        if not versions:
             raise NotPossible("no such consent")
+        consent, consent_id = versions[-1], versions[0]["consentId"]  # one file per person
         provider, unit = self.provider(consent["dataProvider"]), consent["principal"]["ref"]
         answer = None
         if kind == "access":
@@ -312,12 +385,12 @@ class Run:
 
     def access(self, consent_id):
         """Section 11: a person's data, what was done with it, and who received what."""
-        consent = self.manager.artefact(consent_id)
-        contract = self.coordinator.contract
+        versions = self.manager.history(consent_id)
+        consent, contract = versions[-1], self.coordinator.contract
         provider, unit = self.provider(consent["dataProvider"]), consent["principal"]["ref"]
         return {
             "record": provider.record_of(unit), "custody": provider.custody(unit),
-            "requests": self.desk.requests(consent_id),
+            "requests": self.desk.requests(versions[0]["consentId"]),
             "sharedWith": [
                 {"who": contract["consumer"]["id"],
                  "what": "Combined and blurred model updates. Never the record."},

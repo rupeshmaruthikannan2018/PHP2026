@@ -91,6 +91,9 @@ class Provider:
         self.contract_hash = contract_hash(self.contract) if self.contract else None
         self._artefacts = store.all("artefact")
         self._leaves = store.all("leaves")
+        self._uses = {}  # {person: the training steps they were in}
+        for step, leaves in self._leaves.items():
+            self._count(step, leaves)
         self._last_seq = store.get("meta", "lastSeq", -1)
         self._cache = None
 
@@ -148,6 +151,19 @@ class Provider:
         report["admitted"] += len(vault)
         self.store.put("meta", "intake", report)
         return report
+
+    def replace_consent(self, consent, head, bits):
+        """Put a person's record under the new version of their consent."""
+        self._check_head(head, bits)
+        reason = self._consent_refusal(consent, bits, "federated")
+        unit = (consent or {}).get("principal", {}).get("ref")
+        row = self.store.get("vault", unit) if unit else None
+        if reason or row is None or consent["replaces"] != row["consentId"]:
+            raise ProviderError(f"the new consent cannot be used: {reason or 'nothing to replace'}")
+        self.store.put("vault", unit, self._seal(unit, consent["consentId"], self._open(unit, row)))
+        self.store.put("artefact", unit, consent)
+        self._artefacts[unit] = consent
+        self._cache = None
 
     def _consent_refusal(self, artefact, bits, use):
         if artefact is None:
@@ -235,7 +251,11 @@ class Provider:
         data = self._load()
         keep = []
         for i in candidates:
-            artefact = self._artefacts[data["units"][i]]
+            unit = data["units"][i]
+            artefact = self._artefacts[unit]
+            limit = artefact["permission"].get("maxUses")
+            if use == "federated" and limit is not None and len(self._uses.get(unit, ())) >= limit:
+                continue  # the person allowed only this many training steps
             if (not is_revoked(bits, artefact["statusIndex"])
                     and refusal(artefact, self.contract, self.name, now, use) is None):
                 keep.append(int(i))
@@ -301,7 +321,13 @@ class Provider:
         })
         self.store.put("leaves", key, leaves)
         self._leaves[key] = leaves
+        self._count(key, leaves)
         return receipt
+
+    def _count(self, step, leaves):
+        if not step.startswith("synthetic/"):
+            for leaf in leaves:
+                self._uses.setdefault(leaf["unit"], []).append(step)
 
     def synthesise(self, run, head, bits, participants):
         """Noisy label-by-feature counts, from which synthetic rows are drawn.
@@ -356,11 +382,20 @@ class Provider:
         """Hand over what is needed to redo these steps. The records are already de-identified.
 
         `eligible` leaves out people who have withdrawn, even if their record is not yet sealed.
-        They were rightly skipped by any batch that ran after they withdrew.
+        They were rightly skipped by any batch that ran after they withdrew. People who set a
+        use limit come with the steps they were in, so the auditor can see it was reached.
         """
         self._check_head(head, bits)
         data = self._load()
-        eligible = self._allowed(np.flatnonzero(~data["holdout"]), bits, "federated")
+        eligible = {}
+        for i in np.flatnonzero(~data["holdout"]):
+            unit = data["units"][i]
+            artefact = self._artefacts[unit]
+            if (not is_revoked(bits, artefact["statusIndex"])
+                    and refusal(artefact, self.contract, self.name, self.clock()) is None):
+                limit = artefact["permission"].get("maxUses")
+                eligible[unit] = {"since": artefact["createdAt"], "limit": limit,
+                                  "uses": self._uses.get(unit, []) if limit is not None else []}
         rows = self.store.all("vault")
         units, steps = {}, {}
         for key in keys:
@@ -375,7 +410,11 @@ class Provider:
         shared = {o["id"]: self.mask.shared(o["maskKey"]).hex()
                   for o in self.contract["providers"] if o["id"] != self.name}
         return {"steps": steps, "units": units, "noiseKey": self._noise.hex(), "pairs": shared,
-                "eligible": [data["units"][i] for i in eligible]}
+                "eligible": eligible}
+
+    def people_in(self, keys):
+        """The batch lists of these steps, for the auditor's proof of removal."""
+        return {k: self._leaves.get(k, []) for k in keys}
 
     # --- Revocation
 
@@ -440,10 +479,12 @@ class Provider:
         self._cache = None
 
     def tainted(self, keys, bits):
-        """Which of these steps used someone who has since revoked."""
-        return [k for k in keys if any(
-            is_revoked(bits, self._artefacts[leaf["unit"]]["statusIndex"])
-            for leaf in self._leaves.get(k, []))]
+        """Which of these steps used someone who has since revoked, or has ended this use."""
+        def ended(step, unit):
+            artefact = self._artefacts[unit]
+            return is_revoked(bits, artefact["statusIndex"]) or (
+                step.startswith("synthetic/") and "synthetic" not in artefact["permission"]["uses"])
+        return [k for k in keys if any(ended(k, leaf["unit"]) for leaf in self._leaves.get(k, []))]
 
     def ping(self):
         return self.name
@@ -473,12 +514,7 @@ class Provider:
 
     def participations(self):
         """The most training batches any one person has been in, for the auditor's epsilon."""
-        counts = {}
-        for key, leaves in self._leaves.items():
-            if not key.startswith("synthetic/"):
-                for leaf in leaves:
-                    counts[leaf["unit"]] = counts.get(leaf["unit"], 0) + 1
-        return max(counts.values(), default=0)
+        return max(map(len, self._uses.values()), default=0)
 
     def leaves(self, key):
         return self._leaves.get(key, [])

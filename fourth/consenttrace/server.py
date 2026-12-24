@@ -9,14 +9,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import bundle, compliance, drills, verify
+from . import bundle, compliance, drills, standard, verify
 from .consent import ConsentError, is_revoked
 from .coordinator import Offline, TrainingError
 from .notice import TEXT
 from .privacy import auditor_epsilon
 from .provider import ProviderError
 from .rights import RightsError
-from .scenario import NotPossible
+from .scenario import DAY, REMIND_DAYS, USE_LIMITS, NotPossible
 
 PAGE = Path(__file__).parent / "static" / "index.html"
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
@@ -83,6 +83,11 @@ class Dashboard:
             audited = None
         breaches = run.desk.breaches()
         release, live = co.last_release(), co.live_synthetic()
+        releases = [e for e in co.log if e["type"] == "Release"]
+        try:
+            plan = co.plan() if blockers or (co.synthetic_runs() and not live) else None
+        except Offline:
+            plan = None
         paused = [e["at"] for e in co.log if e["type"] == "Pause" and e["index"] > release["index"]]
         return {
             "scenario": name, "scenarios": {n: r.spec["title"] for n, r in self.runs.items()},
@@ -97,6 +102,8 @@ class Dashboard:
             "origin": co.store.get("meta", "origin"), "shards": shards, "intake": intake,
             "consents": totals,
             "release": {k: release[k] for k in ("index", "at", "auc", "epsilon", "groups", "fair")},
+            "before": {k: releases[-2][k] for k in ("auc", "fair")} if len(releases) > 1 else None,
+            "plan": plan, "useLimits": USE_LIMITS, "endingSoon": len(run.ending()),
             "rebuildBy": (min(paused) + contract["consent"]["rebuildWithinDays"] * 86400
                           if paused else None),
             "synthetic": bool(live) and "synthetic" not in blockers,
@@ -135,11 +142,15 @@ class Dashboard:
     def consents(self, name, query, only):
         run = self.runs[name]
         _, bits = run.manager.latest()
-        gone = set(run.manager.withdrawn_ids())
-        ids = [c for p in run.providers for c in p.consent_ids()
-               if c.startswith(query) and (not only or c in gone)]
+        ids = [c for p in run.providers for c in p.consent_ids() if c.startswith(query)]
+        if only == "ending":
+            mine = set(ids)
+            ids = [c for c in run.ending() if c in mine]  # soonest first
+        elif only == "withdrawn":
+            gone = set(run.manager.withdrawn_ids())
+            ids = [c for c in ids if c in gone]
         found = run.manager.artefacts(ids[:25])
-        return {"total": len(ids), "items": [self._line(c, bits) for c in found.values()]}
+        return {"total": len(ids), "items": [self._line(found[c], bits) for c in ids[:25] if c in found]}
 
     def person(self, name, consent_id):
         run = self.runs[name]
@@ -147,7 +158,16 @@ class Dashboard:
         if receipt is None:
             raise NotFound("no such consent")
         report = verify.check(receipt, bundle.trust_file(run))
-        return {"receipt": receipt, "check": report.as_dict(), "access": run.access(consent_id)}
+        live, ends = receipt["revokedAt"] is None, receipt["consent"]["permission"]["expiresAt"]
+        return {"receipt": receipt, "check": report.as_dict(), "access": run.access(consent_id),
+                "endsSoon": live and run.clock() < ends < run.clock() + REMIND_DAYS * DAY}
+
+    def standard(self, name, consent_id):
+        run = self.runs[name]
+        receipt = bundle.personal_receipt(run, consent_id)
+        if receipt is None:
+            raise NotFound("no such consent")
+        return standard.consent_record(receipt, run.clock())
 
     def withdraw_random(self, name):
         run = self.runs[name]
@@ -192,8 +212,9 @@ class Dashboard:
         return {
             "/api/state": lambda: self.state(name),
             "/api/batch": lambda: self.batch(name, int(q["shard"]), int(q["round"])),
-            "/api/consents": lambda: self.consents(name, q.get("q", ""), q.get("only") == "withdrawn"),
+            "/api/consents": lambda: self.consents(name, q.get("q", ""), q.get("only")),
             "/api/person": lambda: self.person(name, q["id"]),
+            "/api/standard": lambda: self.standard(name, q["id"]),
             "/api/notice": lambda: run.notice(run.provider(q["provider"]).name, q["language"]),
             "/api/duties": lambda: self.duties(name),
             "/api/rules": lambda: compliance.rows(run),
@@ -209,7 +230,11 @@ class Dashboard:
             "/api/drill": lambda: drills.run(bundle.audit_bundle(run), bundle.trust_file(run)),
             "/api/enrol": lambda: {"consentId": run.enrol(
                 body["provider"], body["language"], body["agree"] is True, dict(body["values"]),
-                str(body["name"])[:200], str(body["note"])[:5000], body["adult"] is True)},
+                str(body["name"])[:200], str(body["note"])[:5000], body["adult"] is True,
+                body.get("maxUses"), body.get("synthetic", True) is True)},
+            "/api/renew": lambda: {"consentId": run.renew(
+                body["id"], body["language"], body.get("maxUses"), body["synthetic"] is True)},
+            "/api/removal": lambda: run.prove_removal(body["id"]),
             "/api/request": lambda: run.request(
                 body["kind"], body["id"], str(body.get("text", "")), body.get("changes")),
             "/api/answer": lambda: run.desk.answer(body["id"], str(body["text"])),

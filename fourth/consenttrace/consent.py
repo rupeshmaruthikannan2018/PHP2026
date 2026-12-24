@@ -20,11 +20,12 @@ class ConsentError(Exception):
 
 def build_artefact(*, provider, consumer, manager, principal, purpose, fields, created_at,
                    expires_at, notice, status_index, adult=True, guardian=None,
-                   uses=("federated", "synthetic")):
+                   uses=("federated", "synthetic"), max_uses=None, replaces=None):
     return {
         "type": "ConsentArtefact",
         "version": "1.0",
         "consentId": secrets.token_hex(16),
+        "replaces": replaces,
         "createdAt": created_at,
         "consentManager": manager,
         "dataProvider": provider,
@@ -37,6 +38,7 @@ def build_artefact(*, provider, consumer, manager, principal, purpose, fields, c
             "uses": sorted(uses),
             "validFrom": created_at,
             "expiresAt": expires_at,
+            "maxUses": max_uses,  # the most training steps this person allows, or None
         },
         "notice": notice,
         "statusIndex": status_index,
@@ -102,6 +104,9 @@ class ConsentManager:
         self._bits = bytearray.fromhex(store.get("list", "current"))
         self._artefacts = store.all("artefact")
         self._used = {a["statusIndex"] for a in self._artefacts.values()}
+        self._versions = {}
+        for a in sorted(self._artefacts.values(), key=lambda a: a["createdAt"]):
+            self._versions.setdefault(a["principal"]["ref"], []).append(a["consentId"])
         self._heads = sorted(store.all("head").values(), key=lambda h: h["seq"])
         self._anchor = store.get("meta", "anchor")
         self._lock = threading.RLock()
@@ -160,15 +165,46 @@ class ConsentManager:
         for request in requests:
             if request.get("notice", {}).get("hash") not in shown:
                 raise ConsentError("a consent needs the notice that was shown")
+            limit, old = request.get("max_uses"), request.get("replaces")
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ConsentError("a use limit must be a whole number from 1")
+            if old is not None:
+                versions = self.history(old)
+                if not versions or versions[-1]["consentId"] != old or self.revoked_at(old):
+                    raise ConsentError("only a live, current consent can be replaced")
+                if request["principal"] != versions[-1]["principal"]["ref"]:
+                    raise ConsentError("a new version must be for the same person")
             artefact = build_artefact(
                 manager=self.name, status_index=self._free_index(), **request)
             out.append(self.signer.sign(artefact))
         self.store.put_many("artefact", [(a["consentId"], a) for a in out])
         self._artefacts.update((a["consentId"], a) for a in out)
+        for a in out:
+            self._versions.setdefault(a["principal"]["ref"], []).append(a["consentId"])
         return out
 
+    def history(self, consent_id):
+        """Every version of one person's consent, oldest first."""
+        artefact = self._artefacts.get(consent_id)
+        if artefact is None:
+            return []
+        return [self._artefacts[c] for c in self._versions[artefact["principal"]["ref"]]]
+
+    def ending(self, before):
+        """Live consents that end before a given time, soonest first."""
+        now, found = self.clock(), []
+        for versions in self._versions.values():
+            c = self._artefacts[versions[-1]]
+            if (now < c["permission"]["expiresAt"] < before
+                    and not is_revoked(self._bits, c["statusIndex"])):
+                found.append((c["permission"]["expiresAt"], c["consentId"]))
+        return [consent_id for _, consent_id in sorted(found)]
+
     def revoke(self, consent_ids):
-        """Withdraw consents and publish a new head at once. Withdrawal is never undone."""
+        """Withdraw consents and publish a new head at once. Withdrawal is never undone.
+
+        It covers every version of a person's consent, so older training is reached too.
+        """
         with self._lock:
             return self._revoke(consent_ids)
 
@@ -177,7 +213,7 @@ class ConsentManager:
         if unknown:
             raise ConsentError(f"unknown consent {unknown[0]}")
         events = []
-        for consent_id in consent_ids:
+        for consent_id in [a["consentId"] for c in consent_ids for a in self.history(c)]:
             index = self._artefacts[consent_id]["statusIndex"]
             if not is_revoked(self._bits, index):
                 self._bits[index // 8] |= 1 << (7 - index % 8)
@@ -225,6 +261,10 @@ class ConsentManager:
 
     def artefacts(self, consent_ids):
         return {c: self._artefacts[c] for c in consent_ids if c in self._artefacts}
+
+    def versions(self, consent_ids):
+        """These consents with every earlier and later version of each."""
+        return {a["consentId"]: a for c in consent_ids for a in self.history(c)}
 
     def withdrawn_ids(self):
         return list(self.revocations())

@@ -13,6 +13,8 @@ KINDS = ("access", "correction", "erasure", "grievance", "nomination")
 class RightsError(Exception):
     pass
 
+# A request still open after this share of its time goes to the Data Protection Officer.
+ESCALATE_AFTER = 2 / 3
 LATER = ("cause", "who", "prevention")
 
 
@@ -47,7 +49,9 @@ class RightsDesk:
         found = [r for r in self.store.all("request").values()
                  if consent_id in (None, r["consentId"])]
         now = self.clock()
-        return sorted(({**r, "late": not r["answeredAt"] and now > r["due"]} for r in found),
+        return sorted(({**r, "late": not r["answeredAt"] and now > r["due"],
+                        "escalated": not r["answeredAt"]
+                        and now > r["at"] + ESCALATE_AFTER * (r["due"] - r["at"])} for r in found),
                       key=lambda r: (r["answeredAt"] is not None, r["due"]))
 
     # --- Breach

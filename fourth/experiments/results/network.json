@@ -65,55 +65,55 @@
    }
   }
  },
- "trainSeconds": 6.1,
- "releaseSeconds, with the auditor redoing everything": 2.1,
+ "trainSeconds": 6.6,
+ "releaseSeconds, with the auditor redoing everything": 2.7,
  "groups": {
-  "Age: 44 and over": 0.7597,
-  "Age: under 44": 0.73,
-  "Home: owner": 0.7286,
-  "Home: rent": 0.7133,
-  "Home: parents": 0.6262
+  "Age: 44 and over": 0.7878,
+  "Age: under 44": 0.7653,
+  "Home: owner": 0.7657,
+  "Home: rent": 0.7943,
+  "Home: parents": 0.7369
  },
  "people": {
-  "train": 3035,
-  "test": 719
+  "train": 2962,
+  "test": 792
  },
  "auc": {
-  "pooled, no privacy": 0.8153532226287644,
-  "federated, private, 4 shards": 0.7410310535697533,
-  "trained on synthetic rows": 0.7361806923726428
+  "pooled, no privacy": 0.8526865291571174,
+  "federated, private, 4 shards": 0.776029971217137,
+  "trained on synthetic rows": 0.7018041376330146
  },
  "epsilon": {
   "model users": 0.9763567800174506,
-  "receipt readers": 4.62128664235448
+  "receipt readers": 4.791790836819822
  },
  "audit": {
-  "seconds": 1.3,
+  "seconds": 1.5,
   "batches": 723,
-  "traced": 21340
+  "traced": 18705
  },
  "one withdrawal": {
-  "seconds": 2.6,
+  "seconds": 2.5,
   "rebuilt": {
    "0": 56
   },
   "share of training redone": 0.23333333333333334,
-  "auc after": 0.7492869875222816,
-  "epsilon after": 1.3893224382241094
+  "auc after": 0.7962319914191572,
+  "epsilon after": 1.2822191532085814
  },
  "one percent withdraw together": {
   "people": 37,
-  "seconds": 8.4,
+  "seconds": 10.0,
   "rebuilt": {
-   "0": 58,
-   "1": 60,
-   "2": 59,
-   "3": 60
+   "0": 60,
+   "1": 59,
+   "2": 58,
+   "3": 59
   },
   "retired": [],
   "synthetic": "replaced",
-  "epsilon after": 1.726178413944535,
-  "auc after": 0.7568486724833474
+  "epsilon after": 1.6455370578917563,
+  "auc after": 0.7842712842712842
  },
  "epsilon by full rebuilds": {
   "0": 0.98,
@@ -124,7 +124,7 @@
   "16": 4.58
  },
  "noise reuse": {
-  "mean cosine to the true gradient, same noise": 0.9999850703866437,
-  "mean cosine to the true gradient, fresh noise": 0.011460042858639809
+  "mean cosine to the true gradient, same noise": 0.9999847311270339,
+  "mean cosine to the true gradient, fresh noise": 0.014298418996739568
  }
 }

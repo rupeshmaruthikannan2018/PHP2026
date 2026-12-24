@@ -14,7 +14,8 @@ Researched on 24 December 2026.
 | [ICMR ethical guidelines for AI in healthcare, 2023](https://www.icmr.gov.in/icmrobject/custom_data/pdf/Ethical-guidelines/Ethical_Guidelines_AI_Healthcare_2023.pdf) | Informed consent, removing a person's data on opt-out, bias testing, a human in the loop, audits, and ethics committee review. |
 | CERT-In directions, 28 April 2022 ([government note](https://pib.gov.in/PressReleasePage.aspx?PRID=1820904), [law-firm summary](https://jdsupra.com/legalnews/everything-you-need-to-know-about-india-3138528)) | Report incidents within 6 hours, keep logs in India for 180 days, synchronise clocks. The numbers come from the summary, not the directions themselves. |
 | [ABDM Health Data Management Policy](https://abdm.gov.in:8081/uploads/health_management_policy_bac9429a79.pdf) and [consent format](https://kiranma72.github.io/abdm-docs/3-milestone2/understanding-consents) | Consent fields for health records, withdrawal at any time, strict audit trail. |
-| [MeitY consent management requirements](https://www.jsalaw.com/wp-content/uploads/2025/06/JSA-Prism-June-2025-consent-management.Final_.pdf) (law-firm summary) | Check consent before each use and log every check. Not binding. |
+| [MeitY consent management requirements](https://www.jsalaw.com/wp-content/uploads/2025/06/JSA-Prism-June-2025-consent-management.Final_.pdf) (law-firm summary, and [another](https://conventuslaw.com/report/india-analysis-of-the-business-requirement-document-for-consent-management-system/)) | Check consent before each use and log every check. Let people renew, change and narrow a consent. Remind them before it ends. Give grievances a reference and escalate them. Not binding. |
+| [ISO/IEC TS 27560 in the W3C vocabulary](https://w3c-cg.github.io/dpv/guides/consent-27560.html) | A common format for consent records and receipts. The ISO text itself is paid, so we used this guide. |
 | [W3C Bitstring Status List](https://www.w3.org/TR/vc-status-list/) | The idea behind our withdrawal list. |
 
 **What is in force.** According to a [law firm's tracker](https://emergelegal.in/dpdp-act-tracker/), the
@@ -52,13 +53,59 @@ them. The draft is still open for comment.
 A [survey of verifiable AI pipelines](https://arxiv.org/html/2503.22573v1) names the same broken link:
 the steps between raw data and training input are only partly verifiable.
 
-How these were read: through a page reader that answers questions about each document, not
-line by line. Four long papers were cut off near the end. The MeitY consent framework PDF would not
-open, so its fields come from the [CDPI summary](https://docs.cdpi.dev/technical-notes/digital-ids-and-electronic-registries/electronic-signature-pki-and-trust-infra/econsent).
-Two GitHub projects with similar aims could not be opened and are **not** compared:
+## Is there an exact copy?
+
+**We found none in what we could read.** That is not proof that none exists. The closest are below.
+"Not mentioned" means the page we read does not say it, not that the product lacks it.
+
+| | Tied to each person's consent | Every batch traceable | Removed from the trained model | Privacy budget | Data stays at each organisation | Person sets a use limit | Proof signed by an outside auditor |
+|---|---|---|---|---|---|---|---|
+| **ConsentTrace** | Yes | Yes | Yes, retrained | Yes | Yes | Yes | Yes |
+| [Lethe](https://github.com/ilaigold/lethe) | Per customer, consent not mentioned | Signed receipt per training run | Yes, retrained | Not mentioned | No | Not mentioned | Certificate with its own checker, signer not stated |
+| [consent-withdrawal-fl](https://github.com/WooyeongJang/consent-withdrawal-fl) | Yes | Blockchain record | Studied | Not mentioned | Yes | Not mentioned | Not mentioned |
+| [depa-training](https://github.com/iSPIRT/depa-training) | No, contracts | Not mentioned | No | Yes | Secure hardware room | No | No |
+| [Privy by IDfy](https://www.privybyidfy.com/products/consent-governance) | Yes | Not mentioned | Not mentioned | Not mentioned | Not mentioned | Not mentioned | Not mentioned |
+| [Transcend](https://transcend.io/blog/ai-auditability-can-you-trace-your-training-data) | Yes, "do not train" choice | Per dataset | Not mentioned | Not mentioned | Not mentioned | Not mentioned | Not mentioned |
+| [LLMConsent](https://dev.to/bassrehab/we-need-a-consent-layer-for-ai-and-im-trying-to-build-one-29ej) | Yes, a proposed standard | No | A flag, no method | No | No | No | No |
+| [Individualized DP-SGD](https://proceedings.neurips.cc/paper_files/paper/2023/file/3cbf627fa24fb6cb576e04e689b9428b-Paper-Conference.pdf) | A privacy level per person | No | No | Yes, per person | No | Privacy level, not a count | No, people must trust the trainer |
+
+**Lethe is the nearest neighbour.** It is a hackathon project that also splits data into parts,
+retrains only the affected part, and issues a deletion certificate with a separate checker. We
+reached the same basic idea because both follow SISA. It fine-tunes a small language model, which we
+do not. We add consent, several organisations, privacy noise, a budget and an outside auditor.
+
+Other things we read:
+
+- [SuperTruth](https://supertruth.ai/blog/consent-revocation-what-happens-to-downstream-ai-models-when-consent-is-withdraw)
+  says trained models keep the influence of withdrawn data, and calls removal in federated training
+  an open problem.
+- An [SCC Online article](https://scconline.com/blog/post/2026/06/27/right-to-digital-erasure-machine-unlearning-analysis)
+  notes that people in India cannot check for themselves that a model forgot them. Our proof of
+  removal is one answer.
+- [ExecCert](https://arxiv.org/html/2610.02268) checks a model before release after an unlearning
+  step, inside one organisation. It does not cover consent.
+- [ERC-8356](https://eips.ethereum.org/EIPS/eip-8356) drafts revocable grants that include training.
+  Use is self-reported.
+- ["Can AI be Consentful?"](https://arxiv.org/pdf/2507.01051) says consent to AI fades with time and
+  should be adjustable. That supports renewal and use limits.
+
+**Patents.** Dell's [US 12,688,454](https://patentsgazette.uspto.gov/week29/OG/html/1548-3/US12688454-20260721.html)
+covers removing one person from a device-tuning model by keeping a second model trained without them.
+We saw a summary of its first claim. It looks different from what we do, but we are not patent
+lawyers. We could not read US 12,613,942 ("Manage training data in AI"). **Ask a patent attorney
+before selling this.**
+
+**Not read.** GitHub limited our page reader, so two projects with similar aims are not compared:
 [consent-managed-ai](https://github.com/likithkumarkillamsetty/consent-managed-ai) and
-[consent-pep](https://github.com/d4nish01/consent-pep). Check them before claiming to be first at
-anything.
+[consent-pep](https://github.com/d4nish01/consent-pep). The search listing describes consent-pep as
+an enforcement point with signed consents, revocation and receipts, and does not mention training. A
+paper named [VERIDP](https://eprint.iacr.org/2026/542.pdf) and an
+[article on blockchain patient consent](https://pmc.ncbi.nlm.nih.gov/articles/PMC13378124/) also did
+not open. Check these before claiming to be first at anything.
+
+How the rest was read: through a page reader that answers questions about each document, not line by
+line. Some long papers were cut off near the end. The MeitY consent framework PDF would not open, so
+its fields come from the [CDPI summary](https://docs.cdpi.dev/technical-notes/digital-ids-and-electronic-registries/electronic-signature-pki-and-trust-infra/econsent).
 
 ## What this project adds
 
@@ -78,6 +125,17 @@ None of the pieces is new alone. In the projects we could read, we did not find 
 7. **An auditor redoes every step without seeing names.** It opens the committed noise and masks, so a
    made-up update or an added person blocks the release. This does the job of a
    zero-knowledge proof at a small fraction of the cost, but needs an independent auditor.
+8. **Each person sets how often training may use their record.** The limit is inside the signed
+   consent. The provider counts, the auditor accepts a skipped person only if the limit was reached,
+   and the person's own receipt shows the count. We found personal privacy levels in research, but
+   no system where the person can check that theirs was kept.
+9. **A proof of removal signed by the auditor.** It follows every step from the starting weights to
+   today's model and confirms the person is in none. The trainer cannot leave out a step, because
+   the chain would break.
+10. **Renewal and change without losing the past.** A new version replaces the old one, later batches
+    must use it, and a withdrawal reaches training done under every earlier version.
+11. **A rebuild plan.** Before retraining, the dashboard shows the steps to repeat, the privacy it
+    will use, and how long it can wait so that several withdrawals share one rebuild.
 
 ## Who it helps
 

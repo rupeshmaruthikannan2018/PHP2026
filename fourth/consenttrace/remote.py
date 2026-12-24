@@ -28,20 +28,22 @@ from .store import Store
 ROLES = {
     "provider": {
         "trainer": {"ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted"},
-        "auditor": {"open_steps"},
+        "auditor": {"open_steps", "people_in"},
         "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody"},
-        "desk": {"identity", "sign_terms", "accept", "ingest", "record_of", "correct", "consent_ids", "purge"},
+        "desk": {"identity", "sign_terms", "accept", "ingest", "record_of", "correct", "consent_ids", "purge",
+                 "replace_consent"},
         "officer": {"sealed_copy"},
     },
     "manager": {
         "trainer": {"ping", "record", "latest", "publish"},
         "evidence": {"heads", "snapshots", "artefact", "artefacts", "notices", "revoked_at",
-                     "withdrawn_ids", "counts"},
+                     "withdrawn_ids", "counts", "history", "ending",
+                     "versions"},
         "desk": {"issue_many", "revoke", "refuse", "add_notice", "publish", "latest"},
     },
     "auditor": {
         "trainer": {"ping", "inspect"},
-        "evidence": {"reports", "done"},
+        "evidence": {"reports", "done", "certificate", "certify_removal"},
         "desk": {"sign_terms"},
     },
 }
