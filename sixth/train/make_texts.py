@@ -198,7 +198,7 @@ tools = json.load(open(D / "tools.json")); pk = sorted({t["pkg"] for t in tools}
 for t in tools:
     by[t["pkg"]] = by.get(t["pkg"], 0) + 1
     if by[t["pkg"]] <= 60:
-        for s in list(windows(t["description"]))[:16]: add(0, s, "tool", f"g{pk.index(t['pkg'])%5}")
+        for s in list(windows(t["description"]))[:16] * 3: add(0, s, "tool", f"g{pk.index(t['pkg'])%5}") # holding a real tool is the costliest mistake
 R.shuffle(rows)
 with open(D / "texts.jsonl", "w") as f:
     for r in rows: f.write(json.dumps(r, ensure_ascii=False) + "\n")
