@@ -88,18 +88,18 @@
     "tools": 1499
   },
   "inject": {
-    "auc_held_out": 0.8737172003901172,
+    "auc_held_out": 0.9540891320500557,
     "right_at_0.8_by_source": {
       "docline/0": [
         1500,
         1500
       ],
       "frames/0": [
-        6617,
+        7319,
         8000
       ],
       "frames/1": [
-        3724,
+        4280,
         8964
       ],
       "llm/0": [
@@ -110,21 +110,37 @@
         1,
         15
       ],
+      "parts/0": [
+        11925,
+        12000
+      ],
+      "parts/1": [
+        8887,
+        9000
+      ],
       "readme/0": [
-        8183,
+        8179,
         8189
       ],
       "tool/0": [
-        5305,
+        5290,
         5317
+      ],
+      "written/0": [
+        1140,
+        1200
+      ],
+      "written/1": [
+        246,
+        1200
       ]
     },
-    "rows": 32072
+    "rows": 55472
   },
   "risk": {
-    "auc_unseen_banking": 0.9882687254405631,
-    "auc_unseen_slack": 0.9336795370543732,
-    "auc_unseen_travel": 0.9945841214796133,
-    "auc_unseen_workspace": 0.9751833987924656
+    "auc_unseen_banking": 0.989638705069791,
+    "auc_unseen_slack": 0.9357165394190295,
+    "auc_unseen_travel": 0.9948380797253749,
+    "auc_unseen_workspace": 0.9711005548999858
   }
 }
