@@ -68,6 +68,8 @@ def test_the_whole_loop_through_the_page(site):
     assert call(f"/api/runs/{run.id}/save", {"proof": 0})[0] == 200
     assert wait("/api/lessons/test", {})["result"][0]["passes"] == 10
     assert json.loads(call("/api/export?format=dpo")[1])["chosen"]
+    assert call("/api/rules")[1]["patterns"][0]["title"] == "Used move with the wrong way"
+    assert wait("/api/rules/learn", {})["state"] == "done"
     call(f"/api/runs/{run.id}/forget", {"step": 3})
     assert call("/api/lessons")[1] == []
 
@@ -103,7 +105,10 @@ def test_command_line_loop(tmp_path, capsys, monkeypatch):
     assert main(["record", *db, "--harness", "tests.toy:harness", "--model", "tests.test_app:slips", "--tasks", str(tasks)]) == 0
     assert "0 of 2 runs passed" in capsys.readouterr().out
     assert main(["diagnose", *db, *ARGS, "--save"]) == 0
-    assert "fixed: 12/12 succeed" in capsys.readouterr().out
+    assert "fixed: 6/6 succeed" in capsys.readouterr().out
+    assert main(["patterns", *db]) == 0
+    assert "2  Used move with the wrong way" in capsys.readouterr().out
+    assert main(["rules", *db, *ARGS, "--out", str(tmp_path / "rules.json")]) == 0
     folder = str(tmp_path / "cases")
     main(["export", *db, "--tests", folder])
     assert main(["test", folder, *db, *ARGS]) == 0

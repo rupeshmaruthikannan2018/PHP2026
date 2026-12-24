@@ -41,7 +41,7 @@ EXPLAIN = {
 @dataclass
 class Settings:
     samples: int = 8          # restarts per point while searching
-    confirm: int = 12         # fresh replays per arm when confirming
+    confirm: int = 12         # fresh replays per arm when confirming; half may be enough
     confirm_more: int = 24    # added to each arm once if the first look is promising but not enough
     grid: int = 7             # points compared at once; longer runs are narrowed in rounds
     candidates: int = 3       # how many suspects may be put to the confirming test
@@ -147,22 +147,24 @@ def _passes(branches: list[Run]) -> int:
 def _confirm(prober: Prober, step: int, fix: dict, alpha: float, found_by: str) -> Proof:
     """Compare the run with the decision replaced against the run with it kept.
 
-    There may be two looks at the data, so each one gets half of ``alpha``.
+    A clear answer stops early. The looks at the data share ``alpha`` equally, so
+    looking more than once does not make a false confirmation more likely.
     """
     settings = prober.settings
+    first = max(1, settings.confirm // 2)
+    looks = [n for n in (first, settings.confirm - first, settings.confirm_more) if n]
     a = b = n = 0
     repaired: list[dict] = []
-    for extra in (settings.confirm, settings.confirm_more):
-        if not extra:
-            break
+    for number, extra in enumerate(looks):
         fixed, kept = prober.batch([(step, fix, extra), (step + 1, None, extra)])
         a, b, n = a + _passes(fixed), b + _passes(kept), n + extra
         saved = next((r for r in fixed if r.passed), None)
         if saved and not repaired:
             repaired = saved.steps[-1].messages + [saved.steps[-1].response]
         p, gain = fisher_greater(a, n, b, n), (a - b) / n
-        good = p <= alpha / 2 and gain >= settings.min_effect
-        if good or gain < settings.min_effect / 2:
+        good = p <= alpha / len(looks) and gain >= settings.min_effect
+        hopeless = gain <= 0 if number == 0 else gain < settings.min_effect / 2
+        if good or hopeless:
             break
     return Proof(step, fix, a, n, b, n, p, good, found_by, repaired)
 

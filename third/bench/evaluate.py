@@ -3,6 +3,7 @@
   record    run the agent on practice tickets
   plant     put one wrong decision into runs that passed, so the answer is known
   diagnose  diagnose the natural failures and re-check every claim with fresh replays
+  rules     suggest rules from the proven mistakes and prove them by replay
   score     how often an agent passes tickets it has never seen
 """
 import argparse
@@ -16,6 +17,7 @@ from bench.small_model import SmallModel
 from examples.shop_desk import harness, make_task
 from faultline import Settings, Store, diagnose, record, replay
 from faultline.lessons import make_lesson, to_jsonl, training_rows
+from faultline.rules import Guarded, Rule, prove, suggest
 from faultline.stats import wilson
 from faultline.trace import action_key
 
@@ -142,10 +144,22 @@ def cmd_diagnose(args, model, store):
     return result
 
 
+def cmd_rules(args, model, store):
+    everything = [store.get(r["id"]) for r in store.list(limit=10_000)]
+    started = time.time()
+    found = suggest(store.lessons(), [r for r in everything if r.passed])
+    proofs = prove(harness, model, found, everything, workers=48)
+    return {"seconds": time.time() - started, "proofs": [p.to_dict() for p in proofs]}
+
+
 def cmd_score(args, model, store):
+    if args.rules:
+        proofs = json.loads(Path(args.rules).read_text())["proofs"]
+        model = Guarded(model, [Rule.from_dict(p["rule"]) for p in proofs if p["accepted"]])
     runs = spread(lambda i: record(harness, make_task(i), model, seed=i), range(UNSEEN + args.start, UNSEEN + args.start + args.count), 64)
     good = sum(r.passed for r in runs)
     return {"tickets": len(runs), "passed": good, "interval": wilson(good, len(runs)),
+            "blocked": dict(getattr(model, "blocked", {})),
             "each": [int(r.passed) for r in runs]}
 
 
@@ -165,13 +179,14 @@ def cmd_export(args, model, store):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["record", "plant", "diagnose", "score", "export"])
+    ap.add_argument("what", choices=["record", "plant", "diagnose", "rules", "score", "export"])
     ap.add_argument("--model")
     ap.add_argument("--db", default="work/bench.db")
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--count", type=int, default=200)
     ap.add_argument("--recheck", type=int, default=0)
     ap.add_argument("--temperature", type=float, default=0.7)
+    ap.add_argument("--rules", help="result of the rules step; score with the accepted rules switched on")
     ap.add_argument("--out")
     args = ap.parse_args()
     model = SmallModel(args.model, args.temperature) if args.model else None

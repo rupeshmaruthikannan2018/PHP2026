@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .diagnose import EXPLAIN, Settings, diagnose, try_fix
 from .lessons import FORMATS, make_lesson, run_lesson, to_jsonl, training_rows
+from .rules import learn, patterns
 from .store import Store
 from .trace import describe
 
@@ -59,10 +60,14 @@ def lessons_view(store: Store) -> list[dict]:
              "bad": describe(l["bad"]), "evidence": l["evidence"]} for l in store.lessons()]
 
 
+def rules_view(store: Store) -> dict:
+    return {"patterns": patterns(store.lessons()), "rules": store.rules()}
+
+
 def static_page(store: Store, count: int = 200) -> str:
     """The same page with its data inside, to open or share without a server."""
     rows = runs_view(store, limit=count)
-    data = {"summary": store.summary(), "runs": rows, "lessons": lessons_view(store), "explain": EXPLAIN,
+    data = {"summary": store.summary(), "runs": rows, "lessons": lessons_view(store), "explain": EXPLAIN, "rules": rules_view(store),
             "details": {r["id"]: run_view(store, r["id"]) for r in rows},
             "exports": {f: to_jsonl(training_rows(store.lessons(), f)) for f in FORMATS}}
     text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
@@ -186,6 +191,8 @@ def make_handler(app: App):
                 return self._send(200 if job else 404, job or {"error": "no such job"})
             if parts == ["api", "lessons"]:
                 return self._send(200, lessons_view(app.store))
+            if parts == ["api", "rules"]:
+                return self._send(200, rules_view(app.store))
             if parts == ["api", "export"] and query.get("format", "repaired") in FORMATS:
                 fmt = query.get("format", "repaired")
                 return self._send(200, to_jsonl(training_rows(app.store.lessons(), fmt)),
@@ -203,6 +210,8 @@ def make_handler(app: App):
                 parts = [p for p in urlparse(self.path).path.split("/") if p]
                 if parts == ["api", "lessons", "test"]:
                     return self._replay(app.test_lessons)
+                if parts == ["api", "rules", "learn"]:
+                    return self._replay(lambda: len(learn(app.harness, app.model, app.store, app.settings.workers)))
                 if parts[:2] == ["api", "runs"] and len(parts) == 4:
                     run_id, action = parts[2], parts[3]
                     if app.store.get(run_id) is None:

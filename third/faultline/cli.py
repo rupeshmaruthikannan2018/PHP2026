@@ -9,7 +9,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import importers, lessons as lessons_mod
+from . import importers, lessons as lessons_mod, rules as rules_mod
 from .diagnose import EXPLAIN, Settings, diagnose, model_helper
 from .model import ModelError, OpenAIModel
 from .replay import record
@@ -37,6 +37,12 @@ def make_model(args):
     return model() if isinstance(model, type) else model
 
 
+def with_rules(model, path):
+    if not path:
+        return model
+    return rules_mod.Guarded(model, [rules_mod.Rule.from_dict(r) for r in json.loads(Path(path).read_text())])
+
+
 def make_helper(args):
     if not args.helper:
         return None
@@ -51,7 +57,8 @@ def load_tasks(args) -> list:
 
 
 def cmd_record(args) -> int:
-    harness, model, store = load_object(args.harness), make_model(args), Store(args.db)
+    harness, store = load_object(args.harness), Store(args.db)
+    model = with_rules(make_model(args), args.rules)
     tasks = load_tasks(args)
 
     def one(item):
@@ -110,7 +117,7 @@ def cmd_guess(args) -> int:
 
 
 def cmd_test(args) -> int:
-    harness, model = load_object(args.harness), make_model(args)
+    harness, model = load_object(args.harness), with_rules(make_model(args), args.rules)
     files = sorted(Path(args.folder).glob("*.json"))
     if not files:
         raise SystemExit(f"no tests in {args.folder}")
@@ -123,6 +130,31 @@ def cmd_test(args) -> int:
               f"old mistake repeated {result['repeated_mistake']} times")
     print(f"{len(files) - failed} of {len(files)} tests passed")
     return 1 if failed else 0
+
+
+def cmd_patterns(args) -> int:
+    found = rules_mod.patterns(Store(args.db).lessons())
+    if not found:
+        print("no proven failures are saved yet; run `faultline diagnose --save` first")
+    for p in found:
+        print(f"{p['count']:4}  {p['title']}")
+    return 0
+
+
+def cmd_rules(args) -> int:
+    store = Store(args.db)
+    proofs = rules_mod.learn(load_object(args.harness), make_model(args), store, args.workers, args.limit)
+    if not proofs:
+        print("the proven failures do not suggest any rule yet")
+    for p in proofs:
+        print(f"{'keep  ' if p.accepted else 'reject'} {p.rule.text}")
+        print(f"       failed runs saved: {p.fixed_on}/{p.failures} with it, {p.fixed_off}/{p.failures} by a plain retry. "
+              f"passing runs still passing: {p.kept_on}/{p.passing} with it, {p.kept_off}/{p.passing} without. {p.reason}")
+    if args.out:
+        kept = [p.rule.to_dict() for p in proofs if p.accepted]
+        Path(args.out).write_text(json.dumps(kept, indent=1, ensure_ascii=False))
+        print(f"wrote {len(kept)} rules to {args.out}")
+    return 0
 
 
 def cmd_export(args) -> int:
@@ -191,6 +223,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--count", type=int, default=20)
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--rules", help="run with these rules switched on (a file from `faultline rules --out`)")
 
     p = add("diagnose", cmd_diagnose, "find and prove the breaking step of failed runs", model=True)
     p.add_argument("runs", nargs="*", help="run ids; without any, every failed run not diagnosed yet")
@@ -208,6 +241,13 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("folder")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--need", type=float, default=0.8, help="share of attempts that must succeed")
+    p.add_argument("--rules", help="test with these rules switched on")
+
+    add("patterns", cmd_patterns, "group the proven failures by what went wrong")
+
+    p = add("rules", cmd_rules, "learn safety rules from proven failures and prove them by replay", model=True)
+    p.add_argument("--limit", type=int, default=60, help="most failed and most passed runs to replay for each rule")
+    p.add_argument("--out", help="write the rules that were kept to this file")
 
     p = add("export", cmd_export, "write training examples or test files")
     p.add_argument("--format", choices=lessons_mod.FORMATS, default="repaired")

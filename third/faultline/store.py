@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS diagnoses(
 CREATE INDEX IF NOT EXISTS diagnoses_by_verdict ON diagnoses(verdict);
 CREATE TABLE IF NOT EXISTS lessons(
   run_id TEXT, step INTEGER, created REAL, body TEXT, PRIMARY KEY(run_id, step));
+CREATE TABLE IF NOT EXISTS rules(n INTEGER PRIMARY KEY, body TEXT);
 """
 
 
@@ -158,4 +159,15 @@ class Store:
     def lessons(self) -> list[dict]:
         with self._lock:
             rows = self._db.execute("SELECT body FROM lessons ORDER BY created").fetchall()
+        return [json.loads(r["body"]) for r in rows]
+
+    def save_rules(self, proofs: list[dict]) -> None:
+        """Replace the learned rules, rejected ones included, so the page can show why."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM rules")
+            self._db.executemany("INSERT INTO rules(body) VALUES(?)", [(dump(p),) for p in proofs])
+
+    def rules(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT body FROM rules ORDER BY n").fetchall()
         return [json.loads(r["body"]) for r in rows]

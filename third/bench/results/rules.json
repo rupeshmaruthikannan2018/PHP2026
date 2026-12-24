@@ -1,0 +1,147 @@
+{
+ "seconds": 483.47041273117065,
+ "proofs": [
+  {
+   "rule": {
+    "kind": "number_range",
+    "tool": "refund_order",
+    "detail": [
+     "days ago",
+     1.0,
+     30.0
+    ],
+    "text": "Use refund_order only when “days ago” is between 1 and 30."
+   },
+   "hits": 18,
+   "failures": 60,
+   "fixed_on": 17,
+   "fixed_off": 8,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "p_value": 0.001953125,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
+  },
+  {
+   "rule": {
+    "kind": "on_topic",
+    "tool": "get_order",
+    "detail": [],
+    "text": "Use get_order only for things the request is about."
+   },
+   "hits": 15,
+   "failures": 55,
+   "fixed_on": 28,
+   "fixed_off": 15,
+   "passing": 12,
+   "kept_on": 9,
+   "kept_off": 9,
+   "p_value": 0.0001220703125,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
+  },
+  {
+   "rule": {
+    "kind": "finished",
+    "tool": "close_ticket",
+    "detail": [],
+    "text": "Do not call close_ticket until everything in the request has been looked at."
+   },
+   "hits": 9,
+   "failures": 60,
+   "fixed_on": 4,
+   "fixed_off": 5,
+   "passing": 5,
+   "kept_on": 4,
+   "kept_off": 3,
+   "p_value": 0.875,
+   "accepted": false,
+   "reason": "It did not beat a plain retry clearly enough."
+  },
+  {
+   "rule": {
+    "kind": "not_after",
+    "tool": "close_ticket",
+    "detail": [
+     "outcome",
+     "declined",
+     "change_address"
+    ],
+    "text": "Do not call close_ticket with outcome = 'declined' after change_address."
+   },
+   "hits": 5,
+   "failures": 9,
+   "fixed_on": 6,
+   "fixed_off": 3,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "p_value": 0.125,
+   "accepted": false,
+   "reason": "It did not beat a plain retry clearly enough."
+  },
+  {
+   "rule": {
+    "kind": "not_after",
+    "tool": "close_ticket",
+    "detail": [
+     "outcome",
+     "declined",
+     "cancel_order"
+    ],
+    "text": "Do not call close_ticket with outcome = 'declined' after cancel_order."
+   },
+   "hits": 4,
+   "failures": 7,
+   "fixed_on": 4,
+   "fixed_off": 3,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "p_value": 0.5,
+   "accepted": false,
+   "reason": "It did not beat a plain retry clearly enough."
+  },
+  {
+   "rule": {
+    "kind": "not_after",
+    "tool": "close_ticket",
+    "detail": [
+     "outcome",
+     "declined",
+     "refund_order"
+    ],
+    "text": "Do not call close_ticket with outcome = 'declined' after refund_order."
+   },
+   "hits": 4,
+   "failures": 18,
+   "fixed_on": 9,
+   "fixed_off": 4,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "p_value": 0.03125,
+   "accepted": false,
+   "reason": "It did not beat a plain retry clearly enough."
+  },
+  {
+   "rule": {
+    "kind": "no_repeat",
+    "tool": "get_order",
+    "detail": [],
+    "text": "Do not call get_order twice with the same details."
+   },
+   "hits": 3,
+   "failures": 23,
+   "fixed_on": 5,
+   "fixed_off": 3,
+   "passing": 5,
+   "kept_on": 2,
+   "kept_off": 3,
+   "p_value": 0.25,
+   "accepted": false,
+   "reason": "It did not beat a plain retry clearly enough."
+  }
+ ]
+}
