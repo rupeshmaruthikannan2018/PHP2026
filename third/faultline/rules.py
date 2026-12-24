@@ -11,16 +11,17 @@ switched off, without spoiling runs that used to pass.
 """
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from math import comb
 from typing import Iterable
 
-from .replay import Harness, replay
-from .trace import Run, _arguments, tool_calls
+from .replay import BlockedTool, CheckError, Harness, ReplayDrift, replay
+from .trace import Run, _arguments, text_of, tool_calls
 
 
 # --- reading a conversation
@@ -30,6 +31,32 @@ class Call:
     name: str
     args: dict
     result: str = ""
+    lines: list[str] = field(default_factory=list)  # one per thing listed in the result
+
+
+def _readable(text: str) -> tuple[str, list[str]]:
+    """A tool result as plain text, and the things it lists. JSON becomes "key value, key value"."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if not isinstance(data, (dict, list)):
+        return text, text.splitlines()
+    things: list[dict] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            flat = {k: v for k, v in node.items() if not isinstance(v, (dict, list))}
+            if flat:
+                things.append(flat)
+        for child in (node.values() if isinstance(node, dict) else node):
+            if isinstance(child, (dict, list)):
+                walk(child)
+
+    walk(data)
+    word = lambda v: v if isinstance(v, str) else json.dumps(v)
+    return ("\n".join(", ".join(f"{k} {word(v)}" for k, v in t.items()) for t in things),
+            [" ".join(word(v) for v in t.values()) for t in things])
 
 
 @dataclass
@@ -43,7 +70,7 @@ class Facts:
         request, calls, by_id = "", [], {}
         for m in messages:
             if m.get("role") == "user" and not calls:
-                request += (m.get("content") or "") + "\n"
+                request += text_of(m) + "\n"
             elif m.get("role") == "assistant":
                 for c in m.get("tool_calls") or []:
                     args = _arguments(c["function"].get("arguments"))
@@ -51,7 +78,8 @@ class Facts:
                     calls.append(call)
                     by_id[c.get("id")] = call
             elif m.get("role") == "tool" and m.get("tool_call_id") in by_id:
-                by_id[m["tool_call_id"]].result = str(m.get("content") or "")
+                call = by_id[m["tool_call_id"]]
+                call.result, call.lines = _readable(text_of(m))
         return cls(request, calls)
 
     def about(self, args: dict) -> str:
@@ -66,7 +94,7 @@ class Facts:
         """Codes the request is about: named in it, or listed beside words from it."""
         found = set(CODE.findall(EMAIL.sub("", self.request)))
         asked = _words(self.request)
-        lines = [line for call in self.calls for line in call.result.splitlines()]
+        lines = [line for call in self.calls for line in call.lines]
         for line in lines:
             codes = CODE.findall(line)
             if len(codes) == 1 and len(line) < 80:
@@ -74,6 +102,27 @@ class Facts:
                 if label and label <= asked:
                     found.add(codes[0])
         return found
+
+
+    def sentence(self, args: dict) -> set[str]:
+        """Words of the one sentence in the request that is about the same thing, if that is clear."""
+        codes = {v for v in _names(args) if CODE.fullmatch(v)}
+        lines = [line for c in self.calls for line in c.lines if any(code in line for code in codes)]
+        known = _words(" ".join([self.about(args), *lines]))
+        ranked = []
+        for text in re.split(r"[.!?\n]+(?:\s|$)", self.request):
+            words = _words(text)
+            ranked.append(((any(code in text for code in codes), len(words & known)), words))
+        ranked.sort(key=lambda r: r[0], reverse=True)
+        if not ranked or ranked[0][0] == (False, 0) or len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+            return set()
+        return ranked[0][1]
+
+    def covered(self, tools: tuple) -> str | None:
+        """Whether all, some or none of the things asked about have had one of these tools used on them."""
+        topics = self.topics()
+        used = {v for c in self.calls if c.name in tools and not c.result.startswith("Error") for v in _names(c.args)}
+        return None if not topics else "all" if topics <= used else "some" if topics & used else "none"
 
 
 EMAIL = re.compile(r"\S+@\S+")
@@ -102,6 +151,23 @@ def _numbers(text: str) -> dict[str, float]:
     return {unit.lower(): float(n) for n, unit in re.findall(r"(?<![\w.$])(\d+(?:\.\d+)?) ([A-Za-z]+(?: [A-Za-z]+)?)", text)}
 
 
+def _labelled(text: str) -> dict[str, float]:
+    """Numbers with a name before them, such as {"total": 84} from "total $84" or '"total": 84'."""
+    return {label.lower(): float(n) for label, n in
+            re.findall(r"""([A-Za-z_]+)["']?[\s:=]+[$\u20ac\u00a3\u20b9]?(\d+(?:\.\d+)?)\b""", text)}
+
+
+def _measures(text: str) -> dict[str, float]:
+    return {**_labelled(text), **_numbers(text)}
+
+
+def _share(args: dict, key: str, facts: "Facts", label: str) -> float | None:
+    try:
+        return round(float(args[key]) / _labelled(facts.about(args))[label], 3)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
 # --- the rule templates
 
 @dataclass(frozen=True)
@@ -122,6 +188,10 @@ class Rule:
             "finished": lambda: f"Do not call {t} until everything in the request has been looked at.",
             "not_after": lambda: f"Do not call {t} with {d[0]} = {d[1]!r} after {d[2]}.",
             "only_after": lambda: f"Call {t} with {d[0]} = {d[1]!r} only after one of: {', '.join(d[2:])}.",
+            "share": lambda: f"In {t}, {d[0]} must be {' or '.join(f'{x:g}' for x in d[2:])} times \u201c{d[1]}\u201d.",
+            "share_when": lambda: f"In {t}, {d[0]} must be {d[3]:g} times \u201c{d[1]}\u201d if the request says \u201c{d[2]}\u201d about it, and {d[4]:g} times if not.",
+            "share_if": lambda: f"In {t}, {d[0]} must be {d[3]:g} times \u201c{d[1]}\u201d if the latest answer about it says \u201c{d[2]}\u201d, and {d[4]:g} times if not.",
+            "covers": lambda: f"Call {t} with {d[0]} = {d[1]!r} only when {d[2]} of the things in the request had one of: {', '.join(d[3:])}.",
         }[self.kind]()
 
     def allows(self, facts: Facts, name: str, args: dict) -> bool:
@@ -133,7 +203,7 @@ class Rule:
         if self.kind == "needs_phrase":
             return d[0] in _phrases(facts.about(args))
         if self.kind == "number_range":
-            value = _numbers(facts.about(args)).get(d[0])
+            value = _measures(facts.about(args)).get(d[0])
             return value is None or d[1] <= value <= d[2]
         if self.kind == "no_repeat":
             return not any(c.name == name and c.args == args for c in facts.calls)
@@ -143,8 +213,16 @@ class Rule:
         if self.kind == "finished":
             used = set().union(*(_names(c.args) for c in facts.calls)) if facts.calls else set()
             return facts.topics() <= used
+        if self.kind in ("share", "share_when", "share_if"):
+            share = _share(args, d[0], facts, d[1])
+            if share is None or self.kind == "share":
+                return share is None or share in d[2:]
+            words = facts.sentence(args) if self.kind == "share_when" else _words(facts.about(args))
+            return not words or share == (d[3] if d[2] in words else d[4])
         if str(args.get(d[0])) != d[1]:
             return True
+        if self.kind == "covers":
+            return facts.covered(d[3:]) in (None, d[2])
         before = {c.name for c in facts.calls}
         return d[2] not in before if self.kind == "not_after" else bool(before & set(d[2:]))
 
@@ -202,7 +280,8 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
 
     A small overlap with good decisions is allowed here because ``prove`` measures the harm.
     """
-    good = [d for run in passed for d in _decisions(conversation(run))]
+    # Runs saved by a proven fix are good runs too, and the only good ones for what the agent usually gets wrong.
+    good = [d for talk in [*map(conversation, passed), *(l.get("repaired") or [] for l in lessons)] for d in _decisions(talk)]
     bad = []
     for lesson in lessons:
         facts = Facts.read(lesson["prefix"]["steps"][lesson["step"]]["messages"])
@@ -218,9 +297,10 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
         ideas |= {Rule("needs_phrase", tool, (p,)) for p, n in phrases.items() if n >= 0.99 * len(uses)}
         units: dict[str, list[float]] = {}
         for f, a in uses:
-            for unit, value in _numbers(f.about(a)).items():
+            for unit, value in _measures(f.about(a)).items():
                 units.setdefault(unit, []).append(value)
         ideas |= {Rule("number_range", tool, (u, min(v), max(v))) for u, v in units.items() if len(v) >= 20}
+        ideas |= _share_rules(tool, uses)
         by_value: dict[tuple, list[Facts]] = {}
         for f, a in uses:
             for key, value in a.items():
@@ -234,6 +314,7 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
             partial = tuple(sorted(u for u in others if 0 < seen[u] < 0.9 * len(cases)))
             if len(partial) > 1:
                 ideas.add(Rule("only_after", tool, (key, value, *partial)))
+        ideas |= _cover_rules(tool, by_value)
     found = []
     for rule in ideas:
         same = [(f, n, a) for f, n, a in good if n == rule.tool]
@@ -252,18 +333,62 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
     return kept
 
 
+def _share_rules(tool: str, uses: list[tuple[Facts, dict]]) -> set[Rule]:
+    """A number the agent must give that is a fixed share of a number it has read."""
+    ideas = set()
+    for key in {k for _, a in uses for k, v in a.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}:
+        for label in {x for f, a in uses for x in _labelled(f.about(a))}:
+            seen = [(s, f.sentence(a), _words(f.about(a))) for f, a in uses if (s := _share(a, key, f, label)) is not None]
+            counts = Counter(s for s, _, _ in seen)
+            shares = [s for s, n in counts.items() if n >= 10]
+            if len(seen) < 0.95 * len(uses) or not 1 <= len(shares) <= 2 or sum(counts[s] for s in shares) < 0.95 * len(seen):
+                continue
+            ideas.add(Rule("share", tool, (key, label, *sorted(shares))))
+            if len(shares) < 2:
+                continue
+            for kind, column in (("share_when", 1), ("share_if", 2)):
+                clear = [(row[0], row[column]) for row in seen if row[column]]
+                options = [(sum((s == a) if w in words else (s == b) for s, words in clear), len(w), w, a, b)
+                           for w in {w for _, words in clear for w in words} for a, b in (shares, shares[::-1])]
+                if options and max(options)[0] >= 0.95 * len(clear):
+                    _, _, word, a, b = max(options)
+                    ideas.add(Rule(kind, tool, (key, label, word, a, b)))
+    return ideas
+
+
+def _cover_rules(tool: str, by_value: dict[tuple, list[Facts]]) -> set[Rule]:
+    """An answer that sums up the work, such as "done", tied to how much of the request was acted on.
+
+    The tools that count as acting are the ones never used before one of the answers.
+    """
+    ideas = set()
+    for key in {k for k, _ in by_value}:
+        cases = {v: f for (k, v), f in by_value.items() if k == key and len(f) >= 20}
+        tools = {v: {c.name for f in facts for c in f.calls if not c.result.startswith("Error")} for v, facts in cases.items()}
+        everything = set().union(*tools.values()) if tools else set()
+        for unused in {tuple(sorted(everything - t)) for t in tools.values()} - {()}:
+            for value, facts in cases.items():
+                kinds = Counter(k for f in facts if (k := f.covered(unused)))
+                if kinds and kinds.most_common(1)[0][1] >= 0.95 * sum(kinds.values()):
+                    ideas.add(Rule("covers", tool, (key, value, kinds.most_common(1)[0][0], *unused)))
+    return ideas
+
+
 # --- proving them
+
+LOOKS = (1, 3)  # replays of each run on each side: first, and more if still undecided
 
 @dataclass
 class RuleProof:
     rule: Rule
     hits: int                     # proven mistakes it would have stopped
-    failures: int = 0             # failed runs it was replayed on
+    failures: int = 0             # replays of failed runs on each side
     fixed_on: int = 0             # of those, saved with the rule on
     fixed_off: int = 0            # saved by a plain retry from the same step
-    passing: int = 0              # passed runs where it would have stepped in
+    passing: int = 0              # replays, on each side, of passed runs where it would have stepped in
     kept_on: int = 0
     kept_off: int = 0
+    unseen: int = 0               # pairs left out because one side could not be replayed
     p_value: float = 1.0
     accepted: bool = False
     reason: str = ""
@@ -290,33 +415,63 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
           alpha: float = 0.05, workers: int = 16, seed: int = 3) -> list[RuleProof]:
     """Replay every run in which a rule would have stepped in, with the rule and without it.
 
-    Each run is one pair with the same random seed, so the runs are independent
-    and a plain retry is the control.
+    Both sides use the same random seeds, and a plain retry is the control. Each
+    run is replayed once, then three more times if that is promising but not
+    enough. The two looks share ``alpha``, as do the rules.
     """
+    def outcome(job) -> bool | None:
+        run, at, chosen, job_seed = job
+        try:
+            return replay(harness, run, chosen, at, seed=job_seed).passed
+        except (ReplayDrift, BlockedTool, CheckError):
+            return None
+
+    bar = alpha / len(suggestions) / len(LOOKS) if suggestions else 0
+    job_seed = seed * 1_000_000
     proofs = []
-    for number, item in enumerate(suggestions):
+    for item in suggestions:
         rule = item["rule"]
         cases = [(run, at) for run in runs if (at := _fires_at(rule, run)) is not None]
         failed = [c for c in cases if not c[0].passed][:limit]
-        passed = [c for c in cases if c[0].passed][:limit]
-        jobs = [(run, at, on, (seed * 100 + number) * 10_000 + i)
-                for i, (run, at) in enumerate(failed + passed) for on in (True, False)]
+        cases = failed + [c for c in cases if c[0].passed][:limit]
         guarded = Guarded(model, [rule])
-        with ThreadPoolExecutor(workers) as pool:
-            results = list(pool.map(lambda j: replay(harness, j[0], guarded if j[2] else model, j[1], seed=j[3]).passed, jobs))
-        pairs = list(zip(results[::2], results[1::2]))
-        on_failed, on_passed = pairs[:len(failed)], pairs[len(failed):]
-        proof = RuleProof(rule, item["hits"], len(failed), sum(a for a, _ in on_failed), sum(b for _, b in on_failed),
-                          len(passed), sum(a for a, _ in on_passed), sum(b for _, b in on_passed))
-        proof.p_value = sign_test(sum(a and not b for a, b in on_failed), sum(b and not a for a, b in on_failed))
-        if proof.p_value > alpha / len(suggestions):
+        saved = [[0, 0, 0] for _ in cases]  # for each run: passes with the rule, passes without, pairs
+        proof = RuleProof(rule, item["hits"])
+        for look, extra in enumerate(LOOKS):
+            jobs = []
+            for _ in range(extra):
+                for run, at in cases:
+                    job_seed += 1
+                    jobs += [(run, at, guarded, job_seed), (run, at, model, job_seed)]
+            with ThreadPoolExecutor(workers) as pool:
+                results = list(pool.map(outcome, jobs))
+            for n, pair in enumerate(zip(results[::2], results[1::2])):
+                if None in pair:
+                    proof.unseen += 1
+                    continue
+                for i, value in enumerate((*pair, 1)):
+                    saved[n % len(cases)][i] += value
+            broken, good = saved[:len(failed)], saved[len(failed):]
+            proof.fixed_on, proof.fixed_off, proof.failures = (sum(c[i] for c in broken) for i in range(3))
+            proof.kept_on, proof.kept_off, proof.passing = (sum(c[i] for c in good) for i in range(3))
+            # Replays of one run are alike, so each run gets one vote however often it was replayed.
+            proof.p_value = sign_test(sum(a > b for a, b, _ in broken), sum(b > a for a, b, _ in broken))
+            total = proof.unseen + proof.failures + proof.passing
+            if proof.unseen > 0.2 * total:
+                # Which runs can be replayed may depend on the rule, so the rest would not be a fair sample.
+                proof.reason = "Too many of these runs could not be replayed, for example because a tool cannot be undone."
+                break
+            if proof.p_value <= bar:
+                if proof.kept_on < proof.kept_off - 0.05 * max(1, proof.passing):
+                    proof.reason = "It spoiled runs that used to pass."
+                else:
+                    proof.accepted, proof.reason = True, "It saved failed runs that a plain retry did not, and passing runs did no worse."
+                    if proof.kept_on < proof.kept_off:
+                        proof.reason = "It saved failed runs that a plain retry did not, at almost no cost to passing runs."
+                break
             proof.reason = "It did not beat a plain retry clearly enough."
-        elif proof.kept_on < proof.kept_off - 0.05 * max(1, len(passed)):
-            proof.reason = "It spoiled runs that used to pass."
-        else:
-            proof.accepted, proof.reason = True, "It saved failed runs that a plain retry did not, and passing runs did no worse."
-            if proof.kept_on < proof.kept_off:
-                proof.reason = "It saved failed runs that a plain retry did not, at almost no cost to passing runs."
+            if proof.fixed_on <= proof.fixed_off:
+                break
         proofs.append(proof)
     return proofs
 

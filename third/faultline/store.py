@@ -21,7 +21,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY, body BLOB) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS runs(
   id TEXT PRIMARY KEY, created REAL, agent TEXT, model TEXT, status TEXT, reason TEXT,
-  source TEXT, steps INTEGER, task TEXT, output TEXT);
+  source TEXT, steps INTEGER, task TEXT, output TEXT, outside TEXT DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS runs_by_time ON runs(created DESC);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs(status, created DESC);
 CREATE TABLE IF NOT EXISTS steps(
@@ -38,7 +38,12 @@ CREATE TABLE IF NOT EXISTS rules(n INTEGER PRIMARY KEY, body TEXT);
 
 def dump(value) -> str:
     """JSON that keeps key order: tools and prompts can depend on it, and a replay must too."""
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    try:
+        text.encode()
+    except UnicodeEncodeError:  # half of an emoji, as in a model's cut-off reply
+        text = json.dumps(value, separators=(",", ":"), default=str)
+    return text
 
 
 class Store:
@@ -50,6 +55,8 @@ class Store:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
+        if "outside" not in {c["name"] for c in self._db.execute("PRAGMA table_info(runs)")}:  # made by an older version
+            self._db.execute("ALTER TABLE runs ADD COLUMN outside TEXT DEFAULT '[]'")
 
     def close(self) -> None:
         self._db.close()
@@ -65,8 +72,8 @@ class Store:
         blobs: dict = {}
         rows, steps = [], []
         for run in runs:
-            rows.append((run.id, run.created, run.agent, run.model, run.status, run.reason, run.source,
-                         len(run.steps), dump(run.task), dump(run.output)))
+            rows.append((run.id, run.created, run.agent, run.model, run.status, run.reason.encode(errors="replace").decode(), run.source,
+                         len(run.steps), dump(run.task), dump(run.output), dump(run.values)))
             previous: list[str] = []
             for n, step in enumerate(run.steps):
                 keys = [self._put(m, blobs) for m in step.messages]
@@ -81,7 +88,7 @@ class Store:
             self._db.executemany("INSERT OR IGNORE INTO blobs VALUES(?,?)", packed)
             for run in runs:
                 self._db.execute("DELETE FROM steps WHERE run_id=?", (run.id,))
-            self._db.executemany("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
+            self._db.executemany("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
             self._db.executemany("INSERT INTO steps VALUES(?,?,?,?,?,?,?,?,?,?)", steps)
 
     def _blob(self, key: str, cache: dict):
@@ -97,7 +104,8 @@ class Store:
                 return None
             run = Run(task=json.loads(row["task"]), status=row["status"], reason=row["reason"],
                       output=json.loads(row["output"]), id=row["id"], created=row["created"],
-                      agent=row["agent"], model=row["model"], source=row["source"])
+                      agent=row["agent"], model=row["model"], source=row["source"],
+                      values=json.loads(row["outside"]))
             cache: dict = {}
             keys: list[str] = []
             for s in self._db.execute("SELECT * FROM steps WHERE run_id=? ORDER BY n", (run_id,)):
@@ -155,6 +163,10 @@ class Store:
     def delete_lesson(self, run_id: str, step: int) -> None:
         with self._lock, self._db:
             self._db.execute("DELETE FROM lessons WHERE run_id=? AND step=?", (run_id, step))
+
+    def lesson_steps(self, run_id: str) -> list[int]:
+        with self._lock:
+            return [r["step"] for r in self._db.execute("SELECT step FROM lessons WHERE run_id=? ORDER BY step", (run_id,))]
 
     def lessons(self) -> list[dict]:
         with self._lock:

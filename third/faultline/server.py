@@ -12,7 +12,7 @@ from .diagnose import EXPLAIN, Settings, diagnose, try_fix
 from .lessons import FORMATS, make_lesson, run_lesson, to_jsonl, training_rows
 from .rules import learn, patterns
 from .store import Store
-from .trace import describe
+from .trace import describe, text_of
 
 PAGE = Path(__file__).with_name("ui.html")
 MAX_BODY = 1_000_000
@@ -26,15 +26,15 @@ def run_view(store: Store, run_id: str) -> dict | None:
     diagnosis = store.diagnosis(run_id)
     steps, seen = [], 0
     for step in run.steps:
-        added = [m for m in step.messages[seen:] if m.get("role") in ("system", "user")]
+        added = [{"role": m["role"], "content": text_of(m)} for m in step.messages[seen:] if m.get("role") in ("system", "user")]
         seen = len(step.messages)
-        steps.append({"added": added, "says": step.response.get("content") or "", "does": describe(step.response),
+        steps.append({"added": added, "says": text_of(step.response), "does": describe(step.response),
                       "calls": step.response.get("tool_calls") or [],
                       "results": [{"name": r.name, "result": r.result, "error": r.error} for r in step.results],
                       "ms": step.ms, "tokens": step.tokens})
     view = {"id": run.id, "agent": run.agent, "model": run.model, "status": run.status, "reason": run.reason,
             "created": run.created, "source": run.source, "steps": steps, "diagnosis": None,
-            "saved": [l["step"] for l in store.lessons() if l["run_id"] == run_id]}
+            "saved": store.lesson_steps(run_id)}
     if diagnosis:
         view["diagnosis"] = diagnosis.to_dict()
         for shown, proof in zip(view["diagnosis"]["proofs"], diagnosis.proofs):

@@ -148,8 +148,8 @@ def cmd_rules(args) -> int:
         print("the proven failures do not suggest any rule yet")
     for p in proofs:
         print(f"{'keep  ' if p.accepted else 'reject'} {p.rule.text}")
-        print(f"       failed runs saved: {p.fixed_on}/{p.failures} with it, {p.fixed_off}/{p.failures} by a plain retry. "
-              f"passing runs still passing: {p.kept_on}/{p.passing} with it, {p.kept_off}/{p.passing} without. {p.reason}")
+        print(f"       replays of failed runs that succeeded: {p.fixed_on}/{p.failures} with it, {p.fixed_off}/{p.failures} by a plain retry. "
+              f"replays of passing runs that still pass: {p.kept_on}/{p.passing} with it, {p.kept_off}/{p.passing} without. {p.reason}")
     if args.out:
         kept = [p.rule.to_dict() for p in proofs if p.accepted]
         Path(args.out).write_text(json.dumps(kept, indent=1, ensure_ascii=False))

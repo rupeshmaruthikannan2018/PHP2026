@@ -302,8 +302,8 @@ async function showRules() {
   const row = (label, on, off, n, plain) => n > 0 && [el("dt", {}, label), el("dd", {}, `${on} of ${n} with the rule, ${off} of ${n} ${plain}`)];
   main.append(...rules.sort((a, b) => b.accepted - a.accepted).map(p => el("article", {class: "rule" + (p.accepted ? "" : " off")},
     el("b", {}, p.rule.text), el("dl", {class: "swap"},
-      row("Failed runs saved", p.fixed_on, p.fixed_off, p.failures, "by a plain retry"),
-      row("Good runs still good", p.kept_on, p.kept_off, p.passing, "without it")),
+      row("Replays of failed runs that succeeded", p.fixed_on, p.fixed_off, p.failures, "by a plain retry"),
+      row("Replays of good runs that stayed good", p.kept_on, p.kept_off, p.passing, "without it")),
     el("p", {class: "muted"}, (p.accepted ? "Kept. " : "Rejected. ") + p.reason))));
 }
 async function showLessons() {

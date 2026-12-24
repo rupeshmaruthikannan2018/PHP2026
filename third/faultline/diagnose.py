@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from .model import ModelError
-from .replay import BlockedTool, Harness, ReplayDrift, replay
+from .replay import BlockedTool, CheckError, Harness, ReplayDrift, replay
 from .stats import fisher_greater, wilson
 from .trace import Run, action_key, describe
 
@@ -282,7 +282,7 @@ def diagnose(harness: Harness, run: Run, model, settings: Settings | None = None
                     return result
         if not result.proofs and not any(p["passes"] for p in result.curve):
             result.verdict = BEYOND
-    except (ReplayDrift, BlockedTool) as err:
+    except (ReplayDrift, BlockedTool, CheckError) as err:
         result.verdict, result.detail = NOT_REPLAYABLE, str(err)
     except _OutOfBudget:
         result.verdict = BUDGET
@@ -311,7 +311,9 @@ def model_helper(model, reveal_reason: bool = True) -> Callable:
                     "Choose the next action carefully.")
             for i in range(len(messages) - 1, -1, -1):
                 if messages[i]["role"] == "user":
-                    messages[i] = {**messages[i], "content": messages[i]["content"] + note}
+                    content = messages[i]["content"]
+                    more = [*content, {"type": "text", "text": note}] if isinstance(content, list) else (content or "") + note
+                    messages[i] = {**messages[i], "content": more}
                     break
         try:
             reply = model(messages, tools=recorded.tools or None, seed=step)

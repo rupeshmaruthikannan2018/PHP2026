@@ -27,6 +27,14 @@ def _arguments(raw: Any) -> Any:
     return raw
 
 
+def text_of(message: dict) -> str:
+    """What a message says. Content may be missing, or a list of parts with pictures among the text."""
+    content = message.get("content")
+    if isinstance(content, list):
+        return "\n".join(p.get("text") or f"[{p.get('type', 'part')}]" if isinstance(p, dict) else str(p) for p in content)
+    return "" if content is None else str(content)
+
+
 def tool_calls(message: dict) -> list[tuple[str, Any]]:
     """The (name, arguments) pairs in an OpenAI-style assistant message."""
     return [
@@ -43,7 +51,7 @@ def action_key(message: dict) -> str:
     the text itself is the decision.
     """
     calls = tool_calls(message)
-    return canonical(calls) if calls else canonical((message.get("content") or "").strip())
+    return canonical(calls) if calls else canonical(text_of(message).strip())
 
 
 def describe(message: dict) -> str:
@@ -53,7 +61,7 @@ def describe(message: dict) -> str:
             f"{name}({', '.join(f'{k}={v!r}' for k, v in args.items()) if isinstance(args, dict) else args})"
             for name, args in calls
         )
-    return (message.get("content") or "").strip() or "(empty reply)"
+    return text_of(message).strip() or "(empty reply)"
 
 
 @dataclass
@@ -87,6 +95,7 @@ class Run:
     agent: str = ""
     model: str = ""
     source: str = "recorded"
+    values: list = field(default_factory=list)  # [step, name, value] of each ctx.value(...)
 
     @property
     def passed(self) -> bool:

@@ -1,8 +1,8 @@
-"""Correct worked examples for the shop desk, used to teach the starting agent."""
+"""Correct worked examples, used to teach the starting agents: `python -m bench.expert FIRST LAST [expense]`."""
 import json
 import sys
 
-from examples.shop_desk import harness, make_task
+from examples import expense_desk, shop_desk
 from faultline import record
 
 
@@ -33,10 +33,20 @@ class Expert:
             {"id": "call_0", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
 
 
-def examples(tasks):
+class ExpenseExpert(Expert):
+    def __init__(self, task):
+        self.plan = [("list_claims", {"staff": task["staff"]})]
+        for cid, (kind, detail) in task["want"].items():
+            self.plan.append(("get_claim", {"claim": cid}))
+            self.plan.append(("pay_claim", {"claim": cid, "amount": detail}) if kind == "paid"
+                             else ("return_claim", {"claim": cid, "reason": detail}))
+        self.plan.append(("finish", {"result": task["result"]}))
+
+
+def examples(tasks, harness=shop_desk.harness, expert=Expert):
     """One finished conversation per ticket; every decision in it is worth copying."""
     for task in tasks:
-        run = record(harness, task, Expert(task))
+        run = record(harness, task, expert(task))
         assert run.passed, run.reason
         last = run.steps[-1]
         yield {"messages": last.messages + [last.response], "learn": "every decision"}
@@ -44,5 +54,10 @@ def examples(tasks):
 
 if __name__ == "__main__":
     # Ticket numbers from one million up are used here and nowhere else.
-    for row in examples(make_task(1_000_000 + i) for i in range(*map(int, sys.argv[1:3]))):
+    numbers = range(*(1_000_000 + int(n) for n in sys.argv[1:3]))
+    if sys.argv[3:] == ["expense"]:
+        rows = examples(map(expense_desk.make_task, numbers), expense_desk.harness, ExpenseExpert)
+    else:
+        rows = examples(map(shop_desk.make_task, numbers))
+    for row in rows:
         print(json.dumps(row))

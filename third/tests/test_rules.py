@@ -131,3 +131,52 @@ def test_learning_saves_what_was_rejected_too(tmp_path):
     store.add(*[record(harness, make_task(n), Hasty(0.0), seed=n) for n in range(5)])
     assert learn(harness, Hasty(0.0), store) == [] and store.rules() == []
     assert conversation(store.get(store.list()[0]["id"]))[-1]["role"] == "assistant"
+
+
+JSON_DESK = chat("Settle the taxi ride. Settle the client dinner. I am S100.",
+                 (call("claims", staff="S100"), json.dumps([{"claim": "C1000", "item": "taxi ride"}, {"claim": "C2000", "item": "client dinner"},
+                                                           {"claim": "C3000", "item": "hotel night"}])),
+                 (call("open", claim="C1000"), json.dumps({"claim": "C1000", "category": "travel", "cost": 50, "receipt": True, "age_days": 70})),
+                 (call("open", claim="C2000"), json.dumps({"claim": "C2000", "category": "meal", "cost": 100, "receipt": False, "age_days": 5})),
+                 (call("pay", claim="C1000", amount=50), "{}"))
+MEALS = Rule("share_if", "pay", ("amount", "cost", "meal", 0.8, 1.0))
+ASKED = Rule("share_when", "pay", ("amount", "cost", "dinner", 0.8, 1.0))
+
+
+@pytest.mark.parametrize("rule,bad,good", [
+    (Rule("needs_phrase", "pay", ("receipt true",)), call("pay", claim="C2000"), None),
+    (Rule("number_range", "back", ("age_days", 1, 60)), None, call("back", claim="C2000")),
+    (Rule("on_topic", "open"), call("open", claim="C3000"), call("open", claim="C2000")),
+    (Rule("share", "pay", ("amount", "cost", 0.8, 1.0)), call("pay", claim="C2000", amount=50), call("pay", claim="C2000", amount=80)),
+    (MEALS, call("pay", claim="C2000", amount=100), call("pay", claim="C2000", amount=80)),
+    (ASKED, call("pay", claim="C2000", amount=100), call("pay", claim="C2000", amount=80)),
+    (ASKED, None, call("pay", claim="C1000", amount=50)),
+    (Rule("covers", "end", ("how", "all", "all", "pay", "back")), call("end", how="all"), call("end", how="some")),
+    (Rule("covers", "end", ("how", "some", "some", "pay", "back")), None, call("end", how="some")),
+])
+def test_rules_read_tools_that_answer_in_json(rule, bad, good):
+    if bad:
+        assert broken_rules([rule], JSON_DESK, bad) == [rule]
+    if good:
+        assert broken_rules([rule], JSON_DESK, good) == []
+    assert Rule.from_dict(json.loads(json.dumps(rule.to_dict()))) == rule and rule.text
+
+
+def test_the_shops_own_policy_is_worked_out_from_good_runs():
+    runs = [record(harness, task, Expert(task)) for task in map(make_task, range(300))]
+    lessons = []
+    for run in runs:
+        for i, step in enumerate(run.steps):
+            made = step.response["tool_calls"][0]["function"]
+            args = json.loads(made["arguments"])
+            if made["name"] == "refund_order":
+                total = run.task["orders"][args["order_id"]]["total"]
+                swapped = total if args["amount"] < total else total / 2
+                lessons.append({"step": i, "prefix": {"steps": [{"messages": s.messages} for s in run.steps]},
+                                "bad": call("refund_order", **{**args, "amount": swapped})})
+            if made["name"] == "close_ticket" and args["outcome"] != "done":
+                lessons.append({"step": i, "prefix": {"steps": [{"messages": s.messages} for s in run.steps]},
+                                "bad": call("close_ticket", outcome="done")})
+    kinds = {r["rule"].kind: r["rule"] for r in suggest(lessons, runs)}
+    assert set(kinds["share_when"].detail[3:]) == {0.5, 1.0} and "opened" in kinds["share_when"].detail[2]
+    assert kinds["covers"].detail[:3] == ("outcome", "done", "all")

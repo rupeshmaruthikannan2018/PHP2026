@@ -14,13 +14,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from bench.small_model import SmallModel
-from examples.shop_desk import harness, make_task
+from examples import expense_desk, shop_desk
 from faultline import Settings, Store, diagnose, record, replay
 from faultline.lessons import make_lesson, to_jsonl, training_rows
 from faultline.rules import Guarded, Rule, prove, suggest
 from faultline.stats import wilson
 from faultline.trace import action_key
 
+harness, make_task = shop_desk.harness, shop_desk.make_task  # --desk expense swaps them
 UNSEEN = 500_000  # first ticket number that no training step ever touches
 
 
@@ -180,6 +181,7 @@ def cmd_export(args, model, store):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=["record", "plant", "diagnose", "rules", "score", "export"])
+    ap.add_argument("--desk", choices=["shop", "expense"], default="shop")
     ap.add_argument("--model")
     ap.add_argument("--db", default="work/bench.db")
     ap.add_argument("--start", type=int, default=0)
@@ -189,6 +191,9 @@ def main():
     ap.add_argument("--rules", help="result of the rules step; score with the accepted rules switched on")
     ap.add_argument("--out")
     args = ap.parse_args()
+    if args.desk == "expense":
+        global harness, make_task
+        harness, make_task = expense_desk.harness, expense_desk.make_task
     model = SmallModel(args.model, args.temperature) if args.model else None
     result = globals()[f"cmd_{args.what}"](args, model, Store(args.db))
     if args.out:
