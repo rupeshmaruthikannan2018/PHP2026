@@ -30,7 +30,9 @@ def _state(role: str, name: str, scope: str, state: str, href: str, submits: str
 
 
 def _aim(step: StepProposal, target: Element | None) -> Element | None:
-    return target.model_copy(update={"enter": True}) if target and step.parameters.action == "enter" else target
+    if target is None or step.parameters.action not in ("enter", "type", "select"):
+        return target
+    return target.model_copy(update={"enter": True} if step.parameters.action == "enter" else {"fill": step.parameters.value})
 
 
 class Executor:

@@ -232,8 +232,11 @@
       if (app) Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: true });
       else {
         const site = `${new URL(tab.url).protocol}//${new URL(tab.url).hostname}/*`;
-        const held = await api.permissions.contains({ origins: [site] });
-        if (!held && !(await api.permissions.request({ origins: [site] }))) return problem("The agent needs your permission to work on this site.");
+        // Shops keep the cart or the checkout at cart.shop.com, so the permission covers the addresses below the site's name too.
+        const name = bare(tab.url);
+        const origins = /[a-z]/i.test(name) && name.includes(".") ? [site, `${new URL(tab.url).protocol}//*.${name}/*`] : [site];
+        const held = await api.permissions.contains({ origins });
+        if (!held && !(await api.permissions.request({ origins }))) return problem("The agent needs your permission to work on this site.");
         Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: Boolean(api.declarativeNetRequest?.updateSessionRules) });
       }
     } else if (!start.url) return problem("Enter the website address.");
@@ -404,6 +407,8 @@
     if (guard.tabs.includes(r.tabId) && WRITES.includes(r.method.toLowerCase()) && r.type !== "main_frame" && guard.blocked.length < 200) guard.blocked.push([r.method, r.url]);
   }, { urls: ["<all_urls>"] });
 
+  const FAMILY = /^(?:cart|basket|bag|checkout|secure|orders?|my|accounts?|m)\./;
+  const belongs = (url) => bare(url) === guard.host || (guard.host.includes(".") && FAMILY.test(bare(url)) && bare(url).replace(FAMILY, "") === guard.host);
   const bare = (url) => new URL(url).hostname.replace(/^www\./, "");
 
   async function inTab(tab, command) {
@@ -436,7 +441,7 @@
       return {};
     },
     async navigate({ tab, url }) {
-      if (!guard.tabs.includes(tab) || bare(url) !== guard.host) throw new Error("that address is outside the website");
+      if (!guard.tabs.includes(tab) || !belongs(url)) throw new Error("that address is outside the website");
       await api.tabs.update(tab, { url });
       return {};
     },

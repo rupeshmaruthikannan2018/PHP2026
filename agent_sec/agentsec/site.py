@@ -20,7 +20,7 @@ NAME_COL = r"\b(?:name|title|product|item|entry|description|task|subject|note|ar
 PRICE_COL = r"\b(?:price|cost|mrp|rate|amount)\b"
 QTY_COL = r"\b(?:quantity|qty|units|count)\b"
 STOCK_COL = r"\b(?:stock|available|availability|inventory|left)\b"
-MONEY = re.compile(r"(?:₹|rs\.?|inr|\$|usd|€|eur|£|gbp)\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:₹|rs\b|rupees|inr|usd|eur|€|£)", re.I)
+MONEY = re.compile(r"(?:₹|rs\.?|inr|\$|usd|€|eur|£|gbp)\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:₹|rs\b|rupees|inr|usd|eur|€|£)(?!\.?\s*\d)", re.I)
 _IDEAS = re.compile(r"recommend|also (?:like|bought|viewed)|recently|popular|related|similar|suggest|inspired|sponsored|you may|trending|deals", re.I)
 _SUMS = re.compile(r"\b(?:total|sub-?total|shipping|delivery|tax|gst|vat|discount|savings|voucher|coupon)\b", re.I)
 _PLACES = [
@@ -60,6 +60,13 @@ def _cell(row: list[str], i: int | None) -> str:
     return row[i] if i is not None and i < len(row) else ""
 
 
+def _amount(row: list[str], name: str, count: str) -> str:
+    """The number between - and + buttons, which stands there without a word that says what it is."""
+    text = MONEY.sub(" ", (count or " | ".join(c for c in row if c != name)).replace(name, " "))
+    found = re.findall(r"(?<![\w.,/-])(?:[-−–]\s?)?(\d{1,3})(?![\w.,/%])" + ("" if count else r"(?!\s?[A-Za-z])"), text)
+    return found[0] if len(found) == 1 else ""
+
+
 def row_name(t: Table, row: list[str]) -> str:
     named = _cell(row, column(t, NAME_COL))
     if re.search(r"[^\W\d_]{2}", named):
@@ -86,12 +93,15 @@ def entries(obs: Observation) -> list[Entry]:
             typed = next((e.value for e in fields if norm(name) in norm(f"{e.item} {e.scope}")), "") or ""
             said = re.search(r"\b(?:quantity|qty)\b\s*[:x]?\s*(\d+)|(?<![\w.])[x×]\s?(\d+)\b|\b(\d+)\s?[x×](?!\w)", text.lower())
             amount = typed if typed.strip().isdigit() else count if count.strip().isdigit() else next((g for g in said.groups() if g), "") if said else ""
+            mine = any(norm(name) in norm(f"{e.item} {e.scope}") for e in removers)
+            if not amount and mine and not re.search(r"\d", stock):
+                amount = _amount(row, name, count)
             held = re.search(r"\b(?:in )?(?:stock|available)\b\D{0,3}(\d+)", text.lower())
             left = re.search(r"\d+", stock) or (held and re.search(r"\d+", held[0]))
             gone = re.search(r"\b(?:out of stock|sold out|unavailable)\b", text.lower()) or any(norm(name) in norm(f"{e.item} {e.scope}") for e in closed)
             out.append(Entry(
                 name=name, text=norm(text), shown=" | ".join(c for c in row if c and (c == name or not action_class(c))) if t.headers[-1:] != ["details"] else row[-1], qty=int(amount) if amount.strip().isdigit() else None,
-                held=amount.strip().isdigit() or any(norm(name) in norm(f"{e.item} {e.scope}") for e in removers),
+                held=amount.strip().isdigit() or mine,
                 price=money(text) if not re.search(r"\d", price) else money(price) or number(re.search(r"\d[\d,]*(?:\.\d+)?", price)[0]),  # type: ignore[index]
                 stock=0 if gone else int(left[0]) if left else None, cells={h.lower(): c for h, c in zip(t.headers, row)},
             ))
@@ -254,7 +264,8 @@ def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], befor
                 return Result("wrong", f"the site also changed {', '.join(extra)}")
             if task.quantity is not None and now == task.quantity:
                 return Result("done", f"the cart shows {now} of {item}")
-            return Result("none" if delta == 0 else "wrong", f"the cart shows {now} of {item}")
+            nearer = task.quantity is not None and (now - delta < now < task.quantity or task.quantity < now < now - delta)
+            return Result("none" if delta == 0 else "partial" if nearer else "wrong", f"the cart shows {now} of {item}" + (f", and {task.quantity} were asked for" if nearer else ""))
         if everything(task):
             return Result("done", "the cart is empty") if not new else Result("partial" if len(new) < len(old) else "none", f"the cart still has {', '.join(new)}")
         if extra:

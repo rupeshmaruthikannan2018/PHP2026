@@ -154,6 +154,7 @@ final class SitePage extends WebView {
         private static final Pattern DANGER = Pattern.compile("\\b(delete|remove|clear|erase|cancel|empty) (all|every\\w*|(your|the|this) (entire |whole )?account)\\b", Pattern.CASE_INSENSITIVE);
         private static final Pattern WIDE = Pattern.compile("\\b(all|every\\w*|empty|clear|account)\\b", Pattern.CASE_INSENSITIVE);
         private static final Pattern COSTS = Pattern.compile("\\b(buy|pay|paid|purchase|subscribe|charged?|order|upgrade|premium|donate)\\b|[\u20b9$\u20ac\u00a3]", Pattern.CASE_INSENSITIVE);
+        private static final Pattern FAMILY = Pattern.compile("cart|basket|bag|checkout|secure|orders?|my|accounts?|m");
         volatile boolean on;
         volatile boolean open;
         volatile String about = ""; // the control whose approved action is being sent
@@ -177,9 +178,11 @@ final class SitePage extends WebView {
             return h.startsWith("www.") ? h.substring(4) : h;
         }
 
-        /** Pages stay on the site itself. Sites do move between shop.com and www.shop.com. */
+        /** Pages stay on the site itself, or on the known parts of a shop such as cart.shop.com. Sites do move between shop.com and www.shop.com. */
         boolean outside(Uri to) {
-            return on && !(bare(to).equals(host) && (!secure || "https".equals(to.getScheme())));
+            String name = bare(to);
+            boolean part = host.matches(".*[a-z].*") && host.contains(".") && name.endsWith("." + host) && FAMILY.matcher(name.substring(0, name.length() - host.length() - 1)).matches();
+            return on && !((name.equals(host) || part) && (!secure || "https".equals(to.getScheme())));
         }
 
         /** An address below the site's name, such as api.shop.com, may take an approved change. */

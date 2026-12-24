@@ -249,9 +249,11 @@ class PolicyGate:
             return step.parameters.action
         verb = {"click": "Press", "type": "Type into", "select": "Choose in", "enter": "Press Enter in"}.get(step.parameters.action, step.parameters.action)
         text = f'{verb} "{e.name}"'
+        if step.parameters.action in ("type", "select"):  # a field that saves itself
+            text = f'Set "{e.name}" to "{step.parameters.value}"'
         if e.scope:
             text += f" for {_labelled(e.scope, tables)}"
-        filled = [f"{k}: {v}" for k, v in fields if v and v != "not checked"]
+        filled = [f"{k}: {v}" for k, v in fields if v and v != "not checked" and not (k == e.name and step.parameters.action in ("type", "select"))]
         if filled:
             text += f" ({'; '.join(filled)})"
         return text
@@ -328,4 +330,4 @@ def _labelled(scope: str, tables: list[Table]) -> str:
 
 
 def _fields(obs: Observation, e: Element) -> list[tuple[str, str]]:
-    return [(x.name, x.value) for x in obs.elements if x.belongs_with(e) and x.state != "hidden" and x.value is not None and x.role != "button"]
+    return [(x.name, x.value) for x in obs.elements if x.belongs_with(e) and x.state != "hidden" and x.value is not None and (x.role != "button" or x.value == "checked")]

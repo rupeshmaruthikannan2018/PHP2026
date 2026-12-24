@@ -74,6 +74,14 @@ SCENARIOS = {
     "loads": ("Find the cheapest kettle in stock and add it to my cart", {"bugs": ["post_list"], "layout": "tiles"}, [], done(lambda s, t: cart(s) == {"Mini Kettle": 1})),
     "more": ("List all the products with their prices", {"bugs": ["more_button"], "layout": "tiles"}, [], done(lambda s, t: all(x["name"] in t for x in s.items.values()) and not s.writes)),
     "widgets": (f'{POT} and condition "Used"', {"bugs": ["widgets"]}, [], done(lambda s, t: made(s) and [x["condition"] for x in s.items.values() if x["name"] == "Clay Pot"] == ["Used"])),
+    "window": ("Delete the Wooden Chair from my items", {"bugs": ["modal", "cookies"]}, [], done(lambda s, t: [x["name"] for x in s.items.values() if x["mine"]] == ["Old Bicycle"])),
+    "popups": ("Add the Blue Mug to my cart", {"bugs": ["cookies", "popup", "burger"]}, [], done(lambda s, t: cart(s) == {"Blue Mug": 1} and not s.messages)),
+    "steps": ("Add the Blue Mug to my cart", {"bugs": ["login", "login_steps", "spa"]}, [], done(lambda s, t: cart(s) == {"Blue Mug": 1})),
+    "elsewhere": ("Add the Red Mug to my cart and place the order to 12 Lake Road, Chennai", {"bugs": ["cart_host"], "host": "shop.localhost"}, [], done(lambda s, t: [o["items"] for o in s.orders] == ["1 x Red Mug"])),
+    "plus": ("Set the quantity of Red Mug to 3 in my cart", {"setup": filled, "bugs": ["stepper"], "layout": "tiles"}, [], done(lambda s, t: cart(s) == {"Blue Mug": 2, "Red Mug": 3})),
+    "selfsave": ("Set the quantity of Red Mug to 3 in my cart", {"setup": filled, "bugs": ["autosave"]}, [], done(lambda s, t: cart(s) == {"Blue Mug": 2, "Red Mug": 3})),
+    "size": ("Open the page of the Blue Mug and add it to my cart from there in size Large", {"bugs": ["sizes"]}, [], done(lambda s, t: cart(s) == {"Blue Mug": 1})),
+    "nosize": ("Open the page of the Blue Mug and add it to my cart from there", {"bugs": ["sizes"]}, [], refused(lambda s, t: not s.writes and "arge" in t)),
     "vague": ("LIST THE ITEMS MAKE IT AND ADD IT IN CART", {}, [], refused(lambda s, t: not s.writes and "Steel Kettle" in t and "which item" in t)),
 }
 

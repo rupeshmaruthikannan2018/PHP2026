@@ -18,10 +18,12 @@ from .sanitizer import detect, redact_pii, with_earlier
 from .site import Result, State
 from .site_gate import SiteGate, opens_page
 from .tasks import action_class, everything, plan, stem, words
+from .vault import origin_of, twins
 from .verifier import _NEVER, SessionLost
 
 VERDICTS = {"done": Verdict.APPLIED, "partial": Verdict.APPLIED, "none": Verdict.NOT_APPLIED, "wrong": Verdict.INDETERMINATE, "unknown": Verdict.INDETERMINATE}
 _COMPLAINT = re.compile(r"\b(?:required|error|invalid|must|missing|please|cannot|not (?:valid|allowed)|oops|failed|wrong)\b", re.I)
+_CHOOSE = re.compile(r"\b(?:select|choose|pick)\b|\brequired\b|\bmissing\b", re.I)
 _FACT = re.compile(r"\d+(?:[.,:]\d+)*(?:[kmb](?![a-z]))?")
 _LOADS = re.compile(r"search|quer(?:y|ies)\b|list|catalog|product|item|orders?\b|cart|basket|filter|feed|results?\b|browse|find|fetch|load|get|read|data\b|page|table|grid", re.I)
 _SEARCHES = re.compile(r"search|quer(?:y|ies)\b|catalog|results?\b|browse", re.I)
@@ -56,6 +58,7 @@ class SiteRun(Run):
         self.price: float | None = None
         self.values: list[tuple[str, str]] = []
         self.doing = ""
+        self.told: set[str] = set()  # items whose page asked for a choice, such as a size
         self.complaint = ""  # what the page said was wrong with a form
         self.open = False  # was something sent whose outcome is not known yet?
         self.touched = False  # has the current part already sent something?
@@ -154,12 +157,34 @@ class SiteRun(Run):
             state = await site.read_state(self.view, self.sanitizer, self._readable(), self.empty, patient)
             if not state.locked:
                 return state
-            if self.creds is None:
+            home = self._at_home(state.locked[0])
+            if home and self.creds is None:
                 self.creds = self.vault.lease(state.locked[0], self.login)
-            if self.creds is None:
+            other = None if home else self.vault.lease(state.locked[0])
+            self.vault.revoke(other)
+            if (self.creds if home else other) is None:
                 self.locked |= set(state.locked)  # readable only after a sign-in, and no login is saved
                 return state
             await self._sign_in_at(state.locked[0])
+
+    def _at_home(self, url: str) -> bool:
+        return twins(origin_of(self.portal_url), origin_of(url))
+
+    async def _sign_in(self) -> None:
+        """A login is only entered at the address it was saved for, also when the shop has its cart at another one."""
+        now = await self.driver.snapshot()
+        at = now.url if now.login_required else self.driver.portal_url
+        if self._at_home(at):
+            return await super()._sign_in()
+        handle = self.vault.lease(at)
+        if handle is None:
+            raise Stop(False, self._uncertain(f"The sign-in of this site is at {origin_of(at)}. I only enter a login at the address it was saved for. Save it for that address too, under Settings, Saved logins."))
+        kept, self.creds = self.creds, handle
+        try:
+            await super()._sign_in()
+        finally:
+            self.vault.revoke(handle)
+            self.creds = kept
 
     async def _sign_in_at(self, url: str) -> None:
         """This site asks for the sign-in on some pages only, so open one of those."""
@@ -215,7 +240,7 @@ class SiteRun(Run):
             self.gate.unread.discard(here + "#more")
         if self.clicked and self.clicked[1] == obs.evidence_hash():
             self.gate.escalate(self.clicked[0])
-            self.history.append("Pressing that changed nothing on the page. If it is the right button, press it again and the user will be asked to allow it")
+            self.history.append("Pressing that changed nothing on the page that I can see. If it only chose an option, go on. If it should have saved something, press it again and the user will be asked to allow it")
         self.clicked = None
         if any(t.kind == "read" or t.pick for t in self.goal.tasks):
             url = raw.url.split("#")[0]
@@ -319,6 +344,10 @@ class SiteRun(Run):
     async def _read_only(self, step: StepProposal, decision: Decision, raw: Observation, index: int | None, base: dict) -> bool:
         target = self.gate.last
         ok = await super()._read_only(step, decision, raw, index, base)
+        if step.parameters.action in ("type", "select") and target is not None and self.history and "without approval, and that was blocked" in self.history[-1]:
+            self.gate.escalate(target)
+            self.history[-1] = f'{step.step_id}: {_echo(step)} -> this field saves itself as soon as it is filled in, and that was blocked. Do the same step once more, and the user will be asked to allow it'
+            return True
         if step.parameters.action == "click" and target is not None and target.role not in ("link", "textbox"):
             self.buttons.append(target)
             if self.history and "without approval, and that was blocked" in self.history[-1]:
@@ -402,6 +431,7 @@ class SiteRun(Run):
             self.gate.release(clean, obs)  # adding the rest is a new action, with its own approval
             self.history.append(f"{said} -> done and checked: {result.evidence}. This part needs more")
             return
+        self.gate.again = None
         if result.verdict == "done":
             self.gate.acted.append(self.item if self.doing.startswith("cart") or self.doing == "delete" else self._new_name())
             if self.doing != task.kind and self.doing == "cart_add":
@@ -422,7 +452,13 @@ class SiteRun(Run):
         elif lost or problem:
             self.gate.release(clean, obs)
             self.history.append(f"{said} -> it did not take effect ({result.evidence}); start it again")
+        elif self.doing in ("cart_add", "cart_update") and _CHOOSE.search(self.complaint) and self.item not in self.told:  # "Please select a size"
+            self.told.add(self.item)  # once: after a second try the button counts as sent
+            self.gate.release(clean, obs)
+            self.history.append(f'{said} -> not done ({result.evidence}). The page says: "{self.complaint}". Do what is missing if the request says how, then press again. Otherwise finish and ask the user')
         else:
+            self.gate.stuck.add((clean.role, clean.name, self.item))
+            self.gate.again = (self.item, self.seen[-1].url.split("#")[0], {(e.role, e.name, e.scope) for e in obs.elements if e.state == "visible"})
             self.history.append(f"{said} -> sent, but the site's lists show no change yet ({result.evidence}). Do not repeat it. If this page asks for a further step, do that, otherwise finish")
 
     def _new_name(self) -> str:
@@ -436,13 +472,14 @@ class SiteRun(Run):
         task = self.gate.task
         self.refused_finish += 1
         if task is not None:
-            if self.refused_finish < 2:
+            choice = self.item in self.told and not self.open and bool(_CHOOSE.search(self.complaint))
+            if self.refused_finish < 2 and not choice:
                 for e in self.buttons:
                     self.gate.escalate(e)
                 self._log(step.step_id, "READ_ONLY", "finish_refused", policy_decision="deny", evidence_hash=obs.evidence_hash())
                 self.history.append(f'{step.step_id}: finish was not accepted, because "{task.text}" is not done: no approved action has changed the site for it. Go on, or finish again if it cannot be done')
                 return
-            said = answer[:400] if answer and not detect(answer) and not self.no_change else ""
+            said = answer[:400] if answer and not detect(answer) and (choice or not self.no_change) else ""
             raise Stop(False, self._uncertain(f'I could not do this part: "{task.text}".' + (f" The planner's reason, which is not verified: {said}" if said else "")))
         asked = " ".join(t.text for t in self.goal.tasks if t.kind == "read")
         problem = self._check_answer(answer, asked)

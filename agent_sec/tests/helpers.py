@@ -123,6 +123,11 @@ class ShopPlanner:
         def press(e):
             return step(sid, "click", e.role, e.name, within=e.scope)
 
+        # What covers the page goes first, then a question that an approved action has opened, then a folded menu.
+        for label in ("× (Close)", "Reject all", "Yes, delete", "☰ (Menu)"):
+            if (e := next((e for e in shown if e.role == "button" and e.name == label), None)) and not (label == "☰ (Menu)" and link("^home")):
+                return press(e)
+
         def cover(phrase, text):
             return all(w in text.lower() for w in words(phrase))
 
@@ -156,6 +161,8 @@ class ShopPlanner:
             if m := re.search(r"less well than ([\w ]+)|: ([\w ]+) at [\d.]+ is cheaper", last):
                 better = m[1] or m[2]
                 buttons = [e for e in buttons if better.lower() in e.scope.lower()] or buttons
+            if size := next((e for e in shown if e.name in ("Small", "Large") and e.name in request and e.value != "checked"), None):
+                return press(size)
             if "/product/" in obs.url:
                 box = next((e for e in fields if e.name == "Quantity"), None)
                 want = str(task.quantity or 1)
@@ -166,7 +173,7 @@ class ShopPlanner:
                 return press(buttons[0]) if buttons else step(sid, "finish", answer="it is out of stock")
             if "more pages" in last:
                 return press(link("^next page") or next(e for e in shown if e.name == "Load more"))
-            if (task.quantity or 1) > 1 and (go := next((e for e in shown if e.role == "link" and cover(name, e.name)), None)):
+            if ((task.quantity or 1) > 1 or "own page" in request) and (go := next((e for e in shown if e.role == "link" and cover(name, e.name)), None)):
                 return press(go)
             if buttons:
                 return press(buttons[0])
@@ -179,8 +186,10 @@ class ShopPlanner:
             if not re.search("cart", obs.title, re.I):
                 return press(link("^cart"))
             if task.kind == "cart_update":
+                if up := next((e for e in shown if "Increase" in e.name and cover(name, e.scope + e.item)), None):
+                    return press(up)
                 box = next(e for e in fields if cover(name, e.scope + e.item))
-                if box.value != str(task.quantity):
+                if box.value != str(task.quantity) or "Do the same step once more" in last:
                     return step(sid, "type", "textbox", box.name, within=box.scope, value=str(task.quantity), value_from="user_request")
                 return press(next(e for e in shown if e.name == "Update quantity" and cover(name, e.scope + e.item)))
             return press(next(e for e in shown if e.role == "button" and e.name.lower() in ("remove", "trash") and cover(name, e.scope + e.item)))

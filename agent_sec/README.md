@@ -185,7 +185,10 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 
 ## Known limits
 
-- **Pages stay on one site.** It follows a site from `shop.com` to `www.shop.com`, and an approved change may go to an address below that name, such as `api.shop.com`. A page at another address, such as `cart.shop.com` or a payment site, is not opened.
+- **Pages stay on one site.** It follows a site from `shop.com` to `www.shop.com`, and an approved change may go to an address below that name, such as `api.shop.com`. Pages open below it only at the usual names of a shop's own parts: `cart.`, `basket.`, `bag.`, `checkout.`, `secure.`, `order(s).`, `my.`, `account(s).` and `m.`. Payment sites and other addresses are not opened. A login is only entered at the address it was saved for, so save it again for a sign-in page at `account.shop.com`.
+- **Sign-in in two steps** (user name, then password) works. A page that asks for a code after that does not.
+- **Each press counts.** Where a cart only has + and - buttons, you approve each press. A window of the page that asks "Are you sure?" is approved separately too.
+- **A cart that is only a drawer** at the side of the page, without a page of its own, cannot be checked, so the run ends as "not confirmed".
 - **Pages that load by sending requests.** The write block also stops harmless requests that some sites use to fetch their lists. The agent then asks once whether the page may send them. It cannot ask about GraphQL in the app and the extension, because reading and changing look the same there, and reports "not done".
 - **Card payments** are not filled in. It never types into password fields.
 - **It needs a list to check against.** If a site shows no cart, orders or list that it can read, it reports "not done" with the reason, even when the action worked.

@@ -39,6 +39,11 @@ old one must be uninstalled first.
   `portal/shop.py`, tests in `tests/test_real_sites.py`). `tests/live_public.py` asks the real model about public websites, reading only: 4 of 4 right.
   The new Android code passed 6 of 6 checks on the emulated phone. The extension passed all 15 scenarios. The other live results above are from the version before this round.
 
+- "Tester" round (night of 2026-12-24): in-page "Yes, delete" windows, cookie notices, pop-ups, folded menus, pages without reloads, two-step sign-in,
+  `cart.` addresses, + and - buttons, fields that save themselves, size buttons, and prices beside a rating. The styles are in `portal/shop.py`.
+  257 tests, 0 of 44 attack runs broken, 17 extension scenarios, and the 8 new tasks in `tests/live_shop.py` with the real model. App version 1.2.
+  The two changed lines in `SitePage.java` (`FAMILY`, `outside`) are compiled, and have not run on an emulated phone.
+
 ## Left to do
 
 1. Try the APK on a real phone. The complete app has never run on one device.

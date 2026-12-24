@@ -34,6 +34,7 @@ class Element(BaseModel):
     submits: str = ""  # "", "get" or "post": the method of the form this control submits
     attachment: bool = False
     enter: bool = False  # set by the executor: press Enter in this field instead of clicking it
+    fill: str | None = None  # set by the executor: an approved value for a field that saves itself
     form: str = ""  # opaque per-snapshot form number, only used to group fields
 
     def belongs_with(self, control: "Element") -> bool:

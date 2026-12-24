@@ -338,7 +338,10 @@
     return u.origin === location.origin && (el.hasAttribute("download") || /\.(pdf|txt|csv)$/i.test(u.pathname));
   }
 
+  const chosen = (el) => el.getAttribute("aria-pressed") ?? (el.getAttribute("role") === "tab" ? null : el.getAttribute("aria-selected"));
+
   function valueOf(el) {
+    if (chosen(el) !== null && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return chosen(el) === "true" ? "checked" : "not checked"; // sizes and colours
     if (/^(checkbox|switch|menuitemcheckbox|radio|menuitemradio)$/.test(el.getAttribute("role") || "") && el.tagName !== "INPUT") return el.getAttribute("aria-checked") === "true" ? "checked" : "not checked";
     if (el.matches(EDITABLE)) return clean(el.innerText);
     if (el.getAttribute("role") === "combobox" && !/^(INPUT|SELECT)$/.test(el.tagName)) return clean(el.innerText);
@@ -430,6 +433,7 @@
       if (!n.matches("li,article,[role='listitem'],div,section") && !n.tagName.includes("-")) continue;
       if (near(n, "nav,header,footer,table,dl,[role='navigation'],[role='menu'],[role='listbox']") || first(n, "table,dl")) continue;
       if (!first(n, "a[href],button,input,select,[role='button']") && !/^(LI|ARTICLE)$/.test(n.tagName) && !clickable(n)) continue;
+      if (getComputedStyle(n).position === "fixed") continue; // notices that lie over the page are no list
       const kind = `${n.tagName}.${n.className}`;
       if (!kin.has(up(n))) kin.set(up(n), new Map());
       const same = kin.get(up(n));
@@ -501,6 +505,19 @@
     return out;
   }
 
+  // ------------------------------------------------------------------- sign-in
+
+  /** The first of two pages that ask for a sign-in: it wants the user name alone. */
+  function nameStep(els) {
+    const titles = [document.title, ...all("h1,h2,legend").map((h) => clean(h.textContent))];
+    if (!titles.some((t) => t.length < 80 && /\b(?:sign|log)[ -]?in\b/i.test(t))) return null;
+    const user = els.filter((e) => e.state === "visible" && e.role === "textbox" && /user|e-?mail|log ?in|phone|mobile|roll|account|\bid\b/i.test(e.name));
+    if (user.length !== 1) return null;
+    const same = els.filter((e) => e.state === "visible" && e.node.form === user[0].node.form);
+    const button = same.find((e) => e.role === "button" && /^(?:next|continue|proceed|(?:sign|log)[ -]?in)$/i.test(e.name));
+    return button && same.filter((e) => e.role === "textbox").length === 1 ? { user: user[0], button } : null;
+  }
+
   // -------------------------------------------------------------- page snapshot
 
   function snapshot() {
@@ -535,7 +552,7 @@
       text_blocks: [...visible.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 300),
       tables: tables(hidden, lists).slice(0, 30),
       hidden_content: [...concealed.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 100),
-      login_required: passwords.length === 1,
+      login_required: passwords.length === 1 || (!passwords.length && !!nameStep(els)),
     };
   }
 
@@ -791,23 +808,25 @@
       const hidden = makeHiddenCheck();
       const els = collect(hidden).filter((e) => e.state === "visible");
       const pw = els.filter((e) => e.node.type === "password");
-      if (pw.length !== 1) return { error: "no_login_form" };
-      const form = pw[0].node.form;
+      const alone = pw.length ? null : nameStep(els);
+      if (pw.length !== 1 && !alone) return { error: "no_login_form" };
+      const form = (alone ? alone.user : pw[0]).node.form;
       if (form && new URL(form.action || location.href, location.href).origin !== c.origin) return { error: "form_posts_elsewhere" };
       const same = els.filter((e) => e.node.form === form);
       const before = same.slice(0, same.indexOf(pw[0]));
-      const user = before.filter((e) => e.role === "textbox").pop();
-      const button = same.find((e) => formMethod(e.node)) || same.find((e) => e.role === "button");
-      if (!user || !button) return { error: "no_login_form" };
-      setValue(user.node, c.username);
-      setValue(pw[0].node, c.password);
+      const user = alone ? alone.user : before.filter((e) => e.role === "textbox").pop();
+      const button = alone ? alone.button : same.find((e) => formMethod(e.node)) || same.find((e) => e.role === "button");
+      if (!button || (!user && !c.second)) return { error: "no_login_form" };
+      if (user) setValue(user.node, c.username);
+      if (!alone) setValue(pw[0].node, c.password);
+      const step = alone ? "name" : "password";
       if (c.activate) {
         button.node.click();
-        return { ok: true };
+        return { ok: true, step };
       }
       const p = pointAt(button.node);
       if (!p.error) arm(button.node);
-      return p;
+      return { ...p, step };
     },
 
     async fetch(c) {

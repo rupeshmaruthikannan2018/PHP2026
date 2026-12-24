@@ -184,6 +184,11 @@ const pot = () => [
       assert.equal(report.title, "Done", report.text);
       assert.deepEqual(wrote.filter((w) => !/collect|visit/.test(w)), ["/cart/add/4"]);
     } }),
+    scenario("window", { request: "Delete the Old Bicycle from my items", bugs: ["login", "login_steps", "modal"], login: true, replies: [reply("click", "link", "Sell: my items"), reply("click", "button", "Delete", { within: "Old Bicycle" }), reply("click", "button", "Yes, delete")], check: ({ report, wrote, questions }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.equal(questions, 2, "the page asks again, and so does the agent");
+      assert.deepEqual(wrote.filter((w) => w !== "/login"), ["/my-items/11/delete"]);
+    } }),
     scenario("loads", { request: "List all the products", bugs: ["post_list"], replies: [reply("click", "link", "Products"), reply("finish", "", "", { answer: "Blue Mug ₹199" })], check: ({ questions, wrote }) => {
       assert.equal(questions, 1, "it asks before the page may load its list");
       assert.ok(wrote.length && wrote.every((w) => w === "/api/catalogue/search"));

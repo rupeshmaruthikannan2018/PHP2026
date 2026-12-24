@@ -83,8 +83,8 @@ class ExtensionDriver(BrowserDriver):
         finally:
             self._hash = ""
 
-    async def _submit_login(self, username: str, password: str) -> None:
-        self._check(await self._call({"cmd": "login", "origin": self.origin, "username": username, "password": password, "activate": True}))
+    async def _submit_login(self, origin: str, username: str, password: str, second: bool) -> str:
+        return self._check(await self._call({"cmd": "login", "origin": origin, "username": username, "password": password, "second": second, "activate": True}))["step"]
 
     async def reauthenticate(self, vault, handle) -> bool:
         self._hash = "sign-in"

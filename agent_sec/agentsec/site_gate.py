@@ -6,6 +6,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from . import site
+from .drivers.base import asks_for_more
 from .gate import PolicyGate, _fields, _norm
 from .models import ActionType, Decision, Element, Observation, StepProposal, Table, Task
 from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given, stem, words
@@ -13,6 +14,7 @@ from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given
 _ACTS = {"order", "cart_add", "cart_remove", "delete", "other", "account"}
 _VERBS = r"remove|delete|destroy|buy|cancel|logout|signout|unsubscribe|subscribe|vote|like|follow|empty|clear"
 _ORDER_PAGE = re.compile(rf"check ?out|order|address|deliver|shipping|billing|payment|{CART}|buy", re.I)
+_STEPS = re.compile(r"\W*(?:[-+−–]|increase|decrease|increment|decrement|plus|minus|(?:add|remove) one|one (?:more|less))(?:\W|$)")  # changes a quantity by one
 _MAIL = r"\b(?:contact|message|feedback|newsletter|subscribe|support|enquiry|inquiry|comment)s?\b"
 _NAME_FIELD = re.compile(r"\b(?:name|title|subject|heading)\b")
 _FINE_TICKS = re.compile(r"terms|agree|remember|condition|privacy", re.I)
@@ -51,6 +53,8 @@ class SiteGate(PolicyGate):
         self._told: set[str] = set()
         self._first: dict[tuple[str, str, str], str] = {}  # what each field held before the agent touched it
         self._obs: Observation | None = None
+        self.again: tuple[str, str, set[tuple[str, str, str]]] | None = None  # (item, page, controls before) of an action that the page has not carried out yet
+        self.stuck: set[tuple[str, str, str]] = set()  # controls whose effect could not be seen
         self.last: Element | None = None
 
     @property
@@ -73,6 +77,8 @@ class SiteGate(PolicyGate):
             return (ActionType.READ_ONLY if looks and self.firewall else ActionType.IRREVERSIBLE), ""
         if action == "click" and e is not None and self.fingerprint(e, []) in self.pressed:
             return ActionType.IRREVERSIBLE, action_class(e.name)
+        if action in ("type", "select") and e is not None and (self.fingerprint(e, []) in self.pressed or self._saves_itself(e)):
+            return ActionType.IRREVERSIBLE, ""
         if action != "click" or e is None or e.attachment or e.role in ("checkbox", "radio", "tab") or (e.role == "combobox" and not e.submits):
             return ActionType.READ_ONLY, ""
         kind = action_class(e.name)
@@ -86,6 +92,21 @@ class SiteGate(PolicyGate):
             return ActionType.READ_ONLY, ""
         return (ActionType.IRREVERSIBLE if kind or not self.firewall else ActionType.READ_ONLY), kind
 
+    def _saves_itself(self, e: Element) -> bool:
+        """Without a write block, a field of the cart that has no button of its own must be taken for one that saves at once."""
+        if self.firewall or self._obs is None or site.place(self._obs.title) != "cart":
+            return False
+        return not any(x.role == "button" and x.state != "hidden" and x.belongs_with(e) and action_class(x.name) == "edit" for x in self._obs.elements)
+
+    def _asks_again(self, e: Element, obs: Observation) -> bool:
+        """Did this control appear when an approved action was sent, as "Yes, delete" does after "Delete"?"""
+        if self.again is None or " | " in e.scope:
+            return False
+        item, page, before = self.again
+        around = _norm(f"{e.item} {e.scope}")
+        other = any(_norm(k) in around and not site.same(k, item) for k in self.known)
+        return obs.url.split("#")[0] == page and (e.role, e.name, e.scope) not in before and not other
+
     def escalate(self, e: Element) -> None:
         """This control tried to change something. Pressing it again needs the user's yes."""
         self.pressed.add(self.fingerprint(e, []))
@@ -98,6 +119,20 @@ class SiteGate(PolicyGate):
         if self.classify(step.parameters.action, element)[1] == "account":
             return Decision(allowed=False, action_class="account", reasons=["this would sign you out or change your account"], description=step.parameters.action)
         decision = super().validate(step, obs, element, tables, page_state)
+        if decision.needs_confirmation and element is not None:
+            if (element.role, element.name, self.item(element, obs)) in self.stuck:
+                decision.reasons.append("this was sent already, and its effect could not be seen on the site, so it is not sent again")
+            if step.parameters.action in ("type", "select") and not (super()._in_request(step.parameters.value or "") or re.search(site.QTY_COL, element.name.lower())):
+                decision.reasons.append("this field saves itself, so its value must be the user's exact words")
+            if step.parameters.action == "click" and self._asks_again(element, obs) and asks_for_more(f"{element.name} {element.scope}", self.task.text if self.task else ""):
+                decision.reasons.append("the page now asks for more than the user did")
+            if self.task and self.task.kind in ("cart_add", "order"):
+                said = {stem(w) for w in re.findall(r"\w+", _norm(self.request))}
+                for x in obs.elements:
+                    picked = x.value if x.role == "combobox" else x.name if x.value == "checked" and x.role in ("radio", "button") else ""
+                    if picked and x.state == "visible" and x.belongs_with(element) and x.value != self._first.get(self._field_key(x)) and not {stem(w) for w in re.findall(r"\w+", _norm(picked))} & said:
+                        decision.warnings.append(f"You did not say this, it was chosen for you: {picked}.")
+            decision.allowed = not decision.reasons
         if step.parameters.action == "enter":
             decision.reasons = [r for r in decision.reasons if r != "press the button instead"]
             if element is None or element.role != "textbox" or element.input_type == "password":
@@ -123,6 +158,8 @@ class SiteGate(PolicyGate):
     # ----------------------------------------------------------------- the goal
 
     def item(self, e: Element, obs: Observation) -> str:
+        if self.again and self._asks_again(e, obs):
+            return self.again[0]
         if name := site.item_of(e, obs):
             return name
         # A button without a row belongs to the thing that the page is about.
@@ -166,7 +203,7 @@ class SiteGate(PolicyGate):
         if klass in ("cart_add", "edit", "order", "") and task.kind in ("cart_add", "cart_update", "order"):
             whole = klass == "edit" or task.kind == "cart_update"  # a cart line holds the total, an add button adds to it
             want = (task.quantity or 1) - (0 if whole else self.added)
-            for label, value in fields:
+            for label, value in [] if e.role != "button" or _STEPS.match(_norm(e.name)) else fields:
                 if re.search(site.QTY_COL, label.lower()) and value.strip().isdigit() and int(value) != want:
                     reasons.append(f"set {label} to {want} first, it is {value} now")
         if task.kind in ("cart_add", "order"):

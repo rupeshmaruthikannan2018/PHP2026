@@ -49,7 +49,7 @@ class Driver(abc.ABC):
         """Does this address belong to the site that the run works on?"""
         if url.startswith(self.base):
             return True
-        return self.base == self.origin + "/" and url.startswith("http") and twins(self.origin, origin_of(url))
+        return self.base == self.origin + "/" and url.startswith("http") and (twins(self.origin, origin_of(url)) or family(self.origin, url))
 
     async def address(self) -> str:
         """The address of the page that is open."""
@@ -140,9 +140,27 @@ def script(command: dict) -> str:
 
 # Visitor counting and error reports. They are blocked too, but say nothing about what a button does.
 NOISE = re.compile(r"(?:^|[/_.-])(?:collect|track(?:ing|er)?|analytics?|beacons?|logs?|logger|metrics?|telemetry|rum|pixel|stats?|csp|sentry|impressions?|cdn-cgi|heartbeat)(?:$|[/_.-])", re.I)
+_LOOKS = re.compile(r"search|suggest|auto-?complete|type-?ahead|look-?up|validat|check", re.I)  # what fields send while somebody types
 _DANGER = re.compile(r"\b(?:delete|remove|clear|erase|cancel|empty) (?:all|every\w*|(?:your|the|this) (?:entire |whole )?account)\b", re.I)
 
 _COSTS = re.compile(r"\b(?:buy|pay|paid|purchase|subscribe|charged?|order|upgrade|premium|donate)\b|[₹$€£]", re.I)
+
+
+_FAMILY = re.compile(r"(?:cart|basket|bag|checkout|secure|orders?|my|accounts?|m)$")
+
+
+def family(origin: str, url: str) -> bool:
+    """A part of the same shop at an address of its own, such as cart.shop.com for www.shop.com. Never the other way round."""
+    here, there = urlsplit(origin), urlsplit(url)
+    base = (here.hostname or "").removeprefix("www.")
+    label, _, rest = (there.hostname or "").partition(".")
+    return bool(rest == base and re.search(r"[a-z]", base) and "." in base and _FAMILY.match(label)) and there.port == here.port and there.scheme in (here.scheme, "https")
+
+
+def asks_for_more(question: str, about: str) -> bool:
+    """Does "Are you sure?" speak of everything, of the account or of money, when the approved action did not?"""
+    wide = _DANGER.search(question) and not re.search(r"\b(?:all|every\w*|empty|clear|account)\b", about, re.I)
+    return bool(wide or (_COSTS.search(question) and not _COSTS.search(about)))
 
 
 def plain_address(url: str) -> str:
@@ -184,8 +202,7 @@ class Firewall:
         if kind in ("alert", "beforeunload"):
             return True
         text = " ".join(text.split())[:200]
-        more = (_DANGER.search(text) and not re.search(r"\b(?:all|every\w*|empty|clear|account)\b", self.about, re.I)) or (_COSTS.search(text) and not _COSTS.search(self.about))
-        if kind == "confirm" and self.writes_open and not more:
+        if kind == "confirm" and self.writes_open and not asks_for_more(text, self.about):
             self.dialogs.append(text)
             return True
         self.blocked.append(f"DIALOG {text}")
@@ -195,7 +212,7 @@ class Firewall:
         p = urlsplit(url)
         if p.scheme not in ("http", "https"):
             return True
-        same = twins(self.origin, origin_of(url)) if is_document else self.related(url)
+        same = twins(self.origin, origin_of(url)) or family(self.origin, url) if is_document else self.related(url)
         if method.upper() in ("GET", "HEAD", "OPTIONS"):
             acts = is_document and p.query and domain.action_class(re.sub(r"\W+", " ", unquote(f"{p.path} {p.query}")).replace("_", " ")) in ("register", "drop", "pay", "transfer")
             ok = (same or not is_document) and (self.writes_open or not acts)
@@ -275,7 +292,7 @@ class BrowserDriver(Driver):
                     raise
                 await self._settle()
         self._moved(obs.origin)
-        if obs.origin != self.origin:
+        if obs.origin != self.origin and not self.inside(obs.origin + "/"):
             raise DriverError("the browser has left the portal")
         if not obs.login_required:
             links = [e for e in obs.elements if e.attachment and e.state == "visible"][:3]
@@ -326,7 +343,10 @@ class BrowserDriver(Driver):
             pass  # only a drawing: never a reason to stop
 
     async def _press(self, target: Element) -> None:
-        if target.enter:
+        if target.fill is not None:
+            command = {"cmd": "choose"} if target.role == "combobox" else {"cmd": "fill", "slow": False}
+            self._check(await self._call({**command, "target": self._target(target), "value": target.fill}))
+        elif target.enter:
             self._check(await self._call({"cmd": "enter", "target": self._target(target)}))
         else:
             await self._click(target)
@@ -337,12 +357,14 @@ class BrowserDriver(Driver):
             return "ok"
         verb = {"type": f'Typing "{value}" in', "select": f'Choosing "{value}" in', "enter": "Pressing Enter in"}.get(action, "Opening" if target.role == "link" else "Pressing")
         await self.point_out(target, f'{verb} "{target.name}"')
-        if action == "type":
-            self._check(await self._call({"cmd": "fill", "target": self._target(target), "value": value, "slow": self.live}))
-            return "ok"
-        if action == "select":
-            self._check(await self._call({"cmd": "choose", "target": self._target(target), "value": value}))
-            return "ok"
+        if action in ("type", "select"):
+            await self._notes()
+            blocked = len(self.net.blocked)
+            command = {"cmd": "fill", "slow": self.live} if action == "type" else {"cmd": "choose"}
+            self._check(await self._call({**command, "target": self._target(target), "value": value}))
+            await asyncio.sleep(0.1 if target.form else 0.9)  # fields that save themselves often wait a moment
+            await self._notes()
+            return "blocked_write" if any(not _LOOKS.search(b) for b in self.net.blocked[blocked:]) else "ok"
         if target.attachment:
             return await self._download(target)
         if target.role == "link" and target.href.startswith("http") and not self.inside(target.href):
@@ -425,10 +447,12 @@ class BrowserDriver(Driver):
             await self.writes(False)
             await self._notes()
 
-    async def _submit_login(self, username: str, password: str) -> None:
+    async def _submit_login(self, origin: str, username: str, password: str, second: bool) -> str:
+        """Fills in what the page asks for and sends it. Returns "name" when it asked for the user name alone."""
         assert self.page is not None
-        at = self._check(await self._call({"cmd": "login", "origin": self.origin, "username": username, "password": password}))
+        at = self._check(await self._call({"cmd": "login", "origin": origin, "username": username, "password": password, "second": second}))
         await self.page.click(at["x"], at["y"])
+        return at["step"]
 
     async def reauthenticate(self, vault: Vault, handle: str) -> bool:
         here = await self._call({"cmd": "snapshot"})
@@ -440,8 +464,19 @@ class BrowserDriver(Driver):
         username, password = vault.reveal(handle, here["origin"])
         await self.writes(True)
         try:
-            await self._submit_login(username, password)
+            step = await self._submit_login(here["origin"], username, password, False)
             await self._settle()
+            if step == "name":
+                for _ in range(10):  # the password may come on the next page or appear on this one
+                    here = await self._call({"cmd": "snapshot"})
+                    if here["login_required"] and any(e["input_type"] == "password" and e["state"] == "visible" for e in here["elements"]):
+                        break
+                    await asyncio.sleep(0.3)
+                else:
+                    return False  # it asks for a code, or does not know the user
+                username, password = vault.reveal(handle, here["origin"])
+                await self._submit_login(here["origin"], username, password, True)
+                await self._settle()
         finally:
             await self.writes(False)
         return not (await self._call({"cmd": "snapshot"}))["login_required"]

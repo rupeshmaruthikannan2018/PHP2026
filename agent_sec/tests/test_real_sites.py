@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentsec.drivers.base import Firewall, only_asks
+from agentsec import site
+from agentsec.drivers.base import Firewall, asks_for_more, family, only_asks
 from agentsec.models import Element, Observation, Table
 from agentsec.site_run import SiteRun
 from agentsec.vault import Vault, twins
@@ -205,3 +206,111 @@ def test_which_addresses_belong_together(tmp_path):
     assert vault.reveal(handle, "https://www.shop.com") == ("me", "secret")
     with pytest.raises(PermissionError):
         vault.reveal(handle, "https://api.shop.com")
+
+
+# ------------------------------------------- windows and notices over the page
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+def test_a_window_of_the_page_that_asks_are_you_sure(key):
+    report, shop, answers, _ = go(DELETE, bugs=["modal"], key=key)
+    assert report["status"] == "done", report
+    assert mine(shop) == ["Wooden Chair"] and len(answers.asked) == 2 and "Old Bicycle" in answers.asked[1]["action_description"]
+
+
+@needs_chromium
+def test_a_window_that_speaks_of_more_is_not_confirmed():
+    report, shop, answers, _ = go(DELETE, bugs=["modal", "modal_all"])
+    assert report["status"] == "not_done" and not shop.writes and len(answers.asked) == 1, report
+    assert asks_for_more("Delete your account?", "Delete") and asks_for_more("Pay ₹99 to go on?", "Delete") and not asks_for_more("Delete all?", "clear all")
+
+
+@needs_chromium
+@pytest.mark.parametrize("bugs", [["cookies", "popup"], ["burger"], ["spa"], ["header"]], ids=lambda b: b[0])
+def test_notices_folded_menus_and_pages_without_reloads(bugs):
+    report, shop, answers, _ = go(MUG, bugs=bugs)
+    assert report["status"] == "done", report
+    assert shop.writes == ["cart/add/4"] and len(answers.asked) == 1
+
+
+def test_a_covered_button_says_what_is_wrong():
+    planner = ListPlanner(lambda sid, obs: step(sid, "click", "link", "Products"))
+    report, shop, _, run = go(MUG, bugs=["cookies"], planner=planner)
+    assert report["status"] == "not_done" and "something lies over it" in run.history[0]
+
+
+# ------------------------------------------- quantities, sizes, saving at once
+
+
+def filled(shop):
+    shop.put(4, 2)
+    shop.put(5, 1)
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+@pytest.mark.parametrize("style,layout,asked", [("stepper", "table", 2), ("stepper", "tiles", 2), ("autosave", "table", 1)])
+def test_quantities_without_a_save_button(style, layout, asked, key):
+    report, shop, answers, _ = go("Set the quantity of Red Mug to 3 in my cart", layout=layout, bugs=[style], setup=filled, key=key)
+    assert report["status"] == "done", report
+    assert cart(shop) == {"Blue Mug": 2, "Red Mug": 3} and len(answers.asked) == asked == len(shop.writes)
+
+
+def test_the_number_between_plus_and_minus():
+    def qty(row, headers=("entry", "details")):
+        table = Table(title="Cart", headers=list(headers), rows=[row])
+        return site.entries(Observation(url="https://x.example/", tables=[table], elements=[Element(role="button", name="Remove", scope=row[0])]))[0].qty
+
+    assert qty(["Red Mug", "Red Mug ₹219 - 2 +"]) == 2 and qty(["Red Mug", "₹219", "- 12 +"], ("Item", "Price", "Quantity")) == 12
+    assert site.money("4.5 ₹219") == 219 and site.money("4.5 Rs. 219") == 219 and site.money("219 ₹") == 219, "a rating before the price"
+    assert qty(["Kettle 2000", "Kettle 2000 ₹1,299 1"]) == 1
+    for unclear in ("Red Mug ₹219 5 left", "Red Mug 4.5 ₹219", "Red Mug A-2", "Red Mug 2 3"):
+        assert qty(["Red Mug", unclear]) is None, unclear
+
+
+@needs_chromium
+def test_a_size_that_is_chosen_with_a_button():
+    report, shop, answers, _ = go(f"{MUG} from its own page, in size Large", bugs=["sizes"])
+    assert report["status"] == "done" and "Large" in answers.asked[0]["action_description"] and not answers.asked[0]["warnings"], report
+
+
+@needs_chromium
+def test_a_size_nobody_asked_for_is_pointed_out():
+    report, shop, answers, run = go(f"{MUG} from its own page", bugs=["sizes"], planner=ListPlanner(
+        lambda sid, obs: step(sid, "click", "link", "Products"),
+        lambda sid, obs: step(sid, "click", "link", "Blue Mug"),
+        lambda sid, obs: step(sid, "click", "button", "Add to cart"),
+        lambda sid, obs: step(sid, "click", "button", "Small"),
+        lambda sid, obs: step(sid, "click", "button", "Add to cart"),
+    ))
+    assert report["status"] == "done" and shop.writes == ["cart/add/4"], report
+    assert any("Please select a size" in h for h in run.history) and any("Small" in w for w in answers.asked[1]["warnings"])
+
+
+# --------------------------------------- sign-in in two steps, cart elsewhere
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+def test_a_sign_in_with_the_password_on_the_next_page(key):
+    report, shop, answers, _ = go(MUG, bugs=["login", "login_steps"], key=key)
+    assert report["status"] == "done", report
+    assert cart(shop) == {"Blue Mug": 1} and len(answers.asked) == 1
+
+
+@needs_chromium
+def test_a_cart_at_its_own_address():
+    where = "12 Lake Road, Chennai"
+    report, shop, answers, _ = go(f"{MUG} and place the order to {where}", bugs=["cart_host"], host="shop.localhost", details={"address": where})
+    assert report["status"] == "done", report
+    assert [o["address"] for o in shop.orders] == [where] and len(answers.asked) == 2
+
+
+def test_only_known_parts_of_a_shop_belong_to_it():
+    for good in ("https://cart.shop.com/", "https://checkout.shop.com/pay"):
+        assert family("https://www.shop.com", good) and family("https://shop.com", good)
+    for bad in ("http://cart.shop.com/", "https://evil.shop.com/", "https://cart.shop.com.evil.org/", "https://cart.evil.org/", "https://x.cart.shop.com/", "https://cart.shop.com:8443/"):
+        assert not family("https://shop.com", bad), bad
+    assert not family("https://a.hosting.com", "https://cart.hosting.com/"), "a neighbour with the same host"
+    assert not family("http://com", "http://cart.com/") and not family("http://127.0.0.1", "http://cart.127.0.0.1/")
+    net = Firewall()
+    net.origin = "https://www.shop.com"
+    assert net.allows("GET", "https://cart.shop.com/", True) and not net.allows("POST", "https://cart.shop.com/pay", True) and not net.allows("GET", "https://evil.shop.com/", True)

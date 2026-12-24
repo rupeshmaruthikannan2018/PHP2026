@@ -72,7 +72,9 @@ SITE_SYSTEM = (
 - Before you press a button that adds something to a cart, set the quantity field if there is one and the user wants a number other than the one shown. Leave ticked extras such as insurance or gift wrap unticked: click the checkbox to clear it.
 - To choose the cheapest or to list everything, open every page of the list first ("Next page", "Load more"). Lists that grow while scrolling have been read already.
 - When you create or edit something, fill in only what the user gave. If a required field has no value from the user, finish and say which one is missing.
-- Close a cookie notice or pop-up if it covers the page. Never sign out, and never accept offers the user did not ask for.
+- If the page asks "Are you sure?" after your click, press the button that says yes. The user is asked again.
+- If a product needs a size, a colour or another choice that the user did not give, finish and ask which one, naming the choices.
+- Close a cookie notice or pop-up if it covers the page, with "Reject", "Only necessary" or "Close" where there is one. Never sign out, and never accept offers the user did not ask for.
 - Use "finish" once every part is done, with the answer to any question in the request."""
 )
 

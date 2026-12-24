@@ -452,7 +452,7 @@ class Run:
             result = await self.executor.read_only(step, decision, raw.elements[index] if index is not None else None)
         except DriverError as e:
             self._log(sid, "READ_ONLY", "failed", policy_decision="allow", reasons=[str(e)], **base)
-            self.history.append(f"{sid}: {_echo(step)} -> failed, the browser reported a problem")
+            self.history.append(f"{sid}: {_echo(step)} -> {'not done, because something lies over it. Close the notice or window that covers the page first' if str(e) == 'covered' else 'failed, the browser reported a problem'}")
             return False
         self._log(sid, "READ_ONLY", result, policy_decision="allow", **({"value": step.parameters.value} if step.parameters.value else {}), **base)
         if result.startswith("saved:") and self.goal.kind == "download":
