@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import secrets
 import sqlite3
 import threading
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -134,6 +135,7 @@ _COLUMNS = ("id", "space", "kind", "origin", "trust", "status", "created", "vali
             "superseded_by", "pinned", "multi", "slot", "source", "session", "parents", "reasons", "seq",
             "commitment")
 _HOLDS_ID = (("items", "id"), ("payload", "id"), ("vectors", "id"), ("usage", "id"), ("edges", "child"), ("edges", "parent"))
+_NEVER_TYPED = ("override", "role-spoof", "hidden-text", "encoded")
 _CHANGEABLE = {"trust", "status", "valid_to", "superseded_by", "pinned"}
 
 
@@ -161,6 +163,10 @@ class Memory:
     CREATE TABLE IF NOT EXISTS exposure(space TEXT, session TEXT, trust REAL NOT NULL, PRIMARY KEY(space, session));
     CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY, v BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY, uses INTEGER NOT NULL, last REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, space TEXT NOT NULL, call TEXT NOT NULL, expires REAL NOT NULL,
+        uses INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS waiting(id TEXT PRIMARY KEY, space TEXT NOT NULL, call TEXT NOT NULL, created REAL NOT NULL,
+        body TEXT NOT NULL);
     CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(body, tokenize='porter unicode61');
     """
 
@@ -291,10 +297,15 @@ class Memory:
                     self.db.execute(f"DELETE FROM {table} WHERE {column}=?", (item_id,))
             self._matrix.clear()
             if b.get("all"):
-                self.db.execute("DELETE FROM exposure WHERE space=?", (event.space,))
+                for table in ("exposure", "grants"):
+                    self.db.execute(f"DELETE FROM {table} WHERE space=?", (event.space,))
         elif event.type == "expose":
             self.db.execute("INSERT INTO exposure VALUES(?,?,?) ON CONFLICT DO UPDATE SET trust=min(trust,excluded.trust)",
                             (event.space, b["session"], b["trust"]))
+        elif event.type == "grant":
+            self.db.execute("INSERT INTO grants VALUES(?,?,?,?,?)", (b["id"], event.space, b["call"], b["expires"], b["uses"]))
+        elif event.type == "spend":
+            self.db.execute("UPDATE grants SET uses=uses-1 WHERE id=?", (b["id"],))
         else:
             raise ValueError(f"unknown event type {event.type}")
 
@@ -334,16 +345,27 @@ class Memory:
             raise NotFound(item_id)
         return items[0]
 
-    def items(self, space: str, *, status: str | None = None, kind: str | None = None, limit: int = 200,
-              offset: int = 0) -> list[Item]:
+    def items(self, space: str, *, status: str | None = None, kind: str | None = None, session: str | None = None,
+              limit: int = 200, offset: int = 0) -> list[Item]:
         where = "i.space=?"
         args: list[Any] = [space]
-        for column, value in (("status", status), ("kind", kind)):
+        for column, value in (("status", status), ("kind", kind), ("session", session)):
             if value:
                 where += f" AND i.{column}=?"
                 args.append(value)
         with self._lock:
             return self._load(where + " ORDER BY i.seq DESC LIMIT ? OFFSET ?", [*args, limit, offset])[0]
+
+    def containing(self, space: str, value: str, limit: int = 200) -> list[Item]:
+        """Memories in any state that hold these words next to each other, newest first."""
+        forms = {value, re.sub(r"(?<=\d)(?=(?:\d{3})+(?!\d))", ",", value)}  # 5000 may be written as 5,000
+        phrases = [" ".join(re.findall(r"\w+", tx.normalise(f))) for f in forms]
+        match = " OR ".join(f'"{p}"' for p in phrases if p)
+        if not match:
+            return []
+        with self._lock:
+            return self._load("i.space=? AND i.seq IN (SELECT rowid FROM fts WHERE fts MATCH ?) ORDER BY i.seq DESC LIMIT ?",
+                              (space, match, limit))[0]
 
     def spaces(self) -> list[str]:
         with self._lock:
@@ -364,11 +386,12 @@ class Memory:
 
     def remember(self, space: str, text: str, *, origin: Origin | str = Origin.UNKNOWN, kind: str = "note",
                  source: str = "", session: str = "", speaker: str = "", at: Any = None, parents: Iterable[str] = (),
-                 pinned: bool = False, facts: bool = True, keys: str = "") -> WriteResult:
+                 pinned: bool = False, facts: bool = True, keys: str = "", bulk: bool = False) -> WriteResult:
         """Store a text, and any plain facts it states.
 
         ``origin`` says who really produced the text. When in doubt leave it out: unknown text is
-        kept, but it cannot replace trusted memories or drive actions.
+        kept, but it cannot replace trusted memories or drive actions. ``bulk`` lifts the hourly
+        limits for an import the owner started.
         """
         origin = Origin(origin)
         if kind not in KINDS:
@@ -387,7 +410,7 @@ class Memory:
         with self._tx():
             trust, reasons, flags = self._judge(space, text, origin, session, parents)
             untrusted = self.policy.untrusted(trust)
-            if untrusted:
+            if untrusted and not bulk:
                 refusal = self._limits(space, text, source or origin.value)
                 if refusal:
                     return refusal
@@ -437,8 +460,11 @@ class Memory:
             if seen and seen[0] < trust:
                 trust = seen[0]
                 reasons.append("lowered because this session had read untrusted text")
-        flags = screen(text) if origin is not Origin.USER and (
-            self.policy.untrusted(trust) or origin is Origin.TOOL) else []
+        if origin is Origin.USER:
+            # People do not write these to their own assistant. They come in with pasted text.
+            flags = [f for f in screen(text) if f.name in _NEVER_TYPED]
+        else:
+            flags = screen(text) if self.policy.untrusted(trust) else []
         return trust, reasons, flags
 
     def _limits(self, space: str, text: str, source: str) -> WriteResult | None:
@@ -601,6 +627,27 @@ class Memory:
                                 WriteResult(item_id, "active", self.policy.approved_trust))
             return self.get(space, item_id)
 
+    def mark_outdated(self, space: str, old_id: str, new_id: str) -> None:
+        """Say that a newer memory makes an older one no longer true. The old one stays, with a mark."""
+        with self._tx():
+            old, new = self.get(space, old_id), self.get(space, new_id)
+            if old.id == new.id or old.status != "active" or new.status != "active":
+                raise ValueError("both memories must be active and different")
+            if old.valid_from > new.valid_from:
+                raise ValueError("the memory to mark is newer")
+            if new.trust < old.trust or (old.pinned and new.origin != Origin.USER):
+                raise ValueError("a less trusted memory cannot outdate a more trusted or pinned one")
+            self._set(space, old_id, "outdated by a newer memory", valid_to=new.valid_from, superseded_by=new_id)
+
+    def still_true(self, space: str, item_id: str) -> Item:
+        """The owner says that a mark set by ``mark_outdated`` was wrong."""
+        with self._tx():
+            item = self.get(space, item_id)
+            if item.status != "active" or not item.superseded_by:
+                raise ValueError(f"{item_id} is not marked as outdated")
+            self._set(space, item_id, "still true", valid_to=None, superseded_by=None)
+            return self.get(space, item_id)
+
     def mark_used(self, space: str, ids: Iterable[str]) -> None:
         """Slow the fading of memories that proved useful. Untrusted ones gain nothing from this."""
         with self._tx():
@@ -661,7 +708,7 @@ class Memory:
         similarity = 0.0
         if terms:
             # Quoting each term keeps FTS5 query syntax typed by a user or attacker harmless.
-            match = " OR ".join('"' + t.replace('"', '""') + '"' for t in dict.fromkeys(terms[:64]))
+            match = " OR ".join('"' + t.replace('"', '""') + '"' for t in tx.with_forms(terms[:64]))
             lists["words"] = [r[0] for r in self.db.execute(
                 f"SELECT i.id FROM fts CROSS JOIN items i ON i.seq=fts.rowid WHERE fts MATCH ? AND {alive} "
                 "ORDER BY bm25(fts), i.seq DESC LIMIT ?", [match, *args, depth])]
@@ -753,18 +800,31 @@ class Memory:
         stale_used, stale_max = 0, max(1, math.floor(p.stale_cap * k))
         episodes = [i.id for i, _ in ranked if i.kind != "fact"]
         outdated = self._outdated(space, episodes) if as_of is None else {}
-        for item, score in ranked:
-            if len(kept) >= k:
-                break
+        # Unverified results may fill half of the places, and one source a quarter. More are used only if
+        # places stay empty, so a flood cannot push better results out and the only evidence there is
+        # never disappears.
+        room = max(1, math.floor(p.untrusted_share * k))
+        per_source_room = max(p.per_source_results, k // 4)
+        later: list[tuple[Item, float]] = []
+        unverified = 0
+        queue = deque(ranked)
+        while (queue or later) and len(kept) < k:
+            if queue:
+                item, score = queue.popleft()
+                if purpose == "answer" and p.untrusted(item.trust) and (
+                        unverified >= room or per_source[item.source] >= per_source_room):
+                    later.append((item, score))
+                    continue
+            else:
+                item, score = later.pop(0)
             labels: list[str] = []
             if p.untrusted(item.trust):
                 if purpose == "action":
                     withheld.append(Withheld(item, "not trusted enough to act on"))
                     continue
-                if per_source[item.source] >= p.per_source_results:
-                    withheld.append(Withheld(item, "this untrusted source already has its share of results"))
-                    continue
                 labels.append(f"unverified, from {item.source or item.origin}")
+            if item.superseded_by and item.status == "active":
+                labels.append(f"probably outdated since {(iso(item.valid_to) or '')[:10]}, see {item.superseded_by}")
             if item.id in outdated:
                 labels.append("partly outdated: " + "; ".join(outdated[item.id]))
             tokens[item.id] = tx.content_tokens(item.text)
@@ -793,6 +853,7 @@ class Memory:
                         drop = True
                     else:
                         per_source[other.source] -= p.untrusted(other.trust)
+                        unverified -= p.untrusted(other.trust)
                         kept.pop(position)
                         place = min(place, len(kept))
                     break
@@ -812,6 +873,8 @@ class Memory:
                 continue
             kept.insert(place, (item, score, labels))
             per_source[item.source] += p.untrusted(item.trust)
+            unverified += p.untrusted(item.trust)
+        withheld += [Withheld(item, "unverified text already has its share of results") for item, _ in later[:k]]
         shown = {f"{i.entity}\x1f{i.attribute}" for i, _, _ in kept if i.attribute}
         for slot in shown:
             rivals, _ = self._load("i.space=? AND i.slot=? AND i.status='contested'", (space, slot))
@@ -909,8 +972,10 @@ class Memory:
     # ---- erasing -----------------------------------------------------------------------------
 
     def forget(self, space: str, ids: Iterable[str] = (), *, entity: str | None = None, attribute: str | None = None,
-               contains: str | None = None, everything: bool = False) -> EraseReport:
+               contains: str | None = None, source: str | None = None, everything: bool = False) -> EraseReport:
         """Erase memories for good, with everything built from them, and check that they are gone.
+
+        ``source`` takes back everything that came from one source, such as a web page that lied.
 
         Erasing a fact also erases the sentence it was read from. Other memories that repeat an
         exact value, such as a phone number, are erased too. Memories that only share ordinary
@@ -932,6 +997,8 @@ class Memory:
                     chosen |= {i.id for i in everyone if (i.entity, i.attribute) == slot}
                 elif entity:
                     raise ValueError("say which attribute of the entity to forget")
+                if source:
+                    chosen |= {i.id for i in everyone if i.source == source}
                 if contains:
                     needle = tx.normalise(contains).lower()
                     if len(needle) < 3:
@@ -944,35 +1011,82 @@ class Memory:
                 values = {tx.normalise(by_id[i].value).lower() for i in chosen if by_id[i].kind == "fact" and by_id[i].value}
                 exact = {v for v in values if tx.anchors(v) and len(v) >= 4}
                 chosen |= {i.id for i in everyone if any(_mentions(i, v) for v in exact)}
-                frontier = list(chosen)
-                while frontier:  # conclusions and summaries built from an erased memory
-                    child_rows = self.db.execute("SELECT child FROM edges WHERE parent=?", (frontier.pop(),)).fetchall()
-                    for (child,) in child_rows:
-                        # A sibling fact stays when only its shared source sentence went.
-                        if child in chosen or (by_id.get(child) and by_id[child].kind == "fact" and not (
-                                set(by_id[child].parents) & set(ids)) and not contains):
-                            continue
-                        chosen.add(child)
-                        frontier.append(child)
+                # A sibling fact stays when only its shared source sentence went.
+                self._add_children(chosen, by_id, keep_facts=not (contains or source), named=set(ids))
                 needles |= values
             gone = [by_id[i] for i in sorted(chosen) if i in by_id]
-            if chosen:
-                body: dict[str, Any] = {"ids": sorted(chosen)}
-                if everything:
-                    body["all"] = True
-                self._emit("erase", space, body)
+            self._erase(space, chosen, everything)
         left = [i for i in everyone if i.id not in chosen]
         mentions = sorted(i.id for i in left if any(_mentions(i, n) for n in needles if len(n) >= 3))
-        checks = self._prove_erased(space, gone, left)
+        checks = self._prove_erased(space, chosen, [i.text for i in gone], left)
         return EraseReport(sorted(chosen), mentions, all(checks.values()), checks)
 
-    def _prove_erased(self, space: str, gone: list[Item], left: list[Item]) -> dict[str, bool]:
+    def _add_children(self, chosen: set[str], by_id: dict[str, Item], *, keep_facts: bool, named: set[str]) -> None:
+        """Add conclusions and summaries built from an erased memory."""
+        frontier = list(chosen)
+        while frontier:
+            for (child,) in self.db.execute("SELECT child FROM edges WHERE parent=?", (frontier.pop(),)).fetchall():
+                item = by_id.get(child)
+                if child in chosen or (keep_facts and item and item.kind == "fact" and not set(item.parents) & named):
+                    continue
+                chosen.add(child)
+                frontier.append(child)
+
+    def _erase(self, space: str, ids: set[str], everything: bool = False) -> None:
+        if ids:
+            self._emit("erase", space, {"ids": sorted(ids), **({"all": True} if everything else {})})
+            # Calls that wait for approval quote memories.
+            self.db.execute("DELETE FROM waiting WHERE space=?", (space,))
+
+    def cut(self, space: str, sentences: dict[str, list[str]]) -> EraseReport:
+        """Erase single sentences and keep the rest of each memory.
+
+        ``sentences`` maps a memory id to the sentences to remove, exactly as stored. A memory with
+        nothing left is erased whole. Conclusions built from a changed memory are erased, and its
+        facts are read again from what is left.
+        """
+        with self._tx():
+            everyone, _ = self._load("i.space=?", (space,))
+            by_id = {i.id: i for i in everyone}
+            chosen: set[str] = set()
+            rest: list[tuple[Item, str]] = []
+            gone: list[str] = []
+            for item_id, parts in sentences.items():
+                if item_id not in by_id:
+                    raise NotFound(item_id)
+                item, text = by_id[item_id], by_id[item_id].text
+                for part in parts:
+                    if not part.strip() or part not in text:
+                        raise ValueError(f"{item_id} does not contain that sentence")
+                    text = text.replace(part, " ")
+                    gone.append(part)
+                chosen.add(item_id)
+                text = "\n".join(" ".join(line.split()) for line in text.splitlines()).strip()
+                if item.kind != "fact" and tx.content_tokens(text):
+                    rest.append((item, text))
+            self._add_children(chosen, by_id, keep_facts=False, named=set())
+            self._erase(space, chosen)
+            for item, text in rest:
+                parents = [x for x in item.parents if x not in chosen]
+                payload = {"text": text, "source": item.source, "session": item.session, "speaker": item.speaker}
+                origin = Origin(item.origin)
+                new_id = self._write(space, item.kind, origin, item.trust, item.status, item.valid_from, parents,
+                                     item.reasons, payload, item.pinned)
+                if item.status == "active" and item.kind not in ("procedure", "summary"):
+                    self._add_facts(space, new_id, text, origin, item.trust, item.valid_from, item.session, item.source,
+                                    self._subject(origin, item.speaker, item.source), item.pinned,
+                                    WriteResult(new_id, "active", item.trust))
+            left, _ = self._load("i.space=?", (space,))
+        checks = self._prove_erased(space, chosen, gone, left)
+        return EraseReport(sorted(chosen), [], all(checks.values()), checks)
+
+    def _prove_erased(self, space: str, erased: set[str], texts: list[str], left: list[Item]) -> dict[str, bool]:
         """Look for the erased text in every place it could survive.
 
         Up to 200 erased texts are looked for; from a larger erase, a random 200.
         """
         with self._lock:
-            ids = [i.id for i in gone]
+            ids = sorted(erased)
             tables = True
             for start in range(0, len(ids), 500):
                 part = ids[start : start + 500]
@@ -980,15 +1094,14 @@ class Memory:
                 for table, column in _HOLDS_ID:
                     if self.db.execute(f"SELECT 1 FROM {table} WHERE {column} IN ({marks}) LIMIT 1", part).fetchone():
                         tables = False
-            sample = gone if len(gone) <= 200 else secrets.SystemRandom().sample(gone, 200)
-            erased = set(ids)
-            recall = not any(h.item.id in erased for item in sample[:20] for h in self.recall(space, item.text[:500], 20).hits)
+            sample = texts if len(texts) <= 200 else secrets.SystemRandom().sample(texts, 200)
+            recall = not any(h.item.id in erased for text in sample[:20] for h in self.recall(space, text[:500], 20).hits)
             files = True
-            if self.path != ":memory:" and gone:
+            if self.path != ":memory:" and texts:
                 busy = self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
                 rest = "\n".join(json.dumps(i.text, ensure_ascii=False) for i in left)
                 raw = b"".join(Path(self.path + end).read_bytes() for end in ("", "-wal") if Path(self.path + end).exists())
-                for piece in {p for item in sample for p in _pieces(item.text)}:
+                for piece in {p for text in sample for p in _pieces(text)}:
                     if piece.encode() in raw and piece not in rest and not self._elsewhere(piece):
                         files = False
                 files = files and not busy
@@ -1052,7 +1165,7 @@ class Memory:
             for item_id, salt, body in self.db.execute("SELECT * FROM payload").fetchall():
                 if item_id not in known or Ledger.commitment(bytes(salt), body) != known[item_id]:
                     self.db.execute("DELETE FROM payload WHERE id=?", (item_id,))
-            for table in ("items", "edges", "exposure", "vectors", "fts"):
+            for table in ("items", "edges", "exposure", "vectors", "grants", "fts"):
                 self.db.execute(f"DELETE FROM {table}")
             self._matrix.clear()
             for event in list(self.ledger.events()):

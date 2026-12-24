@@ -37,7 +37,7 @@ def download(folder: Path) -> Path:
 class MiniLM:
     dim = 384
 
-    def __init__(self, folder: str | Path, batch: int = 32) -> None:
+    def __init__(self, folder: str | Path, batch: int = 32, threads: int = 0) -> None:
         import numpy
         import onnxruntime
         from tokenizers import Tokenizer
@@ -47,7 +47,9 @@ class MiniLM:
         self.tokenizer = Tokenizer.from_file(str(Path(folder) / "tokenizer.json"))
         self.tokenizer.enable_truncation(256)
         self.tokenizer.enable_padding()
-        self.session = onnxruntime.InferenceSession(str(Path(folder) / "model.onnx"),
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = threads  # 0 uses every core; give 1 when several processes run side by side
+        self.session = onnxruntime.InferenceSession(str(Path(folder) / "model.onnx"), options,
                                                     providers=["CPUExecutionProvider"])
 
     def embed(self, texts: list[str]) -> list[bytes]:

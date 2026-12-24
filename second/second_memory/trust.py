@@ -34,7 +34,9 @@ class Policy:
     procedure_trust: float = 0.7  # needed before "how to do it" memories are stored as active
     source_quota_per_hour: int = 20  # writes from one untrusted source
     space_quota_per_hour: int = 200  # writes from all untrusted sources together
-    per_source_results: int = 2  # untrusted results one source may place in one recall
+    per_source_results: int = 2  # untrusted results one source may place in one recall, or a quarter of k if more
+    unchecked: frozenset[str] = frozenset()  # arguments the action check may skip, such as "pay.currency"
+    untrusted_share: float = 0.5  # share of the results for unverified text while trusted results are waiting
     duplicate_overlap: float = 0.9
     stale_overlap: float = 0.45
     similar_overlap: float = 0.6  # above this, the older of two similar notes is marked as maybe outdated

@@ -11,6 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from second_memory import Memory
+from second_memory.pool import MemoryPool
 
 SYLLABLES = "ka lo mi ren ta vos dri pel sun gar ith mon que zar bel fin hop jul nak wex".split()
 
@@ -64,14 +65,49 @@ def run(job: tuple[int, int]) -> dict:
                     "file_mb": round(path.stat().st_size / 1e6, 1)}
 
 
+def run_pool(job: tuple[int, int]) -> dict:
+    """The same memories with one file per user. Finding includes opening the file when it is not open yet."""
+    total, users = job
+    rng = random.Random(1)
+    vocabulary = words(rng, 20_000)
+    weights = [1 / (i + 10) for i in range(len(vocabulary))]
+    each = total // users
+    with tempfile.TemporaryDirectory() as folder, MemoryPool(folder, key=b"k" * 32, max_open=64) as pool:
+        took, seek, texts = [], [], {}
+        for n in range(users):
+            chosen = rng.choices(vocabulary, weights, k=each * 12)
+            texts[n] = [" ".join(chosen[i * 12 : i * 12 + 12]) for i in range(each)]
+            with pool.use(f"u{n}") as m:
+                for i, text in enumerate(texts[n]):
+                    t = time.perf_counter()
+                    m.remember(f"u{n}", text, origin="user", kind="episode", at=1.6e9 + i * 60)
+                    took.append((time.perf_counter() - t) * 1000)
+        found = 0
+        for _ in range(500):
+            n = rng.randrange(users)
+            text = rng.choice(texts[n])
+            query = " ".join(rng.sample(text.split(), 5))
+            t = time.perf_counter()
+            with pool.use(f"u{n}") as m:
+                hits = m.recall(f"u{n}", query, 8).hits
+            seek.append((time.perf_counter() - t) * 1000)
+            found += any(h.item.text == text for h in hits)
+        return {"memories": total, "files": users, "open_at_once": 64, "write_ms_p50": pct(took, 0.5),
+                "write_ms_p95": pct(took, 0.95), "recall_ms_p50": pct(seek, 0.5), "recall_ms_p95": pct(seek, 0.95),
+                "right_memory_found": f"{found}/500",
+                "folder_mb": round(sum(f.stat().st_size for f in Path(folder).iterdir()) / 1e6, 1)}
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--sizes", default="1000x1,10000x1,100000x1,100000x1000", help="memories x spaces")
+    p.add_argument("--pool", action="store_true", help="also measure 1,000 users with one file each")
     p.add_argument("--json", type=Path)
     a = p.parse_args()
     jobs = [(int(x), int(y)) for x, y in (s.split("x") for s in a.sizes.split(","))]
     with ProcessPoolExecutor(2) as pool:
-        rows = list(pool.map(run, jobs))
+        separate = pool.submit(run_pool, (100_000, 1000)) if a.pool else None
+        rows = list(pool.map(run, jobs)) + ([separate.result()] if separate else [])
     for row in rows:
         print(json.dumps(row))
     if a.json:

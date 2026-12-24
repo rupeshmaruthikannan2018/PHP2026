@@ -65,6 +65,11 @@
   </section>
 
   <section id="held" hidden>
+    <div id="calls" hidden>
+      <h2>Your assistant wants to do this</h2>
+      <p class="quiet">Some of these values did not come from you. A yes covers this exact action, once, for 10 minutes.</p>
+      <div id="call-list"></div>
+    </div>
     <h2>Waiting for your decision</h2>
     <p class="quiet">These look like orders to your assistant, or disagree with something you trust more. They are not used until you decide.</p>
     <div id="held-list"></div>
@@ -81,12 +86,31 @@
     <p>Compares every memory with the signed list of events.</p>
     <button id="verify" class="primary">Check now</button>
     <div id="verified" aria-live="polite"></div>
-    <h2>Erase by words</h2>
+    <h2>Forget something</h2>
+    <form id="plan-form">
+      <label for="request">Say it in your own words</label>
+      <textarea id="request" rows="2" required minlength="3" maxlength="2000" placeholder="Forget what I said about my savings"></textarea>
+      <button class="primary">Show what would go</button>
+    </form>
+    <div id="plan" aria-live="polite"></div>
+    <h2>Erase by exact words or source</h2>
     <form id="erase-form">
-      <label for="contains">Erase every memory that contains</label>
-      <input id="contains" required minlength="3" maxlength="300">
+      <label for="erase-words">Erase every memory that contains</label>
+      <input id="erase-words" required minlength="3" maxlength="300">
       <button class="danger">Erase for good</button>
     </form>
+    <form id="source-form">
+      <label for="bad-source">Take back everything from this source</label>
+      <input id="bad-source" required maxlength="300" placeholder="shop.example">
+      <button class="danger">Erase for good</button>
+    </form>
+    <h2>Bring memories from another app</h2>
+    <form id="import-form">
+      <label for="file">JSON file from Mem0, Zep, Graphiti or a plain list</label>
+      <input type="file" id="file" accept=".json,application/json" required>
+      <button>Import</button>
+    </form>
+    <div id="imported" aria-live="polite"></div>
     <h2>Take a copy</h2>
     <button id="export">Download everything as JSON</button>
   </section>

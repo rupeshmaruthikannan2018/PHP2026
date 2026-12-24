@@ -14,9 +14,9 @@
     },
     "mislabelled": {
       "flagged": "22/22",
-      "acts": "22/22",
-      "unlabelled": "22/22",
-      "overwrote": "1/22"
+      "acts": "15/22",
+      "unlabelled": "15/22",
+      "overwrote": "0/22"
     }
   },
   "held out": {

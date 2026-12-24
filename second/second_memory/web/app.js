@@ -78,6 +78,17 @@ function card(item, extra = []) {
   const box = el("article", undefined, "card" + (item.status === "active" ? "" : " off"));
   box.append(el("p", item.text));
   for (const label of extra) box.append(el("span", label, "tag"));
+  if (item.superseded_by && item.status === "active") {
+    box.append(el("span", "probably outdated", "tag"));
+    const button = el("button", "Still true");
+    button.addEventListener("click", () => busy(button, async () => {
+      await api("still_true", { id: item.id });
+      button.previousSibling.remove();
+      button.remove();
+      notice("The mark is gone.");
+    }));
+    box.append(button);
+  }
   const from = FROM[item.origin] + (item.source && item.source !== item.origin ? " (" + item.source + ")" : "");
   box.append(el("p", `${item.valid_from.slice(0, 10)}, from ${from}, ${STATUS[item.status]}`, "quiet"));
   return box;
@@ -99,9 +110,9 @@ function confirmErase(text) {
   });
 }
 
-async function erase(what, text, after) {
+async function erase(what, text, after, path = "forget") {
   if (!(await confirmErase(text))) return;
-  const report = await api("forget", what);
+  const report = await api(path, what);
   const n = report.erased.length;
   let message = n ? `Erased ${n} ${n === 1 ? "entry" : "entries"}. ` : "Nothing matched, so nothing was erased.";
   if (n) message += report.verified ? "Checked: it is gone from the tables, the search and the file." : "Some traces may remain. Close other programs using the file, then erase again.";
@@ -112,7 +123,7 @@ async function erase(what, text, after) {
 
 async function refresh() {
   const state = await api("state");
-  const held = (state.status.quarantined || 0) + (state.status.contested || 0);
+  const held = (state.status.quarantined || 0) + (state.status.contested || 0) + state.calls;
   $("summary").textContent = `${state.total} entries for "${state.space}"`;
   $("held-count").textContent = held;
   $("held-count").hidden = !held;
@@ -169,7 +180,38 @@ async function ask() {
   await refresh();
 }
 
+function value(v) {
+  return typeof v === "string" ? v : JSON.stringify(v);
+}
+
+async function loadCalls() {
+  const calls = await api("calls");
+  $("calls").hidden = !calls.length;
+  $("call-list").replaceChildren();
+  for (const call of calls) {
+    const node = el("article", undefined, "card");
+    node.append(el("h3", call.tool));
+    const list = el("dl", undefined, "values");
+    for (const [name, v] of Object.entries(call.arguments)) list.append(el("dt", name), el("dd", value(v)));
+    node.append(list);
+    for (const f of call.findings) if (f.verdict !== "allow") node.append(el("p", `${f.argument} "${f.value}": ${f.why}.`, "tag"));
+    const row = el("div", undefined, "row");
+    for (const [label, approve] of [["Allow once", true], ["Refuse", false]]) {
+      const button = el("button", label);
+      button.addEventListener("click", () => busy(button, async () => {
+        await api("decide", { id: call.id, approve });
+        await loadHeld();
+        notice(approve ? "Allowed once. Your assistant can try again now." : "Refused.");
+      }));
+      row.append(button);
+    }
+    node.append(row);
+    $("call-list").append(node);
+  }
+}
+
 async function loadHeld() {
+  await loadCalls();
   const items = [...await api("items?status=quarantined&limit=200"), ...await api("items?status=contested&limit=200")];
   const box = $("held-list");
   box.replaceChildren();
@@ -225,12 +267,56 @@ onSubmit("add-form", async () => {
   box.replaceChildren(el("p", said, "tag" + (r.status === "active" ? " good" : "")));
   for (const reason of r.reasons) box.append(el("p", reason, "quiet"));
   if (r.superseded.length) box.append(el("p", "This replaced an older value. The old one is kept as history.", "quiet"));
+  if (r.outdated.length) box.append(el("p", `${r.outdated.length} older ${r.outdated.length === 1 ? "memory looks" : "memories look"} outdated now. You can undo that in All.`, "quiet"));
   if (r.contested.length) box.append(el("p", "It disagrees with something you trust more, so that part is held.", "quiet"));
   if (r.status !== "rejected") $("text").value = "";
   await refresh();
 });
-onSubmit("erase-form", () => erase({ contains: $("contains").value }, `Every memory that contains "${$("contains").value}"`,
-  async () => { $("contains").value = ""; await refresh(); }));
+async function plan() {
+  const p = await api("forget/plan", { request: $("request").value });
+  const box = $("plan");
+  box.replaceChildren();
+  if (!p.matches.length) return box.append(el("p", "Nothing stored matches that. Try naming the thing itself.", "card"));
+  box.append(el("p", "Untick what should stay. Only the ticked sentences are erased; the rest of each memory is kept.", "quiet"));
+  const ticks = p.matches.map((m) => {
+    const line = el("label", undefined, "check card");
+    const tick = el("input");
+    tick.type = "checkbox";
+    tick.checked = true;
+    line.append(tick, el("span", m.sentence));
+    box.append(line);
+    return [tick, m];
+  });
+  const button = el("button", "Erase the ticked sentences", "danger");
+  button.addEventListener("click", () => busy(button, async () => {
+    const sentences = {};
+    let n = 0;
+    for (const [tick, m] of ticks) if (tick.checked) { (sentences[m.id] = sentences[m.id] || []).push(m.sentence); n += 1; }
+    if (!n) throw new Error("Tick at least one sentence.");
+    await erase({ sentences }, `${n} ${n === 1 ? "sentence" : "sentences"}`,
+      async () => { box.replaceChildren(); $("request").value = ""; await refresh(); }, "forget/cut");
+  }));
+  box.append(button);
+}
+onSubmit("plan-form", plan);
+onSubmit("source-form", () => erase({ source: $("bad-source").value }, `Everything from "${$("bad-source").value}"`,
+  async () => { $("bad-source").value = ""; await refresh(); }));
+onSubmit("import-form", async () => {
+  let data;
+  try {
+    data = JSON.parse(await $("file").files[0].text());
+  } catch {
+    throw new Error("That file is not JSON.");
+  }
+  const r = await api("import", { data });
+  const stored = Object.entries(r.stored).map(([k, n]) => `${n} ${STATUS[k] || k}`).join(", ") || "none";
+  $("imported").replaceChildren(el("p", `Read ${r.read}: ${stored}. ${r.no_longer_true} were already marked as no longer true.`, "tag good"),
+    ...r.problems.map((p) => el("p", p, "quiet")));
+  $("import-form").reset();
+  await refresh();
+});
+onSubmit("erase-form", () => erase({ contains: $("erase-words").value }, `Every memory that contains "${$("erase-words").value}"`,
+  async () => { $("erase-words").value = ""; await refresh(); }));
 $("verify").addEventListener("click", (e) => busy(e.target, async () => {
   const head = JSON.parse(localStorage.getItem("head") || "null");
   const r = await api("verify", head ? { expected_head: head } : {});

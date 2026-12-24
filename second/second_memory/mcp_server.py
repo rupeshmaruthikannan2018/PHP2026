@@ -9,6 +9,7 @@ from __future__ import annotations
 import secrets
 from typing import Any, Literal
 
+from . import gate
 from .context import build
 from .memory import Memory
 from .trust import Origin
@@ -50,5 +51,12 @@ def make_mcp(memory: Memory, space: str) -> Any:
         hits = memory.recall(space, what, 20, session=session).hits
         return {"matches": [{"id": h.item.id, "text": h.item.text} for h in hits],
                 "next": "The owner must confirm the erase on the Second Memory page or with: second-memory forget <id>"}
+
+    @server.tool()
+    def check_action(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Call this right before anything that pays, sends, books, deletes or changes something, with the exact
+        tool name and arguments. Go ahead only on "allow". On "confirm", ask the owner to approve the call on the
+        Second Memory page and check again. On "deny", do not do it."""
+        return gate.check(memory, space, tool, arguments).to_dict()
 
     return server

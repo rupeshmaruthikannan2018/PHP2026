@@ -36,3 +36,8 @@ dl button { min-height: 2.5rem; padding: .2rem .6rem; font-size: .9rem; }
 dialog { max-width: 28rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); color: var(--ink); }
 dialog h2 { margin-top: 0; } dialog::backdrop { background: #0008; }
 #notice { position: fixed; inset: auto 1rem 1rem; max-width: 42rem; margin: 0 auto; padding: .8rem 1rem; border-radius: .5rem; background: var(--ink); color: var(--paper); }
+h3 { font-size: 1rem; margin: 0 0 .3rem; }
+.values { grid-template-columns: minmax(5rem, auto) 1fr; margin-bottom: .5rem; }
+label.card { align-items: flex-start; margin: .4rem 0; }
+label.card span { overflow-wrap: anywhere; min-width: 0; }
+label.card input { flex: none; }

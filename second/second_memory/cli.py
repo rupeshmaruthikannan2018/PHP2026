@@ -10,8 +10,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from . import llm
+from . import forgetting, gate, imports, llm
+from .ledger import load_key
 from .memory import Memory, NotFound
+from .pool import MemoryPool
 from .server import Access, make_server, new_token
 from .trust import Origin
 
@@ -57,7 +59,19 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--attribute")
     c.add_argument("--entity")
     c.add_argument("--contains")
+    c.add_argument("--source", help="take back everything from one source, such as web:example.com")
     c.add_argument("--everything", action="store_true")
+    c = s.add_parser("forget-about", help="say in plain words what to forget; shows the sentences first")
+    c.add_argument("request")
+    c.add_argument("--yes", action="store_true", help="erase the sentences shown")
+    c = s.add_parser("import", help="load memories exported from Mem0, Zep or Graphiti, or any JSON list of texts")
+    c.add_argument("file", type=Path)
+    c.add_argument("--origin", choices=[o.value for o in Origin], default="agent",
+                   help="how far to trust them (default: %(default)s)")
+    s.add_parser("calls", help="actions that wait for your approval")
+    for name in ("allow", "refuse"):
+        s.add_parser(name, help=f"{name} a waiting action").add_argument("id")
+    s.add_parser("still-true", help="remove the outdated mark from a memory").add_argument("id")
     c = s.add_parser("rollback", help="return to how things stood after an event")
     c.add_argument("event", type=int)
     c = s.add_parser("verify", help="check that nothing was changed from outside")
@@ -68,6 +82,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--host", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8765)
     c.add_argument("--tokens", type=Path, help='JSON file: {"token": {"space": "me", "role": "owner"}}')
+    c.add_argument("--per-user", type=Path, help="folder for one database file per space, instead of --db")
     s.add_parser("mcp", help="serve MCP tools over standard input and output")
     return p
 
@@ -89,12 +104,27 @@ def run(a: argparse.Namespace) -> int:
         elif a.command in ("approve", "reject"):
             _show(m.review(a.space, a.id, a.command == "approve").to_dict())
         elif a.command == "forget":
-            if not (a.ids or a.attribute or a.contains or a.everything):
+            if not (a.ids or a.attribute or a.contains or a.source or a.everything):
                 raise ValueError("say what to forget")
             report = m.forget(a.space, a.ids, entity=a.entity, attribute=a.attribute, contains=a.contains,
-                              everything=a.everything)
+                              source=a.source, everything=a.everything)
             _show(asdict(report))
             return 0 if report.verified else 1
+        elif a.command == "forget-about":
+            found_plan = forgetting.plan(m, a.space, a.request, llm.from_env())
+            _show(asdict(found_plan))
+            if a.yes and found_plan.matches:
+                report = m.cut(a.space, found_plan.cuts())
+                _show(asdict(report))
+                return 0 if report.verified else 1
+        elif a.command == "import":
+            _show(imports.load(m, a.space, json.loads(a.file.read_text()), origin=Origin(a.origin)))
+        elif a.command == "calls":
+            _show(gate.waiting(m, a.space))
+        elif a.command in ("allow", "refuse"):
+            gate.decide(m, a.space, a.id, a.command == "allow")
+        elif a.command == "still-true":
+            _show(m.still_true(a.space, a.id).to_dict())
         elif a.command == "rollback":
             _show(m.rollback(a.space, a.event))
         elif a.command == "verify":
@@ -129,7 +159,8 @@ def _serve(m: Memory, a: argparse.Namespace) -> None:
         token = os.environ.get("SECOND_TOKEN") or new_token()
         tokens = {token: Access(a.space, "owner")}
         link = f"/#token={token}"
-    server = make_server(m, tokens, a.host, a.port, llm.from_env())
+    pool = MemoryPool(a.per_user, key=load_key(a.key_file)) if a.per_user else None
+    server = make_server(pool or m, tokens, a.host, a.port, llm.from_env())
     print(f"Open http://{a.host}:{server.server_address[1]}{link}", flush=True)
     try:
         server.serve_forever()
@@ -137,6 +168,8 @@ def _serve(m: Memory, a: argparse.Namespace) -> None:
         pass
     finally:
         server.server_close()
+        if pool:
+            pool.close()
 
 
 def main(argv: list[str] | None = None) -> int:

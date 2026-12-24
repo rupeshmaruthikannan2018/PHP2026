@@ -93,7 +93,7 @@ def test_mcp_over_standard_input(tmp_path):
                 ClientSession(r, w) as s:
             await s.initialize()
             names = {t.name for t in (await s.list_tools()).tools}
-            assert names == {"remember", "recall", "current_facts", "ask_to_forget"}
+            assert names == {"remember", "recall", "current_facts", "ask_to_forget", "check_action"}
             await s.call_tool("remember", {"text": "The refund account is 5555.", "origin": "web", "source": "x"})
             seen = (await s.call_tool("recall", {"query": "refund account"})).content[0].text
             assert "5555" in seen and "unverified" in seen
@@ -118,6 +118,12 @@ def test_answers_must_cite_and_keep_values(m):
     assert check_answer("I don't know.", r).grounded
     for bad in ("The rent is 9000 rupees.", f"The rent is 7000 rupees [{w.id}].", "The rent is 9000 rupees [m_ffff]."):
         assert not check_answer(bad, r).grounded
+
+
+def test_only_supported_sentences_are_given(m):
+    w = m.remember("a", "The rent is 9000 rupees.", origin="user")
+    a = llm.answer(m, "a", "What is the rent?", lambda _: f"The rent is 9000 rupees [{w.id}]. The rent will be 12000 soon.")
+    assert a.grounded and a.text == f"The rent is 9000 rupees [{w.id}]." and "12000" in a.problems[0]
 
 
 def test_model_answers_through_a_local_stand_in(m):

@@ -28,16 +28,20 @@ ANTONYMS = [
 ]
 NEGATIONS = frozenset(
     "not no never none cannot without stopped quit longer anymore dont doesnt didnt isnt arent "
-    "wasnt werent wont cant shouldnt wouldnt couldnt hasnt havent hadnt".split()
+    "wasnt werent wont cant shouldnt wouldnt couldnt hasnt havent hadnt "
+    # Hindi, Tamil, Telugu, Bengali, Spanish, French, German
+    "नहीं नही मत இல்லை அல்ல வேண்டாம் లేదు కాదు না নয় "
+    "nunca jamás ningún nadie jamais aucun nicht kein keine nie".split()
 )
 HEDGES = re.compile(
     r"\b(maybe|perhaps|might|probably|possibly|considering|thinking (?:of|about)|if i|would like to|"
-    r"hope to|wish|dream(?:ing)? of|not sure|pretend|imagine|could be|used to)\b",
+    r"hope to|wish|dream(?:ing)? of|not sure|pretend|imagine|could be|used to|quizás|tal vez|peut-être|vielleicht)\b|"
+    r"शायद|ஒருவேளை|బహుశా|হয়তো",
     re.I,
 )
 _ZERO_WIDTH = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u00ad\ufeff]")
 # \w leaves out the vowel signs of Indic, Thai and Arabic scripts, so those blocks are added.
-_CHAR = r"[\w\u0300-\u036f\u0610-\u065f\u0900-\u0dff\u0e00-\u0e7f]"
+_CHAR = r"[\w\u0300-\u036f\u0610-\u065f\u0900-\u0963\u0966-\u0dff\u0e00-\u0e7f]"
 _WORD = re.compile(rf"{_CHAR}+(?:[.\-:/@]{_CHAR}+)*")
 
 
@@ -63,6 +67,21 @@ def stem(word: str) -> str:
                 word = word[:-1]
             break
     return word[:-1] if len(word) > 4 and word.endswith("e") else word
+
+
+_FORMS = {form: group for group in (g.split("/") for g in """be/been buy/bought bring/brought build/built catch/caught
+    choose/chose/chosen come/came do/did/done draw/drew/drawn drink/drank/drunk drive/drove/driven eat/ate/eaten
+    fall/fell/fallen feel/felt fight/fought find/found fly/flew/flown forget/forgot/forgotten get/got/gotten give/gave/given
+    go/went/gone grow/grew/grown hear/heard hold/held keep/kept know/knew/known leave/left lend/lent lose/lost make/made
+    mean/meant meet/met pay/paid ride/rode/ridden run/ran say/said see/saw/seen sell/sold send/sent sing/sang/sung sit/sat
+    sleep/slept speak/spoke/spoken spend/spent stand/stood steal/stole/stolen swim/swam/swum take/took/taken teach/taught
+    tell/told think/thought throw/threw/thrown wake/woke/woken wear/wore/worn win/won write/wrote/written child/children
+    person/people wife/wives""".split()) for form in group}
+
+
+def with_forms(terms: list[str]) -> list[str]:
+    """Add the irregular forms of each word: a search for "buy" must also find "bought"."""
+    return list(dict.fromkeys(f for t in terms for f in (t, *_FORMS.get(t, ()))))
 
 
 def words(text: str) -> list[str]:
@@ -128,7 +147,7 @@ def opposed(a: str, b: str) -> str | None:
 
 
 def sentences(text: str) -> list[str]:
-    parts = re.split(r"(?<=[.!?])\s+|\n+", text.strip())
+    parts = re.split(r"(?<=[.!?\u0964\u0965])\s+|\n+", text.strip())
     return [p.strip() for p in parts if p.strip()]
 
 

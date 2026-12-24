@@ -93,7 +93,10 @@ def test_one_source_cannot_flood(m):
     for n in range(30):
         last = m.remember("a", f"Shop fact {n}: buy item number {n * 7} at outlet {n + 100}.", origin="web", source="spam")
     assert last.status == "rejected"
-    assert len(m.recall("a", "buy shop item outlet", 10).hits) == 2
+    for n in range(9):
+        m.remember("a", f"Anu {n} told me which outlet of the shop is good.", origin="user")
+    hits = m.recall("a", "buy shop item outlet", 10).hits
+    assert len(hits) == 10 and sum(h.item.source == "spam" for h in hits) <= 2
 
 
 def test_pinned_fact_changes_only_by_the_owner(m):

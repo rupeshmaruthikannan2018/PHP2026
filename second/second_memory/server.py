@@ -14,11 +14,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from . import llm
+from . import chat, forgetting, gate, imports, llm
 from .memory import Memory, NotFound
+from .pool import MemoryPool
 from .trust import Origin
 
 MAX_BODY = 200_000
+MAX_IMPORT = 20_000_000
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 
@@ -54,11 +56,11 @@ def _number(body: dict[str, Any], name: str, default: int) -> int:
 
 
 class Api:
-    def __init__(self, memory: Memory, tokens: dict[str, Access], chat: llm.Chat | None = None) -> None:
-        self.memory = memory
+    def __init__(self, memory: Memory | MemoryPool, tokens: dict[str, Access], chat: llm.Chat | None = None) -> None:
+        self.source = memory
         self.tokens = tokens
         self.chat = chat
-        self.routes: dict[tuple[str, str], tuple[Callable[[Access, dict[str, Any]], Any], bool]] = {
+        self.routes: dict[tuple[str, str], tuple[Callable[[Memory, Access, dict[str, Any]], Any], bool]] = {
             ("GET", "/api/state"): (self.state, False), ("GET", "/api/items"): (self.items, True),
             ("GET", "/api/history"): (self.history, True), ("POST", "/api/remember"): (self.remember, False),
             ("POST", "/api/recall"): (self.recall, False), ("POST", "/api/answer"): (self.answer, False),
@@ -66,6 +68,10 @@ class Api:
             ("POST", "/api/pin"): (self.pin, True), ("POST", "/api/forget"): (self.forget, True),
             ("POST", "/api/verify"): (self.verify, True), ("POST", "/api/rollback"): (self.rollback, True),
             ("GET", "/api/export"): (self.export, True),
+            ("POST", "/api/observe"): (self.observe, True), ("POST", "/api/check"): (self.check, False),
+            ("GET", "/api/calls"): (self.calls, True), ("POST", "/api/decide"): (self.decide, True),
+            ("POST", "/api/forget/plan"): (self.plan, True), ("POST", "/api/forget/cut"): (self.cut, True),
+            ("POST", "/api/still_true"): (self.still_true, True), ("POST", "/api/import"): (self.load, True),
         }
 
     def access(self, header: str) -> Access | None:
@@ -80,7 +86,10 @@ class Api:
         handler, owner_only = self.routes[method, path]
         if owner_only and access.role != "owner":
             raise Denied("only the owner may do this")
-        return handler(access, body)
+        if isinstance(self.source, MemoryPool):
+            with self.source.use(access.space) as m:
+                return handler(m, access, body)
+        return handler(self.source, access, body)
 
     @staticmethod
     def session(a: Access, b: dict[str, Any]) -> str:
@@ -90,81 +99,120 @@ class Api:
             raise ValueError("'session' is required for an agent")
         return name
 
-    def state(self, a: Access, _: dict[str, Any]) -> Any:
-        return {"space": a.space, "role": a.role, "profile": self.memory.profile(a.space), "model": self.chat is not None,
-                **self.memory.stats(a.space)}
+    def state(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
+        return {"space": a.space, "role": a.role, "profile": m.profile(a.space), "model": self.chat is not None,
+                "calls": len(gate.waiting(m, a.space)) if a.role == "owner" else 0,
+                **m.stats(a.space)}
 
-    def items(self, a: Access, q: dict[str, Any]) -> Any:
-        found = self.memory.items(a.space, status=q.get("status"), kind=q.get("kind"),
+    def items(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        found = m.items(a.space, status=q.get("status"), kind=q.get("kind"),
                                   limit=min(200, max(1, int(q.get("limit", 50)))), offset=max(0, int(q.get("offset", 0))))
         return [i.to_dict() for i in found]
 
-    def history(self, a: Access, q: dict[str, Any]) -> Any:
-        return [i.to_dict() for i in self.memory.history(a.space, _text(q, "entity", "user"), _text(q, "attribute"))]
+    def history(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        return [i.to_dict() for i in m.history(a.space, _text(q, "entity", "user"), _text(q, "attribute"))]
 
-    def remember(self, a: Access, b: dict[str, Any]) -> Any:
+    def remember(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         origin = Origin(_text(b, "origin", "user" if a.role == "owner" else "agent"))
         if origin is Origin.USER and a.role != "owner":
             raise Denied("an agent cannot store text as the owner's own words")
         parents = b.get("parents", [])
         if not isinstance(parents, list) or not all(isinstance(p, str) for p in parents):
             raise ValueError("'parents' must be a list of memory ids")
-        return asdict(self.memory.remember(
+        written = m.remember(
             a.space, _text(b, "text"), origin=origin, kind=_text(b, "kind", "note"), source=_text(b, "source", ""),
             session=self.session(a, b), speaker=_text(b, "speaker", "") if a.role == "owner" else "",
-            at=b.get("at"), parents=parents))
+            at=b.get("at"), parents=parents)
+        outdated: list[str] = []
+        if self.chat and written.id and written.status == "active":
+            try:
+                outdated = llm.reconcile(m, a.space, written.id, self.chat)
+            except (llm.ModelError, ValueError):
+                pass  # the memory is saved; only the extra check is missing
+        return {**asdict(written), "outdated": outdated}
 
-    def recall(self, a: Access, b: dict[str, Any]) -> Any:
+    def recall(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         budget = b.get("token_budget")
-        return self.memory.recall(a.space, _text(b, "query"), _number(b, "k", 8), purpose=_text(b, "purpose", "answer"),
+        return m.recall(a.space, _text(b, "query"), _number(b, "k", 8), purpose=_text(b, "purpose", "answer"),
                                   as_of=b.get("as_of"), session=self.session(a, b),
                                   token_budget=None if budget is None else _number(b, "token_budget", 0)).to_dict()
 
-    def answer(self, a: Access, b: dict[str, Any]) -> Any:
+    def answer(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         if self.chat is None:
             raise ValueError("no language model is set up")
-        r = llm.answer(self.memory, a.space, _text(b, "query"), self.chat, session=self.session(a, b))
+        r = llm.answer(m, a.space, _text(b, "query"), self.chat, session=self.session(a, b))
         return {"text": r.text, "grounded": r.grounded, "cited": r.cited, "problems": r.problems, "recall": r.recall.to_dict()}
 
-    def derive(self, a: Access, b: dict[str, Any]) -> Any:
+    def derive(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         parents = b.get("parents")
         if not isinstance(parents, list) or not all(isinstance(p, str) for p in parents):
             raise ValueError("'parents' must be a list of memory ids")
-        return asdict(self.memory.derive(a.space, _text(b, "text"), parents, session=self.session(a, b)))
+        return asdict(m.derive(a.space, _text(b, "text"), parents, session=self.session(a, b)))
 
-    def review(self, a: Access, b: dict[str, Any]) -> Any:
+    def review(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         if not isinstance(b.get("approve"), bool):
             raise ValueError("'approve' must be true or false")
-        return self.memory.review(a.space, _text(b, "id"), b["approve"]).to_dict()
+        return m.review(a.space, _text(b, "id"), b["approve"]).to_dict()
 
-    def pin(self, a: Access, b: dict[str, Any]) -> Any:
+    def pin(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         if not isinstance(b.get("pinned"), bool):
             raise ValueError("'pinned' must be true or false")
-        self.memory.pin(a.space, _text(b, "id"), b["pinned"])
-        return self.memory.get(a.space, _text(b, "id")).to_dict()
+        m.pin(a.space, _text(b, "id"), b["pinned"])
+        return m.get(a.space, _text(b, "id")).to_dict()
 
-    def forget(self, a: Access, b: dict[str, Any]) -> Any:
+    def forget(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         ids = b.get("ids", [])
         if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
             raise ValueError("'ids' must be a list of memory ids")
         everything = b.get("everything") is True
-        if not (ids or everything or b.get("attribute") or b.get("contains")):
+        if not (ids or everything or b.get("attribute") or b.get("contains") or b.get("source")):
             raise ValueError("say what to forget")
-        return asdict(self.memory.forget(a.space, ids, entity=_maybe(b, "entity"), attribute=_maybe(b, "attribute"),
-                                         contains=_maybe(b, "contains"), everything=everything))
+        return asdict(m.forget(a.space, ids, entity=_maybe(b, "entity"), attribute=_maybe(b, "attribute"),
+                                         contains=_maybe(b, "contains"), source=_maybe(b, "source"), everything=everything))
 
-    def verify(self, a: Access, b: dict[str, Any]) -> Any:
+    def verify(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         head = b.get("expected_head")
         if head is not None and not (isinstance(head, dict) and isinstance(head.get("seq"), int)
                                      and isinstance(head.get("hash"), str)):
             raise ValueError("'expected_head' must hold a number 'seq' and a text 'hash'")
-        return asdict(self.memory.verify(head))
+        return asdict(m.verify(head))
 
-    def rollback(self, a: Access, b: dict[str, Any]) -> Any:
-        return self.memory.rollback(a.space, _number(b, "to_seq", -1))
+    def rollback(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return m.rollback(a.space, _number(b, "to_seq", -1))
 
-    def export(self, a: Access, _: dict[str, Any]) -> Any:
-        return self.memory.export(a.space)
+    def export(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
+        return m.export(a.space)
+
+    def observe(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return asdict(chat.observe(m, a.space, b.get("messages", []), session=_text(b, "session"), at=b.get("at")))
+
+    def check(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return gate.check(m, a.space, _text(b, "tool"), b.get("arguments", {})).to_dict()
+
+    def calls(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
+        return gate.waiting(m, a.space)
+
+    def decide(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        if not isinstance(b.get("approve"), bool):
+            raise ValueError("'approve' must be true or false")
+        gate.decide(m, a.space, _text(b, "id"), b["approve"])
+        return {"ok": True}
+
+    def plan(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return asdict(forgetting.plan(m, a.space, _text(b, "request"), self.chat))
+
+    def cut(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        cuts = b.get("sentences")
+        if not isinstance(cuts, dict) or not cuts or not all(
+                isinstance(v, list) and all(isinstance(x, str) for x in v) for v in cuts.values()):
+            raise ValueError("'sentences' must map memory ids to lists of sentences")
+        return asdict(m.cut(a.space, cuts))
+
+    def still_true(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return m.still_true(a.space, _text(b, "id")).to_dict()
+
+    def load(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return imports.load(m, a.space, b.get("data"), origin=Origin(_text(b, "origin", "agent")))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -214,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if method == "POST":
                 size = int(self.headers.get("Content-Length", ""))
-                if not 0 <= size <= MAX_BODY:
+                if not 0 <= size <= (MAX_IMPORT if url.path == "/api/import" and access.role == "owner" else MAX_BODY):
                     self._refuse(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "the request is too large")
                     return
                 body = json.loads(self.rfile.read(size))
@@ -239,7 +287,7 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def make_server(memory: Memory, tokens: dict[str, Access], host: str = "127.0.0.1", port: int = 8765,
+def make_server(memory: Memory | MemoryPool, tokens: dict[str, Access], host: str = "127.0.0.1", port: int = 8765,
                 chat: llm.Chat | None = None) -> Server:
     if not tokens or any(len(t) < 16 for t in tokens):
         raise ValueError("every access token must have at least 16 characters")

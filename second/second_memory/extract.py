@@ -156,7 +156,10 @@ def check_proposal(proposal: dict[str, Any], evidence: str, speaker: str = "") -
     missing = (anchors(claim) | anchors(proposal["value"])) - anchors(evidence)
     if missing:
         return False, "exact values are not in the source: " + ", ".join(sorted(missing))
-    if containment(content_tokens(proposal["value"]), content_tokens(evidence)) < 1.0:
+    value = normalise(proposal["value"]).lower()
+    # Tamil and other languages join endings to a name, so a value in another script may be part of a word.
+    inside = not value.isascii() and len(value) >= 3 and value in normalise(evidence).lower()
+    if not inside and containment(content_tokens(proposal["value"]), content_tokens(evidence)) < 1.0:
         return False, "the value is not in the source"
     claim_tokens = content_tokens(claim) - content_tokens(speaker)
     if claim_tokens and len(claim_tokens & content_tokens(evidence)) / len(claim_tokens) < 0.5:
