@@ -4,51 +4,51 @@
    "steps": 5,
    "right": 10,
    "of": 10,
-   "replays": 66.0,
-   "model_calls": 151.2
+   "replays": 54.0,
+   "model_calls": 135.6
   },
   {
    "steps": 10,
    "right": 10,
    "of": 10,
-   "replays": 86.8,
-   "model_calls": 435.2
+   "replays": 74.8,
+   "model_calls": 386.0
   },
   {
    "steps": 25,
    "right": 10,
    "of": 10,
-   "replays": 102.8,
-   "model_calls": 1471.2
+   "replays": 90.8,
+   "model_calls": 1293.6
   },
   {
    "steps": 50,
    "right": 10,
    "of": 10,
-   "replays": 130.0,
-   "model_calls": 3772.0
+   "replays": 118.0,
+   "model_calls": 3407.2
   },
   {
    "steps": 100,
    "right": 10,
    "of": 10,
-   "replays": 138.8,
-   "model_calls": 7460.0
+   "replays": 126.8,
+   "model_calls": 6820.4
   },
   {
    "steps": 200,
    "right": 10,
    "of": 10,
-   "replays": 154.8,
-   "model_calls": 15283.2
+   "replays": 142.8,
+   "model_calls": 14209.2
   }
  ],
  "storage": {
   "runs": 20000,
-  "record_and_save_seconds": 24.998372554779053,
-  "list_page_ms": 0.7079243659973145,
-  "open_run_ms": 0.4851818084716797,
-  "bytes_per_run": 3315.5072,
-  "bytes_per_run_as_plain_json": 20282.31
+  "record_and_save_seconds": 21.494752168655396,
+  "list_page_ms": 0.4155278205871582,
+  "open_run_ms": 0.36334991455078125,
+  "bytes_per_run": 3307.9296,
+  "bytes_per_run_as_plain_json": 20282.36
  }
 }

@@ -1,8 +1,8 @@
 # Handoff
 
-State on 24 December 2026. Everything for this project is in `third/`; nothing else in the repository was changed.
+State on 25 December 2026. Everything for this project is in `third/`; nothing else in the repository was changed.
 
-- **Asked for by rupesh:** a tool that records AI agent runs, replays them, finds the step that failed, and turns failures into tests and training examples. Finished end to end, checked for whether it solves the goal, how it differs from other tools and whether it scales. All work stays in this folder.
+- **Asked for by rupesh:** a tool that records AI agent runs, replays them, finds the step that failed, and turns failures into tests and training examples. Later: compare with existing apps and add what is new or missing. Finished end to end, checked for whether it solves the goal, how it differs from other tools and whether it scales. All work stays in this folder.
 - **Branch:** `claude/project-thread-l0fekj`. Pull request 6.
 - **Main finding:** automatic cause-finding already exists. The narrower gap is requiring a controlled proof before anything becomes a test or training data. See "How it differs" in `README.md`.
 
@@ -11,7 +11,7 @@ State on 24 December 2026. Everything for this project is in `third/`; nothing e
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # 40 tests, about 10 seconds, no model needed
+pytest                 # 56 tests, about 10 seconds, no model needed (one needs langgraph)
 faultline --help       # README.md has the full walk-through
 ```
 
@@ -21,9 +21,10 @@ Everything asked for is built and measured. The results, including the ones that
 
 ## Could come next
 
-1. Try it on a large hosted model and on an agent someone really uses.
-2. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a helper model for the 95 failures the agent never recovers from, are the likely ways to change that.
-3. Make long runs cheaper, for example by stopping a comparison early once it is clear.
+1. A rule template that relates numbers (refund = half of the total) would reach the most common mistake.
+2. Try it on a large hosted model and on an agent someone really uses.
+3. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a helper model for the 95 failures the agent never recovers from, are the likely ways to change that.
+4. Make long runs cheaper. Clear cases already stop early; the search over steps is now the larger part.
 
 ## Repeat the measurements
 
@@ -49,6 +50,8 @@ python -m bench.train sft work/v1 work/own_wins.jsonl work/control_matched --epo
 # score each one; set B is --start 10000
 python -m bench.evaluate score --model work/repaired_model --db work/x.db --count 400
 python -m bench.evaluate score --model work/repaired_model --db work/x.db --count 400 --start 10000
+python -m bench.evaluate rules --model work/v1 --out bench/results/rules.json
+python -m bench.evaluate score --model work/v1 --db work/x.db --count 400 --rules bench/results/rules.json
 python -m bench.scale bench/results/scale.json
 ```
 

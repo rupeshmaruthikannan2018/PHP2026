@@ -1,8 +1,8 @@
 # Faultline
 
-Finds the decision that broke an AI agent run, proves it by replaying the run, and turns it into a regression test and a training example.
+Finds the decision that broke an AI agent run, proves it by replaying the run, and turns it into a safety rule, a regression test and a training example.
 
-An agent that fails at step 7 often went wrong at step 2. Faultline restarts the recorded run from different steps, sees where the chance of success falls, and then runs a controlled check: the same run with that one decision replaced, against the same run with it kept. Only causes that pass the check can be saved as a test or used for training.
+An agent that fails at step 7 often went wrong at step 2. Faultline restarts the recorded run from different steps, sees where the chance of success falls, and then runs a controlled check: the same run with that one decision replaced, against the same run with it kept. Only causes that pass the check can be saved. From many of them it learns plain rules such as *"use refund_order only when 'days ago' is between 1 and 30"*, and keeps a rule only if replays show it helps.
 
 ![The page showing where a run broke and the proof](docs/finding.png)
 
@@ -24,7 +24,11 @@ faultline diagnose --harness examples.shop_desk:harness --url http://127.0.0.1:8
 # 3. look at them in the browser
 faultline ui --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model
 
-# 4. use them
+# 4. see what keeps going wrong, and learn rules that stop it (no training needed)
+faultline patterns
+faultline rules --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model --out rules.json
+
+# 5. use the proven failures as tests or training data
 faultline export --out train.jsonl       # whole repaired runs; or --format dpo, sft, openai-dpo
 faultline export --tests cases/
 faultline test cases/ --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model
@@ -61,6 +65,17 @@ harness = Harness(
 
 Agents written for the OpenAI client can use `ctx.openai.chat.completions.create(...)` unchanged. `examples/shop_desk.py` is a complete example.
 
+LangChain and LangGraph agents: give the graph `chat_model(ctx)` and `tool_node(ctx)` from `faultline.langchain` in place of its model and tool node.
+
+To use learned rules in your running agent, put them in front of any model callable:
+
+```python
+from faultline import Guarded, Rule
+model = Guarded(model, [Rule.from_dict(r) for r in json.load(open("rules.json"))])
+```
+
+A blocked decision is asked for again, up to 6 times. Then it goes through, so rules reduce mistakes but are not a security barrier.
+
 `faultline import` reads OpenAI-style conversations and OpenTelemetry GenAI spans. Imported runs can be read and browsed. `faultline guess` lets a model read one and name a step, clearly marked as a guess. Proving a cause needs a harness that can repeat the run.
 
 ## How it works
@@ -69,8 +84,9 @@ Agents written for the OpenAI client can use `ctx.openai.chat.completions.create
 2. **Replay.** The agent's own code runs again in a fresh sandbox and is handed its recorded decisions up to step *t*. After that it is live. If a repeated tool or request differs from the recording, Faultline stops and says so.
 3. **Search.** The agent is restarted 8 times from several steps. The success rate falls at the damaging decision. Long runs are narrowed down in rounds.
 4. **Find a better decision.** Restarts that succeeded contain one. If the agent never finds one, an optional stronger model (`--helper`) or you, in the browser, can suggest one.
-5. **Prove it.** 12 to 36 fresh replays with the decision replaced, and as many with it kept. The difference must be at least 20 points and pass a one-sided Fisher exact test at 5%, shared across all suspects.
-6. **Learn.** A proven cause becomes a test (put the agent back in that spot and count) and a training example: the whole repaired run, or a chosen/rejected pair.
+5. **Prove it.** 6 to 36 fresh replays with the decision replaced, and as many with it kept. The difference must be at least 20 points and pass a one-sided Fisher exact test at 5%, shared across all suspects and looks at the data. Clear cases stop after 6.
+6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 8 fixed templates by contrasting proven mistakes with good decisions, with no model involved. Each one is then replayed on the runs where it would have stepped in, with it on and off. It is kept only if it saves failed runs that a plain retry does not, and the pass rate of good runs drops by no more than 5 points.
+7. **Learn.** A proven cause becomes a test (put the agent back in that spot and count) and a training example: the whole repaired run, or a chosen/rejected pair.
 
 It can also answer "no single decision can be proven", "the agent cannot do this task yet", "the check is unstable" or "this run cannot be repeated".
 
@@ -83,32 +99,41 @@ Tested on SmolLM2-135M, a small language model taught the example shop desk from
 | Method | Right step, 60 runs |
 |---|---|
 | Faultline | 58 |
-| Retry once from each step, blame the last one a retry fixed | 41 |
+| Retry once from each step, blame the last one a retry fixed | 43 |
 | Always blame the last step | 23 |
 | Pick at random (expected) | 17 |
 
 **Real failures: about half get a proven cause.** Of 300 failures, 156 got a proven cause, 49 had no single provable step, and in 95 the agent did not recover from any point. The first 80 were re-checked with 64 fresh replays per claim. Faultline made 40 claims and all 40 held up. The single-retry method made 25 and 24 held up, so its claims are mostly sound too, but it finds fewer.
 
-**Training on the failures: not proven to add anything.** Every kind of training helped, but plain training on the agent's own successful runs did nearly all of the work.
+**Rules learned from the failures: yes.** The 156 proven causes suggested 7 rules. Replays kept 2 and rejected 5. They were then tried on 800 tickets the agent and the rules had never seen, with the same random seeds on both sides.
+
+| Agent | Without rules | With the 2 rules | Paired test |
+|---|---|---|---|
+| Starting agent, no training | 329 of 800 | 368 of 800 | p < 0.0001 |
+| After training on repaired runs | 498 of 800 | 520 of 800 | p = 0.0001 |
+
+One of the two is the shop's real 30-day refund limit, worked out from behaviour alone. The gain is modest: the most common mistake, a wrong refund amount, does not fit any template.
+
+**Training on the failures: not proven to add anything.** Every kind of training helped, but training on the agent's own successful runs did nearly all of the work.
 
 | Trained on | Unseen tickets passed, set A | Set B |
 |---|---|---|
-| Nothing more | 167 of 400 | |
+| Nothing more | 167 of 400 | 162 of 400 |
 | Own successes + good/bad pairs (DPO) | 192 of 400 | |
 | Own successes, similar number of steps | 234 of 400 | |
 | Own successes + whole repaired runs | 250 of 400 | 248 of 400 |
 | Own successes, matched to the row above | 240 of 400 | 246 of 400 |
 
-Repaired runs beat the matched control by 498 to 486 out of 800, which chance could explain (paired test, p = 0.24). The pairs did worse than training on successes alone. `repaired` is therefore the default export, and you should compare against a control on your own agent.
+Repaired runs beat the matched control by 498 to 486 out of 800, which chance could explain (paired test, p = 0.24). `repaired` is the default export because pairs did worse; compare against a control on your own agent.
 
 ## Does it scale?
 
 | Run length | Replays per failure | Model calls per failure |
 |---|---|---|
-| 5 steps | 66 | 151 |
-| 25 steps | 103 | 1,471 |
-| 100 steps | 139 | 7,460 |
-| 200 steps | 155 | 15,283 |
+| 5 steps | 54 | 136 |
+| 25 steps | 91 | 1,294 |
+| 100 steps | 127 | 6,820 |
+| 200 steps | 143 | 14,209 |
 
 (From a scripted agent with one planted mistake; the right step was found 10 out of 10 times at each length.)
 
@@ -116,29 +141,35 @@ The number of replays grows slowly, but each replay of a long run is itself long
 
 ## How it differs from what exists
 
-The first idea for this project was that nobody finds root causes automatically. That is not true any more, and it was checked before building:
+The first idea for this project was that nobody finds root causes automatically. That is not true any more, and it was checked before building. From the pages linked below, read on 24 and 25 December 2026:
 
-| Tool | What it already does | What its documentation does not describe |
-|---|---|---|
-| [LangSmith Engine](https://docs.langchain.com/langsmith/engine-overview.md) | Reads production traces, diagnoses issues, opens pull requests, makes dataset examples. Can replay traces before and after a fix (beta, cloud only). | Proving which step caused a failure, or training examples |
-| [AgentDebugX](https://pypi.org/project/agentdebugx/) | Open source. Finds the step, suggests a recovery, reruns it, shares failures as regression cases. | A rerun without the fix to compare with, or training data. Its [paper](https://www.alphaxiv.org/abs/2607.18754.md) reruns each task once |
-| [causal-agent-replay](https://github.com/jaineet17/causal-agent-replay) | Open source. Replays interventions many times and reports confidence intervals. | Tests or training data |
-| [culprit](https://github.com/Lkumar209/culprit-agent-rca) | Open source. Bisects by replay on Arize Phoenix traces. | Its repair step is simulated in its benchmark; no training data |
-| [tracefork](https://pypi.org/project/tracefork/1.0.0/) | Open source. Exact replay, forks, blame ranking with intervals. | Training data |
-| [CSO](https://arxiv.org/html/2602.03412v1) | Research method: trains on verified critical steps. | It is a training recipe, not a debugging tool |
+| | Finds the step | Checks it against a control | Groups failures | Writes a fix | Tests the fix on failed **and** passing runs | Open source |
+|---|---|---|---|---|---|---|
+| [LangSmith Engine](https://docs.langchain.com/langsmith/engine-overview.md) | yes | not described | yes | prompt or code pull request | [replays up to five traces](https://dev.to/shubhampalriwala/tools-that-turn-ai-agent-failures-into-pull-requests-2026-1h1l) (beta, cloud) | no |
+| [AgentDebugX](https://pypi.org/project/agentdebugx/) | yes | not described, [one rerun per task in its paper](https://www.alphaxiv.org/abs/2607.18754.md) | not described | suggestion for a retry | not described | yes |
+| [causal-agent-replay](https://github.com/jaineet17/causal-agent-replay) | yes | repeated replays with intervals | not described | no | not described | yes |
+| [tracefork](https://pypi.org/project/tracefork/1.0.0/) | yes | repeated replays with intervals | not described | no | not described | yes |
+| [culprit](https://github.com/Lkumar209/culprit-agent-rca) | yes | by replaying with a repaired step | not described | no | not described | yes |
+| [AgentCheck](https://arxiv.org/html/2607.11098v1) | shows where runs split | same fault with and without the fix | by fault type | general mitigations such as retry | not described | paper |
+| [AgentGuard](https://www.alphaxiv.org/abs/2609.16287.md) | from reviewed traces | no | yes | rules added to the prompt | tested as a set, 19% over-refusal | paper |
+| [VEPA](https://arxiv.org/html/2610.12813v1) | no | no | no | formal rules proposed by a model | scored on past decisions, not by re-running the agent | paper |
+| **Faultline** | yes | yes | yes | readable rules, no model needed | yes, each rule on its own, against a plain retry | yes |
 
-AgentDebugX is the closest. None of the parts here is new on its own. What Faultline adds is the join: one small open-source loop in which **nothing becomes a test or a training example until it beats a control**, and which says "no single step" when that is the honest answer. The table reflects the pages linked, read on 24 December 2026.
+What looks new is the chain, not the links: **proven causes only → readable rules → each rule proven again by re-running the agent on failed and passing runs**. We found no tool that describes all of it, but this was a search of public pages, not a proof that none exists. The second proof matters: in this test 5 of 7 sensible-looking rules did not help, and [other work](https://pith.science/paper/2607.13083) shows self-improving agents inventing rules for failures that never happened.
+
+What others have and Faultline does not: hosted monitoring of live traffic, alerts, pull requests against your code, many more framework plugins, team accounts.
 
 ## Limits
 
 - The agent must be repeatable in a sandbox and success must be checkable by code.
-- Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above.
+- Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above, before the early stop was added.
 - Accuracy was measured on one example agent with one small model, taught by the same project. The command line was also run end to end on three tickets with an unmodified Qwen3-0.6B server, only to check that the parts connect. Large hosted models have not been tried.
+- Rules can only say what the 8 templates can say. They were learned and tested on one kind of task.
 - When the agent fails from every starting point, there is nothing to compare; a helper model or a person has to suggest the better decision.
 
 ## Folders
 
-- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`
+- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`
 - `examples/shop_desk.py` an example agent with checkable tickets
 - `bench/` the scripts and raw results behind the numbers above
 - `tests/` run with `pytest`

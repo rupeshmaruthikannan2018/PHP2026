@@ -6,7 +6,7 @@
    "steps": 5,
    "found": 4,
    "verdict": "confirmed",
-   "replays": 66,
+   "replays": 54,
    "model_calls": 126,
    "one_retry": 4
   },
@@ -15,7 +15,7 @@
    "steps": 6,
    "found": 5,
    "verdict": "confirmed",
-   "replays": 74,
+   "replays": 62,
    "model_calls": 168,
    "one_retry": null
   },
@@ -24,7 +24,7 @@
    "steps": 6,
    "found": 5,
    "verdict": "confirmed",
-   "replays": 74,
+   "replays": 62,
    "model_calls": 167,
    "one_retry": null
   },
@@ -33,8 +33,8 @@
    "steps": 7,
    "found": 6,
    "verdict": "confirmed",
-   "replays": 82,
-   "model_calls": 205,
+   "replays": 70,
+   "model_calls": 198,
    "one_retry": 6
   },
   {
@@ -43,7 +43,7 @@
    "found": 1,
    "verdict": "confirmed",
    "replays": 66,
-   "model_calls": 189,
+   "model_calls": 188,
    "one_retry": null
   },
   {
@@ -60,8 +60,8 @@
    "steps": 4,
    "found": 1,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 129,
+   "replays": 46,
+   "model_calls": 105,
    "one_retry": 1
   },
   {
@@ -69,8 +69,8 @@
    "steps": 12,
    "found": 0,
    "verdict": "confirmed",
-   "replays": 90,
-   "model_calls": 523,
+   "replays": 138,
+   "model_calls": 798,
    "one_retry": null
   },
   {
@@ -78,7 +78,7 @@
    "steps": 3,
    "found": 2,
    "verdict": "confirmed",
-   "replays": 50,
+   "replays": 38,
    "model_calls": 48,
    "one_retry": 2
   },
@@ -87,7 +87,7 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
+   "replays": 46,
    "model_calls": 88,
    "one_retry": 3
   },
@@ -96,17 +96,17 @@
    "steps": 4,
    "found": 1,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 134,
-   "one_retry": null
+   "replays": 106,
+   "model_calls": 239,
+   "one_retry": 1
   },
   {
    "truth": 2,
    "steps": 9,
    "found": 2,
    "verdict": "confirmed",
-   "replays": 138,
-   "model_calls": 853,
+   "replays": 90,
+   "model_calls": 560,
    "one_retry": null
   },
   {
@@ -115,7 +115,7 @@
    "found": 0,
    "verdict": "confirmed",
    "replays": 42,
-   "model_calls": 71,
+   "model_calls": 70,
    "one_retry": 0
   },
   {
@@ -133,7 +133,7 @@
    "found": 0,
    "verdict": "confirmed",
    "replays": 82,
-   "model_calls": 438,
+   "model_calls": 451,
    "one_retry": null
   },
   {
@@ -151,7 +151,7 @@
    "found": 2,
    "verdict": "confirmed",
    "replays": 74,
-   "model_calls": 244,
+   "model_calls": 242,
    "one_retry": 2
   },
   {
@@ -169,7 +169,7 @@
    "found": 1,
    "verdict": "confirmed",
    "replays": 90,
-   "model_calls": 354,
+   "model_calls": 332,
    "one_retry": 1
   },
   {
@@ -195,7 +195,7 @@
    "steps": 3,
    "found": 2,
    "verdict": "confirmed",
-   "replays": 50,
+   "replays": 38,
    "model_calls": 49,
    "one_retry": 2
   },
@@ -222,17 +222,17 @@
    "steps": 4,
    "found": 2,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 105,
-   "one_retry": null
+   "replays": 106,
+   "model_calls": 152,
+   "one_retry": 2
   },
   {
    "truth": 3,
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 86,
+   "replays": 46,
+   "model_calls": 85,
    "one_retry": 3
   },
   {
@@ -240,8 +240,8 @@
    "steps": 1,
    "found": 0,
    "verdict": "confirmed",
-   "replays": 34,
-   "model_calls": 48,
+   "replays": 22,
+   "model_calls": 36,
    "one_retry": 0
   },
   {
@@ -258,7 +258,7 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
+   "replays": 46,
    "model_calls": 80,
    "one_retry": 3
   },
@@ -267,7 +267,7 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
+   "replays": 46,
    "model_calls": 80,
    "one_retry": 3
   },
@@ -285,8 +285,8 @@
    "steps": 5,
    "found": 0,
    "verdict": "confirmed",
-   "replays": 66,
-   "model_calls": 213,
+   "replays": 114,
+   "model_calls": 407,
    "one_retry": 0
   },
   {
@@ -294,9 +294,9 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 102,
-   "one_retry": 3
+   "replays": 46,
+   "model_calls": 101,
+   "one_retry": null
   },
   {
    "truth": 3,
@@ -304,7 +304,7 @@
    "found": 3,
    "verdict": "confirmed",
    "replays": 58,
-   "model_calls": 167,
+   "model_calls": 168,
    "one_retry": 3
   },
   {
@@ -322,7 +322,7 @@
    "found": 1,
    "verdict": "confirmed",
    "replays": 58,
-   "model_calls": 103,
+   "model_calls": 106,
    "one_retry": 1
   },
   {
@@ -330,8 +330,8 @@
    "steps": 2,
    "found": 0,
    "verdict": "confirmed",
-   "replays": 42,
-   "model_calls": 66,
+   "replays": 30,
+   "model_calls": 47,
    "one_retry": 0
   },
   {
@@ -340,7 +340,7 @@
    "found": 2,
    "verdict": "confirmed",
    "replays": 82,
-   "model_calls": 264,
+   "model_calls": 269,
    "one_retry": 2
   },
   {
@@ -348,8 +348,8 @@
    "steps": 3,
    "found": 1,
    "verdict": "confirmed",
-   "replays": 50,
-   "model_calls": 109,
+   "replays": 38,
+   "model_calls": 87,
    "one_retry": 1
   },
   {
@@ -357,8 +357,8 @@
    "steps": 6,
    "found": 5,
    "verdict": "confirmed",
-   "replays": 74,
-   "model_calls": 176,
+   "replays": 62,
+   "model_calls": 174,
    "one_retry": 5
   },
   {
@@ -366,7 +366,7 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
+   "replays": 46,
    "model_calls": 86,
    "one_retry": 3
   },
@@ -376,16 +376,16 @@
    "found": 0,
    "verdict": "confirmed",
    "replays": 82,
-   "model_calls": 210,
-   "one_retry": 0
+   "model_calls": 199,
+   "one_retry": null
   },
   {
    "truth": 6,
    "steps": 7,
    "found": 6,
    "verdict": "confirmed",
-   "replays": 82,
-   "model_calls": 188,
+   "replays": 70,
+   "model_calls": 184,
    "one_retry": 6
   },
   {
@@ -393,9 +393,9 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 93,
-   "one_retry": null
+   "replays": 46,
+   "model_calls": 95,
+   "one_retry": 3
   },
   {
    "truth": 0,
@@ -403,7 +403,7 @@
    "found": 0,
    "verdict": "confirmed",
    "replays": 42,
-   "model_calls": 96,
+   "model_calls": 104,
    "one_retry": null
   },
   {
@@ -411,8 +411,8 @@
    "steps": 3,
    "found": 1,
    "verdict": "confirmed",
-   "replays": 50,
-   "model_calls": 72,
+   "replays": 38,
+   "model_calls": 60,
    "one_retry": 1
   },
   {
@@ -420,8 +420,8 @@
    "steps": 6,
    "found": 1,
    "verdict": "confirmed",
-   "replays": 74,
-   "model_calls": 238,
+   "replays": 62,
+   "model_calls": 195,
    "one_retry": 1
   },
   {
@@ -429,7 +429,7 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
+   "replays": 46,
    "model_calls": 80,
    "one_retry": 3
   },
@@ -438,8 +438,8 @@
    "steps": 6,
    "found": 1,
    "verdict": "confirmed",
-   "replays": 74,
-   "model_calls": 255,
+   "replays": 122,
+   "model_calls": 428,
    "one_retry": null
   },
   {
@@ -447,8 +447,8 @@
    "steps": 5,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 66,
-   "model_calls": 145,
+   "replays": 54,
+   "model_calls": 133,
    "one_retry": null
   },
   {
@@ -457,7 +457,7 @@
    "found": 1,
    "verdict": "confirmed",
    "replays": 66,
-   "model_calls": 197,
+   "model_calls": 193,
    "one_retry": 1
   },
   {
@@ -465,8 +465,8 @@
    "steps": 6,
    "found": 4,
    "verdict": "confirmed",
-   "replays": 74,
-   "model_calls": 224,
+   "replays": 62,
+   "model_calls": 200,
    "one_retry": null
   },
   {
@@ -474,8 +474,8 @@
    "steps": 4,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 64,
+   "replays": 46,
+   "model_calls": 63,
    "one_retry": null
   },
   {
@@ -492,7 +492,7 @@
    "steps": 6,
    "found": 5,
    "verdict": "confirmed",
-   "replays": 74,
+   "replays": 62,
    "model_calls": 168,
    "one_retry": 5
   },
@@ -501,8 +501,8 @@
    "steps": 4,
    "found": 2,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 110,
+   "replays": 46,
+   "model_calls": 97,
    "one_retry": 2
   },
   {
@@ -510,8 +510,8 @@
    "steps": 3,
    "found": 1,
    "verdict": "confirmed",
-   "replays": 50,
-   "model_calls": 72,
+   "replays": 38,
+   "model_calls": 60,
    "one_retry": 1
   },
   {
@@ -528,8 +528,8 @@
    "steps": 4,
    "found": 2,
    "verdict": "confirmed",
-   "replays": 58,
-   "model_calls": 111,
+   "replays": 46,
+   "model_calls": 97,
    "one_retry": null
   },
   {
@@ -537,17 +537,17 @@
    "steps": 6,
    "found": 3,
    "verdict": "confirmed",
-   "replays": 74,
-   "model_calls": 137,
+   "replays": 62,
+   "model_calls": 127,
    "one_retry": 2
   }
  ],
  "faultline_right": 58,
  "faultline_silent": 0,
  "faultline_wrong": 2,
- "one_retry_right": 41,
+ "one_retry_right": 43,
  "always_first_right": 11,
  "always_last_right": 23,
  "random_expected": 17.067460317460316,
- "mean_replays": 63.733333333333334
+ "mean_replays": 60.93333333333333
 }
