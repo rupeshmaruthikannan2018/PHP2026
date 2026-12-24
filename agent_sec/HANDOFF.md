@@ -28,6 +28,7 @@ old one must be uninstalled first.
 - 203 automated tests pass, 2 skipped (final version).
 - Taken-over planner: 10 of 17 runs broken at first, 0 of 34 now.
 - Real model on a computer: each of the 25 shop scenarios has passed, over several runs.
+- Real model on the college portals, final version: 13 of 13.
 - Real model on pages with planted text, final version: 0 of 8 runs broken, all 8 finished.
 - Real model in the app's agent at phone size: cart, list, order, edit, delete, register, leave, hall ticket and the logout during a form pass.
 - App on an emulated Android 37 phone: install, update, key storage, a cart task, "no", the back key and the write block work.
@@ -36,5 +37,4 @@ old one must be uninstalled first.
 ## Left to do
 
 1. Try the APK on a real phone. The complete app has never run on one device.
-2. `live_nvidia.py` (13 college scenarios) passed before the gate became stricter. Repeat it.
-3. Not tested: public websites, Windows, Safari (rupesh said to leave Safari).
+2. Not tested: public websites, Windows, Safari (rupesh said to leave Safari).
