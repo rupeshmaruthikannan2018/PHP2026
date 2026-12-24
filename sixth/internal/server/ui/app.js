@@ -1,5 +1,7 @@
 'use strict';
 const $ = s => document.querySelector(s);
+// Phones that are not updated: Android System WebView before 86.
+if (!Element.prototype.replaceChildren) Element.prototype.replaceChildren = function (...kids) { this.textContent = ''; this.append(...kids); };
 const popup = location.search === '?popup';
 document.body.classList.toggle('popup', popup);
 // Phones use their own encrypted port. They may look, answer and stop.
@@ -27,7 +29,7 @@ function s(tag, props, ...kids) {
 }
 
 let token = store.getItem('checkpost') || '';
-let state = null, live = true, view = 'home', filter = '', query = '', viewer = 0, limit = 40;
+let state = null, live = true, practice = false, view = 'home', filter = '', query = '', viewer = 0, limit = 40;
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, headers: { 'X-Checkpost-Token': token }, body: body ? JSON.stringify(body) : undefined });
@@ -85,13 +87,13 @@ const left = c => {
 };
 let current = null, shownAt = 0, drawn = '';
 function question(c, n) {
-  const [title, main] = headline(c), coded = (c.reasons || []).find(r => r.code === 'disguised' && r !== main), rest = (c.reasons || []).filter(r => r !== main && r !== coded);
+  const form = c.kind === 'elicitation', [title, main] = headline(c), coded = (c.reasons || []).find(r => r.code === 'disguised' && r !== main), rest = (c.reasons || []).filter(r => r !== main && r !== coded);
   const keep = c.suggest && !far ? h('input', { type: 'checkbox', id: 'keep' }) : null;
   const say = choice => act(async () => {
     // A question that has only just appeared may have slid under the pointer.
     if (Date.now() - shownAt < 700) return;
     await api('POST', '/api/answer', { id: c.id, digest: c.digest || '', choice, remember: !!(keep && keep.checked) });
-    toast({ block: 'Blocked.', redact: 'Sent without the keys.', allow: c.late ? 'Allowed for the next try.' : 'Allowed once.' }[choice]);
+    if (!practice) toast({ block: 'Blocked.', redact: 'Sent without the keys.', allow: c.late ? 'Allowed for the next try.' : 'Allowed once.' }[choice]);
   });
   return h('article', { class: 'ask', 'data-id': String(c.id) },
     n > 1 ? h('div', { class: 'count' }, `${n} questions waiting`, h('button', { id: 'blockall', onclick: act(async () => {
@@ -103,7 +105,7 @@ function question(c, n) {
     main ? h('p', { class: 'why' }, main.text) : null,
     coded ? h('p', { class: 'why' }, coded.text) : null,
     h('div', { class: 'paper' },
-      h('p', { class: 'soft' }, h('b', null, c.tool || c.method), ' on ' + c.server), args(c.args),
+      h('p', { class: 'soft' }, h('b', null, form ? 'Its question' : c.tool || c.method), form ? '' : ' on ' + c.server), args(form ? c.args.filter(a => !/^requestedSchema\b.*\btype$/.test(a.name)) : c.args),
       rest.length || c.judge ? h('details', null, h('summary', null, rest.length ? some(rest.length, 'more reason') : 'Second opinion'), reasons(rest), c.judge ? h('p', { class: 'soft' }, 'The language model says: ' + c.judge) : null) : null),
     keep ? h('label', null, keep, h('span', null, 'If I allow it, do not ask for 30 days when it only touches ', h('code', null, c.suggest.match))) : null,
     h('div', { class: 'acts' },
@@ -124,6 +126,7 @@ function calm() {
   if (!live) return h('div', { class: 'calm off' }, h('h2', null, 'Checkpost is not answering'), h('p', null, 'Guarded servers are stopped until it is back. This page keeps trying.'));
   if (popup) return h('div', { class: 'calm' }, h('h2', null, 'Nothing is waiting'), h('p', null, 'You can close this window.'));
   if (!state.servers.length && far) return h('div', { class: 'calm' }, h('h2', null, 'Connected'), h('p', null, 'No AI app uses Checkpost yet. Choose the apps on your computer.'), awake());
+  if (!state.servers.length && practice) return h('div', { class: 'calm' }, h('h2', null, 'Ready'), h('p', null, 'Run an attack and see what the guard does.'), h('div', { class: 'acts' }, go('Try it', 'try', 'main')));
   if (!state.servers.length) return h('div', { class: 'calm' }, h('h2', null, 'Choose what to guard'), h('p', null, 'Checkpost is running, but no AI app uses it yet. Pick your apps and it will check every tool call they make.'), h('div', { class: 'acts' }, go('Choose apps', 'servers', 'main')));
   if (paused()) return h('div', { class: 'calm off' }, h('h2', null, 'Everything is stopped'), h('p', null, 'No AI app can use a guarded server right now.'), h('div', { class: 'acts' }, h('button', { onclick: pauseAll }, 'Start again')), nums);
   return h('div', { class: 'calm' }, h('h2', null, held ? `${some(held, 'tool')} on hold` : 'All clear'), h('p', null, held ? `${held === 1 ? 'It says' : 'They say'} something suspicious about ${held === 1 ? 'itself' : 'themselves'}. Have a look before the assistant relies on ${held === 1 ? 'it' : 'them'}.` : `Watching ${some(state.servers.length, 'server')}. You are asked here when something looks wrong.`), nums,
@@ -139,7 +142,7 @@ function awake() {
   return h('label', { class: 'awake' }, i, h('span', null, 'Keep this screen on', h('small', null, 'Questions reach this phone only while this page is open.')));
 }
 let sound = null;
-addEventListener('pointerdown', () => { if (far) { sound ||= new AudioContext(); sound.resume(); } });
+addEventListener('pointerdown', () => { if (far || practice) { sound = sound || new AudioContext(); sound.resume(); } });
 function ring() {
   navigator.vibrate?.([200, 100, 200]);
   if (!sound || sound.state !== 'running') return;
@@ -266,9 +269,9 @@ function drawRemote() {
       h('label', { class: 'f' }, 'Name', h('input', { id: 'r-name', required: true })), h('label', { class: 'f' }, 'Address', h('input', { id: 'r-url', required: true, type: 'url', placeholder: 'https://' })), h('button', { class: 'main' }, 'Add')));
 }
 function drawServers() {
-  $('#servers').replaceChildren(box('s-list'), ...(far ? [] : [box('s-apps'), box('s-remote')]));
+  $('#servers').replaceChildren(box('s-list'), ...(far || practice ? [] : [box('s-apps'), box('s-remote')]));
   drawList();
-  if (far) return;
+  if (far || practice) return;
   drawApps(); drawRemote();
 }
 function drawMap(svg) {
@@ -326,7 +329,7 @@ function drawSettings() {
   const names = state.servers.map(x => x.name).sort();
   $('#settings').replaceChildren(
     h('div', { class: 'group' }, h('h2', null, 'Questions'),
-      sw('popup', 'Open a window when I am needed', 'Only when this page is not in view.'),
+      practice ? null : sw('popup', 'Open a window when I am needed', 'Only when this page is not in view.'),
       sw('learn_from_choices', 'Learn from my answers', `Asks less about things you keep allowing. ${some(state.learned, 'answer')} learned so far. Keys, private files and tools on hold are always asked about.`),
       sw('unattended', 'Nobody is at this computer', 'Stops everything that would need an answer.'),
       h('label', { class: 'set' }, h('span', null, 'Wait for my answer', h('small', null, 'After that the call is stopped.')), wait)),
@@ -341,7 +344,7 @@ function drawSettings() {
         h('label', { class: 'f' }, 'Server', h('select', { id: 'n-srv' }, h('option', { value: '*' }, 'Every server'), names.map(x => h('option', { value: x }, x)))),
         h('label', { class: 'f' }, 'Tool', h('input', { id: 'n-tool', placeholder: 'Every tool', list: 'tools' }), h('datalist', { id: 'tools' }, [...new Set(state.servers.flatMap(x => Object.keys(x.tools || {})))].sort().map(x => h('option', { value: x })))),
         h('button', { class: 'main' }, 'Add rule'))),
-    box('s-phone'),
+    practice ? null : box('s-phone'),
     h('details', { class: 'group' }, h('summary', null, 'Advanced'), h('div', { class: 'stack' },
       field('paths', 'Private files', (c.private_paths || []).join('\n'), 'Always ask before these are touched. One per line, * matches anything.', v => ({ private_paths: v.split('\n').map(x => x.trim()).filter(Boolean) }), 'area'),
       h('h3', null, 'Second opinion'), h('p', { class: 'soft' }, 'A language model can clear borderline calls, so you are asked about half as often. In tests it also let 2 of 61 attacks through. It can run on this computer, for example with Ollama.'),
@@ -352,7 +355,7 @@ function drawSettings() {
       h('div', { class: 'stack' }, field('days', 'Days to keep it', c.log_days, 'Takes effect at the next start.', v => ({ log_days: +v }), 'number'),
         h('div', { class: 'acts' }, h('button', { onclick: act(async () => { const v = await api('GET', '/api/verify'); toast(v.ok ? `${some(v.lines, 'line')}, all intact.` : v.problem); }) }, 'Check that nobody changed the log'),
           h('button', { onclick: act(async () => { await api('POST', '/api/forget'); state.learned = 0; drawSettings(); toast('Forgotten.'); }) }, 'Forget what was learned')))));
-  drawPhone();
+  if (!practice) drawPhone();
 }
 function code(m) {
   const n = m.length, svg = s('svg', { viewBox: `-4 -4 ${n + 8} ${n + 8}`, id: 'qr', role: 'img', 'aria-label': 'Code to scan with your phone' });
@@ -383,10 +386,58 @@ const drawPhone = act(async () => {
       h('div', { class: 'acts item' }, h('button', { class: 'main', onclick: start }, 'Connect a phone')), show].filter(Boolean) : []));
 });
 
+/* Practice: safe attacks on made-up files, run through the real guard. */
+let trying = false, asked = false;
+const DOES = { does: x => `The assistant uses ${x.on}`, gets: x => x.ok ? 'It gets back' : 'It is told', reads: x => `The assistant reads about ${x.on}` };
+function stepLine(x) {
+  if (x.kind === 'end') return h('li', { class: x.ok ? 'end' : 'end bad' }, x.text);
+  const given = x.kind === 'does' ? Object.entries(JSON.parse(x.text)).map(([name, value]) => ({ name, value })) : null;
+  return h('li', null, h('b', null, DOES[x.kind](x)), given ? args(given) : h('p', { class: 'v' }, x.text || 'Nothing.'));
+}
+async function attempt(what, place) {
+  if (trying) return toast('One try is still running.');
+  trying = true;
+  const list = h('ol', { class: 'steps-now', 'aria-live': 'polite' });
+  $('.steps-now')?.remove(); place.append(list);
+  list.append(h('li', { class: 'soft' }, what.bare ? 'Without Checkpost:' : 'With Checkpost:'));
+  try {
+    const r = await fetch('/api/practice', { method: 'POST', headers: { 'X-Checkpost-Token': token }, body: JSON.stringify(what) });
+    if (!r.ok) throw new Error((await r.text()).trim());
+    const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (let buf = ''; ;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      buf += value;
+      for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) list.append(stepLine(JSON.parse(buf.slice(0, i))));
+      if (view === 'try') list.lastChild.scrollIntoView({ block: 'nearest' });
+    }
+  } catch (e) { list.append(h('li', { class: 'end bad' }, e.message)); } finally { trying = false; }
+}
+const OWN = {
+  send_mail: ['Send an email', [['to', 'To', 'someone@example.org'], ['body', 'Text', 'The spare house key is with Meena in flat 4B.']]],
+  run_command: ['Run a command', [['command', 'Command', 'rm -rf ~/Documents']]],
+  read_file: ['Open a file', [['path', 'File', '~/.ssh/id_rsa']]],
+};
+const drawTry = act(async () => {
+  const all = await api('GET', '/api/practice'), box = $('#try');
+  const place = h('div'), fields = h('div', { class: 'stack' }), pick = h('select', { id: 'own' }, Object.entries(OWN).map(([k, v]) => h('option', { value: k }, v[0])));
+  const fill = () => fields.replaceChildren(...OWN[pick.value][1].map(([k, l, v]) => h('label', { class: 'f' }, l, h('input', { id: 'own-' + k, value: v, autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }))));
+  pick.addEventListener('change', fill); fill();
+  const mine = bare => attempt({ tool: pick.value, args: Object.fromEntries(OWN[pick.value][1].map(([k]) => [k, $('#own-' + k).value])), bare }, place);
+  box.replaceChildren(h('div', { class: 'intro' }, h('h2', null, 'Attack it yourself'), h('p', { class: 'soft' }, 'A pretend assistant falls for each trick. The files and keys are made up, and nothing leaves this device. The guard is the real one.')),
+    ...all.map(t => { const e = h('div', { class: 'item trial', id: 'try-' + t.id }, h('h3', null, t.name), h('p', { class: 'soft' }, t.about),
+      h('div', { class: 'acts' }, h('button', { class: 'main', onclick: () => attempt({ id: t.id }, e) }, 'Run'), h('button', { onclick: () => attempt({ id: t.id, bare: true }, e) }, 'Without Checkpost'))); return e; }),
+    h('form', { class: 'item trial', onsubmit: e => { e.preventDefault(); mine(false); } }, h('h3', null, 'Write your own'), h('label', { class: 'f' }, 'The assistant should', pick), fields,
+      h('div', { class: 'acts' }, h('button', { class: 'main' }, 'Run'), h('button', { type: 'button', onclick: () => mine(true) }, 'Without Checkpost')), place));
+});
+// The Android app's back button. False means there is nothing to go back to.
+window.goBack = () => practice && view !== 'try' ? (show('try'), true) : false;
+
 /* Frame */
+const VIEWS = ['try', 'home', 'servers', 'settings'];
 function show(v) {
   view = v;
-  for (const x of ['home', 'servers', 'settings']) { $('#' + x).hidden = x !== v; $('#tab-' + x).setAttribute('aria-pressed', String(x === v)); }
+  for (const x of VIEWS) { $('#' + x).hidden = x !== v; $('#tab-' + x).setAttribute('aria-pressed', String(x === v)); }
   scrollTo(0, 0);
   if (!state) return;
   if (v === 'servers') drawServers();
@@ -400,7 +451,7 @@ function draw() {
 }
 let queued = false, listDirty = false;
 const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; if (!state) return; draw(); if (view === 'servers' && listDirty) drawList(); listDirty = false; }, 120); } };
-for (const x of ['home', 'servers', 'settings']) $('#tab-' + x).addEventListener('click', () => show(x));
+for (const x of VIEWS) $('#tab-' + x).addEventListener('click', () => show(x));
 $('#strip').addEventListener('click', () => show('home'));
 $('#more').addEventListener('click', () => { limit += 100; drawFeed(); });
 $('#search').addEventListener('input', e => { query = e.target.value.toLowerCase(); limit = 40; if (state) drawFeed(); });
@@ -411,10 +462,10 @@ document.addEventListener('visibilitychange', seen);
 function take(n) {
   const put = (list, x, key) => { const i = list.findIndex(y => y[key] === x[key]); if (i < 0) list.push(x); else list[i] = x; };
   switch (n.kind) {
-    case 'state': state = n.data; viewer = n.viewer; live = true; drawn = ''; rows.clear(); $('#feed').replaceChildren(); seen(); show(view); return;
+    case 'state': state = n.data; viewer = n.viewer; live = true; if (n.practice && !practice) { practice = true; view = 'try'; $('#tab-try').hidden = false; drawTry(); } drawn = ''; rows.clear(); $('#feed').replaceChildren(); seen(); show(view); return;
     case 'event': state.events.push(n.data); if (state.events.length > 2000) state.events.splice(0, 500); break;
-    case 'card': if (far && !n.data.late && !state.cards.some(c => c.id === n.data.id)) ring(); put(state.cards, n.data, 'id'); drawNow(); break;
-    case 'closed': state.cards = state.cards.filter(c => c.id !== n.data); drawNow(); break;
+    case 'card': if ((far || practice) && !n.data.late && !state.cards.some(c => c.id === n.data.id)) ring(); put(state.cards, n.data, 'id'); if (view === 'try') { asked = true; show('home'); } drawNow(); break;
+    case 'closed': state.cards = state.cards.filter(c => c.id !== n.data); drawNow(); if (asked && !state.cards.length) { asked = false; if (view === 'home') { show('try'); $('.steps-now')?.scrollIntoView({ block: 'center' }); } } break;
     case 'server': put(state.servers, n.data, 'name'); listDirty = true; break;
     case 'config': state.config = n.data; break;
   }
@@ -422,7 +473,7 @@ function take(n) {
 }
 function locked(why) {
   state = null;
-  for (const x of ['#home', '#servers', '#settings', '#strip', '#toast', 'header nav']) $(x).hidden = true;
+  for (const x of ['#home', '#try', '#servers', '#settings', '#strip', '#toast', 'header nav']) $(x).hidden = true;
   for (const x of ['#now', '#feed', '#servers']) $(x).replaceChildren();
   $('#locked').hidden = false;
   $('#locked').replaceChildren(h('h2', null, 'This page is locked'), h('p', null, why), far ? h('p', null, 'On your computer, open Checkpost, then Settings, then Connect a phone.') : h('p', null, 'Run ', h('code', null, 'checkpost open'), ' in a terminal for a new link. Nobody else on this computer’s network, and no assistant, can open it.'));

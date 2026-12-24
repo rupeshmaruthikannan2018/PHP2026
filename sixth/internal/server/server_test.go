@@ -18,7 +18,7 @@ func start(t *testing.T) Info {
 	ctx, stop := context.WithCancel(context.Background())
 	up, ended := make(chan Info, 1), make(chan error, 1)
 	dir := t.TempDir()
-	go func() { ended <- Run(ctx, dir, 0, func(i Info) { up <- i }) }()
+	go func() { ended <- Run(ctx, dir, 0, nil, func(i Info) { up <- i }) }()
 	select {
 	case i := <-up:
 		t.Cleanup(func() { stop(); <-ended })

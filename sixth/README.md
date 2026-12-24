@@ -22,7 +22,11 @@ go build -o checkpost ./cmd/checkpost     (Go 1.27 or newer; for Windows: GOOS=w
 
 You can also do this without a terminal: the dashboard's Servers page lists the AI apps it found, with a Guard button for each. Remote servers and your own rules are added there too.
 
-**On your phone.** Turn on "Answer from my phone" in Settings and scan the code. The phone must be on the same Wi-Fi and the page must stay open: there is no push message when it is closed. A phone can see the activity, answer questions and stop servers, but not change settings, rules or apps. It uses its own encrypted port (7817) and its own token, both off until you turn them on. The certificate is made on your computer, so the phone warns once. Pair on a network you trust, because someone who controls the Wi-Fi at that moment could pose as your computer.
+**Try attacks safely.** `./checkpost practice` opens a page with seven attacks and a box for your own. A scripted assistant that falls for every trick runs them against practice servers with made-up files. The guard is the real one, and "Without Checkpost" shows what would have happened. It keeps apart from your real settings and starts new each time.
+
+**As an Android app.** `android/build.sh` makes an app of about 4 MB for 64-bit phones (Android 8 or newer) with that practice page. The whole guard runs on the phone, with no computer or network. It is for trying and showing: Android keeps apps apart, so it cannot guard other apps on the phone.
+
+**Answer from your phone.** Turn on "Answer from my phone" in Settings and scan the code. The phone must be on the same Wi-Fi and the page must stay open: there is no push message when it is closed. A phone can see the activity, answer questions and stop servers, but not change settings, rules or apps. It uses its own encrypted port (7817) and its own token, both off until you turn them on. The certificate is made on your computer, so the phone warns once. Pair on a network you trust, because someone who controls the Wi-Fi at that moment could pose as your computer.
 
 Keep the program in a fixed place before `install`, because the apps' settings point to it. Restart the AI app afterwards. Each changed settings file is copied first, and only the guarded lines are edited. Remote servers with no fixed key in their settings are left alone unless you add `--remote`. `checkpost add NAME URL` guards one by hand, and prints the local address for your app. One that signs in through the browser can be wrapped with `mcp-remote` as a local command.
 
@@ -69,7 +73,7 @@ Read these with care. The weights that combine the signals were fitted without t
 
 **Real servers.** `tests/e2e.py` runs the official MCP SDK through the guard against the filesystem, git, time, SQLite, memory and "everything" servers and a set of hostile ones, over stdio, Streamable HTTP (2025-11-25 and 2026-07-28) and the older HTTP+SSE. Claude Code connects through it as well.
 
-**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 54 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one).
+**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 54 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one). `tests/practice.js` runs every practice attack at phone size, with and without the guard: 25 checks.
 
 **Speed**, on a busy 4-core machine: a call with a 500-character answer takes about 2 ms longer, 5,000 characters 8 ms, 100,000 characters 126 ms (medians). 40 servers called at the same time passed 657 calls per second, with 47 MB of memory after 3,500 calls.
 
@@ -79,6 +83,7 @@ Read these with care. The weights that combine the signals were fitted without t
 - A program that already runs as you can read the guard's files or stop it. It guards against a misled assistant and hostile servers or content, not against malware on the computer. A hostile local server is still a program with your rights: Checkpost sees what it says, not what it does on its own.
 - Private text that the assistant rewrites in its own words cannot be traced by matching. Then only the address, the kind of tool and the suspicious text count.
 - The text models were trained on English.
+- The Android app has not been run on a real phone yet. Its guard passes the practice checks under Android 14's arm64 system files on an emulated processor.
 - Windows and macOS builds compile and pass static checks, but have only been run on Linux so far.
 - No outside security review.
 
@@ -121,6 +126,7 @@ go vet ./... && go test -race ./...
 go run ./cmd/bench                                   the attack table
 python tests/e2e.py --bin ./checkpost --node NODE_BIN --py VENV_BIN
 node tests/ui.js ./checkpost
+node tests/practice.js ./checkpost
 python tests/speed.py ./checkpost
 python train/make_texts.py && go run ./cmd/train     fits every model again
 ```

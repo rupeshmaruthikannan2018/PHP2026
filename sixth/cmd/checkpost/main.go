@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"checkpost/internal/engine"
 	"checkpost/internal/install"
 	"checkpost/internal/notify"
+	"checkpost/internal/practice"
 	"checkpost/internal/proxy"
 	"checkpost/internal/server"
 )
@@ -31,6 +33,7 @@ const usage = `Checkpost watches what AI apps do through MCP servers and asks yo
   checkpost status      show what is guarded and what is waiting
   checkpost block ID    refuse a waiting call from the terminal
   checkpost add NAME URL   guard a remote MCP server
+  checkpost practice    try attacks on made-up files, apart from your real settings
   checkpost verify      check that the log was not changed
   checkpost serve       run the background process in this window
   checkpost stop        stop the background process
@@ -129,9 +132,23 @@ func main() {
 		_ = fs.Parse(args)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		if err := server.Run(ctx, home(), *port, func(in server.Info) {
+		if err := server.Run(ctx, home(), *port, nil, func(in server.Info) {
 			fmt.Printf("Checkpost is running on port %d. Use “checkpost open” for the dashboard.\n", in.Port)
 		}); err != nil {
+			die(err)
+		}
+	case "practice":
+		dir := fs.String("dir", filepath.Join(home(), "practice"), "folder for the made-up files")
+		app := fs.Bool("app", false, "run inside the Android app: print a new link for every line read, end with the input")
+		_ = fs.Parse(args)
+		if err := try(*dir, *app); err != nil {
+			die(err)
+		}
+	case "practice-server":
+		if len(args) != 2 {
+			die(errors.New("usage: checkpost practice-server KIND FOLDER"))
+		}
+		if err := practice.Serve(args[0], args[1], os.Stdin, os.Stdout); err != nil {
 			die(err)
 		}
 	case "stop":
@@ -196,6 +213,43 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+}
+
+// try runs a guard of its own, with practice servers to attack.
+func try(dir string, app bool) error {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if in, ok := server.Find(filepath.Join(dir, "guard")); ok {
+		return fmt.Errorf("practice is already running on port %d", in.Port)
+	}
+	lab, err := practice.New(dir)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return server.Run(ctx, lab.Home, 0, lab, func(in server.Info) {
+		go func() {
+			// The first link has to wait until the server answers.
+			for l := bufio.NewScanner(os.Stdin); ; {
+				if a, err := server.Link(in); err != nil {
+					fmt.Fprintln(os.Stderr, "checkpost:", err)
+				} else {
+					fmt.Println(a)
+					if !app {
+						_ = notify.Open(a)
+						return
+					}
+				}
+				if !l.Scan() {
+					stop()
+					return
+				}
+			}
+		}()
+	})
 }
 
 func upstream(in server.Info, name, addr string) error {

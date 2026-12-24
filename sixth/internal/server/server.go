@@ -58,6 +58,7 @@ type Server struct {
 	opened  time.Time
 	http    *http.Client
 	phone   phoneState
+	try     http.Handler // practice runs, or nil
 }
 
 func random(n int) string {
@@ -69,7 +70,8 @@ func random(n int) string {
 }
 
 // Run starts the process and blocks until ctx ends. port 0 picks a free one.
-func Run(ctx context.Context, dir string, port int, ready func(Info)) error {
+// practice runs safe attacks from the dashboard; it is nil in normal use.
+func Run(ctx context.Context, dir string, port int, practice http.Handler, ready func(Info)) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -103,7 +105,7 @@ func Run(ctx context.Context, dir string, port int, ready func(Info)) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{E: e, dir: dir, log: lg, stop: make(chan struct{}), conns: map[string]*engine.Conn{}, remote: map[string]*remoteConn{},
+	s := &Server{E: e, dir: dir, try: practice, log: lg, stop: make(chan struct{}), conns: map[string]*engine.Conn{}, remote: map[string]*remoteConn{},
 		codes: map[string]time.Time{}, viewers: map[int]bool{}, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	s.Info = Info{Port: ln.Addr().(*net.TCPAddr).Port, Token: random(24), PID: os.Getpid()}
 	b, _ := json.Marshal(s.Info)
@@ -301,6 +303,9 @@ func (s *Server) routes() http.Handler {
 		}
 	})
 	s.phoneAPI(a)
+	if s.try != nil {
+		a("/api/practice", s.try.ServeHTTP)
+	}
 	a("GET /api/apps", s.apps)
 	a("POST /api/apps", s.guard)
 	a("POST /api/upstream", func(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +424,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		f.Flush()
 		return err == nil
 	}
-	if !send(map[string]any{"kind": "state", "viewer": id, "phone": far, "data": state}) {
+	if !send(map[string]any{"kind": "state", "viewer": id, "phone": far, "practice": s.try != nil && !far, "data": state}) {
 		return
 	}
 	t := time.NewTicker(15 * time.Second)
