@@ -19,6 +19,10 @@ Version 0.5.0: the model may only pick numbers from a list (`trimguard/advice.py
 (`trimguard/kin.py`), `tools/eval_advice.py` measures both, AWS's free event history works as a log source, and
 `examples/trimguard-watch.yml` watches after each merge. The comparison is in `docs/reading-notes.md`.
 
+Version 0.6.0 came from testing it like an outsider: random clusters, trails and policies against a separate reading of the
+rules, until a full round found nothing. The mistakes it found are listed under "Traps" in `docs/reading-notes.md`, each
+with a test. Line endings are handled in `trimguard/textfile.py`, requests that carry a key in `trimguard/net.py`.
+
 ## Run and test
 
 ```

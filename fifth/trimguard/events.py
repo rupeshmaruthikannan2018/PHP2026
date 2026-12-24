@@ -15,6 +15,8 @@ _TAG_KEYS = {"tag", "tags", "taglist", "tagset", "hostedzonetags"}
 DENIED = ("AccessDenied", "UnauthorizedOperation", "AuthorizationError", "NotAuthorized")
 _SUFFIX = re.compile(r"(20\d{6}(_\d+)?(v\d+)?)$")  # Lambda: CreateFunction20150331, ...20150331v2
 _REFUSED = re.compile(r"not authorized to perform: ([\w-]+:\w+)(?: on resource: (arn:\S+))?")
+_NOT_OURS = re.compile(r"with an explicit deny|because no (service control|resource control|session|VPC endpoint) policy "
+                       r"allows|because no permissions boundary allows")
 _ROLE = re.compile(r"arn:aws[\w-]*:iam::\d{12}:role/[\w+=,.@/-]+")
 
 S3_ACTIONS = {
@@ -348,6 +350,8 @@ def _refusal(usage: Usage, event: dict, acts: list, when: str):
     who = principal_of(event)
     if not who:
         return
+    if _NOT_OURS.search(event.get("errorMessage") or ""):
+        return  # no policy in this code would have changed the answer
     said = _REFUSED.search(event.get("errorMessage") or "")
     action = catalog.canonical(said[1]) if said else None
     for a in [action] if action else acts[:1]:

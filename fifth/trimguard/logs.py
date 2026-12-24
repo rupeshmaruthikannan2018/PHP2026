@@ -5,6 +5,8 @@ import gzip
 import json
 from pathlib import Path
 
+from .textfile import encoding
+
 NAMES = (".json", ".json.gz", ".jsonl", ".jsonl.gz", ".ndjson", ".ndjson.gz", ".log", ".log.gz")
 # Words that only one kind of log has, in the order they are looked for.
 MARKS = [("kubernetes", ('"audit.k8s.io/',)), ("gcp", ('"protoPayload"', "cloudaudit.googleapis.com")),
@@ -12,9 +14,11 @@ MARKS = [("kubernetes", ('"audit.k8s.io/',)), ("gcp", ('"protoPayload"', "clouda
          ("azure", ('"operationName"', '"resourceProviderName"', '"eventDataId"'))]
 
 
-def _open(path: Path):
-    return gzip.open(path, "rt", encoding="utf-8-sig") if path.suffix == ".gz" else \
-        open(path, encoding="utf-8-sig")
+def open_text(path: Path):
+    how = gzip.open if path.suffix == ".gz" else open
+    with how(path, "rb") as fh:
+        code = encoding(fh.read(2))
+    return how(path, "rt", encoding=code)
 
 
 def files(source) -> list[Path]:
@@ -32,7 +36,7 @@ def records(path: Path):
     Exports to a storage bucket often hold one entry per line in a file named .json, so the content
     decides and not the name.
     """
-    with _open(path) as fh:
+    with open_text(path) as fh:
         first = fh.readline()
         while first and not first.strip():
             first = fh.readline()
@@ -86,7 +90,7 @@ def _looked_up(entry):
 def cloud_of(path: Path) -> str | None:
     """aws, gcp, azure or kubernetes. None when the file holds none of their entries."""
     try:
-        with _open(path) as fh:
+        with open_text(path) as fh:
             seen = ""
             while len(seen) < 4_000_000:
                 piece = fh.read(65536)

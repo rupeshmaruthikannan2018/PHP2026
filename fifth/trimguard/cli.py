@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, advice, logs, pr, report, restore
+from . import __version__, advice, logs, pr, report, restore, textfile
 from .engine import CLOUDS, Inputs, run
 from .refine import Settings
 from .tfverify import tidy
@@ -65,7 +65,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _settings(args) -> Settings:
-    raw = (yaml.safe_load(args.config.read_text()) or {}) if args.config else {}
+    raw = (yaml.safe_load(textfile.read(args.config)) or {}) if args.config else {}
     unknown = set(raw) - {"min_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
                           "sensitive", "forget_days"}
     if unknown:
@@ -172,7 +172,7 @@ def _work(args) -> int:
         say("Terraform plan agrees" if plan["ok"] else "Terraform plan disagrees: " + "; ".join(plan["problems"]))
     args.out.mkdir(parents=True, exist_ok=True)
     diff = pr.patch(result, base)
-    (args.out / "changes.patch").write_text(diff, encoding="utf-8")
+    (args.out / "changes.patch").write_bytes(diff.encode())  # as bytes, or Windows would change its line endings
     (args.out / "pull-request.md").write_text(pr.body(result, base), encoding="utf-8")
     data = report.data(result, base, diff, plan)
     (args.out / "report.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -188,7 +188,7 @@ def _work(args) -> int:
         return 1
     if args.apply:
         for f, text in result.files.items():
-            Path(f).write_text(text, encoding="utf-8")
+            textfile.write(f, text)
         say(f"Updated {len(result.files)} files")
     if args.open_pr:
         if not result.files:

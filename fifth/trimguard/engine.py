@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import azure, catalog, gcp, grants, graph, harden, history, k8s, opa, visibility
+from . import azure, catalog, gcp, grants, graph, harden, history, k8s, opa, textfile, visibility
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
@@ -82,7 +82,7 @@ def load_last_accessed(path: Path | None) -> dict:
     if not path:
         return {}
     out = {}
-    for arn, value in json.loads(Path(path).read_text()).items():
+    for arn, value in textfile.load(path).items():
         if isinstance(value, dict):
             value = [s["ServiceNamespace"] for s in value.get("ServicesLastAccessed", [])
                      if s.get("LastAuthenticated") or s.get("TotalAuthenticatedEntities")]
@@ -115,7 +115,7 @@ def _evidence(inputs: Inputs) -> dict:
     out = {"gcp": [], "azure": []}
     for path in inputs.evidence:
         try:
-            doc = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            doc = textfile.load(path)
         except ValueError as err:
             raise ValueError(f"{path} is not JSON: {err}") from None
         owner = "gcp" if gcp.knows(doc) else "azure" if azure.knows(doc) else None
@@ -171,7 +171,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
 
     project = cluster = None
     if inputs.terraform:
-        state = json.loads(inputs.state.read_text()) if inputs.state else None
+        state = textfile.load(inputs.state) if inputs.state else None
         account = inputs.account or ("" if state else _account(usage))
         found = inputs.gcp_project or (gcp.main_project(parts["gcp"].usage) if "gcp" in parts else "")
         project = Project(inputs.terraform, state, account, inputs.region, found)
@@ -290,11 +290,11 @@ def reread(inputs, project, cluster, changes, texts):
             copy = Path(tmp) / part
             shutil.copytree(top, copy, ignore=shutil.ignore_patterns(".terraform", ".git", "*.tfstate*", "*.zip"))
             for f, text in apply_edits(texts, [e for c in mine for e in c.edits]).items():
-                (copy / Path(f).relative_to(top)).write_text(text, encoding="utf-8")
+                textfile.write(copy / Path(f).relative_to(top), text)
             where = copy / root.relative_to(top)
             try:
                 if part != "kubernetes":
-                    state = json.loads(inputs.state.read_text()) if inputs.state else None
+                    state = textfile.load(inputs.state) if inputs.state else None
                     again = Project(where, state, project.account, project.region, project.gcp_project)
                     if part == "aws":
                         _check_aws(again, mine)

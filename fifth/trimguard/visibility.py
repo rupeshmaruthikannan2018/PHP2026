@@ -6,11 +6,11 @@ CloudTrail unless data events are switched on, and never logs some permissions.
 """
 from __future__ import annotations
 
-import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import catalog
+from . import catalog, textfile
 from .iam import as_list, covers
 
 
@@ -42,21 +42,41 @@ class Coverage:
             return False, "CloudTrail never records this permission"
         if kind == catalog.UNSURE:
             return False, f"it is not confirmed which {svc} calls CloudTrail records"
-        read = catalog.is_read(action)
+        sides = _sides(action)
         if kind == catalog.MANAGEMENT:
-            for s in self.selectors:
-                if s.kind == "management" and (s.read if read else s.write) and svc not in s.excluded:
-                    return True, ""
-            return False, f"the trail does not record {'read' if read else 'write'} management events for {svc}"
-        prefixes = []
-        for s in self.selectors:
-            if s.kind == rtype and (s.read if read else s.write):
-                if s.prefixes is None:
-                    return True, ""
-                prefixes += s.prefixes
-        if prefixes and resources and all(any(_prefix_covers(p, r) for p in prefixes) for r in resources):
+            if all(any(s.kind == "management" and getattr(s, side) and svc not in s.excluded for s in self.selectors)
+                   for side in sides):
+                return True, ""
+            return False, f"the trail does not record {' and '.join(sides)} management events for {svc}"
+        if all(self._shows(rtype, side, resources) for side in sides):
             return True, ""
         return False, f"{rtype} data events are not logged for these resources"
+
+    def _shows(self, rtype: str, side: str, resources: tuple) -> bool:
+        prefixes = []
+        for s in self.selectors:
+            if s.kind == rtype and getattr(s, side):
+                if s.prefixes is None:
+                    return True
+                prefixes += s.prefixes
+        return bool(prefixes and resources and all(any(_prefix_covers(p, r) for p in prefixes) for r in resources))
+
+
+# Calls the IAM catalogue lists as changes although CloudTrail may file them as reads, and the other way round.
+_LIKE_A_READ = re.compile(r"Get|List|Describe|Head|BatchGet|Search|Query|Select|Lookup|Check|Test|Validate|Verify|Simulate|"
+                          r"Preview|Estimate|Generate|Encrypt|Decrypt|ReEncrypt|Sign|Assume|Invoke|Export|Start\w*Query")
+_LIKE_A_WRITE = re.compile(r"Create|Delete|Put|Update|Modify|Start|Stop|Send|Set|Add|Remove|Run|Assume")
+
+
+def _sides(action: str) -> tuple:
+    """Whether CloudTrail files a call under read or write. Its answer is not always that of the IAM catalogue:
+    kms:Decrypt and sts:AssumeRole are writes there and reads in the log. When the name leaves room for doubt, a
+    trail has to record both before silence means anything."""
+    svc, name = action.split(":")
+    read = catalog.is_read(action)
+    if svc in ("kms", "sts") or (_LIKE_A_WRITE if read else _LIKE_A_READ).match(name):
+        return ("read", "write")
+    return ("read",) if read else ("write",)
 
 
 def _prefix_covers(prefix: str, resource: str) -> bool:
@@ -114,7 +134,7 @@ def from_selectors(doc: dict, source: str) -> Coverage:
 
 
 def from_file(path: Path) -> Coverage:
-    return from_selectors(json.loads(Path(path).read_text()), str(path))
+    return from_selectors(textfile.load(path), str(path))
 
 
 def from_terraform(attrs: dict, address: str) -> Coverage:

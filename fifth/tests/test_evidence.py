@@ -7,6 +7,7 @@ from conftest import ACCOUNT, ALL_DATA, allow, event, policy_change, role, verdi
 from trimguard import history, report
 from trimguard.cli import main
 from trimguard.events import Usage, _consume, principal_of
+from trimguard.iam import expand
 
 GET = {"bucketName": "data", "key": "a/1"}
 
@@ -267,3 +268,35 @@ def test_state_does_not_bring_back_a_policy_the_code_dropped(shop, tmp_path):
     result, _ = shop(role(allow(["ec2:StopInstances"])), [event("app", "ec2", "StopInstances")],
                      state=tmp_path / "state.json")
     assert not result.changes and not any(p["admin"] for p in result.paths_before)
+
+
+# ---- a trail that records only part of the work ------------------------------------
+def test_use_of_unrecorded_tables_is_not_narrowed_away(shop):
+    table = f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/"
+    trail = {"EventSelectors": [{"DataResources": [{"Type": "AWS::DynamoDB::Table", "Values": [table + "one"]}]}]}
+    used = [event("app", "dynamodb", "PutItem", {"tableName": "one"}, day=d) for d in range(0, 121, 5)]
+    both = '"{0}one", "{0}two"'.format(table)
+    _, text = shop(role('{ Effect = "Allow", Action = ["dynamodb:PutItem", "dynamodb:DeleteTable"], Resource = [%s] }' % both),
+                           used, trail)
+    assert "DeleteTable" not in text and both in text
+
+
+@pytest.mark.parametrize("sides,gone", [("WriteOnly", False), ("ReadOnly", False), ("All", True)])
+def test_a_call_the_log_may_file_under_the_other_kind(shop, sides, gone):
+    """IAM calls kms:Decrypt a write. CloudTrail logs it as a read."""
+    trail = {"EventSelectors": [{"ReadWriteType": sides}, {"ReadWriteType": sides}]}
+    used = [event("app", "ec2", "CreateVolume", day=d) for d in range(0, 121, 5)]
+    _, text = shop(role('{ Effect = "Allow", Action = ["ec2:CreateVolume", "kms:Decrypt"], Resource = "*" }'), used, trail)
+    assert ("kms:Decrypt" not in text) == gone
+
+
+def test_a_long_list_is_shortened_and_never_wider(shop):
+    used = [event("app", "ec2", "CreateVolume", day=d) for d in range(0, 121, 5)]
+    result, _ = shop(role('{ Effect = "Allow", Action = "ec2:*", Resource = "*" }'), used,
+                        {"EventSelectors": [{"ReadWriteType": "WriteOnly"}]})
+    c = result.changes[0]
+    assert not c.blocked and c.proof["proved"] and any(a.startswith("ec2:DescribeVpc") for a in c.after[0].actions)
+    kept = {d.action for d in c.decisions if d.verdict in ("used", "blind", "keep")}
+    assert set(expand(c.after[0])) == kept
+    again, _ = shop(next(iter(result.files.values())), used, {"EventSelectors": [{"ReadWriteType": "WriteOnly"}]})
+    assert not again.changes

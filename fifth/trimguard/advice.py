@@ -26,7 +26,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-from . import exam
+from . import exam, net
 from .iam import rank
 
 LIMIT = 30  # changes to ask about; those that need a person's judgement come first
@@ -64,7 +64,7 @@ def _post(url: str, key: str, body: dict, wait: float) -> dict:
     if key:
         head["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(url, json.dumps(body).encode(), head)
-    with urllib.request.urlopen(req, timeout=wait) as r:
+    with net.urlopen(req, wait) as r:
         return json.loads(r.read(2_000_000))
 
 

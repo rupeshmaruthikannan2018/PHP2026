@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import catalog, gcp, k8s, opa
+from . import catalog, gcp, k8s, opa, textfile
 from .engine import ROLE_CLOUDS, Inputs, Result, model_of, read_usage, reread, usage_of
 from .events import Usage
 from .grants import named_statement
@@ -47,7 +47,7 @@ def read_reports(path: Path) -> list[Removed]:
 
 def _read_report(path: Path) -> list[Removed]:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = textfile.load(path)
         gone = [Removed(c["title"], c["owners"], c["principals"],
                         [[parse_statement(s) for s in o] for o in c["originals"]], data["until"],
                         c.get("cloud", "aws"), c.get("rules") or [])
@@ -75,7 +75,7 @@ def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
         inputs = replace(inputs, terraform=inputs.manifests, clouds=("kubernetes",))
     usage = read_usage(inputs) if "aws" in inputs.clouds else Usage()
     parts = {n: usage_of(n, inputs) for n in ROLE_CLOUDS if n in inputs.clouds}
-    state = json.loads(inputs.state.read_text()) if inputs.state else None
+    state = textfile.load(inputs.state) if inputs.state else None
     found = inputs.gcp_project or (gcp.main_project(parts["gcp"]) if "gcp" in parts else "")
     project = Project(inputs.terraform, state, inputs.account, inputs.region, found)
     usage.adopt(project.principals)

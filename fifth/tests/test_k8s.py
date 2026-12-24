@@ -164,3 +164,58 @@ def test_a_refused_request_comes_back(tmp_path, kind, ref):
     assert go(days + after, "--restore", str(tmp_path / "one/report.json"), out="three") == back
     if not ref:
         assert go(days + after, out="four") == back
+
+
+# ---- what an audit policy leaves out ---------------------------------------------
+WILD = '  - apiGroups: ["*"]\n    resources: ["*"]\n    verbs: ["*"]'
+ALL = "{level: Metadata}"
+
+
+@pytest.mark.parametrize("rules,verb,res,group", [
+    ("{level: Metadata, resources: [{group: '', resources: [pods]}]}", "get", "secrets", ""),  # nothing fits: not logged
+    ("{level: None, verbs: [list]}, " + ALL, "list", "configmaps", ""),
+    ("{level: Metadata, namespaces: [other]}, {level: None, resources: [{group: apps}]}, " + ALL, "patch", "deployments", "apps"),
+    ("{level: Metadata, resources: [{group: '', resources: [configmaps], resourceNames: [x]}]}, "
+     "{level: None, resources: [{group: '', resources: [configmaps]}]}, " + ALL, "update", "configmaps", ""),
+    ("{level: None, resources: [{group: '', resources: ['pods/*']}]}, " + ALL, "create", "pods/exec", ""),
+    ("{level: None, resources: [{group: apps, resources: ['*/scale']}]}, " + ALL, "update", "deployments/scale", "apps"),
+    ("{level: Metadata, omitStages: [ResponseComplete], resources: [{group: '', resources: [secrets]}]}, " + ALL, "get", "secrets", "")])
+@pytest.mark.parametrize("wild", [True, False])
+def test_calls_the_policy_does_not_log_stay_allowed(tmp_path, rules, verb, res, group, wild):
+    text = WILD if wild else f'  - apiGroups: ["{group}"]\n    resources: ["{res}"]\n    verbs: ["{verb}", "delete"]\n' \
+                             '  - apiGroups: [""]\n    resources: [pods]\n    verbs: [get]'
+    _, _, after = go(tmp_path, manifest(text), [call("get", "pods", "x", day=d) for d in (1, 60)], f"rules: [{rules}]")
+    wanted = k8s.Access("u", frozenset(), verb, group, res, "ns", "z")
+    assert any(k8s.rule_allows(r, wanted) for r in after), after
+
+
+def test_permissions_checked_inside_another_request_are_not_called_unused(tmp_path):
+    rule = '  - apiGroups: ["rbac.authorization.k8s.io"]\n    resources: [roles]\n    verbs: [create, delete, escalate]'
+    r, _, after = go(tmp_path, manifest(rule), [call("create", "roles", group="rbac.authorization.k8s.io")])
+    assert after[0]["verbs"] == ["create", "escalate"] and "hand out" in " ".join(r.changes[0].review)
+
+
+def test_acting_as_an_account_needs_that_account(tmp_path):
+    rule = '  - apiGroups: [""]\n    resources: [users, groups, serviceaccounts]\n    verbs: [impersonate]'
+    who = {"username": "system:serviceaccount:ns:other", "groups": ["system:serviceaccounts", "system:serviceaccounts:ns",
+                                                                   "system:authenticated"]}
+    _, _, after = go(tmp_path, manifest(rule), [call("get", "pods", impersonatedUser=who)])
+    assert [r["resources"] for r in after] == [["serviceaccounts"]]
+
+
+def test_a_group_may_have_members_the_policy_treats_differently(tmp_path):
+    text = manifest('  - apiGroups: [""]\n    resources: [pods]\n    verbs: [get, delete]')
+    text = text.replace("{kind: ServiceAccount, name: app, namespace: ns}", "{kind: Group, name: ops, apiGroup: rbac.authorization.k8s.io}")
+    used = call("get", "pods", user="kim")
+    used["user"]["groups"] = ["ops"]
+    r, _, after = go(tmp_path, text, [used], "rules: [{level: None, users: [lee]}, {level: Metadata}]")
+    assert after[0]["verbs"] == ["get", "delete"] and not r.changes
+
+
+@pytest.mark.parametrize("rules", ["{level: None, namespaces: [other]}, " + ALL, ALL])
+def test_a_second_run_changes_nothing(tmp_path, rules):
+    calls = [call("get", "pods", "x", day=d) for d in (1, 60)]
+    r, once, _ = go(tmp_path, manifest(WILD), calls, f"rules: [{rules}]")
+    assert bool(r.changes) == (rules == ALL)  # where nothing can be taken away, nothing is offered
+    _, twice, _ = go(tmp_path, once, calls, f"rules: [{rules}]")
+    assert twice == once

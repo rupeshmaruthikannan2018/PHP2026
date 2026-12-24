@@ -197,6 +197,10 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
   refused for lack of permission, so there it only helps for blob and vault work. A policy or role that is no longer in the
   code is not given back automatically.
 * Service control policies, permission boundaries and bucket policies are not trimmed.
+* Terraform files ending in `.tf.json` or `.tofu` are not read, and what an override file changes is left alone. The report
+  and the pull request name them.
+* When the logs record almost nothing, a very broad AWS policy cannot be written out within AWS's size limit. It is then left
+  as it is, with the reason.
 * Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
   knows need `--state`; otherwise they are skipped and listed.
 

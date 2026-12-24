@@ -108,6 +108,13 @@ What that changed in the code:
 * A few unused permissions in a small role used to be left as "close enough". The lab showed that one of them can be
   the delete that wipes a file store, so deletes and rights over access now always count.
 
+* A Kubernetes audit policy is a list where the first fitting rule wins and a request that fits none is not logged. A
+  rule may cover one namespace or name only. Reading it more simply cut off calls in use in 45 of 218 random clusters.
+* A trail can record one bucket or table. Use of the others is invisible, so the resources are not narrowed then.
+* CloudTrail files `kms:Decrypt` under reads, the IAM catalogue under writes. A trail with one half needs care.
+* AWS says why it refused a call. A central deny or a permissions boundary is not repaired by giving anything back.
+* Files from Windows have other line endings, and PowerShell saves what a program prints as UTF-16.
+
 ## What testing a real model showed
 
 * Free text cannot be checked. Asked for two sentences about a change, Qwen3 4B wrote that a role "removes" permissions

@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import catalog, hcl
+from . import catalog, hcl, textfile
 from .hcl import Block, Node
 from .iam import Principal, Statement, as_list, parse_policy, parse_statement
 
@@ -99,8 +99,12 @@ class Module:
         self.outputs, self.calls, self.providers, self.children = {}, {}, [], {}
         self.tfvars: dict = {}
         self._busy: set = set()
+        changed = {}  # what override files change -> which file
         for f in sorted(path.glob("*.tf")):
             root = project.parse(f)
+            if f.stem == "override" or f.stem.endswith("_override"):
+                changed.update({tuple(b.labels): f.name for b in root.blocks if b.type == "resource"})
+                continue
             for b in root.blocks:
                 if b.type == "resource" and len(b.labels) == 2:
                     self.resources[tuple(b.labels)] = b
@@ -116,6 +120,14 @@ class Module:
                     self.calls[b.labels[0]] = b
                 elif b.type == "provider":
                     self.providers.append(b)
+        for labels, name in changed.items():
+            if self.resources.pop(labels, None):
+                project.notes.append(f"{address}{'.' if address else ''}{'.'.join(labels)}: {name} changes it, so it is "
+                                     "left alone")
+        for f in sorted([*path.glob("*.tf.json"), *path.glob("*.tofu")]):
+            note = f"{f.name}: this kind of file is not read, so what it grants is not in this report"
+            if note not in project.notes:
+                project.notes.append(note)
         if parent is None:
             for f in [path / "terraform.tfvars", *sorted(path.glob("*.auto.tfvars"))]:
                 if f.exists():
@@ -210,7 +222,7 @@ class Module:
             if name == "coalesce":
                 return next(a for a in args if a not in (None, ""))
             if name in ("file", "abspath"):
-                return Path(args[0]).read_text() if name == "file" else args[0]
+                return textfile.read(args[0]) if name == "file" else args[0]
         except (TypeError, KeyError, IndexError, AttributeError, OSError, StopIteration, ValueError):
             pass
         return Unknown(f"{name}()")
@@ -444,7 +456,7 @@ class Project:
     def parse(self, path: Path) -> Block:
         key = str(path)
         if key not in self._parsed:
-            text = path.read_text(encoding="utf-8")
+            text = textfile.read(path)
             self.texts[key] = text
             try:
                 self._parsed[key] = hcl.parse(text, key)
@@ -785,7 +797,7 @@ class Project:
             text = self.texts[file][span[0]:span[1]]
         else:
             doc = Document((file, 0), file, "jsonfile", m, [], None, src)
-            text = evaluated = src.read_text()
+            text = evaluated = textfile.read(src)
             self.texts.setdefault(file, text)
             doc.span = (0, len(text))
         try:

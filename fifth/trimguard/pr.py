@@ -1,7 +1,6 @@
 """Turn a result into a patch, a description, and a pull request."""
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import re
@@ -12,7 +11,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import kin
+from . import kin, net, textfile
 from .iam import rank
 
 BRANCH = "trimguard/least-privilege"
@@ -30,10 +29,7 @@ def patch(result, base: Path) -> str:
     out = []
     for f, new in sorted(result.files.items()):
         name = Path(f).relative_to(base).as_posix()
-        out += difflib.unified_diff(result.originals[f].splitlines(True), new.splitlines(True),
-                                    f"a/{name}", f"b/{name}")
-        if out and not out[-1].endswith("\n"):
-            out.append("\n\\ No newline at end of file\n")
+        out += textfile.diff(f, new, name)
     return "".join(out)
 
 
@@ -113,6 +109,9 @@ def body(result, base: Path | None = None) -> str:
     if held:
         out += ["<details><summary>Left alone</summary>", ""]
         out += [f"- {_code(x.title)}: {_plain(x.reason)}" for x in held[:60]] + ["", "</details>", ""]
+    if result.notes:
+        out += ["<details><summary>Not analysed</summary>", "", *(f"- {_plain(n)}" for n in dict.fromkeys(result.notes[:60])), "",
+                "</details>", ""]
     text = "\n".join(out)
     return text if len(text) < 60000 else text[:59000] + "\n\n(shortened; the full list is in the report)\n"
 
@@ -154,7 +153,7 @@ def push_branch(result, base_branch: str, branch: str = BRANCH, remote: str = "o
         rel = Path(f).relative_to(root).as_posix()
         committed = subprocess.run(["git", "-C", str(root), "show", f"{remote}/{base_branch}:{rel}"],
                                    capture_output=True)
-        if committed.returncode or committed.stdout.decode("utf-8").replace("\r\n", "\n") != \
+        if committed.returncode or committed.stdout.decode("utf-8-sig").replace("\r\n", "\n") != \
                 old.replace("\r\n", "\n"):
             raise RuntimeError(f"{rel} differs from {remote}/{base_branch}. Run this on an up-to-date checkout")
     with tempfile.TemporaryDirectory() as tmp:
@@ -162,7 +161,7 @@ def push_branch(result, base_branch: str, branch: str = BRANCH, remote: str = "o
         _git(root, "worktree", "add", "--quiet", "--detach", str(tree), f"{remote}/{base_branch}")
         try:
             for f, new in result.files.items():
-                (tree / Path(f).relative_to(root)).write_text(new, encoding="utf-8")
+                textfile.write(tree / Path(f).relative_to(root), new)
             _git(tree, "add", "-A")
             # A CI runner has no git identity of its own.
             known = subprocess.run(["git", "-C", str(tree), "config", "user.email"], capture_output=True).stdout.strip()
@@ -185,7 +184,7 @@ def _api(method: str, path: str, token: str, data: dict | None = None):
     req = urllib.request.Request(base + path, method=method, data=json.dumps(data).encode() if data else None, headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "trimguard"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with net.urlopen(req, 60) as r:
             return json.load(r)
     except urllib.error.HTTPError as err:
         raise RuntimeError(f"GitHub answered {err.code}: {err.read().decode(errors='replace')[:300]}") from None

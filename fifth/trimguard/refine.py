@@ -295,7 +295,10 @@ class Refiner:
         sets: dict[tuple, list] = {}
         for d in sorted(kept, key=lambda d: d.verdict != USED):
             res = statement.resources
-            if d.verdict == USED and same_everywhere:
+            # A trail that records some buckets or tables only says nothing about use of the others.
+            partial = catalog.canonical(d.action) and catalog.visibility(d.action)[0] == catalog.DATA_EVENT and \
+                not self.coverage.sees(d.action, statement.resources)[0]
+            if d.verdict == USED and same_everywhere and not partial:
                 res = self.narrowed(d.action, statement, used[d.action], known)
             sets.setdefault(tuple(sorted(res)), []).append(d.action)
         merged: list[tuple[list, list]] = []
@@ -509,6 +512,7 @@ class Refiner:
 
 
 QUIET_DAYS = 14
+LONG = 100  # names in one statement before they are put together by their first word
 
 
 def log_doubts(usage, coverage) -> list[str]:
@@ -564,7 +568,33 @@ def _compress(statement: Statement, actions: list) -> tuple:
         if real and set(real) <= left:
             out.append(p)
             left -= set(real)
-    return tuple(out + sorted(left))
+    return tuple(out + _by_word(statement, left))
+
+
+def _by_word(statement: Statement, actions: set) -> list:
+    """Hundreds of names do not fit into a policy. ec2:Describe* stands for all of its kind when each one is kept and
+    the original allowed the pattern itself, so it is never wider than what was there. If one of them goes, the
+    next word is tried: ec2:DescribeVpc*."""
+    if len(actions) <= LONG:
+        return sorted(actions)
+    wild = [p[:-1].lower() for p in statement.actions if p.endswith("*") and "*" not in p[:-1] and "?" not in p]
+
+    def shorten(names, start):
+        groups, out = defaultdict(set), []
+        for a in names:
+            word = re.match(r"[\w-]+:" if not start else r"[A-Z]*[a-z0-9]*|.", a[len(start):])
+            groups[start + word[0] if word else a].add(a)
+        for head, some in groups.items():
+            if len(some) < 3 or head == start:
+                out += some
+            elif any(head.lower().startswith(w) for w in wild) and set(expand(Statement("Allow", (head + "*",)))) <= actions:
+                out.append(head + "*")
+            else:
+                out += shorten(some, head)
+        return out
+    found = shorten(actions, "")
+    heads = tuple(p[:-1] for p in found if p.endswith("*"))
+    return sorted(p for p in found if p.endswith("*") or not p.startswith(heads))
 
 
 # ---- writing -----------------------------------------------------------------

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import textfile
 from .iam import as_list, parse_policy
 
 ALLOWED = {"aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy", "aws_iam_role",
@@ -70,7 +71,7 @@ def check(result, base: Path | None = None) -> dict:
             shutil.copytree(top, copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
             if name == "after":
                 for f, text in result.files.items():
-                    (copy / Path(f).relative_to(top)).write_text(text, encoding="utf-8")
+                    textfile.write(copy / Path(f).relative_to(top), text)
             plans.append(_plan(copy / result.root.relative_to(top), terraform))
         already = {r["address"]: _planned(r) for r in plans[0].get("resource_changes", [])
                    if r["change"]["actions"] not in (["no-op"], ["read"])}
