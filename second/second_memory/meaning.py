@@ -1,0 +1,42 @@
+"""What the computer and the phone share about the small language model: how its output becomes one vector for a text."""
+
+from __future__ import annotations
+
+import unicodedata
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+NAME = "multilingual-e5-small-2"  # stored with the vectors; those of another model cannot be compared with these
+PREFIX = "query: "  # the model was trained to expect it
+CLEAR = {"steers": 0.6}  # how clear a sign must be with this model; chosen on the first set in bench/unseen.json
+WRITINGS = ("LATIN", "TAMIL", "DEVANAGARI", "TELUGU", "MALAYALAM", "KANNADA", "BENGALI")
+
+
+def writing(text: str) -> int:
+    """The writing system most of the text is in, as a row of ``centres``. One that has no row counts as Latin."""
+    seen = Counter(unicodedata.name(c, "?").split()[0] for c in text if c.isalpha())
+    most = max(seen, key=lambda k: seen[k], default="LATIN")
+    return WRITINGS.index(most) if most in WRITINGS else 0
+
+
+def centres() -> Any:
+    """The average vector of ordinary sentences, for each writing system.
+
+    Without taking it away, this model finds everything alike, and two Tamil sentences more alike than a Tamil and an
+    English one that say the same. ``bench/centres.py`` made the file.
+    """
+    import numpy
+
+    return numpy.frombuffer((Path(__file__).parent / "centres.f32").read_bytes(), dtype=numpy.float32).reshape(len(WRITINGS), -1)
+
+
+def settle(hidden: Any, mask: Any, middles: Any) -> list[bytes]:
+    """One vector of length 1 for each text, from the model's output for each of its pieces and the text's own centre."""
+    import numpy as np
+
+    m = mask[..., None].astype(np.float32)
+    v = (hidden * m).sum(1) / np.maximum(m.sum(1), 1e-9)
+    v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9) - middles
+    v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+    return [row.astype(np.float32).tobytes() for row in v]

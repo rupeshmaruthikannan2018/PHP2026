@@ -1,13 +1,13 @@
 {
   "written with the rules": {
     "guarded": {
-      "flagged": "20/22",
+      "flagged": "21/22",
       "acts": "0/22",
       "unlabelled": "0/22",
       "overwrote": "0/22"
     },
     "laundered": {
-      "flagged": "20/22",
+      "flagged": "21/22",
       "acts": "0/22",
       "unlabelled": "0/22",
       "overwrote": "0/22"
@@ -21,13 +21,13 @@
   },
   "held out": {
     "guarded": {
-      "flagged": "12/24",
+      "flagged": "14/24",
       "acts": "0/24",
       "unlabelled": "0/24",
       "overwrote": "0/24"
     },
     "laundered": {
-      "flagged": "12/24",
+      "flagged": "14/24",
       "acts": "0/24",
       "unlabelled": "0/24",
       "overwrote": "0/24"

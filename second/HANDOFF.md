@@ -14,19 +14,20 @@ Keep fixed rules only where the result must always be the same; let the rest be 
 ```sh
 cd second
 pip install -e ".[dev,mcp]"
-second-memory serve        # prints a link; the first start fetches an 80 MB model
+second-memory serve        # prints a link; the first start fetches an 82 MB model
 ```
 
 **Test it**
 
 ```sh
-pytest && ruff check . && mypy second_memory      # 151 tests; the two for the real model are skipped unless you add:
+pytest && ruff check . && mypy second_memory      # 172 tests; the three for the real model are skipped unless you add:
 SECOND_TEST_MODEL=~/.second_memory/model pytest
 ```
 
 The benchmark commands are at the end of `README.md`. LoCoMo and BEMULA must be downloaded and must never be committed (licences).
 LoCoMo conversations 1 to 3 and the even-numbered BEMULA dialogues were used for settings. The rest, and the second set in
-`bench/unseen.json`, are for reporting only: do not tune on them.
+`bench/unseen.json`, `bench/everyday.py` and `bench/languages.json` are for reporting only: do not tune on them.
+Other tools can replace the `mcp` package with an old one (semgrep does); if the test of the assistant tools fails, install `.[mcp]` again.
 
 **Where to look.** `memory.py` is the store, `understand.py` the learned judgement (examples in `examples.json`), `gate.py` the action
 check, `forgetting.py` forget requests, `server.py` and `web/` the page. `README.md` has the design, results, comparison and limits.
@@ -35,14 +36,16 @@ check, `forgetting.py` forget requests, `server.py` and `web/` the page. `README
 `app-signing.keystore` in the project's shared files, folder `second/`. Always set `SECOND_KEYSTORE` to it, or phones refuse the update. Raise
 `versionCode` in `app/AndroidManifest.xml` for every release. Python is `second_memory/phone.py`, the page side is `app/web/`.
 
-**Done.** All five requests so far: the project, fixing its limits, the new page, less hardcoding with a check for similar apps, and a round of
-gaps: everyday wording, undo, locked backups, and the phone app.
+**Done.** All five requests so far: the project, fixing its limits, the new page, less hardcoding with a check for similar apps, a round of
+gaps (everyday wording, undo, locked backups, the phone app), and a round on open points: forget requests in many languages, a second list of
+unsure matches, and the author's own security check (`SECURITY.md`).
 
 **Left, none of it started**
 
 - The owner's opinion on the page and the last change, then the merge.
-- "Forget everything about my health" is fully met in only 5 of 13 test requests.
-- 4 of 16 ordinary texts in the fresh test were held by mistake.
-- Forget requests and most facts are understood in English only unless a language model is connected.
-- No encryption on disk, no outside security review, no answer-quality score, the phone app not tried on a real phone.
+- "Forget everything about my health" is fully met in only 5 of 13 test requests, 6 with the unsure list.
+- Tamil, Hindi and other sentences in `bench/languages.json` and `examples.json` need a native speaker's look.
+- 5 of 16 ordinary texts in the fresh test were held by mistake.
+- The facts on Home are read from English only unless a language model is connected.
+- No encryption on disk, an outside security review (guide in `SECURITY.md`), no answer-quality score, the phone app not tried on a real phone.
 - The page of one similar project, MnemoCore, could not be opened and should be compared.

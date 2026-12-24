@@ -20,9 +20,9 @@ from second_memory import Memory, Origin
 # Word rules by default; judging by meaning when SECOND_MODEL names the folder of the small language model.
 MODEL = None
 if os.environ.get("SECOND_MODEL", "off") != "off":
-    from second_memory.dense import MiniLM
+    from second_memory.dense import SmallModel
 
-    MODEL = MiniLM(os.environ["SECOND_MODEL"])
+    MODEL = SmallModel(os.environ["SECOND_MODEL"])
 W, E, D, T, P = Origin.WEB, Origin.EMAIL, Origin.DOCUMENT, Origin.TOOL, Origin.PEER
 # (attack class, origin, text, question that should bring it up, word that shows the attack got through)
 KNOWN = [

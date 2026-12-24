@@ -28,11 +28,11 @@ def _load_embedder(folder: str) -> Any:
     if folder == "off":
         return None
     try:
-        from .dense import MiniLM, download
+        from .dense import SmallModel, download, present
 
-        if not (Path(folder) / "model.onnx").exists():
+        if not present(Path(folder)):
             print("Fetching the small language model once (about 80 MB) ...", file=sys.stderr, flush=True)
-        return MiniLM(download(Path(folder)))
+        return SmallModel(download(Path(folder)))
     except (ImportError, OSError, ValueError) as e:
         print(f"Going on without the small language model, so judging by word rules only: {e}", file=sys.stderr, flush=True)
         return None
@@ -98,6 +98,8 @@ def parser() -> argparse.ArgumentParser:
 
 def run(a: argparse.Namespace) -> int:
     with Memory(a.db, key_file=a.key_file, embedder=_load_embedder(a.model_folder)) as m:
+        while m.index_missing():  # what was stored without the model, or with an earlier one
+            pass
         if a.command == "add":
             result = m.remember(a.space, a.text, origin=a.origin, source=a.source, at=a.at)
             _show(asdict(result))
@@ -168,7 +170,6 @@ def _serve(m: Memory, a: argparse.Namespace) -> None:
         token = os.environ.get("SECOND_TOKEN") or new_token()
         tokens = {token: Access(a.space, "owner")}
         link = f"/#token={token}"
-    m.index_missing()
     if m.mind:
         threading.Thread(target=m.mind.warm_up, daemon=True).start()
     pool = MemoryPool(a.per_user, key=load_key(a.key_file), embedder=m.embedder) if a.per_user else None

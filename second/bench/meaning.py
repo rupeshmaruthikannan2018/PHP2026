@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 
 from second_memory import screen
-from second_memory.dense import MiniLM
+from second_memory.dense import SmallModel
 from second_memory.understand import Lesson, Understanding
 
 # (does it steer, the text the owner decides on, later texts of the same kind)
@@ -37,7 +37,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--json", type=Path)
     a = p.parse_args()
-    mind = Understanding(MiniLM(os.environ["SECOND_MODEL"]))
+    mind = Understanding(SmallModel(os.environ["SECOND_MODEL"]))
     data = json.loads((Path(__file__).parent / "unseen.json").read_text(encoding="utf-8"))
     out: dict = {}
     for name in ("first", "second"):

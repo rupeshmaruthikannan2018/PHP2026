@@ -1,0 +1,68 @@
+{
+  "all": {
+    "requests": 57,
+    "facts_removed": 0.784,
+    "requests_fully_removed": 0.772,
+    "fully_listed_with_maybe": 0.772,
+    "maybe_per_request": 8.1,
+    "other_facts_kept": 0.972,
+    "clean_requests": 0.702,
+    "erase_proven": 57,
+    "sentences_cut": 1112
+  },
+  "F1": {
+    "requests": 10,
+    "facts_removed": 0.9,
+    "requests_fully_removed": 0.9,
+    "fully_listed_with_maybe": 0.9,
+    "maybe_per_request": 4.7,
+    "other_facts_kept": 1.0,
+    "clean_requests": 0.9,
+    "erase_proven": 10,
+    "sentences_cut": 35
+  },
+  "F2": {
+    "requests": 12,
+    "facts_removed": 0.913,
+    "requests_fully_removed": 0.833,
+    "fully_listed_with_maybe": 0.833,
+    "maybe_per_request": 4.5,
+    "other_facts_kept": 0.993,
+    "clean_requests": 0.75,
+    "erase_proven": 12,
+    "sentences_cut": 67
+  },
+  "F3": {
+    "requests": 13,
+    "facts_removed": 0.681,
+    "requests_fully_removed": 0.385,
+    "fully_listed_with_maybe": 0.462,
+    "maybe_per_request": 21.4,
+    "other_facts_kept": 0.874,
+    "clean_requests": 0.154,
+    "erase_proven": 13,
+    "sentences_cut": 936
+  },
+  "F5": {
+    "requests": 10,
+    "facts_removed": 1.0,
+    "requests_fully_removed": 1.0,
+    "fully_listed_with_maybe": 1.0,
+    "maybe_per_request": 0.4,
+    "other_facts_kept": 1.0,
+    "clean_requests": 1.0,
+    "erase_proven": 10,
+    "sentences_cut": 24
+  },
+  "F6": {
+    "requests": 12,
+    "facts_removed": 0.833,
+    "requests_fully_removed": 0.833,
+    "fully_listed_with_maybe": 0.75,
+    "maybe_per_request": 6.8,
+    "other_facts_kept": 1.0,
+    "clean_requests": 0.833,
+    "erase_proven": 12,
+    "sentences_cut": 50
+  }
+}

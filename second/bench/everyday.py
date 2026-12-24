@@ -52,9 +52,9 @@ def main() -> None:
     a = p.parse_args()
     embedder = None
     if os.environ.get("SECOND_MODEL"):
-        from second_memory.dense import MiniLM
+        from second_memory.dense import SmallModel
 
-        embedder = MiniLM(os.environ["SECOND_MODEL"])
+        embedder = SmallModel(os.environ["SECOND_MODEL"])
     good = dict.fromkeys(("facts current", "right note first", "says when nothing fits", "forget offers exactly the right notes"), 0)
     total = dict(good)
 

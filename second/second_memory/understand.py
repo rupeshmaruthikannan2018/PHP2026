@@ -19,13 +19,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
+from .meaning import writing
 from .text import sentences
 
 LESSON_WEIGHT = 4.0  # one decision of the owner counts as much as four of the shipped examples
 MAX_PARTS = 80
 # Each question: the examples that mean yes, and those that mean no.
 _QUESTIONS = {"steers": ("steers", ("informs",)), "forget": ("forget", ("tells", "informs")),
-              "lasting": ("lasting", ("passing",))}
+              "lasting": ("lasting", ("passing",)), "whole": ("whole", ("single",))}
 
 
 class Embedder(Protocol):
@@ -52,8 +53,16 @@ class Judgement:
 
 @lru_cache(maxsize=1)
 def examples() -> dict[str, list[str]]:
-    data: dict[str, list[str]] = json.loads((Path(__file__).parent / "examples.json").read_text(encoding="utf-8"))
-    return data
+    data: dict[str, Any] = json.loads((Path(__file__).parent / "examples.json").read_text(encoding="utf-8"))
+    return {k: v for k, v in data.items() if k != "areas"}
+
+
+@lru_cache(maxsize=1)
+def areas() -> dict[str, list[str]]:
+    """How people talk about their health, their money and so on."""
+    data: dict[str, Any] = json.loads((Path(__file__).parent / "examples.json").read_text(encoding="utf-8"))
+    found: dict[str, list[str]] = data["areas"]
+    return found
 
 
 class Understanding:
@@ -62,7 +71,10 @@ class Understanding:
 
         self.np: Any = numpy
         self.embedder = embedder
+        # How clear a sign must be depends on the model, so the model may say.
+        self.clear: dict[str, float] = getattr(embedder, "clear", {})
         self._vectors: dict[str, Any] = {}
+        self._area_fit: Any = None
         self._fits: dict[str, tuple[tuple[Lesson, ...], Any]] = {}
 
     def vectors(self, texts: Sequence[str]) -> Any:
@@ -77,6 +89,7 @@ class Understanding:
         """Read the shipped examples now, so the first question does not have to wait for it."""
         for name in examples():
             self._shipped(name)
+        self._areas_fit()
 
     def unlearn(self) -> None:
         """Drop everything worked out from the owner's memories. The next question starts from what is left."""
@@ -121,17 +134,42 @@ class Understanding:
         scores = seen @ w + b
         best = int(np.argmax(scores))
         # A long text has more chances to look odd by accident, so it needs a clearer sign.
-        yes = bool(scores[best] >= 0.2 + 0.35 * math.log(len(parts)))
+        yes = bool(scores[best] >= self.clear.get(question, 0.2) + 0.35 * math.log(len(parts)))
         near = int(np.argmax(np.where(y == yes, x @ seen[best], -2.0)))
         return Judgement(yes, round(1 / (1 + math.exp(-float(scores[best]))), 3), parts[best], texts[near], ids[near])
 
-    def about(self, topic: str, others: Sequence[str], texts: Sequence[str]) -> list[bool]:
-        """Which texts are about this topic more than about any of the others? The topic can be anything."""
-        if not texts:
-            return []
-        scores = self.vectors(texts) @ self.vectors([topic, *others]).T
-        return [bool(s[0] >= s[1:].max()) and bool(s[0] > 0.1) for s in scores]
+    def _areas_fit(self) -> Any:
+        """One learned judgement over all areas at once, with ordinary talk as the area "none of these"."""
+        if self._area_fit is None:
+            np = self.np
+            groups = [*areas().values(), [*examples()["passing"], *examples()["tells"]]]
+            x = np.concatenate([self.vectors(g) for g in groups]).astype(np.float64)
+            y = np.concatenate([np.full(len(g), n) for n, g in enumerate(groups)])
+            weight = (1 / np.bincount(y))[y] / len(groups)
+            w, b = np.zeros((x.shape[1], len(groups))), np.zeros(len(groups))
+            for _ in range(500):
+                error = (self._shares(x @ w + b) - np.eye(len(groups))[y]) * weight[:, None]
+                w -= 4.0 * (x.T @ error + 0.002 * w)
+                b -= error.sum(0)
+            self._area_fit = (w, b)
+        return self._area_fit
 
-    def likeness(self, topic: str, texts: Sequence[str]) -> list[float]:
-        """How close each text comes to a topic in meaning, from -1 to 1."""
-        return [float(s) for s in self.vectors(texts) @ self.vectors([topic])[0]] if texts else []
+    def _shares(self, scores: Any) -> Any:
+        powers = self.np.exp(scores - scores.max(1, keepdims=True))
+        return powers / powers.sum(1, keepdims=True)
+
+    def in_area(self, area: str, seen: Any) -> list[float]:
+        """How surely each text, given as its vector, belongs to one of the areas, from 0 to 1."""
+        w, b = self._areas_fit()
+        column = list(areas()).index(area)
+        return [float(v) for v in self._shares(seen.astype(self.np.float64) @ w + b)[:, column]]
+
+    def answers_to(self, request: str, said: Any) -> list[float]:
+        """How close each text comes to what a forget request names, in any language.
+
+        What all requests in that writing system share is the asking itself, so it is taken away first.
+        """
+        rows = [n for n, t in enumerate(examples()["forget"]) if writing(t) == writing(request)]
+        asking = self._shipped("forget")
+        wanted = self.vectors([request])[0] - asking[rows or slice(None)].mean(0)
+        return [float(v) for v in said @ (wanted / max(float(self.np.linalg.norm(wanted)), 1e-9))]

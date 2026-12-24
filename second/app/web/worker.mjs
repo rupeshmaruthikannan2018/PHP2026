@@ -44,8 +44,8 @@ async function open() {
   let ready = null;
   if (run) {
     const { run_sync } = py.pyimport("pyodide.ffi");
-    ready = phone.PhoneModel(py.toPy(await (await get("tokenizer.json")).json()),
-      py.runPython("lambda run, wait: lambda *a: wait(run(*a)).to_bytes()")(run, run_sync));
+    const [words, known] = await Promise.all(["words.json", "known.json"].map(async (f) => (await get(f)).text()));
+    ready = phone.PhoneModel.shipped(words, known, py.runPython("lambda run, wait: lambda *a: wait(run(*a)).to_bytes()")(run, run_sync));
   }
   const app = phone.App.callKwargs("/memory", { model: ready });
   await save(); // the key exists before the first memory does

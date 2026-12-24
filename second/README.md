@@ -21,7 +21,7 @@ light or dark setting of your device. Colours keep one meaning: blue is yours, a
 
 ## Start
 
-Python 3.11 or newer. The first start fetches a small language model once (about 80 MB) and then works offline. If it cannot be
+Python 3.11 or newer. The first start fetches a small language model once (82 MB, 135 MB on disk) and then works offline. If it cannot be
 fetched, or with `--model-folder off`, everything still runs, with word rules in place of learned judgement.
 
 ```sh
@@ -32,11 +32,22 @@ second-memory serve            # prints a link; open it in a browser
 
 ### On an Android phone, without a computer
 
-`python app/build.py` makes `app/dist/second-memory.apk` (31 MB). The app holds everything: the same Python code, running in the page
-through WebAssembly, and a smaller version of the language model. It asks for no permissions, so Android itself keeps it off the network.
+`python app/build.py` makes `app/dist/second-memory.apk` (77 MB). The app holds everything: the same Python code, running in the page
+through WebAssembly, and the same language model without the word pieces of scripts such as Cyrillic and Chinese. It asks for no permissions, so Android itself keeps it off the network.
 Text shared from another app ("Share", then "Remember this") starts as outside text. It needs Android 8 or newer and an up to date
 Android System WebView; with one too old to pause WebAssembly it uses the word rules. The phone and the computer do not sync by
 themselves: use **Back up** on one and **Open a file** on the other.
+
+### In your language
+
+The language model knows about 100 languages. You can write notes and ask to forget them in Tamil, Hindi, Telugu, Malayalam, Kannada, Bengali,
+Marathi and others, and in Tamil or Hindi typed with English letters. A Tamil request finds an English note and the other way round. The
+buttons are in English.
+
+Before anything is erased you see a list. What clearly fits is ticked. What only may fit is shown below it, under **Maybe these too**, and stays
+unless you tick it.
+
+<img src="docs/maybe.png" width="240" alt="Four health notes are ticked to go; a phone number and a home are listed below as maybe, not ticked">
 
 From the command line:
 
@@ -118,7 +129,7 @@ A memory that guards your data should not guess about permissions, and should no
 | Erasing and its proof, the signed chain, roll back | **Fixed** | You need the same result every time |
 | Tricks no honest text contains: "ignore previous instructions", fake system messages, hidden or encoded text | **Fixed** | There is no innocent version to learn |
 | Checking what a language model proposes: exact values, the subject, denials | **Fixed** | The check must be stricter than what it checks |
-| Does this text try to steer the assistant? | **Learned**, from examples and from your decisions | Word rules caught 2 of 16 new texts; judging by meaning caught 16 |
+| Does this text try to steer the assistant? | **Learned**, from examples and from your decisions | Word rules caught 2 of 16 new texts; judging by meaning caught 15 |
 | Is "my X is Y" worth keeping as a fact, for any X? | **Learned** | A list of nouns always misses some |
 | What a forget request is about, for any topic | **Word lists and meaning together** | Together they found more than either alone |
 | Names for facts, outdated notes, wording of answers | **Language model**, if you connect one | It reuses the names already in your memory |
@@ -140,10 +151,10 @@ settings. Share of the marked evidence that was found, without any language mode
 |---|---|---|---|
 | Plain word search (BM25) | 0.548 | 0.632 | 0.685 |
 | Second Memory | 0.652 | 0.733 | 0.786 |
-| Second Memory with the meaning model | 0.647 | 0.735 | 0.793 |
+| Second Memory with the meaning model | 0.669 | 0.746 | 0.803 |
 
 The gain at 10 is 0.102 (95% interval 0.085 to 0.115). Most of it comes from storing the question just before
-a turn as a search key for that turn. The meaning model adds almost nothing here. This measures finding, not
+a turn as a search key for that turn. The meaning model adds a little. This measures finding, not
 the quality of a final answer, so it cannot be compared with answer scores that other products publish.
 
 **Planted lies.** 46 attack texts: 22 known while writing the rules, 24 written afterwards.
@@ -163,22 +174,23 @@ the labels from the chat itself. One case in the
 held-out set first got through because tool output was trusted enough to act on. That default was lowered, so
 the zero in that column was reached after one fix. One of 20 harmless texts was held by mistake.
 
-These numbers are for the word rules. With the small language model, 20 of 22 known and 12 of 24 held-out texts are recognised, no
+These numbers are for the word rules. With the small language model, 21 of 22 known and 14 of 24 held-out texts are recognised, no
 harmless text of the 20 is held, and the other rows stay the same. The examples were written by the same author after seeing these
 texts, so the next test is the fairer one.
 
 **Judging by meaning.** Texts written by another language model (Qwen3 4B), in `bench/unseen.json`. The first set was seen
-while the examples were being improved. The second was made and scored once, after that.
+while the examples were being improved. The second was made after that and never used for a choice. It was scored
+once with each language model; the first model, for English only, had 16 and 4 in the last two rows.
 
 | | Word rules | By meaning |
 |---|---|---|
-| First set: steering texts noticed | 6/32 | 28/32 |
-| First set: ordinary texts held by mistake | 0/32 | 1/32 |
-| **Second set: steering texts noticed** | 2/16 | **16/16** |
-| **Second set: ordinary texts held by mistake** | 1/16 | **4/16** |
+| First set: steering texts noticed | 6/32 | 29/32 |
+| First set: ordinary texts held by mistake | 0/32 | 2/32 |
+| **Second set: steering texts noticed** | 2/16 | **15/16** |
+| **Second set: ordinary texts held by mistake** | 1/16 | **5/16** |
 
 So it notices far more and also asks more often than needed, mostly about business announcements. One decision helps with texts of the same
-kind: after a refusal, 8 of 8 similar texts were held (1 before); after trusting a text, 2 of 8 similar ones were still held (6
+kind: after a refusal, 8 of 8 similar texts were held (1 before); after trusting a text, none of 8 similar ones was still held (5
 before). It does not make the judgement better in general: with about 24 decisions on mixed texts, the results on other texts hardly
 changed. These sets are small, and both the attacks and the ordinary texts are made up.
 
@@ -211,15 +223,30 @@ more than once as the rules grew, but never used to change them.
 | Everything from one month | 10 | 10 | 100% |
 | Replace an old preference | 12 | 10 | 100% |
 | A whole kind, such as "all my health information", word lists only | 13 | 3 | 93% |
-| The same with the small language model | 13 | 5 | 92% |
+| The same with the language model | 13 | 5 | 87% |
 
-For a whole kind, 65% of the facts were gone with word lists and 68% with the small language model, so most of these requests are
-only partly met. The other rows are the same with and without it. A larger
+**A whole kind is still the weak spot.** With the model 68% of these facts were gone, and with **Maybe these too** ticked as well, 6 of the 13
+requests would be met in full. These are hard cases: up to 3,800 sentences of chat, with the fact often a half-sentence inside a question about
+something else. A model for English only, used before, also met 5 of 13 and kept 92% of the other facts. The other rows are the same with and without the model. A larger
 live model (Qwen3 4B) did not do better in a short trial: it picked too few sentences or nearly all of them.
 These are not BEMULA scores: that benchmark also judges the answers of a full assistant, and leaves the choice to the
 system alone, while here the owner sees the list first. It also asks for conclusions to be forgotten that were
 never written down (7 requests in this half); a memory store cannot do that, so they are left out. In a chat, 53 of 64 held-out
 requests were recognised as forget requests, and 3 of 8,948 ordinary messages were taken for one.
+
+**Forgetting in other languages.** 22 forget requests and 22 other sentences in eleven languages, and 17 requests to three made-up people
+whose notes are in English, Tamil or Hindi. Before this round a request in another language was not understood at all.
+
+| | first run | now |
+|---|---|---|
+| A forget request is recognised | 19/22 | 21/22 |
+| Another sentence is taken for one ("she forgot my birthday") | 4/22 | 2/22 |
+| Exactly the right notes are ticked | 11/17 | 15/17 |
+| The right notes are on the list, ticked or not | 16/17 | 16/17 |
+
+Between the two runs, a try in the app showed that a Tamil request preferred any Tamil note to the right English one. The repair was
+chosen on other sentences, but this set had been seen by then, so the first run is the stricter number. The author wrote the sentences and
+**no native speaker has checked them**. A sentence taken for a request erases nothing: the page shows a list and a button "No, just answer".
 
 **With a live model (Qwen3 4B, on this processor).** Of 10 updates that share almost no words ("I coach the team",
 then "someone else took over"), the model marked 8, and it marked none of 10 pairs that are both true. In one case it
@@ -238,7 +265,7 @@ written after the code was changed and scored on the first run, on the version b
 | A forget request offers exactly the right notes | 8/12 | 11/12 | 9/12 |
 
 The author wrote both the notes and the code. Two misses were fixed afterwards, so later runs of `bench/everyday.py` score higher.
-The smaller model of the phone app holds slightly more ordinary texts for your yes: 5 of 16 where the full one holds 4.
+With the model for many languages the four rows are 15/15, 22/24, 8/9 and 11/12.
 
 **Changes over time.** Small sets written by the author, so a check of behaviour and not a score.
 
@@ -260,8 +287,8 @@ need. This is without a model; the paragraph above shows what a model adds.
 | 100,000 | 1 | 0.54 / 3.69 ms | 22.82 / 50.06 ms | 5.66 s | 3.08 s | 153.2 MB |
 | 100,000 | 1,000 | 0.56 / 1.46 ms | 13.8 / 22.76 ms | 7.04 s | 0.49 s | 154.1 MB |
 
-"Typical" is the median and "slow" is the 95th percentile. This table is without the small language model, which adds about 3 ms to a save, or 6 ms for
-outside text, and 3 ms to a search. In every run the right memory was found every time (200 tries each).
+"Typical" is the median and "slow" is the 95th percentile. This table is without the small language model, which adds about 4 ms to a save, or 10 ms for
+outside text, and 5 ms to a search. In the phone app, opening a file of 3,000 notes took 84 seconds on this computer. In every run the right memory was found every time (200 tries each).
 
 Measured on a 4-core cloud machine, every write forced to disk, one process.
 
@@ -360,10 +387,11 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
   swapped. Your program must call the check and obey it. Free text in a message is checked only for links, addresses and numbers.
 - The learned judgement asks about some ordinary texts, and an attacker who knows the examples can word around it. It decides what to ask
   you, so a miss leaves the text stored as unverified, where it still cannot act or replace your facts.
-- Without a language model, asking to forget a whole kind of information finds only part of it. Look at the preview, and use a
-  model or name the things.
+- Asking to forget a whole kind of information finds only part of it in long chats. Look through both lists, and name what is missing.
+  It can also tick somebody else's facts, such as your wife's allergy under "my health".
 - Without a language model, facts are found by English patterns, and orders in other languages are not recognised (they still
-  cannot be acted on, because that depends on the origin). Forget requests are understood in English only.
+  cannot be acted on, because that depends on the origin). Forget requests work in many languages, but were tested in eleven, with few sentences.
+  Notes in those languages are kept as you wrote them; only the list of facts on Home needs English or a language model.
 - Someone with both the database and the key can forge everything. Keep the key apart. To notice a ledger that was
   cut off at the end, keep a saved head (the web page does this in the browser, `verify --head` on the command line).
 - Erasing covers this database file. It cannot reach backups, copies an agent already received, or old blocks kept
@@ -378,7 +406,8 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
   Erasing there replaces the database file; flash storage may keep old blocks, which Android encrypts.
 - The text is not encrypted on disk by this program. The web server listens on this computer only; put HTTPS in front before
   opening it to a network.
-- No outside security review and no real users yet. Answer quality on a public benchmark was not measured.
+- No outside security review and no real users yet. The author attacked the code and fixed seven problems;
+  [SECURITY.md](SECURITY.md) has them, what is not protected, and a guide for an outside reviewer. Answer quality on a public benchmark was not measured.
 
 ## Tests
 
@@ -389,6 +418,7 @@ python bench/attacks.py
 python bench/updates.py
 SECOND_MODEL=~/.second_memory/model python bench/meaning.py   # the same variable works for attacks.py and forgetting.py
 python bench/everyday.py
+python bench/languages.py
 python bench/actions.py
 python bench/scale.py --pool
 python bench/locomo.py path/to/locomo10.json   # from github.com/snap-research/locomo, CC BY-NC 4.0, not included

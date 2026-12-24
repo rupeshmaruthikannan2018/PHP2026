@@ -4,13 +4,14 @@
 --debug  an APK that a computer can inspect
 
 Needs Ubuntu or Debian with: apt install aapt apksigner zipalign dalvik-exchange libandroid-23-java default-jdk
-and, for the smaller language model: pip install onnx onnxruntime
+and, for the language model: pip install onnx onnxruntime tokenizers numpy
 The signing key is app/dist/signing.keystore, or the file named by SECOND_KEYSTORE. Keep it: Android installs an
 update over the old app only when both are signed with the same key.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -19,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import unicodedata
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,6 +41,9 @@ NUMPY = ("https://files.pythonhosted.org/packages/17/b2/61f2d05541958d904dd53fc9
          "e716de8a724cf127b8a0accf200d13cc1f985021dfa99894085ea60c16755da8")
 # What the app never runs.
 COMPUTER_ONLY = {"__main__.py", "cli.py", "mcp_server.py", "dense.py"}
+# The writing systems the phone's copy of the model keeps. Leaving out the others saves a third of its size.
+SCRIPTS = {"LATIN", "ARABIC", "DEVANAGARI", "TAMIL", "TELUGU", "MALAYALAM", "KANNADA", "BENGALI", "GUJARATI", "GURMUKHI",
+           "ORIYA", "SINHALA", "COMBINING", "MODIFIER"}
 CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; "
        "img-src data:; base-uri 'none'; form-action 'none'")
 
@@ -61,21 +66,38 @@ def unpack(source: tuple[str, str], folder: str, names: tuple[str, ...], out: Pa
             (out / name).write_bytes(member.read())
 
 
+def kept(piece: str) -> bool:
+    letters = {unicodedata.name(c, "?").split()[0] for c in piece if unicodedata.category(c)[0] in "LM"}
+    return letters <= SCRIPTS
+
+
 def model(out: Path) -> None:
-    """The same model as on a computer, with its numbers rounded to 8 bits: 23 MB instead of 90."""
-    small = DIST / "model"
-    if not (small / "model.onnx").exists():
-        from onnxruntime.quantization import QuantType, quantize_dynamic
+    """The same model as on a computer, without the word pieces of scripts the phone's copy does not keep."""
+    small = DIST / "model-e5"
+    if not (small / "known.json").exists():
+        import numpy as np
+        import onnx
+        from onnx import numpy_helper
 
         sys.path.insert(0, str(ROOT))
-        from second_memory.dense import download
+        from second_memory.dense import SmallModel, download
+        from second_memory.understand import areas, examples
 
         full = download(Path(os.environ.get("SECOND_MODEL") or DIST / "full-model"))
         small.mkdir(parents=True, exist_ok=True)
-        quantize_dynamic(full / "model.onnx", small / "half.onnx", weight_type=QuantType.QInt8)
-        shutil.copy(full / "tokenizer.json", small)
-        (small / "half.onnx").rename(small / "model.onnx")
-    for name in ("model.onnx", "tokenizer.json"):
+        vocab = json.loads((full / "e5-tokenizer.json").read_text("utf-8"))["model"]["vocab"]
+        rows = [n for n, (piece, _) in enumerate(vocab) if n < 4 or piece != "<mask>" and kept(piece)]
+        whole = onnx.load(full / "e5.onnx")
+        table = next(t for t in whole.graph.initializer if t.name == "embeddings.word_embeddings.weight_quantized")
+        table.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(table)[np.array(rows)], table.name))
+        onnx.save(whole, small / "model.onnx")
+        words = json.dumps([vocab[n] for n in rows], ensure_ascii=False, separators=(",", ":"))
+        (small / "words.json").write_text(words, "utf-8")
+        texts = [t for part in (*examples().values(), *areas().values()) for t in part]
+        made = SmallModel(full).embed(texts)
+        (small / "known.json").write_text(json.dumps(
+            {t: base64.b64encode(v).decode() for t, v in zip(texts, made, strict=True)}, ensure_ascii=False), "utf-8")
+    for name in ("model.onnx", "words.json", "known.json"):
         shutil.copy(small / name, out / name)
 
 

@@ -16,5 +16,11 @@
     "right note first": "20/24",
     "says when nothing fits": "8/9",
     "forget offers exactly the right notes": "9/12"
+  },
+  "with the model for many languages (not the first run)": {
+    "facts current": "15/15",
+    "right note first": "22/24",
+    "says when nothing fits": "8/9",
+    "forget offers exactly the right notes": "11/12"
   }
 }

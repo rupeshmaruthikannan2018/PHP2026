@@ -21,7 +21,7 @@ second-memory = "second_memory.cli:main"
 packages = ["second_memory", "second_memory.web"]
 
 [tool.setuptools.package-data]
-"second_memory" = ["examples.json"]
+"second_memory" = ["examples.json", "centres.f32"]
 "second_memory.web" = ["*"]
 
 [tool.pytest.ini_options]

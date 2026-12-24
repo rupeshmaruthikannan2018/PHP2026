@@ -409,20 +409,30 @@ function onSubmit(id, work) {
   });
 }
 
-async function plan(request, box, field) {
+async function plan(request, box, field, otherwise) {
   const p = await api("forget/plan", { request });
+  const found = p.matches.length + p.maybe.length;
+  if (!found && otherwise) return otherwise();
   box.replaceChildren();
-  if (!p.matches.length) return box.append(el("p", "Nothing I know matches that. Try naming the thing itself.", "note tag"));
-  box.append(el("h2", "This would go"), el("p", "Untick what should stay. The rest of each memory is kept."));
-  const ticks = p.matches.map((m) => {
-    const line = el("label", undefined, "tick");
+  if (!found) return box.append(el("p", "Nothing I know matches that. Try naming the thing itself.", "note tag"));
+  const line = (m, on) => {
+    const row = el("label", undefined, "tick");
     const tick = el("input");
     tick.type = "checkbox";
-    tick.checked = true;
-    line.append(tick, el("span", m.sentence));
-    box.append(line);
+    tick.checked = on;
+    row.append(tick, el("span", m.sentence));
+    box.append(row);
     return [tick, m];
-  });
+  };
+  const ticks = [];
+  if (p.matches.length) {
+    box.append(el("h2", "This would go"), el("p", "Untick what should stay. The rest of each memory is kept."));
+    ticks.push(...p.matches.map((m) => line(m, true)));
+  }
+  if (p.maybe.length) {
+    box.append(el("h2", p.matches.length ? "Maybe these too" : "Did you mean one of these?"), el("p", "I am not sure about these. Tick what should go."));
+    ticks.push(...p.maybe.map((m) => line(m, false)));
+  }
   box.append(action("Erase what is ticked", "danger solid", async () => {
     const sentences = {};
     let n = 0;
@@ -431,6 +441,7 @@ async function plan(request, box, field) {
     await erase({ sentences }, count(n, "sentence", "sentences"),
       async () => { box.replaceChildren(); field.value = ""; await refresh(); }, "forget/cut");
   }));
+  if (otherwise) box.append(action("No, just answer", "plain", otherwise));
 }
 
 function saveFile(name, text) {
@@ -541,6 +552,7 @@ onSubmit("box", async (button) => {
   const { forget } = $("origin").value === "user" ? await api("intent", { text }) : { forget: "no" };
   const instead = () => plan(text, $("answer"), $("text"));
   if (forget === "yes") return instead();
+  if (forget === "maybe" && button.value !== "save") return plan(text, $("answer"), $("text"), ask);
   await (button.value === "save" ? save() : ask());
   if (forget === "maybe") $("answer").append(action("Did you want me to forget something?", "plain", instead));
 });

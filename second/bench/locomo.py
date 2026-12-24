@@ -34,9 +34,9 @@ def run(job: tuple[str, int, str | None]) -> dict:
     c = conv["conversation"]
     embedder = None
     if model:
-        from second_memory.dense import MiniLM
+        from second_memory.dense import SmallModel
 
-        embedder = MiniLM(model)
+        embedder = SmallModel(model)
     memory = Memory(key=b"benchmark-key-000000000000000000", embedder=embedder)
     turn_of: dict[str, str] = {}
     start = time.perf_counter()
@@ -80,7 +80,7 @@ def run(job: tuple[str, int, str | None]) -> dict:
         found["Second Memory"] = got
         if embedder:
             ids, _ = memory._similar("s", qa["question"], "i.space=? AND i.kind='episode'", ["s"], 20)
-            found["MiniLM alone"] = [turn_of[i] for i in ids]
+            found["model alone"] = [turn_of[i] for i in ids]
         rows.append({"category": NAMES[qa["category"]], "conv": index,
                      "hits": {name: {k: len(gold & set(ids[:k])) / len(gold) for k in KS} for name, ids in found.items()}})
     return {"rows": rows, "latency": latency, "write_ms": write_ms, "turns": len(turn_of)}
@@ -115,7 +115,7 @@ def interval(rows: list[dict], a: str, b: str | None, k: int) -> tuple[float, fl
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("data")
-    p.add_argument("--model", help="folder with model.onnx and tokenizer.json")
+    p.add_argument("--model", help="folder with e5.onnx and e5-tokenizer.json")
     p.add_argument("--dev", action="store_true", help="use the three settings conversations")
     p.add_argument("--json", type=Path)
     a = p.parse_args()

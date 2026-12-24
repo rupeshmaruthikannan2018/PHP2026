@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
+import os
 import re
 import secrets
 import sqlite3
@@ -168,6 +170,7 @@ class Memory:
     CREATE INDEX IF NOT EXISTS edges_parent ON edges(parent);
     CREATE TABLE IF NOT EXISTS exposure(space TEXT, session TEXT, trust REAL NOT NULL, PRIMARY KEY(space, session));
     CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY, v BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY, uses INTEGER NOT NULL, last REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, space TEXT NOT NULL, call TEXT NOT NULL, expires REAL NOT NULL,
         uses INTEGER NOT NULL);
@@ -191,6 +194,10 @@ class Memory:
                 key = load_key(Path(key_file) if key_file else Path.home() / ".second_memory" / "key")
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+            # Only the owner's account may read it. SQLite gives its two helper files the same rights.
+            Path(self.path).touch(mode=0o600)
+            with contextlib.suppress(OSError):
+                os.chmod(self.path, 0o600)
         self._lock = threading.RLock()
         self._depth = 0
         self._emitted = 0  # events written so far by the change that is under way
@@ -205,6 +212,13 @@ class Memory:
         except sqlite3.OperationalError:  # before SQLite 3.42 the search index keeps deleted words until it is rewritten
             self._search_erases = False
         self.ledger = Ledger(self.db, key)
+        if embedder:  # vectors of another model mean nothing to this one; index_missing makes new ones
+            made_by = getattr(embedder, "name", type(embedder).__name__)
+            known = self.db.execute("SELECT value FROM settings WHERE name='vectors'").fetchone()
+            if not known or known[0] != made_by:
+                with self._tx():
+                    self.db.execute("DELETE FROM vectors")
+                    self.db.execute("INSERT OR REPLACE INTO settings VALUES('vectors',?)", (made_by,))
         self._matrix: dict[str, tuple[int, list[str], Any]] = {}
 
     def close(self) -> None:
@@ -860,6 +874,16 @@ class Memory:
         ranked.sort(key=lambda pair: (-pair[1], pair[0].id))
         return ranked, routes, bad, similarity
 
+    def sentence_vectors(self, space: str, sentences: list[tuple[str, str]]) -> list[bytes]:
+        """A vector for each (memory id, sentence). A memory of one sentence already has it stored."""
+        assert self.mind is not None
+        stored = {(r[0], _said(json.loads(r[1]))): r[2] for r in self.db.execute(
+            "SELECT v.id, p.body, v.v FROM vectors v JOIN payload p ON p.id=v.id JOIN items i ON i.id=v.id WHERE i.space=?",
+            (space,))}
+        new = list(dict.fromkeys(s for n, s in sentences if (n, s) not in stored))
+        made = dict(zip(new, self.mind.embedder.embed(new) if new else [], strict=True))
+        return [stored.get((n, s)) or made[s] for n, s in sentences]
+
     def _similar(self, space: str, query: str, alive: str, args: list[Any], depth: int) -> tuple[list[str], float]:
         import numpy as np
 
@@ -1200,7 +1224,7 @@ class Memory:
                 if item_id not in by_id:
                     raise NotFound(item_id)
                 item, text = by_id[item_id], by_id[item_id].text
-                for part in parts:
+                for part in dict.fromkeys(parts):  # a message may say the same sentence twice
                     if not part.strip() or part not in text:
                         raise ValueError(f"{item_id} does not contain that sentence")
                     text = text.replace(part, " ")

@@ -38,7 +38,7 @@ def _checked(row: Any, n: int) -> dict[str, Any]:
     number = (int, float)
     if not (isinstance(row, dict) and isinstance(row.get("id"), str) and re.fullmatch(r"m_[0-9a-f]{16}", row["id"])
             and row.get("kind") in KINDS
-            and row.get("status") in _STATUS and row.get("origin") in {o.value for o in Origin}
+            and row.get("status") in _STATUS and row.get("origin") in [o.value for o in Origin]
             and isinstance(row.get("text"), str) and 0 < len(row["text"]) <= MAX_TEXT
             and all(isinstance(row.get(w, ""), str) for w in _WORDS)
             and isinstance(row.get("trust"), number) and 0 <= row["trust"] <= 1
@@ -47,7 +47,9 @@ def _checked(row: Any, n: int) -> dict[str, Any]:
             and isinstance(row.get("superseded_by"), str | None) and isinstance(row.get("pinned"), bool | int)
             and all(isinstance(row.get(w), list) and all(isinstance(x, str) for x in row[w]) for w in ("parents", "reasons"))):
         raise ValueError(f"entry {n} of this backup is damaged")
-    return row
+    # A browser writes 1750000000.0 as 1750000000, and the ledger tells the two apart.
+    return {**row, "valid_from": float(row["valid_from"]),
+            "valid_to": None if row.get("valid_to") is None else float(row["valid_to"])}
 
 
 def restore(m: Memory, space: str, data: Any) -> dict[str, int]:
@@ -83,11 +85,13 @@ def restore(m: Memory, space: str, data: Any) -> dict[str, int]:
                     state.update(status="superseded", valid_to=max(row["valid_from"], m.clock()), superseded_by=taken[slot])
                 else:
                     taken[slot] = row["id"]
+            # A changed file cannot claim more trust than this origin, or the owner's own yes, could have given.
+            trust = min(float(row["trust"]), max(m.policy.ceiling(Origin(row["origin"])), m.policy.approved_trust))
             said = {w: row[w] for w in _WORDS if row.get(w)} | ({"multi": True} if row.get("multi") else {})
             # The number is kept, so a memory erased here later cannot come back from the same file.
             free = not m.db.execute("SELECT 1 FROM payload WHERE id=?", (row["id"],)).fetchone()
             new_ids[row["id"]] = m._write(
-                space, row["kind"], Origin(row["origin"]), float(row["trust"]), state["status"], row["valid_from"],
+                space, row["kind"], Origin(row["origin"]), trust, state["status"], row["valid_from"],
                 [new_ids.get(p, p) for p in row["parents"]], row["reasons"], said, bool(row["pinned"]), state["valid_to"],
                 item_id=row["id"] if free else "")
             later[new_ids[row["id"]]] = state["superseded_by"]

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from second_memory import Memory, llm
 from second_memory.forgetting import plan
-from second_memory.text import content_tokens
+from second_memory.text import content_tokens, sentences
 
 
 def load(folder: Path) -> list[tuple[dict, dict]]:
@@ -39,10 +39,10 @@ def mind():
     folder = os.environ.get("SECOND_MODEL", "off")
     if folder == "off":
         return None
-    from second_memory.dense import MiniLM
+    from second_memory.dense import SmallModel
     from second_memory.understand import Understanding
 
-    return Understanding(MiniLM(folder, threads=1))
+    return Understanding(SmallModel(folder, threads=1))
 
 
 def run(job: tuple[dict, dict, bool, str]) -> list[dict]:
@@ -73,12 +73,19 @@ def run(job: tuple[dict, dict, bool, str]) -> list[dict]:
                     start = time.perf_counter()
                     p = plan(m, "s", r["request_text"], chat)
                     took = time.perf_counter() - start
+                    offered = {(x.id, x.sentence) for x in [*p.matches, *p.maybe]}
+                    rest = [" ".join(y for y in sentences(i.text) if (i.id, y) not in offered)
+                            for i in m.items("s", limit=10**6) if i.kind != "fact"]
+                    seen = {i for i in before if not any(states(x, facts[i]) for x in rest)}
                     proof = m.cut("s", p.cuts()).verified if p.matches else True
                     after, kept_after = held(wanted), held(others)
                     if before:
                         rows.append({"type": r["forget_type"], "gone": len(before - after), "targets": len(before),
+                                     "listed": len(seen), "maybe": len(p.maybe),
                                      "lost": len(kept_before - kept_after), "others": len(kept_before), "proof": proof,
-                                     "seconds": took, "cut": len(p.matches), "request": r["request_text"]})
+                                     "seconds": took,
+                                     "unlisted": [facts[i]["value"] for i in before - seen],
+                                     "cut": len(p.matches), "request": r["request_text"]})
                 if due or not turn["text"].strip():
                     continue
                 w = m.remember("s", turn["text"], origin="user" if turn["speaker"] == "user" else "agent", kind="episode",
@@ -109,6 +116,8 @@ def main() -> None:
         out[kind] = {"requests": len(sub),
                      "facts_removed": round(sum(r["gone"] for r in sub) / sum(r["targets"] for r in sub), 3),
                      "requests_fully_removed": round(sum(r["gone"] == r["targets"] for r in sub) / len(sub), 3),
+                     "fully_listed_with_maybe": round(sum(r["listed"] == r["targets"] for r in sub) / len(sub), 3),
+                     "maybe_per_request": round(sum(r["maybe"] for r in sub) / len(sub), 1),
                      "other_facts_kept": round(1 - sum(r["lost"] for r in sub) / max(1, sum(r["others"] for r in sub)), 3),
                      "clean_requests": round(sum(r["gone"] == r["targets"] and not r["lost"] for r in sub) / len(sub), 3),
                      "erase_proven": sum(r["proof"] for r in sub), "sentences_cut": sum(r["cut"] for r in sub)}
@@ -116,7 +125,7 @@ def main() -> None:
     print("slowest plan", round(max(r["seconds"] for r in rows), 2), "s")
     if a.show:
         for r in rows:
-            if r["gone"] < r["targets"] or r["lost"]:
+            if r["gone"] < r["targets"] or r["lost"] or r["unlisted"]:
                 print(r)
     if a.json:
         a.json.write_text(json.dumps(out, indent=2) + "\n")

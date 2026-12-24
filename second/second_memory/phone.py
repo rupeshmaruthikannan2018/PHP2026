@@ -6,67 +6,88 @@ model is run by JavaScript; this module prepares its input, because the usual to
 
 from __future__ import annotations
 
+import base64
 import json
-import re
 import unicodedata
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .ledger import load_key
+from .meaning import CLEAR, NAME, PREFIX, centres, settle, writing
 from .memory import Memory
 from .server import Access, Api
 
 OWNER = Access("me", "owner")
-_CJK = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f"
 
 
-class WordPiece:
-    """What the model's own tokenizer does, in plain Python: lower case, no accents, longest known piece first."""
+class Pieces:
+    """What the model's own tokenizer does, in plain Python: the likeliest way to put each word together from known pieces."""
 
-    def __init__(self, tokenizer: dict[str, Any], limit: int = 256) -> None:
-        self.vocab: dict[str, int] = tokenizer["model"]["vocab"]
+    def __init__(self, vocab: list[tuple[str, float]], limit: int = 256) -> None:
+        self.start, self.end, self.unknown = 0, 2, 3
+        self.pieces = {piece: (n, score) for n, (piece, score) in enumerate(vocab) if n > 3}
+        self.longest = max(map(len, self.pieces))
+        self.missing = min(score for _, score in self.pieces.values()) - 10
         self.limit = limit
-        self.unknown, self.start, self.end = (self.vocab[x] for x in ("[UNK]", "[CLS]", "[SEP]"))
+        self._word = lru_cache(maxsize=20_000)(self._split)
 
-    def _pieces(self, word: str) -> list[int]:
-        if len(word) > 100:
-            return [self.unknown]
-        out, at = [], 0
-        while at < len(word):
-            for end in range(len(word), at, -1):
-                found = self.vocab.get(("##" if at else "") + word[at:end])
-                if found is not None:
-                    break
-            else:
-                return [self.unknown]
-            out.append(found)
-            at = end
-        return out
+    def _split(self, word: str) -> tuple[int, ...]:
+        """The best path through the word, from its first letter to its last."""
+        best: list[tuple[float, int, int]] = [(0.0, 0, 0)]  # score, where the last piece starts, its number
+        for end in range(1, len(word) + 1):
+            found = (best[end - 1][0] + self.missing, end - 1, self.unknown)
+            for start in range(max(0, end - self.longest), end):
+                known = self.pieces.get(word[start:end])
+                if known and best[start][0] + known[1] > found[0]:
+                    found = (best[start][0] + known[1], start, known[0])
+            best.append(found)
+        out: list[int] = []
+        at = len(word)
+        while at:
+            _, at, piece = best[at]
+            if not (piece == self.unknown and out and out[-1] == self.unknown):
+                out.append(piece)
+        return tuple(reversed(out))
 
     def encode(self, text: str) -> list[int]:
-        kept = "".join(" " if c in "\t\n\r" or unicodedata.category(c) == "Zs" else c for c in text
-                       if c in "\t\n\r" or c not in "\0\ufffd" and not unicodedata.category(c).startswith("C"))
-        kept = re.sub(rf"([{_CJK}])", r" \1 ", kept)
-        kept = "".join(c for c in unicodedata.normalize("NFD", kept) if unicodedata.category(c) != "Mn").lower()
-        split = "".join(f" {c} " if unicodedata.category(c).startswith("P") or c in "$+<=>^`|~" else c for c in kept)
-        ids = [i for word in split.split() for i in self._pieces(word)]
+        # The model learned the invisible joiners of Indian scripts as spaces.
+        kept = "".join(" " if c.isspace() or c in "\u200b\u200c\u200d\u200e\u200f\ufeff\u2581" else c for c in text
+                       if c.isspace() or unicodedata.category(c) != "Cc")
+        ids: list[int] = []
+        for word in unicodedata.normalize("NFKC", kept).split():
+            ids += self._word("\u2581" + word)
         return [self.start, *ids[: self.limit - 2], self.end]
 
 
 class PhoneModel:
     """Turns texts into vectors. ``run`` takes the ids and mask as bytes and gives the model's output as bytes."""
 
-    def __init__(self, tokenizer: dict[str, Any], run: Callable[[bytes, bytes, int, int], bytes], batch: int = 16) -> None:
-        self.words = WordPiece(tokenizer)
+    name, clear = NAME, CLEAR
+
+    def __init__(self, vocab: list[tuple[str, float]], run: Callable[[bytes, bytes, int, int], bytes], batch: int = 16,
+                 known: dict[str, bytes] | None = None) -> None:
+        self.words = Pieces(vocab)
+        self.known = known or {}  # the shipped examples, worked out when the app was built
+        self.middles = centres()
         self.run = run
         self.batch = batch
 
+    @classmethod
+    def shipped(cls, words: str, known: str, run: Callable[[bytes, bytes, int, int], bytes]) -> PhoneModel:
+        """From the two files that app/build.py makes."""
+        return cls(json.loads(words), run, known={t: base64.b64decode(v) for t, v in json.loads(known).items()})
+
     def embed(self, texts: list[str]) -> list[bytes]:
+        new = [t for t in dict.fromkeys(texts) if t not in self.known]
+        made = dict(zip(new, self._work_out(new), strict=True))
+        return [made.get(t) or self.known[t] for t in texts]
+
+    def _work_out(self, texts: list[str]) -> list[bytes]:
         import numpy as np
 
-        ids = [self.words.encode(t) for t in texts]
+        ids = [self.words.encode(PREFIX + t) for t in texts]
         out = [b""] * len(texts)
         order = sorted(range(len(texts)), key=lambda n: len(ids[n]))
         for start in range(0, len(order), self.batch):
@@ -78,11 +99,9 @@ class PhoneModel:
                 given[row, : len(ids[n])] = ids[n]
                 mask[row, : len(ids[n])] = 1
             made = np.frombuffer(self.run(given.tobytes(), mask.tobytes(), len(part), wide), dtype=np.float32)
-            m = mask[..., None].astype(np.float32)
-            v = (made.reshape(len(part), wide, -1) * m).sum(1) / m.sum(1)
-            v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
-            for row, n in enumerate(part):
-                out[n] = v[row].astype(np.float32).tobytes()
+            middles = self.middles[[writing(texts[n]) for n in part]]
+            for n, vector in zip(part, settle(made.reshape(len(part), wide, -1), mask, middles), strict=True):
+                out[n] = vector
         return out
 
 
@@ -95,7 +114,8 @@ class App:
         self.api = Api(self.memory, {})
 
     def warm_up(self) -> None:
-        self.memory.index_missing()
+        while self.memory.index_missing():
+            pass
         if self.memory.mind:
             self.memory.mind.warm_up()
 

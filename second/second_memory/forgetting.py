@@ -11,11 +11,13 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from .extract import attribute_name
 from .memory import Item, Memory
 from .text import content_tokens, normalise, sentences, stem
 from .timeparse import MONTHS
+from .understand import Understanding
 
 Chat = Callable[[list[dict[str, str]]], str]
 
@@ -88,6 +90,7 @@ class Match:
 @dataclass
 class Plan:
     matches: list[Match] = field(default_factory=list)
+    maybe: list[Match] = field(default_factory=list)  # less sure; the owner has to pick these one by one
     scope: str = ""
     used_model: bool = False
 
@@ -108,7 +111,8 @@ _ORDINARY = re.compile(r"\b(?:I|we|he|she|they|always|never|often|sometimes|don'
 def is_forget_request(text: str) -> bool:
     """Does this message ask to erase something from memory?"""
     for s in sentences(_ORDINARY.sub(" ", normalise(text))):
-        if any(p.search(s) for p in _ASKS):
+        # Overlapping pieces, because the patterns get slow on a "sentence" of thousands of words.
+        if any(p.search(s, n, n + 600) for n in range(0, len(s), 300) for p in _ASKS):
             return True
     return False
 
@@ -149,16 +153,17 @@ def _topics(request: str) -> list[set[str]]:
 def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, share: float = 0.6) -> Plan:
     """Find the sentences a request is about. With ``chat``, a language model makes the final choice.
 
-    A request for a whole kind of information uses word lists only: the small model tried here picked too few or nearly all.
+    A request for a whole kind of information uses the learned areas and the word lists together. What is only possibly
+    part of it goes on a second list, ``maybe``, that nobody has to accept.
     """
     if not isinstance(request, str) or not request.strip():
         raise ValueError("say what to forget")
     items = [i for i in memory.items(space, limit=10**9) if i.kind != "fact"]
-    pool = [(i, s) for i in items for s in sentences(i.text)]
+    pool = [(i, s) for i in items for s in dict.fromkeys(sentences(i.text))]
     out = Plan(used_model=chat is not None)
     months = _months(request)
     # A month on its own means everything from then. With more words it is a detail of one memory.
-    if months and not {w for w in content_tokens(request) - _FRAME if not re.fullmatch(r"(?:19|20)\d\d", w)
+    if months and not {w for w in content_tokens(request) - _FRAME - _FILLING if not re.fullmatch(r"(?:19|20)\d\d", w)
                        and w not in {stem(m) for m, _ in months}}:
         out.scope = "mentions " + ", ".join(f"{m.title()} {y}" for m, y in months)
         for item, sentence in pool:
@@ -173,37 +178,92 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             return out
     group = _group(request)
     topic = _any_topic(request) if memory.mind else None
-    if memory.mind and topic and not group:
-        out.scope = f"about {topic}"
-        near = _about_topic(memory, pool, topic)
-    elif memory.mind and group:
+    foreign = memory.mind is not None and (bool(_OTHER_SCRIPT.search(request)) or len({*_ENGLISH.findall(request.lower())}) < 2)
+    maybe: list[tuple[Item, str]] = []
+    if memory.mind and not group and not months:
+        whole = memory.mind.judge("whole", request)
+        # In English a request for a whole kind has few words of its own. One with many names particular things.
+        if whole.yes and (foreign or not topic and whole.score >= 0.75 and len(content_tokens(request) - _FRAME) <= 4):
+            group = _nearest_area(memory.mind, request, 0.15 if foreign else 0.1)
+    if memory.mind and group:
         out.scope = f"about {group}"
         said = _statements(pool)
-        others = [words for name, words in _AREAS.items() if name != group]
-        about = memory.mind.about(_AREAS[group], others, [s for _, s in said])
+        sure = memory.mind.in_area(group, _seen(memory, space, said)) if said else []
         # The word list of a common area finds what the small model misses, and the model finds what no list names.
         known = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I)
-        near = [x for x, yes in zip(said, about, strict=True) if yes or known.search(x[1])]
+        near = [x for x, p in zip(said, sure, strict=True) if p >= _SURE or known.search(x[1])]
         near += _echoes(near, pool, known)
+        order = sorted((n for n, p in enumerate(sure) if _UNSURE <= p < _SURE), key=lambda n: -sure[n])
+        maybe = [said[n] for n in order]
+    elif memory.mind and topic and not foreign:
+        out.scope = f"about {topic}"
+        word = content_tokens(topic)
+        near = [x for x in _statements(pool) if word and word <= content_tokens(x[1])]
+        near += _echoes(near, pool, re.compile("|".join(rf"\b{re.escape(w)}\w*" for w in sorted(word)) or r"(?!)", re.I))
+        if near:
+            maybe = _in_meaning(memory, space, pool, topic)[1]
+        else:
+            near, maybe = _in_meaning(memory, space, pool, topic)
     elif group:
         out.scope = f"about {group}"
         pattern = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I)
         near = [x for x in _statements(pool) if pattern.search(x[1])]
         near += _echoes(near, pool, pattern)
     else:
-        near = _closest(pool, _topics(request), share, wide=chat is not None)
+        near = [] if foreign else _closest(pool, _topics(request), share, wide=chat is not None)
         out.scope = "says the same in similar words"
-        if chat is not None:
+        if chat is not None and not foreign:
             chosen = _choose(request, near, chat)
             if chosen is None:  # the owner still sees every sentence before anything is erased
                 out.used_model = False
                 chosen = _closest(pool, _topics(request), share, wide=False)
             near = chosen
-        if not near and memory.mind and (wanted := " ".join(sorted(set().union(*_topics(request))))):
-            # No sentence has these words. Offer what comes close in meaning: "food" finds "I don't eat meat".
-            out.scope, near = f"seems to be about {wanted}", _about_topic(memory, pool, wanted)
+        if memory.mind and not near and not out.used_model:
+            # No sentence has these words, or the request is in another language: go by meaning.
+            out.scope = "means something close to it"
+            near, maybe = _in_meaning(memory, space, pool, request)
+        elif memory.mind and near:
+            # Words cannot match across languages, so what is written in another script is offered by meaning.
+            clear, less = _in_meaning(memory, space, [x for x in pool if _OTHER_SCRIPT.search(x[1])], request)
+            maybe = clear + less
     out.matches = [Match(i.id, s, out.scope, i.text) for i, s in near]
+    taken = {(i.id, s) for i, s in near}
+    out.maybe = [Match(i.id, s, "may be about it too", i.text) for i, s in maybe if (i.id, s) not in taken][:MAX_MAYBE]
     return out
+
+
+MAX_MAYBE = 40
+_FILLING = frozenset(stem(w) for w in "ive id youve youd saved every each left".split())  # says nothing beside a month
+_SURE, _UNSURE = 0.1, 0.04  # shares from ``in_area``, chosen on the even BEMULA dialogues
+_ENGLISH = re.compile(r"\b(?:the|my|that|about|i|i'm|you|your|please|and|of|to|have|it|what|any|all|forget|erase|delete)\b")
+_OTHER_SCRIPT = re.compile(r"[^\W\d_a-zA-Z\u00c0-\u024f]")
+
+
+def _nearest_area(mind: Understanding, request: str, least: float) -> str | None:
+    names = list(_AREAS)
+    close = mind.answers_to(request, mind.vectors([_AREAS[n] for n in names]))
+    best = max(range(len(names)), key=lambda n: close[n])
+    return names[best] if close[best] >= least else None
+
+
+def _seen(memory: Memory, space: str, pool: list[tuple[Item, str]]) -> Any:
+    assert memory.mind is not None
+    np = memory.mind.np
+    seen = memory.sentence_vectors(space, [(i.id, s) for i, s in pool])
+    return np.frombuffer(b"".join(seen), np.float32).reshape(len(pool), -1)
+
+
+def _in_meaning(memory: Memory, space: str, pool: list[tuple[Item, str]], request: str
+                ) -> tuple[list[tuple[Item, str]], list[tuple[Item, str]]]:
+    """The sentences closest to a request in any language: those that clearly answer it, and those that may."""
+    if memory.mind is None or not pool:
+        return [], []
+    close = memory.mind.answers_to(request, _seen(memory, space, pool))
+    best = max(close)
+    order = sorted((n for n in range(len(pool)) if close[n] >= max(0.08, 0.4 * best)), key=lambda n: -close[n])
+    # A wrong tick is worse than one more tap, so only a clear match is ticked for the owner.
+    clear = [n for n in order if best >= 0.25 and close[n] >= best - 0.04]
+    return [pool[n] for n in clear], [pool[n] for n in order if n not in clear][:6]
 
 
 def _named_fact(memory: Memory, space: str, request: str) -> set[tuple[str, str]]:
@@ -263,24 +323,17 @@ def _any_topic(request: str) -> str | None:
     return None
 
 
-def _about_topic(memory: Memory, pool: list[tuple[Item, str]], topic: str) -> list[tuple[Item, str]]:
-    """Sentences about anything the owner can name. The word itself decides; a likeness alone must be a clear one."""
-    assert memory.mind
-    said = _statements(pool)
-    word = content_tokens(topic)
-    named = [bool(word) and word <= content_tokens(s) for _, s in said]
-    like = memory.mind.likeness(topic, [s for _, s in said])
-    # When the word is there, a likeness has to be clearer: "my brother" also sounds a little like "my sister".
-    floor = 0.45 if any(named) else 0.35
-    known = re.compile("|".join(rf"\b{re.escape(w)}\w*" for w in sorted(word)) or r"(?!)", re.I)
-    near = [x for x, has, much in zip(said, named, like, strict=True) if has or much >= floor]
-    return near + _echoes(near, pool, known)
-
-
 def _statements(pool: list[tuple[Item, str]]) -> list[tuple[Item, str]]:
     """What the owner said about themselves, not every sentence that contains a word."""
-    return [(i, s) for i, s in pool if i.origin == "user" and re.search(r"\b(?:I|my|we|our)\b|^\w+ ?\w*'s ", s, re.I)
-            and not s.rstrip().endswith("?")]
+    return [(i, s) for i, s in pool if i.origin == "user"
+            and (_OTHER_SCRIPT.search(s) or re.search(r"\b(?:I|my|we|our)\b|^\w{1,40} ?\w{0,40}'s ", s, re.I))
+            and (not s.rstrip().endswith("?") or _TOLD_FIRST.search(s))]
+
+
+# "I live in Pune now, so could you..." asks something, but it also says something.
+_TOLD_FIRST = re.compile(r"^(?:(?:since|because|as|given that|and|but|also|well|hi|ok|okay),? )*"
+                         r"(?:(?:I|we)\b|my \w+ \w+)"
+                         r"(?! (?:can|should|could|do|would|may|need to) (?:I|we))[^?]{6,}?[,;:.] ", re.I)
 
 
 def _echoes(chosen: list[tuple[Item, str]], pool: list[tuple[Item, str]], pattern: re.Pattern[str]) -> list[tuple[Item, str]]:

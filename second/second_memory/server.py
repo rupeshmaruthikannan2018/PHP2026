@@ -297,7 +297,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _json(self, status: int, value: Any) -> None:
-        self._send(status, json.dumps(value, ensure_ascii=False).encode(), "application/json")
+        # Half a character, which JSON allows, has no place in UTF-8.
+        self._send(status, json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"), "application/json")
 
     def _refuse(self, status: int, message: str) -> None:
         self.close_connection = True  # the body may be unread
