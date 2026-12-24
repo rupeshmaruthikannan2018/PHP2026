@@ -20,6 +20,7 @@ def make_lesson(run: Run, proof: Proof) -> dict:
         "run_id": run.id, "agent": run.agent, "step": proof.step, "reason": run.reason,
         "prefix": replace(run, steps=run.steps[:proof.step + 1]).to_dict(),
         "good": proof.fix, "bad": run.steps[proof.step].response,
+        "repaired": proof.repaired,
         "evidence": {"fixed": [proof.fixed_passes, proof.fixed_runs],
                      "kept": [proof.kept_passes, proof.kept_runs],
                      "p_value": proof.p_value, "found_by": proof.found_by},
@@ -40,18 +41,21 @@ def run_lesson(lesson: dict, harness: Harness, model, samples: int = 10, workers
             "low": low, "high": high, "repeated_mistake": repeated}
 
 
-FORMATS = ("dpo", "sft", "openai-dpo")
+FORMATS = ("repaired", "dpo", "sft", "openai-dpo")
 
 
-def training_rows(lessons: list[dict], fmt: str = "dpo") -> list[dict]:
-    """``dpo``: prompt/chosen/rejected messages, as TRL reads them.
+def training_rows(lessons: list[dict], fmt: str = "repaired") -> list[dict]:
+    """``repaired``: the whole run as it went once the decision was fixed.
+    ``dpo``: prompt/chosen/rejected messages, as TRL reads them.
     ``sft``: the conversation ending in the good decision.
     ``openai-dpo``: OpenAI's preference fine-tuning layout.
     """
     rows = []
     for lesson in lessons:
         at = lesson["prefix"]["steps"][lesson["step"]]
-        if fmt == "dpo":
+        if fmt == "repaired":
+            rows.append({"messages": lesson["repaired"], "tools": at["tools"]})
+        elif fmt == "dpo":
             rows.append({"prompt": at["messages"], "chosen": [lesson["good"]], "rejected": [lesson["bad"]],
                          "tools": at["tools"]})
         elif fmt == "sft":

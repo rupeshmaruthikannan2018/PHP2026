@@ -220,7 +220,7 @@ function evidence(r, p) {
   const who = {agent: "The agent found this itself in another attempt.", helper: "A helper model suggested this.", person: "A person suggested this."}[p.found_by];
   return [el("dl", {class: "swap"},
       el("dt", {}, `Step ${p.step + 1} was`), el("dd", {class: "mono"}, r.steps[p.step].does),
-      el("dt", {}, "Should be"), el("dd", {class: "mono"}, p.does)),
+      el("dt", {}, "What works"), el("dd", {class: "mono"}, p.does)),
     el("div", {class: "arms"}, arm("With the change", p.fixed_passes, p.fixed_runs, "mend"), arm("Without it", p.kept_passes, p.kept_runs, "")),
     el("p", {class: "muted"}, `${who} Everything else in the two groups is the same.`)];
 }
@@ -270,20 +270,20 @@ async function showLessons() {
   const rows = await get("/api/lessons"), main = el("main"), msg = el("div"), marks = {};
   $("#view").replaceChildren(main);
   main.append(el("h2", {}, rows.length ? many(rows.length, "proven failure") + " to learn from" : "Nothing saved yet"),
-    el("p", {class: "muted"}, "Only causes that replay confirmed can be saved here. Each one is a test that puts the agent back in front of the decision it got wrong, and a training example with the better decision beside the bad one."));
+    el("p", {class: "muted"}, "Only causes that replay confirmed can be saved here. Each one is a test that puts the agent back in front of the decision it got wrong, and a training example: the whole run repaired, or the better decision beside the bad one."));
   if (!rows.length) return;
   const save = fmt => el("button", {onclick: () => {
     if (!DATA) return location.assign("/api/export?format=" + fmt);
     const a = el("a", {href: URL.createObjectURL(new Blob([DATA.exports[fmt]])), download: `faultline-${fmt}.jsonl`}); a.click();
-  }}, {dpo: "Download pairs (DPO)", sft: "Download examples (SFT)", "openai-dpo": "Download for OpenAI"}[fmt]);
+  }}, {repaired: "Download repaired runs", dpo: "Download pairs (DPO)", sft: "Download examples (SFT)", "openai-dpo": "Download for OpenAI"}[fmt]);
   main.append(el("div", {class: "row"}, state.summary.can_replay && el("button", {class: "main", onclick: e =>
     act(e.target, msg, "Running every test 10 times…", () => job("/api/lessons/test"), out => {
       out.forEach(o => marks[o.run_id + o.step].textContent = `Now ${o.passes} of ${o.samples} succeed. The old mistake came back ${many(o.repeated_mistake, "time")}.`);
       const ok = out.filter(o => o.passes / o.samples >= .8).length;
       msg.replaceChildren(say(`${ok} of ${out.length} tests pass.`, ok < out.length));
-    })}, "Run all tests"), save("dpo"), save("sft"), save("openai-dpo")), msg,
+    })}, "Run all tests"), save("repaired"), save("dpo"), save("sft"), save("openai-dpo")), msg,
     ...rows.map(l => el("article", {class: "lesson"},
-      el("dl", {class: "swap"}, el("dt", {}, `Step ${l.step + 1} was`), el("dd", {class: "mono"}, l.bad), el("dt", {}, "Should be"), el("dd", {class: "mono"}, l.good)),
+      el("dl", {class: "swap"}, el("dt", {}, `Step ${l.step + 1} was`), el("dd", {class: "mono"}, l.bad), el("dt", {}, "What works"), el("dd", {class: "mono"}, l.good)),
       el("p", {class: "muted"}, `${l.evidence.fixed[0]} of ${l.evidence.fixed[1]} succeed with the change, ${l.evidence.kept[0]} of ${l.evidence.kept[1]} without it. The run failed because ${l.reason}.`),
       marks[l.run_id + l.step] = el("p", {}))));
 }

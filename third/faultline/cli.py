@@ -202,7 +202,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--need", type=float, default=0.8, help="share of attempts that must succeed")
 
     p = add("export", cmd_export, "write training examples or test files")
-    p.add_argument("--format", choices=lessons_mod.FORMATS, default="dpo")
+    p.add_argument("--format", choices=lessons_mod.FORMATS, default="repaired")
     p.add_argument("--out")
     p.add_argument("--tests", metavar="FOLDER", help="write regression tests here instead")
 

@@ -63,6 +63,7 @@ class Proof:
     p_value: float
     confirmed: bool
     found_by: str = "agent"
+    repaired: list[dict] = field(default_factory=list)  # the whole conversation of a run the fix saved
 
     @property
     def gain(self) -> float:
@@ -150,16 +151,20 @@ def _confirm(prober: Prober, step: int, fix: dict, alpha: float, found_by: str) 
     """
     settings = prober.settings
     a = b = n = 0
+    repaired: list[dict] = []
     for extra in (settings.confirm, settings.confirm_more):
         if not extra:
             break
         fixed, kept = prober.batch([(step, fix, extra), (step + 1, None, extra)])
         a, b, n = a + _passes(fixed), b + _passes(kept), n + extra
+        saved = next((r for r in fixed if r.passed), None)
+        if saved and not repaired:
+            repaired = saved.steps[-1].messages + [saved.steps[-1].response]
         p, gain = fisher_greater(a, n, b, n), (a - b) / n
         good = p <= alpha / 2 and gain >= settings.min_effect
         if good or gain < settings.min_effect / 2:
             break
-    return Proof(step, fix, a, n, b, n, p, good, found_by)
+    return Proof(step, fix, a, n, b, n, p, good, found_by, repaired)
 
 
 def _search(prober: Prober, length: int) -> dict[int, list[Run]]:

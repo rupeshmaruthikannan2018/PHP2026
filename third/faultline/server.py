@@ -38,6 +38,7 @@ def run_view(store: Store, run_id: str) -> dict | None:
         view["diagnosis"] = diagnosis.to_dict()
         for shown, proof in zip(view["diagnosis"]["proofs"], diagnosis.proofs):
             shown["does"] = describe(proof.fix)
+            del shown["repaired"]
     return view
 
 
@@ -185,8 +186,8 @@ def make_handler(app: App):
                 return self._send(200 if job else 404, job or {"error": "no such job"})
             if parts == ["api", "lessons"]:
                 return self._send(200, lessons_view(app.store))
-            if parts == ["api", "export"] and query.get("format", "dpo") in FORMATS:
-                fmt = query.get("format", "dpo")
+            if parts == ["api", "export"] and query.get("format", "repaired") in FORMATS:
+                fmt = query.get("format", "repaired")
                 return self._send(200, to_jsonl(training_rows(app.store.lessons(), fmt)),
                                   "application/x-ndjson", f"faultline-{fmt}.jsonl")
             self._send(404, {"error": "not found"})

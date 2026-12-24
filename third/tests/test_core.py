@@ -189,6 +189,8 @@ def test_only_proven_fixes_become_lessons(tmp_path):
     assert row["prompt"] == run.steps[4].messages
     assert action_key(row["rejected"][0]) == action_key(run.steps[4].response)
     assert action_key(row["chosen"][0]) != action_key(row["rejected"][0])
+    repaired = training_rows([lesson], "repaired")[0]["messages"]
+    assert repaired[:len(row["prompt"])] == row["prompt"] and "wrong" not in json.dumps(repaired)
     for fmt in ("sft", "openai-dpo"):
         assert json.loads(to_jsonl(training_rows([lesson], fmt)))
     unproven = Proof(4, move("right", 4), 5, 12, 4, 12, 0.5, False)

@@ -143,7 +143,7 @@ def cmd_diagnose(args, model, store):
 
 
 def cmd_score(args, model, store):
-    runs = spread(lambda i: record(harness, make_task(i), model, seed=i), range(UNSEEN, UNSEEN + args.count), 64)
+    runs = spread(lambda i: record(harness, make_task(i), model, seed=i), range(UNSEEN + args.start, UNSEEN + args.start + args.count), 64)
     good = sum(r.passed for r in runs)
     return {"tickets": len(runs), "passed": good, "interval": wilson(good, len(runs)),
             "each": [int(r.passed) for r in runs]}
@@ -158,6 +158,8 @@ def cmd_export(args, model, store):
         last = store.get(row["id"]).steps[-1]
         rows.append({"messages": last.messages + [last.response], "learn": "every decision"})
     (folder / "own_wins.jsonl").write_text(to_jsonl(rows))
+    repaired = [{**row, "learn": "every decision"} for row in training_rows(lessons, "repaired")]
+    (folder / "wins_and_repaired.jsonl").write_text(to_jsonl(rows + repaired))
     return {"pairs": len(lessons), "own_win_rows": len(rows)}
 
 
