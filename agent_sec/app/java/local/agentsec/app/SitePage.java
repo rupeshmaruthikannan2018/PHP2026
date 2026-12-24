@@ -30,6 +30,7 @@ final class SitePage extends WebView {
     private final MainActivity app;
     private volatile long loading; // when the current page load began, or 0
     private volatile boolean blocked; // the last page load was a write that was not allowed
+    volatile boolean posted; // the page is the answer to a form, so its address may not open by itself
     private int calls;
 
     SitePage(MainActivity app) {
@@ -124,6 +125,7 @@ final class SitePage extends WebView {
             WebResourceResponse no = app.guard.check(request);
             if (request.isForMainFrame()) {
                 blocked = no != null;
+                posted = !request.getMethod().equalsIgnoreCase("GET");
                 loading = System.currentTimeMillis();
             }
             return no;

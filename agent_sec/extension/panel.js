@@ -135,7 +135,7 @@
         break;
       case "started":
         if (m.request) $("asked").textContent = $("request").value = m.request; // without any password
-        addStep(`Started in ${m.driver.match(/browser=(\S+)/)?.[1] || "the browser"}`, "", "look"); break;
+        addStep(`Started in ${app ? "this app" : m.driver.match(/browser=(\S+)/)?.[1] || "the browser"}`, "", "look"); break;
       case "note": if (/failed/.test(m.text)) addStep("That browser did not start", m.text, "blocked"); break;
       case "step": step(m.entry); break;
       case "confirm": ask(m); break;

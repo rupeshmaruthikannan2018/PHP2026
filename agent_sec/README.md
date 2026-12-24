@@ -171,6 +171,7 @@ so a real portal is never sent your log.
 python -m pytest tests                 # code, attacks, and full runs in each installed browser
 node tests/extension_e2e.cjs           # the real extension in Chromium (needs the playwright package)
 python app/build.py --web && node tests/app_e2e.cjs   # the app's agent and panel at phone size, with the Android part imitated
+                                       # AGENTSEC_TEST_LIVE=1 adds more tasks with the real model
 python tests/redteam.py 4              # a planner that is fully taken over, with a user who approves everything
 python tests/live_attacks.py 12        # attacks planted in pages, with the real model (add "bare" to turn both text filters off)
 python tests/live_shop.py              # the real model on the practice shop (needs NVIDIA_API_KEY)

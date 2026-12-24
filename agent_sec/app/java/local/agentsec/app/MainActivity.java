@@ -197,9 +197,14 @@ public final class MainActivity extends Activity {
                 if (!busy()) download(url, agent, disposition, mime);
             }
         });
-        // Later pages go on top, so that a check on the site can be watched too.
         pages.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         tabs.put(id, page);
+        return page;
+    }
+
+    /** The person sees the page that is being used, above all the one that an approval is about. */
+    private SitePage front(SitePage page) {
+        if (pages.getChildAt(pages.getChildCount() - 1) != page) page.bringToFront();
         return page;
     }
 
@@ -258,7 +263,7 @@ public final class MainActivity extends Activity {
         String url = page.getUrl();
         if (page != site || url == null) return;
         if (!address.hasFocus()) address.setText(url);
-        if (url.startsWith("http")) getPreferences(MODE_PRIVATE).edit().putString("last", url).apply();
+        if (url.startsWith("http") && !page.posted) getPreferences(MODE_PRIVATE).edit().putString("last", url).apply();
     }
 
     private void back() {
@@ -411,14 +416,17 @@ public final class MainActivity extends Activity {
         } else if (method.equals("close_tab")) closeTab(p.getInt("tab"));
         else if (method.equals("navigate")) {
             if (guard.outside(Uri.parse(p.getString("url")))) throw new IllegalStateException("that address is outside the website");
-            tab(p).open(p.getString("url"));
+            front(tab(p)).open(p.getString("url"));
         } else if (method.equals("writes")) guard.open = guard.on && p.getBoolean("allowed");
         else if (method.equals("release")) {
             for (int i = tabs.size() - 1; i >= 0; i--) closeTab(tabs.keyAt(i));
             guard.on = guard.open = false;
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else if (method.equals("call")) {
-            tab(p).command(p.getJSONObject("command"), new SitePage.Reply() {
+            JSONObject command = p.getJSONObject("command");
+            SitePage page = tab(p);
+            if (!"ready".equals(command.optString("cmd"))) front(page);
+            page.command(command, new SitePage.Reply() {
                 @Override public void done(String error, Object result) {
                     answer(id, error, result);
                 }
