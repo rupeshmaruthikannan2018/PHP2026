@@ -352,9 +352,15 @@ class Provider:
 
     # --- For the independent auditor, who works on the provider's premises
 
-    def open_steps(self, keys):
-        """Hand over what is needed to redo these steps. The records are already de-identified."""
+    def open_steps(self, keys, head, bits):
+        """Hand over what is needed to redo these steps. The records are already de-identified.
+
+        `eligible` leaves out people who have withdrawn, even if their record is not yet sealed.
+        They were rightly skipped by any batch that ran after they withdrew.
+        """
+        self._check_head(head, bits)
         data = self._load()
+        eligible = self._allowed(np.flatnonzero(~data["holdout"]), bits, "federated")
         rows = self.store.all("vault")
         units, steps = {}, {}
         for key in keys:
@@ -369,7 +375,7 @@ class Provider:
         shared = {o["id"]: self.mask.shared(o["maskKey"]).hex()
                   for o in self.contract["providers"] if o["id"] != self.name}
         return {"steps": steps, "units": units, "noiseKey": self._noise.hex(), "pairs": shared,
-                "eligible": [u for u, held in zip(data["units"], data["holdout"]) if not held]}
+                "eligible": [data["units"][i] for i in eligible]}
 
     # --- Revocation
 

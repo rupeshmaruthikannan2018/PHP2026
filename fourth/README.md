@@ -92,7 +92,7 @@ Two choices to know about:
 Software alone cannot close these:
 
 - **A provider and the auditor working together** could still certify a false step. The auditor must
-  be independent. A provider's own staff can also read its data, which only secure hardware prevents.
+  be independent. A provider that never declares a record can also leave that person out. A provider's own staff can also read its data, which only secure hardware prevents.
 - **Truth at the source.** The program proves what was recorded. It cannot tell whether the person
   who ticked the box was really that person, or whether a hospital entered the right value. A real
   service needs a login or e-signature. In the demo all people and consents are invented.

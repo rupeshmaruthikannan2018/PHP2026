@@ -76,7 +76,7 @@ None of the pieces is new alone. In the projects we could read, we did not find 
    the usual privacy guarantee for whoever reads them. We report both numbers.
 6. **A receipt for each person** shows their own batches and names nobody else.
 7. **An auditor redoes every step without seeing names.** It opens the committed noise and masks, so a
-   made-up update, an added person or a quietly dropped one blocks the release. This does the job of a
+   made-up update or an added person blocks the release. This does the job of a
    zero-knowledge proof at a small fraction of the cost, but needs an independent auditor.
 
 ## Who it helps

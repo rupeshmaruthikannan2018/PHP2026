@@ -2,6 +2,9 @@ name: ConsentTrace (fourth)
 on:
   push:
     paths: ["fourth/**", ".github/workflows/fourth.yml"]
+concurrency:
+  group: fourth-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

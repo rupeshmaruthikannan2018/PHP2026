@@ -53,10 +53,11 @@ class Auditor:
             out.setdefault(r["provider"], {}).update(r["correct"])
         return out
 
-    def inspect(self, contract, entries, payloads, weights):
+    def inspect(self, contract, entries, payloads, weights, head, bits):
         """Check the steps in `entries` that have not been checked. Returns the problems.
 
         `payloads` maps an entry index to its masked updates, `weights` to its input weights.
+        `head` and `bits` are the current withdrawal list, which each provider checks itself.
         """
         if contract_hash(contract) != self.store.get("meta", "contract"):
             raise ValueError("this is not the contract the auditor signed")
@@ -66,7 +67,7 @@ class Auditor:
             for r in e["receipts"]:
                 if done.get(r["provider"], {}).get(step_key(e)) != r["update"]:
                     todo.setdefault(r["provider"], []).append((e, r))
-        opened = {n: self.reach(n, keys[n]).open_steps([step_key(e) for e, _ in work])
+        opened = {n: self.reach(n, keys[n]).open_steps([step_key(e) for e, _ in work], head, bits)
                   for n, work in todo.items()}
         problems = []
         for name, work in todo.items():

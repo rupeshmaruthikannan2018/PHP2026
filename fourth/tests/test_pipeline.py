@@ -193,6 +193,18 @@ def test_revocation_during_a_batch_discards_it(make_run):
     assert audit(run).ok
 
 
+def test_auditor_accepts_that_people_who_left_midway_were_skipped(make_run):
+    run = make_run(train=False)
+    co, first = run.coordinator, run.providers[0]
+    co._round(0, 1)
+    data = first._load()
+    unused = [u for i, u in enumerate(data["units"])
+              if data["shard"][i] == 0 and not data["holdout"][i] and not first.batches_of(u)]
+    run.manager.revoke([first._artefacts[u]["consentId"] for u in unused])
+    co.train()
+    assert co._inspect([e for e in co.log if e["type"] == "Round"]) == []
+
+
 def test_stale_and_rolled_back_lists_are_refused(make_run):
     run = make_run(train=False)
     old = run.manager.latest()

@@ -247,7 +247,7 @@ class Coordinator:
         weights = {str(e["index"]): self.weights(e["shard"], e["round"] - 1)
                    for e in entries if e["type"] == "Round"}
         try:
-            return self.auditor.inspect(self.contract, entries, payloads, weights)
+            return self.auditor.inspect(self.contract, entries, payloads, weights, *self._fresh_head())
         except Offline as error:
             raise TrainingError(f"{error}, and nothing is released without an inspection") from error
 
