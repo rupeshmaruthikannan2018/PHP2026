@@ -114,6 +114,10 @@ label.f small{font-weight:400}
 .sw{appearance:none;width:52px!important;height:30px!important;border-radius:99px;background:light-dark(#8b9a97,#4a5b57);position:relative;cursor:pointer;margin:0!important}
 .sw::after{content:"";position:absolute;inset:3px auto 3px 3px;width:24px;border-radius:50%;background:#fff}
 .sw:checked{background:#0f7d71}.sw:checked::after{inset-inline-start:25px}
+.awake{display:flex;gap:10px;margin-top:20px}.awake small{color:#d3ebe6}
+.pair-in{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;align-items:center;margin-top:8px}#qr{display:block;width:100%;max-width:260px;border-radius:12px}
+.steps{list-style:decimal;padding-inline-start:20px;display:grid;gap:8px}
+.far #tab-settings{display:none}
 .stack{display:grid;gap:18px;padding:8px 0 16px;max-width:640px}
 #toast{position:fixed;inset:auto 16px calc(20px + env(safe-area-inset-bottom)) 16px;max-width:520px;width:fit-content;margin:auto;background:var(--ink);color:var(--bg);padding:13px 18px;border-radius:12px;z-index:5}
 #locked{padding:12vh 0;max-width:34em}
@@ -130,7 +134,7 @@ body:not(.popup) main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #toast{bottom:calc(80px + env(safe-area-inset-bottom))}
 #search{width:100%}#filters{margin-inline:-8px;width:calc(100% + 16px)}#filters button{padding:0 9px;flex:1 1 auto;font-size:15px}.bar h2{width:100%}
 .ask .acts button{flex:1 1 40%;padding:0 10px}
-form.line{grid-template-columns:1fr}.more{padding-inline-start:4px}
+.pair-in{grid-template-columns:1fr}form.line{grid-template-columns:1fr}.more{padding-inline-start:4px}
 .nums{display:grid;grid-template-columns:repeat(3,auto);gap:12px;justify-content:space-between}.nums span{font-size:14px;line-height:1.25;display:block}.nums b{font-size:27px}
 }
 @media(prefers-reduced-motion:no-preference){#now{transition:background .2s}}

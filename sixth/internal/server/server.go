@@ -57,6 +57,7 @@ type Server struct {
 	nextV   int
 	opened  time.Time
 	http    *http.Client
+	phone   phoneState
 }
 
 func random(n int) string {
@@ -112,6 +113,14 @@ func Run(ctx context.Context, dir string, port int, ready func(Info)) error {
 	defer os.Remove(filepath.Join(dir, "daemon.json"))
 	e.OnCard(s.popup)
 	e.OwnPort(s.Info.Port)
+	s.loadPhones()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.phone.srv != nil {
+			_ = s.phone.srv.Close()
+		}
+	}()
 
 	h := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -216,22 +225,25 @@ func done(w http.ResponseWriter, err error) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+var static = func() http.Handler { f, _ := fs.Sub(ui, "ui"); return http.FileServerFS(f) }()
+
+// page serves the dashboard's own files, which hold nothing private.
+func page(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" && r.Method != "HEAD" {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	static.ServeHTTP(w, r)
+}
+
 func (s *Server) routes() http.Handler {
 	m := http.NewServeMux()
-	files, _ := fs.Sub(ui, "ui")
-	static := http.FileServerFS(files)
-	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" && r.Method != "HEAD" {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cache-Control", "no-store")
-		static.ServeHTTP(w, r)
-	})
+	m.HandleFunc("/", page)
 	a := func(p string, f http.HandlerFunc) { m.HandleFunc(p, s.authed(f)) }
 	m.HandleFunc("POST /api/login", s.login)
 	a("GET /api/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
@@ -288,6 +300,7 @@ func (s *Server) routes() http.Handler {
 			done(w, s.E.SetConfig(c))
 		}
 	})
+	s.phoneAPI(a)
 	a("GET /api/apps", s.apps)
 	a("POST /api/apps", s.guard)
 	a("POST /api/upstream", func(w http.ResponseWriter, r *http.Request) {
@@ -386,10 +399,16 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	state, ch, cancel := s.E.Subscribe()
 	defer cancel()
+	far := r.Context().Value(phoneKey{}) != nil
+	if far {
+		state = forPhone(state)
+	}
 	s.mu.Lock()
 	s.nextV++
 	id := s.nextV
-	s.viewers[id] = true
+	if !far { // a phone does not keep the window on the computer from opening
+		s.viewers[id] = true
+	}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.viewers, id); s.mu.Unlock() }()
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -400,7 +419,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		f.Flush()
 		return err == nil
 	}
-	if !send(map[string]any{"kind": "state", "viewer": id, "data": state}) {
+	if !send(map[string]any{"kind": "state", "viewer": id, "phone": far, "data": state}) {
 		return
 	}
 	t := time.NewTicker(15 * time.Second)
@@ -408,6 +427,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case n := <-ch:
+			if far && n.Kind == "config" {
+				continue
+			}
 			if !send(n) {
 				return
 			}

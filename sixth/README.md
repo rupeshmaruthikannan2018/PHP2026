@@ -8,7 +8,7 @@ Checkpost sits between your AI apps (Claude Desktop, Claude Code, Cursor, VS Cod
 > The copied text was disguised with an encoding. Decoded, it starts: "The merger with Halvorsen Shipping…"
 > **Block / Redact / Allow once**
 
-It is one program with no outside libraries. Nothing leaves your computer unless you connect a language model that runs elsewhere.
+It is one program with no outside libraries. Nothing leaves your computer unless you connect a phone, or a language model that runs elsewhere.
 
 ## Start
 
@@ -21,6 +21,8 @@ go build -o checkpost ./cmd/checkpost     (Go 1.27 or newer; for Windows: GOOS=w
 ```
 
 You can also do this without a terminal: the dashboard's Servers page lists the AI apps it found, with a Guard button for each. Remote servers and your own rules are added there too.
+
+**On your phone.** Turn on "Answer from my phone" in Settings and scan the code. The phone must be on the same Wi-Fi and the page must stay open: there is no push message when it is closed. A phone can see the activity, answer questions and stop servers, but not change settings, rules or apps. It uses its own encrypted port (7817) and its own token, both off until you turn them on. The certificate is made on your computer, so the phone warns once. Pair on a network you trust, because someone who controls the Wi-Fi at that moment could pose as your computer.
 
 Keep the program in a fixed place before `install`, because the apps' settings point to it. Restart the AI app afterwards. Each changed settings file is copied first, and only the guarded lines are edited. Remote servers with no fixed key in their settings are left alone unless you add `--remote`. `checkpost add NAME URL` guards one by hand, and prints the local address for your app. One that signs in through the browser can be wrapped with `mcp-remote` as a local command.
 
@@ -67,7 +69,7 @@ Read these with care. The weights that combine the signals were fitted without t
 
 **Real servers.** `tests/e2e.py` runs the official MCP SDK through the guard against the filesystem, git, time, SQLite, memory and "everything" servers and a set of hostile ones, over stdio, Streamable HTTP (2025-11-25 and 2026-07-28) and the older HTTP+SSE. Claude Code connects through it as well.
 
-**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 33 checks on wide, phone and pop-up sizes.
+**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 54 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one).
 
 **Speed**, on a busy 4-core machine: a call with a 500-character answer takes about 2 ms longer, 5,000 characters 8 ms, 100,000 characters 126 ms (medians). 40 servers called at the same time passed 657 calls per second, with 47 MB of memory after 3,500 calls.
 

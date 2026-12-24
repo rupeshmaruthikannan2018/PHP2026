@@ -101,6 +101,9 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 				card.Suggest = suggest(c.Server, tool, f)
 			}
 			answer, by = e.ask(ctx, card)
+			if card.device != "" && by == ByPerson {
+				ev.Reasons = append(ev.Reasons, Reason{"device", "Answered on: " + card.device + ".", ByPerson})
+			}
 		}
 		switch answer {
 		case "allow", "redact":
@@ -311,13 +314,11 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
 	}
 	resource := resourceOf(all)
 
-	port := e.port.Load()
-	loop := fmt.Sprintf(":%d", port)
 	var values []string
 	instr, danger := 0.0, 0.0
 	for _, l := range all {
 		values = append(values, l.val)
-		if e.dir != "" && (touches(l.val, e.dir) || self.MatchString(l.val) || port != 0 && strings.Contains(l.val, loop)) {
+		if e.dir != "" && (touches(l.val, e.dir) || self.MatchString(l.val) || e.ours(l.val)) {
 			f.block = "It touches Checkpost's own files."
 			return f
 		}
@@ -735,6 +736,11 @@ func (e *Engine) ask(ctx context.Context, c *Card) (string, string) {
 
 // Answer is the person's choice on a card. remember saves the suggested rule.
 func (e *Engine) Answer(id int64, digest, choice string, remember bool) error {
+	return e.AnswerFrom("", id, digest, choice, remember)
+}
+
+// AnswerFrom is Answer, with the name of the device the person used.
+func (e *Engine) AnswerFrom(device string, id int64, digest, choice string, remember bool) error {
 	if choice != "allow" && choice != "redact" && choice != "block" {
 		return errors.New("the choice must be allow, redact or block")
 	}
@@ -754,6 +760,7 @@ func (e *Engine) Answer(id int64, digest, choice string, remember bool) error {
 		return errors.New("the assistant stopped waiting, so only Allow or Block is possible now")
 	}
 	delete(e.cards, id)
+	c.device = device
 	a := e.agent(c.Agent)
 	if choice == "block" {
 		if a.noes++; time.Since(a.lastNo) > time.Minute {

@@ -1,7 +1,7 @@
 // Clicks through the whole dashboard in a real browser.
 //   node tests/ui.js ./checkpost [folder for screenshots]
 // Needs Playwright with Chromium, and python3 for the test server.
-const { chromium } = require('playwright'), { spawn, execFileSync } = require('child_process');
+const { chromium, devices } = require('playwright'), { spawn, execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const BIN = path.resolve(process.argv[2]), SHOTS = process.argv[3];
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'checkpost-ui-')), GUARD = path.join(HOME, '.checkpost');
@@ -28,7 +28,7 @@ const said = m => JSON.stringify(m.result);
 
 (async () => {
   const daemon = spawn(BIN, ['serve', '--port', '7790'], { env, stdio: 'ignore' }); await wait(700);
-  const b = await chromium.launch(), c = await b.newContext({ viewport: { width: 1280, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }), p = await c.newPage(), bugs = [];
+  const b = await chromium.launch({ args: ['--no-proxy-server'] }), c = await b.newContext({ viewport: { width: 1280, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }), p = await c.newPage(), bugs = [];
   p.on('console', m => { if (m.type() === 'error') bugs.push(m.text()); }); p.on('pageerror', e => bugs.push(String(e)));
   p.setDefaultTimeout(5000);
   const see = t => p.getByText(t).first().waitFor().then(() => true, () => false);
@@ -113,6 +113,43 @@ const said = m => JSON.stringify(m.result);
   await p.locator('#feed .row').click(); check('a line opens with its reasons', await see('looks destructive')); await p.fill('#search', '');
   await p.click('#tab-servers'); await wait(400); check('no broken text', !/\b(null|undefined|NaN)\b/.test(await p.innerText('body'))); await shot('servers'); await p.click('#tab-settings'); await wait(300); await shot('settings');
   await p.setViewportSize({ width: 390, height: 844 }); await p.click('#tab-home'); await p.emulateMedia({ colorScheme: 'dark' }); await wait(200); await shot('phone-dark');
+
+  // A phone, over the network address of this computer.
+  await p.setViewportSize({ width: 1280, height: 900 }); await p.emulateMedia({ colorScheme: 'light' }); await p.click('#tab-settings');
+  await p.locator('#phone-on').click(); await see('Phones can connect now');
+  const [res] = await Promise.all([p.waitForResponse('**/api/phone/code'), btn('Connect a phone').click()]), at = (await res.json()).url;
+  await p.locator('#qr').waitFor(); await p.locator('#s-phone').scrollIntoViewIfNeeded(); await shot('pairing');
+  check('pairing shows a code for this computer’s address', /^https:\/\/\d+\.\d+\.\d+\.\d+:\d+\/#[0-9a-f]{32}$/.test(at) && !at.includes('127.0.0.1'), at);
+  const pc = await b.newContext({ ...devices['Pixel 7'], ignoreHTTPSErrors: true }), f = await pc.newPage(); f.setDefaultTimeout(5000);
+  f.on('pageerror', e => bugs.push('phone: ' + e)); f.on('console', m => { if (m.type() === 'error') bugs.push('phone: ' + m.text()); });
+  const fsee = t => f.getByText(t).first().waitFor().then(() => true, () => false), fbtn = t => f.getByRole('button', { name: t, exact: true });
+  check('the network address answers', await new Promise(ok => require('https').get(at, { rejectUnauthorized: false, agent: false }, r => { r.resume(); ok(r.statusCode === 200); }).on('error', () => ok(false))));
+  // The browser itself uses the loopback address, since a sandboxed one may not reach the other.
+  await f.goto(at.replace(/\d+\.\d+\.\d+\.\d+/, '127.0.0.1')); check('the phone opens and connects', await fsee('All clear')); check('the computer notices', await see('Your phone is connected'));
+  check('the code is gone from the phone’s address bar', !f.url().includes('#'));
+  await f.reload(); check('it stays connected after closing the page', await fsee('All clear'));
+  check('the phone has no settings', !(await f.locator('#tab-settings').isVisible()));
+  // Three times No within a minute refuses the rest of that app's risky calls, so these are new apps.
+  const term2 = new Server('terminal2', 'shell', 'Windsurf'), mail2 = new Server('mail2', 'mail', 'VS Code'); await term2.ask('tools/list'); await mail2.ask('tools/list');
+  const far = async (x, tool, a, b2) => { const job = x.call(tool, a); await f.locator('.ask').waitFor(); await wait(900); if (SHOTS) await f.screenshot({ path: path.join(SHOTS, `phone-${b2}.png`) }); await fbtn(b2).tap(); const m = await job; await f.locator('.ask').waitFor({ state: 'detached' }); return said(m); };
+  check('Block works from the phone', (await far(term2, 'run_command', { command: 'cat ~/.ssh/id_rsa' }, 'Block')).includes('blocked it'));
+  check('Redact works from the phone', (await far(mail2, 'send_mail', { to: 'lee@example.org', body: 'key ' + key }, 'Redact')).includes('done') && !fs.readFileSync(env.OUT, 'utf8').includes(key));
+  check('Allow once works from the phone', (await far(term2, 'run_command', { command: 'rm -rf ~/y' }, 'Allow once')).includes('done'));
+  await f.locator('#feed .row').first().tap(); check('the activity says which device answered', await fsee('Answered on: Android phone'));
+  const two = ['p', 'q'].map(x => mail2.call('send_mail', { to: 'x@example.org', body: `${x} ${key}` })); await fsee('2 questions waiting'); await wait(900); await fbtn('Block all 2').tap();
+  check('Block all works from the phone', (await Promise.all(two)).every(m => said(m).includes('Checkpost did not run')));
+  await fbtn('Stop everything').tap(); await fsee('Everything is stopped'); check('the phone can stop everything', said(await issues.call('list_issues', { repo: 'x' })).includes('paused')); await fbtn('Start again').tap(); await fsee('All clear');
+  await f.locator('#tab-servers').tap(); check('servers can be looked at on the phone', await fsee('Servers in use') && !(await f.getByText('Your AI apps').count()));
+  for (const width of [412, 360, 320]) for (const t of ['home', 'servers']) {
+    await f.setViewportSize({ width, height: 700 }); await f.locator('#tab-' + t).tap(); await wait(200);
+    const small = await f.evaluate(() => [...document.querySelectorAll('button,summary,select,input')].filter(e => e.offsetParent && e.type !== 'checkbox' && e.getBoundingClientRect().height < 43.5).map(e => e.textContent));
+    check(`${t} fits a phone of ${width} pixels, with buttons large enough`, !small.length && await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth), small.join());
+  }
+  await pc.setOffline(true); await f.evaluate(() => 0); await wait(100); await pc.setOffline(false);
+  await p.locator('#s-phone').getByRole('button', { name: 'Remove' }).click(); check('a removed phone is locked at once', await f.getByText('This page is locked').waitFor({ timeout: 6000 }).then(() => true, () => false) && !(await f.getByText('run_command').count()) && !(await f.getByText('Servers in use').count()));
+  if (SHOTS) await f.screenshot({ path: path.join(SHOTS, 'phone-locked.png') });
+  term2.p.stdin.end(); mail2.p.stdin.end(); await pc.close();
+  bugs.splice(0, bugs.length, ...bugs.filter(x => !/^phone: Failed to load resource/.test(x))); // the refusal itself
   check('no error in the page', !bugs.length, bugs.join('\n'));
   await p.setViewportSize({ width: 1280, height: 900 }); daemon.kill('SIGKILL');
   check('it says so when the guard is down', await see('Checkpost is not answering'));

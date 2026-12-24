@@ -52,11 +52,25 @@ type Engine struct {
 	habit *model.Habit
 	ids   atomic.Int64
 	port  atomic.Int32
+	phone atomic.Int32
 }
 
 // OwnPort tells the engine where the dashboard listens, so that no tool call
 // can reach it.
 func (e *Engine) OwnPort(p int) { e.port.Store(int32(p)) }
+
+// PhonePort does the same for the port that phones use.
+func (e *Engine) PhonePort(p int) { e.phone.Store(int32(p)) }
+
+// ours tells whether a value holds an address of the guard.
+func (e *Engine) ours(v string) bool {
+	for _, p := range []int32{e.port.Load(), e.phone.Load()} {
+		if p != 0 && strings.Contains(v, fmt.Sprintf(":%d", p)) {
+			return true
+		}
+	}
+	return false
+}
 
 // Note is pushed to open dashboards.
 type Note struct {

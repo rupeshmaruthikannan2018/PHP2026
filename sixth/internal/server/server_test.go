@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -211,5 +212,112 @@ func TestAddresses(t *testing.T) {
 	}
 	if n, _, _ := do(t, in, "GET", "/api/apps", "", nil); n != 401 {
 		t.Errorf("without a token: %d", n)
+	}
+}
+
+// A phone may look, answer and stop. Everything else stays on the computer.
+func TestPhone(t *testing.T) {
+	in := start(t)
+	tok := map[string]string{"X-Checkpost-Token": in.Token}
+	if n, _, _ := do(t, in, "POST", "/api/phone/code", `{"address":"127.0.0.1"}`, tok); n != 409 {
+		t.Errorf("a code while phones are off: %d", n)
+	}
+	if err := Call(in, "POST", "/api/phone", map[string]bool{"on": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var p struct{ URL string }
+	code := func() string {
+		if err := Call(in, "POST", "/api/phone/code", map[string]string{"address": "127.0.0.1"}, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.URL[strings.Index(p.URL, "#")+1:]
+	}
+	c := code()
+	base := p.URL[:strings.Index(p.URL, "/#")]
+	web := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // the owner accepts the certificate by hand
+	ask := func(method, path, body, token string, h map[string]string) (int, string) {
+		r, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		r.Header.Set("X-Checkpost-Token", token)
+		for k, v := range h {
+			if k == "Host" {
+				r.Host = v
+			}
+			r.Header.Set(k, v)
+		}
+		res, err := web.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b := make([]byte, 1<<20)
+		n, _ := res.Body.Read(b)
+		return res.StatusCode, string(b[:n])
+	}
+	n, b := ask("POST", "/api/login", `{"code":"`+c+`"}`, "", nil)
+	var got struct{ Token string }
+	if _ = json.Unmarshal([]byte(b), &got); n != 200 || got.Token == "" || got.Token == in.Token {
+		t.Fatalf("pairing: %d %s", n, b)
+	}
+	if n, _ := ask("POST", "/api/login", `{"code":"`+c+`"}`, "", nil); n != 401 {
+		t.Errorf("a code worked twice: %d", n)
+	}
+	old := code()
+	code()
+	if n, _ := ask("POST", "/api/login", `{"code":"`+old+`"}`, "", nil); n != 401 {
+		t.Errorf("an older code still worked: %d", n)
+	}
+	if n, b := ask("GET", "/api/stream", "", got.Token, nil); n != 200 || !strings.Contains(b, `"phone":true`) || strings.Contains(b, "id_ed25519") {
+		t.Errorf("stream: %d %s", n, b)
+	}
+	if n, _ := ask("POST", "/api/pause", `{"server":"*","on":true}`, got.Token, nil); n != 204 {
+		t.Errorf("stopping: %d", n)
+	}
+	for _, x := range [][2]string{{"PUT", "/api/config"}, {"GET", "/api/state"}, {"POST", "/api/code"}, {"POST", "/api/stop"}, {"POST", "/api/review"}, {"POST", "/api/apps"}, {"POST", "/api/upstream"}, {"POST", "/api/phone"}, {"POST", "/api/phone/code"}, {"POST", "/shim/open"}, {"POST", "/mcp/x"}} {
+		if n, _ := ask(x[0], x[1], "{}", got.Token, nil); n != 404 {
+			t.Errorf("a phone reached %s %s: %d", x[0], x[1], n)
+		}
+		if n, _, _ := do(t, in, x[0], x[1], "{}", map[string]string{"X-Checkpost-Token": got.Token}); n != 401 && !strings.HasPrefix(x[1], "/mcp") {
+			t.Errorf("a phone's token opened %s on the computer's port: %d", x[1], n)
+		}
+	}
+	for name, h := range map[string]map[string]string{"another site": {"Origin": "https://evil.example"}, "another name": {"Host": "evil.example:7817"}} {
+		if n, _ := ask("GET", "/api/stream", "", got.Token, h); n != 403 {
+			t.Errorf("%s: %d", name, n)
+		}
+	}
+	for _, bad := range []string{"", "x", in.Token} {
+		if n, _ := ask("GET", "/api/stream", "", bad, nil); n != 401 {
+			t.Errorf("token %q: %d", bad, n)
+		}
+	}
+	var st struct{ Phones []struct{ ID string } }
+	if err := Call(in, "GET", "/api/phone", nil, &st); err != nil || len(st.Phones) != 1 {
+		t.Fatal(err, st)
+	}
+	// Unpairing cuts an open connection, not only new ones.
+	r, _ := http.NewRequest("GET", base+"/api/stream", nil)
+	r.Header.Set("X-Checkpost-Token", got.Token)
+	res, err := web.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan bool)
+	go func() { _, _ = io.Copy(io.Discard, res.Body); close(ended) }()
+	if err := Call(in, "POST", "/api/phone/forget", map[string]string{"id": st.Phones[0].ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Error("the connection of a removed phone stayed open")
+	}
+	if n, _ := ask("GET", "/api/stream", "", got.Token, nil); n != 401 {
+		t.Errorf("a removed phone still got in: %d", n)
+	}
+	if err := Call(in, "POST", "/api/phone", map[string]bool{"on": false}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := web.Get(base); err == nil {
+		t.Error("the port stayed open")
 	}
 }

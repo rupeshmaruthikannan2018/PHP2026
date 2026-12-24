@@ -125,6 +125,7 @@ type Card struct {
 
 	keys   []string
 	answer chan string
+	device string // where the person answered, if not on this computer
 }
 
 // Tool is a server's tool as last approved.
