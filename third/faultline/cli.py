@@ -5,6 +5,7 @@ import argparse
 import importlib
 import json
 import os
+import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 from . import importers, lessons as lessons_mod, rules as rules_mod
 from .diagnose import EXPLAIN, Settings, diagnose, model_helper
 from .model import ModelError, OpenAIModel
-from .replay import record
+from .replay import CheckError, record
 from .store import Store
 
 
@@ -27,12 +28,23 @@ def load_object(spec: str):
         raise SystemExit(f"cannot load {spec}: {err}") from None
 
 
+def extras(args) -> dict:
+    out = {}
+    for item in args.param or []:
+        name, _, value = item.partition("=")
+        try:
+            out[name] = json.loads(value)
+        except ValueError:
+            out[name] = value
+    return out
+
+
 def make_model(args):
     """--model is either a model name on --url, or module:object for your own callable."""
     if not args.model:
         raise SystemExit("choose a model with --model")
     if args.url:
-        return OpenAIModel(args.url, args.model, args.key_env, args.temperature)
+        return OpenAIModel(args.url, args.model, args.key_env, args.temperature, args.max_tokens, extra=extras(args))
     model = load_object(args.model)
     return model() if isinstance(model, type) else model
 
@@ -40,18 +52,20 @@ def make_model(args):
 def with_rules(model, path):
     if not path:
         return model
-    return rules_mod.Guarded(model, [rules_mod.Rule.from_dict(r) for r in json.loads(Path(path).read_text())])
+    saved = json.loads(Path(path).read_text(encoding="utf-8"))
+    # Used the way they were proven.
+    return rules_mod.Guarded(model, [rules_mod.Rule.from_dict(r) for r in saved], explain=any(r.get("explain") for r in saved))
 
 
 def make_helper(args):
     if not args.helper:
         return None
-    return model_helper(OpenAIModel(args.helper_url or args.url, args.helper, args.key_env, 0.2))
+    return model_helper(OpenAIModel(args.helper_url or args.url, args.helper, args.key_env, 0.2, args.max_tokens, extra=extras(args)))
 
 
 def load_tasks(args) -> list:
     if Path(args.tasks).exists():
-        return [json.loads(line) for line in Path(args.tasks).read_text().splitlines() if line.strip()][:args.count]
+        return [json.loads(line) for line in Path(args.tasks).read_text(encoding="utf-8").splitlines() if line.strip()][:args.count]
     make = load_object(args.tasks)
     return [make(i) for i in range(args.start, args.start + args.count)]
 
@@ -123,7 +137,7 @@ def cmd_test(args) -> int:
         raise SystemExit(f"no tests in {args.folder}")
     failed = 0
     for path in files:
-        result = lessons_mod.run_lesson(json.loads(path.read_text()), harness, model, args.samples, args.workers)
+        result = lessons_mod.run_lesson(json.loads(path.read_text(encoding="utf-8")), harness, model, args.samples, args.workers)
         good = result["passes"] / result["samples"] >= args.need
         failed += not good
         print(f"{'ok  ' if good else 'FAIL'} {path.stem}  {result['passes']}/{result['samples']} succeed, "
@@ -142,17 +156,18 @@ def cmd_patterns(args) -> int:
 
 
 def cmd_rules(args) -> int:
-    store = Store(args.db)
-    proofs = rules_mod.learn(load_object(args.harness), make_model(args), store, args.workers, args.limit)
-    if not proofs:
-        print("the proven failures do not suggest any rule yet")
-    for p in proofs:
+    def show(p):
         print(f"{'keep  ' if p.accepted else 'reject'} {p.rule.text}")
         print(f"       replays of failed runs that succeeded: {p.fixed_on}/{p.failures} with it, {p.fixed_off}/{p.failures} by a plain retry. "
-              f"replays of passing runs that still pass: {p.kept_on}/{p.passing} with it, {p.kept_off}/{p.passing} without. {p.reason}")
+              f"replays of passing runs that still pass: {p.kept_on}/{p.passing} with it, {p.kept_off}/{p.passing} without. {p.reason}",
+              flush=True)
+
+    proofs = rules_mod.learn(load_object(args.harness), make_model(args), Store(args.db), args.workers, args.limit, args.explain, show)
+    if not proofs:
+        print("the recorded runs do not suggest any rule yet")
     if args.out:
-        kept = [p.rule.to_dict() for p in proofs if p.accepted]
-        Path(args.out).write_text(json.dumps(kept, indent=1, ensure_ascii=False))
+        kept = [{**p.rule.to_dict(), "explain": args.explain} for p in proofs if p.accepted]
+        Path(args.out).write_text(json.dumps(kept, indent=1, ensure_ascii=False), encoding="utf-8")
         print(f"wrote {len(kept)} rules to {args.out}")
     return 0
 
@@ -165,7 +180,7 @@ def cmd_export(args) -> int:
         return 0
     text = lessons_mod.to_jsonl(lessons_mod.training_rows(lessons, args.format))
     if args.out:
-        Path(args.out).write_text(text)
+        Path(args.out).write_text(text, encoding="utf-8", errors="replace")
         print(f"wrote {len(lessons)} examples to {args.out}")
     else:
         sys.stdout.write(text)
@@ -175,7 +190,10 @@ def cmd_export(args) -> int:
 def cmd_import(args) -> int:
     store = Store(args.db)
     for name in args.files:
-        runs = importers.load(Path(name).read_text())
+        try:
+            runs = importers.load(Path(name).read_text(encoding="utf-8"))
+        except (ValueError, KeyError, TypeError, AttributeError) as err:
+            raise SystemExit(f"{name} is not a conversation or trace file this can read: {err}") from None
         store.add(*runs)
         print(f"{name}: {len(runs)} runs")
     return 0
@@ -191,7 +209,7 @@ def cmd_ui(args) -> int:
 
 def cmd_report(args) -> int:
     from .server import static_page
-    Path(args.out).write_text(static_page(Store(args.db), args.count))
+    Path(args.out).write_text(static_page(Store(args.db), args.count), encoding="utf-8", errors="replace")
     print(f"wrote {args.out}")
     return 0
 
@@ -211,6 +229,9 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--url", help="OpenAI-compatible address, for example http://127.0.0.1:8080/v1")
             p.add_argument("--key-env", help="environment variable that holds the API key")
             p.add_argument("--temperature", type=float, default=0.7)
+            p.add_argument("--max-tokens", type=int, default=512, help="longest reply")
+            p.add_argument("--param", action="append", metavar="NAME=VALUE",
+                           help="extra field for the model service, such as reasoning_effort=low; may be repeated")
             p.add_argument("--workers", type=int, default=8)
         return p
 
@@ -247,6 +268,8 @@ def parser() -> argparse.ArgumentParser:
 
     p = add("rules", cmd_rules, "learn safety rules from proven failures and prove them by replay", model=True)
     p.add_argument("--limit", type=int, default=60, help="most failed and most passed runs to replay for each rule")
+    p.add_argument("--explain", action="store_true",
+                   help="tell the model which rule it broke when it is asked again; best for models that were not fine-tuned")
     p.add_argument("--out", help="write the rules that were kept to this file")
 
     p = add("export", cmd_export, "write training examples or test files")
@@ -269,10 +292,16 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = parser().parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # an old Windows console cannot print every character
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     try:
         return args.run(args)
     except ModelError as err:
         print(f"The model could not be reached: {err}", file=sys.stderr)
+        return 2
+    except (CheckError, FileNotFoundError, sqlite3.DatabaseError) as err:
+        print(f"Stopped: {err}", file=sys.stderr)
         return 2
 
 

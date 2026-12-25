@@ -71,7 +71,7 @@ def static_page(store: Store, count: int = 200) -> str:
             "details": {r["id"]: run_view(store, r["id"]) for r in rows},
             "exports": {f: to_jsonl(training_rows(store.lessons(), f)) for f in FORMATS}}
     text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
-    return PAGE.read_text().replace("/*DATA*/null", text)
+    return PAGE.read_text(encoding="utf-8").replace("/*DATA*/null", text)
 
 
 class App:
@@ -146,7 +146,7 @@ def make_handler(app: App):
             pass
 
         def _send(self, code: int, body, kind: str = "application/json", name: str | None = None):
-            data = body.encode() if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode()
+            data = (body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)).encode(errors="replace")
             self.send_response(code)
             self.send_header("Content-Type", f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -173,7 +173,7 @@ def make_handler(app: App):
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
             parts = [p for p in url.path.split("/") if p]
             if not parts:
-                return self._send(200, PAGE.read_text(), "text/html")
+                return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html")
             if parts == ["api", "summary"]:
                 return self._send(200, {**app.store.summary(), "explain": EXPLAIN, "can_replay": app.can_replay})
             if parts == ["api", "runs"]:

@@ -3,12 +3,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from faultline import Store, importers, judge, record
-from faultline.cli import main
+from faultline import OpenAIModel, Store, importers, judge, record
+from faultline.cli import main, make_model, parser
 from faultline.server import App, make_handler, static_page
 
 from .toy import Walker, harness
@@ -101,7 +101,7 @@ def test_static_page_cannot_be_broken_by_run_text(tmp_path):
 def test_command_line_loop(tmp_path, capsys, monkeypatch):
     db = ["--db", str(tmp_path / "c.db")]
     tasks = tmp_path / "tasks.jsonl"
-    tasks.write_text('{"length": 5}\n{"length": 4}\n')
+    tasks.write_text('{"length": 5}\n{"length": 4}\n', encoding="utf-8")
     assert main(["record", *db, "--harness", "tests.toy:harness", "--model", "tests.test_app:slips", "--tasks", str(tasks)]) == 0
     assert "0 of 2 runs passed" in capsys.readouterr().out
     assert main(["diagnose", *db, *ARGS, "--save"]) == 0
@@ -114,7 +114,7 @@ def test_command_line_loop(tmp_path, capsys, monkeypatch):
     assert main(["test", folder, *db, *ARGS]) == 0
     assert main(["test", folder, *db, "--harness", "tests.toy:harness", "--model", "tests.test_app:slips"]) == 1
     main(["export", *db, "--out", str(tmp_path / "o.jsonl")])
-    assert len((tmp_path / "o.jsonl").read_text().splitlines()) == 2
+    assert len((tmp_path / "o.jsonl").read_text(encoding="utf-8").splitlines()) == 2
     run_id = Store(db[1]).list()[0]["id"]
     capsys.readouterr()
     assert main(["guess", run_id, *db, "--model", "tests.test_app:reader"]) == 0
@@ -164,3 +164,61 @@ def test_judge_reads_the_step_number(broken):
     assert judge.guess(run, lambda m, **k: {"content": "STEP 4: wrong turn"}) == (3, "wrong turn")
     assert judge.guess(run, lambda m, **k: {"content": "STEP 40: x"})[0] is None
     assert judge.guess(run, lambda m, **k: {"content": "no idea"})[0] is None
+
+
+@pytest.fixture
+def service():
+    """A model service that limits the rate twice, says how long to wait, and then answers."""
+    asked = []
+
+    class Limited(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            busy = len(asked) <= 2
+            body = b"{}" if busy else json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+            self.send_response(429 if busy else 200)
+            if busy:
+                self.send_header("Retry-After", "0.1")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Limited)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/v1", asked
+    server.shutdown()
+
+
+def test_a_rate_limit_is_waited_out_as_the_service_asks(service):
+    url, asked = service
+    started = time.monotonic()
+    assert OpenAIModel(url, "m")([{"role": "user", "content": "hi"}])["content"] == "ok"
+    assert len(asked) == 3 and time.monotonic() - started < 0.9
+
+
+def test_extra_fields_reach_the_service(service):
+    url, asked = service
+    args = parser().parse_args(["record", "--harness", "x:y", "--tasks", "x:y", "--model", "m", "--url", url, "--max-tokens", "9",
+                                "--param", "reasoning_effort=low", "--param", 'chat={"thinking":false}'])
+    make_model(args)([{"role": "user", "content": "hi"}])
+    assert (asked[-1]["reasoning_effort"], asked[-1]["chat"], asked[-1]["max_tokens"]) == ("low", {"thinking": False}, 9)
+
+
+def test_other_languages_and_broken_text_reach_the_page(tmp_path):
+    store = Store(tmp_path / "x.db")
+    run = record(harness, {"length": 1, "title": "\u0b85\u0bae\u0bcd\u0bae\u0bbe \ud83d"}, Walker())
+    store.add(run)
+    out = tmp_path / "page.html"
+    assert main(["report", str(out), "--db", str(tmp_path / "x.db")]) == 0
+    assert "\u0b85\u0bae\u0bcd\u0bae\u0bbe" in out.read_text(encoding="utf-8")
+
+
+def test_a_wrong_file_is_explained_without_a_traceback(tmp_path, capsys):
+    broken = tmp_path / "not.db"
+    broken.write_text("this is not a database, just some text that is long enough", encoding="utf-8")
+    assert main(["patterns", "--db", str(broken)]) == 2
+    assert main(["import", str(tmp_path / "missing.json"), "--db", str(tmp_path / "y.db")]) == 2
+    assert capsys.readouterr().err.count("Stopped:") == 2

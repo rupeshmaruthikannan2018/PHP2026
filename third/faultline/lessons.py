@@ -79,6 +79,6 @@ def write_tests(lessons: list[dict], folder: str | Path) -> list[Path]:
     paths = []
     for lesson in lessons:
         path = folder / f"{lesson['run_id']}-step{lesson['step'] + 1}.json"
-        path.write_text(json.dumps(lesson, indent=1, ensure_ascii=False))
+        path.write_text(json.dumps(lesson, indent=1, ensure_ascii=False), encoding="utf-8", errors="replace")
         paths.append(path)
     return paths

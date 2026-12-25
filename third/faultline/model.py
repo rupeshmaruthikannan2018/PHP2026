@@ -20,7 +20,7 @@ class OpenAIModel:
 
     def __init__(self, base_url: str, model: str, key_env: str | None = None,
                  temperature: float = 0.7, max_tokens: int = 512, timeout: float = 120,
-                 retries: int = 3, extra: dict | None = None):
+                 retries: int = 6, extra: dict | None = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.key_env = key_env
@@ -50,6 +50,7 @@ class OpenAIModel:
         request = urllib.request.Request(self.base_url + "/chat/completions",
                                          json.dumps(body).encode(), headers)
         for attempt in range(self.retries + 1):
+            wait = 0.0
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as reply:
                     data = json.load(reply)
@@ -68,8 +69,12 @@ class OpenAIModel:
                 detail = err.read()[:300].decode(errors="replace")
                 if err.code not in (408, 409, 429) and err.code < 500 or attempt == self.retries:
                     raise ModelError(f"HTTP {err.code}: {detail}") from err
+                try:  # a service that limits the rate usually says how long to wait
+                    wait = min(max(float(err.headers.get("Retry-After") or 0), 0.0), 120.0)
+                except ValueError:
+                    pass
             except (OSError, ValueError, KeyError, IndexError) as err:
                 if attempt == self.retries:
                     raise ModelError(str(err)) from err
-            time.sleep(min(2 ** attempt, 20))
+            time.sleep(wait or min(2 ** attempt, 20))
         raise ModelError("unreachable")

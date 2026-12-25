@@ -95,6 +95,7 @@ class Run:
     agent: str = ""
     model: str = ""
     source: str = "recorded"
+    parallel: bool = False  # model calls overlapped, so their order can change from run to run
     values: list = field(default_factory=list)  # [step, name, value] of each ctx.value(...)
 
     @property

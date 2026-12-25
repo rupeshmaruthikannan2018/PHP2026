@@ -4,6 +4,8 @@ import itertools
 import json
 import random
 import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -14,7 +16,7 @@ from faultline.replay import BlockedTool, CheckError, ReplayDrift
 from faultline.diagnose import model_helper
 from faultline.rules import Facts, prove
 from faultline.server import run_view
-from tests.toy import TOOL, Walker, agent, harness
+from tests.toy import TOOL, Walker, agent, harness, move
 
 
 def careless(ctx, task):
@@ -184,3 +186,57 @@ def test_text_cut_inside_an_emoji_can_be_saved(tmp_path):
 def test_a_task_that_cannot_be_saved_is_refused_before_the_run():
     with pytest.raises(TypeError, match="plain JSON"):
         record(harness, {"length": 1, "when": object()}, None)
+
+
+def team(ctx, task):
+    """Two workers think at the same time, each with its own tools, and a third call sums up."""
+    def work(name):
+        messages = [{"role": "user", "content": f"walk as {name}"}]
+        for _ in range(3):
+            reply = ctx.llm(messages, tools=[TOOL])
+            args = json.loads(reply["tool_calls"][0]["function"]["arguments"])
+            messages += [reply, {"role": "tool", "tool_call_id": "x", "content": ctx.tool("move", args)}]
+        return messages[-1]["content"]
+
+    with ThreadPoolExecutor(2) as pool:
+        both = list(pool.map(work, ["ann", "bob"]))
+    return ctx.llm([{"role": "user", "content": f"sum up {both}"}])
+
+
+class SlowPair:
+    """Answers after a random wait, so the calls keep changing places. Bob goes wrong at his second step."""
+
+    def __init__(self, slip):
+        self.slip = slip
+
+    def __call__(self, messages, tools=None, seed=None, **_):
+        time.sleep(random.random() * 0.004)
+        who, step = messages[0]["content"], sum(m["role"] == "assistant" for m in messages)
+        wrong = "bob" in who and "sum" not in who and step == 1 and random.Random(f"{seed}").random() < self.slip
+        return move("wrong" if wrong else "right", step)
+
+
+def test_agents_that_think_in_parallel_can_be_replayed_and_diagnosed(tmp_path):
+    def check(world, task, output):
+        return "wrong" not in world.moves, "wrong turn" if "wrong" in world.moves else "ok"
+
+    pair = replace(harness, agent=team, check=check)
+    store = Store(tmp_path / "x.db")
+    for _ in range(5):
+        run = record(pair, {}, SlowPair(1.0))
+        store.add(run)
+        run = store.get(run.id)
+        assert run.parallel and len(run.steps) == 7 and not run.passed
+        for step in run.steps[:6]:  # every tool call belongs to the decision that asked for it
+            asked = json.loads(step.response["tool_calls"][0]["function"]["arguments"])
+            assert [r.args for r in step.results] == [asked]
+        truth = next(i for i, s in enumerate(run.steps) if "wrong" in json.dumps(s.response))
+        result = diagnose(pair, run, SlowPair(0.5))
+        assert (result.verdict, result.step) == ("confirmed", truth), result.detail
+
+
+def test_drift_is_still_noticed_in_a_parallel_agent():
+    noise = replace(harness, agent=team, call_tool=lambda *_: str(random.random()), check=lambda *_: (False, "no"))
+    run = record(noise, {}, SlowPair(0))
+    with pytest.raises(ReplayDrift):
+        replay(noise, run, SlowPair(0), 7)

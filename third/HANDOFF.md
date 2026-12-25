@@ -11,7 +11,7 @@ State on 25 December 2026. Everything for this project is in `third/`; nothing e
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # 81 tests, about 12 seconds, no model needed (one needs langgraph)
+pytest                 # 96 tests, about 14 seconds, no model needed (one needs langgraph)
 faultline --help       # README.md has the full walk-through
 ```
 
@@ -21,10 +21,9 @@ Everything asked for is built and measured. The results, including the ones that
 
 ## Could come next
 
-1. Agents that call the model from parallel threads cannot be replayed yet.
-2. Try it on a large hosted model and on an agent someone really uses.
-3. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a much stronger helper model, may change that. The trained agent as helper solved only 2 of 40 failures the agent never recovers from.
-4. Make long runs cheaper. Clear cases already stop early; the search over steps is now the larger part.
+1. Try it on a large hosted model and on an agent someone really uses.
+2. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a much stronger helper model, may change that. The trained agent as helper solved only 2 of 40 failures the agent never recovers from.
+3. Make long runs cheaper. Clear cases already stop early; the search over steps is now the larger part.
 
 ## Repeat the measurements
 

@@ -197,7 +197,7 @@ def test_only_proven_fixes_become_lessons(tmp_path):
     with pytest.raises(ValueError):
         make_lesson(run, unproven)
 
-    saved = json.loads(write_tests([lesson], tmp_path)[0].read_text())
+    saved = json.loads(write_tests([lesson], tmp_path)[0].read_text(encoding="utf-8"))
     assert run_lesson(saved, harness, Walker())["passes"] == 10
     bad = run_lesson(saved, harness, Walker(at={4: 1.0}))
     assert (bad["passes"], bad["repeated_mistake"]) == (0, 10)

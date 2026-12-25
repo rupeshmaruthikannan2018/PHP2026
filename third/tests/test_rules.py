@@ -1,13 +1,15 @@
 import json
 import random
+import re
 from types import SimpleNamespace
 
 import pytest
 
 from bench.expert import Expert
+from examples import room_desk
 from examples.shop_desk import harness, make_task
 from faultline import Guarded, Rule, Store, record
-from faultline.rules import Facts, broken_rules, conversation, learn, pattern_of, prove, sign_test, suggest
+from faultline.rules import _only_looks, Facts, broken_rules, conversation, learn, pattern_of, prove, sign_test, suggest
 
 
 def call(name, **args):
@@ -215,3 +217,46 @@ def test_a_promising_rule_gets_more_replays(monkeypatch):
     monkeypatch.setattr("faultline.rules.replay", luck)
     proof, = prove(harness, None, [{"rule": Rule("no_repeat", "get_order"), "hits": 5}], runs, workers=1)
     assert proof.accepted and proof.failures == 120
+
+
+class Hurried:
+    """Books the first room straight away unless it is told that it has to look first."""
+    name = "hurried"
+
+    def __call__(self, messages, tools=None, seed=None, **_):
+        first, second = re.findall("|".join(room_desk.ROOMS), messages[1]["content"])[:2]
+        hour = int(re.search(r"(\d+):00", messages[1]["content"]).group(1))
+        people = int(re.search(r"(\d+) people", messages[1]["content"]).group(1))
+        seen = {m["content"].split()[0]: m["content"] for m in messages if m["role"] == "tool"}
+        if any(m["role"] == "tool" and m["content"].startswith("Booked") for m in messages):
+            return {"role": "assistant", "content": "Booked."}
+        if "call room_status" not in messages[-1]["content"] and not seen:
+            return call("book_room", room=first, hour=hour)
+        for room in (first, second):
+            if room not in seen:
+                return call("room_status", room=room, hour=hour)
+            if "free" in seen[room] and int(seen[room].split(", ")[1].split()[0]) >= people:
+                return call("book_room", room=room, hour=hour)
+        return {"role": "assistant", "content": "Nothing fits."}
+
+
+def test_a_check_nobody_ever_made_is_suggested_and_proven(tmp_path):
+    store = Store(tmp_path / "rooms.db")
+    store.add(*(record(room_desk.harness, room_desk.make_task(i), Hurried(), seed=i) for i in range(60)))
+    rule = Rule("needs_call", "book_room", ("room_status",))
+    silent, = learn(room_desk.harness, Hurried(), store)
+    assert silent.rule == rule and not silent.accepted  # asked again without a word, it repeats itself
+    told, = learn(room_desk.harness, Hurried(), store, explain=True)
+    assert told.accepted and told.fixed_on == told.failures and told.kept_on == told.passing
+
+
+def test_the_note_about_a_broken_rule_stays_out_of_the_run():
+    guarded = Guarded(Hurried(), [Rule("needs_call", "book_room", ("room_status",))], explain=True)
+    run = record(room_desk.harness, room_desk.make_task(1), guarded)
+    assert guarded.blocked and "Before book_room" not in json.dumps([s.messages for s in run.steps])
+
+
+@pytest.mark.parametrize("name,looks", [("get_order", True), ("room_status", True), ("getOrder", True), ("statusCheck", True),
+                                        ("checkout", False), ("deleteList", False), ("cancel_order", False)])
+def test_only_harmless_tools_are_suggested_as_a_check(name, looks):
+    assert _only_looks(name) == looks

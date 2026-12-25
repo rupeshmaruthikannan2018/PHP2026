@@ -18,7 +18,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from math import comb
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .replay import BlockedTool, CheckError, Harness, ReplayDrift, replay
 from .trace import Run, _arguments, text_of, tool_calls
@@ -242,25 +242,31 @@ def broken_rules(rules: Iterable[Rule], messages: list[dict], response: dict) ->
 class Guarded:
     """A model with rules in front of it. A blocked decision is asked for again.
 
+    With ``explain`` the model is told which rule it broke. That is for models
+    that would only repeat themselves; the note is not kept in the conversation.
     If every try is blocked the last one goes through: a rule may delay the
     agent but never leaves it without an answer. ``blocked`` counts the stops.
     """
 
-    def __init__(self, model, rules: list[Rule], tries: int = 6):
-        self.model, self.rules, self.tries = model, list(rules), tries
+    def __init__(self, model, rules: list[Rule], tries: int = 6, explain: bool = False):
+        self.model, self.rules, self.tries, self.explain = model, list(rules), tries, explain
         self.name = getattr(model, "name", "")
         self.blocked: Counter = Counter()
         self._lock = threading.Lock()
 
     def __call__(self, messages, tools=None, seed=None, **params) -> dict:
+        note: list[dict] = []
         for attempt in range(self.tries):
             again = seed if seed is None or not attempt else seed + attempt * 1_000_003
-            reply = self.model(messages, tools=tools, seed=again, **params)
+            reply = self.model(messages + note, tools=tools, seed=again, **params)
             broken = broken_rules(self.rules, messages, reply)
             if not broken:
                 break
             with self._lock:
                 self.blocked.update(r.text for r in broken)
+            if self.explain:
+                # Only the rule itself: small models copy a longer note instead of following it.
+                note = [{"role": "user", "content": " ".join(dict.fromkeys(r.text for r in broken))}]
         return reply
 
 
@@ -275,10 +281,12 @@ def conversation(run: Run) -> list[dict]:
     return run.steps[-1].messages + [run.steps[-1].response] if run.steps else []
 
 
-def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false: float = 0.05) -> list[dict]:
+def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false: float = 0.05,
+            failed: list[Run] = ()) -> list[dict]:
     """Rules that would have stopped several proven mistakes and few good decisions.
 
     A small overlap with good decisions is allowed here because ``prove`` measures the harm.
+    From ``failed`` runs come checks that the agent has a tool for but never makes.
     """
     # Runs saved by a proven fix are good runs too, and the only good ones for what the agent usually gets wrong.
     good = [d for talk in [*map(conversation, passed), *(l.get("repaired") or [] for l in lessons)] for d in _decisions(talk)]
@@ -330,7 +338,45 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
         if len(new) >= min_hits:
             covered |= item["hits"]
             kept.append({**item, "hits": len(item["hits"]), "mistakes": len(bad)})
-    return kept
+    return kept + _untried_checks(passed, list(failed), min_hits)
+
+
+LOOKS = frozenset("get list find search check status read show view look lookup fetch query".split())
+
+
+def _only_looks(tool: str) -> bool:
+    """Judged by name, so that a rule never tells an agent to cancel something as a precaution."""
+    words = re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", "_", tool).lower())
+    return bool(words) and (words[0] in LOOKS or words[-1] in ("status", "lookup", "search"))
+
+
+def _untried_checks(passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:
+    """"Look before you act" rules for a tool the agent has but does not use first.
+
+    Neither good runs nor proven mistakes can suggest these: when nobody ever
+    looks, the good runs were lucky and no restart finds a better decision. So
+    they are guesses from the tool list, few of them, and the replays decide.
+    """
+    accepts: dict[str, set] = {}
+    for run in failed[:20]:
+        for tool in run.steps[0].tools if run.steps else []:
+            about = tool.get("function", {})
+            accepts[about.get("name")] = set((about.get("parameters") or {}).get("properties") or {})
+    good = [d for run in passed for d in _decisions(conversation(run))]
+    bad = [d for run in failed for d in _decisions(conversation(run))]
+    ideas = []
+    for tool, count in Counter(name for _, name, _ in bad).most_common():
+        uses = [(f, a) for f, n, a in good + bad if n == tool]
+        looked = sum(any(_only_looks(c.name) and _names(c.args) & _names(a) for c in f.calls) for f, a in uses)
+        if _only_looks(tool) or count < min_hits or looked > 0.5 * len(uses):
+            continue
+        for other, fields in accepts.items():
+            if other != tool and _only_looks(other) and fields and fields <= accepts.get(tool, set()):
+                rule = Rule("needs_call", tool, (other,))
+                hits, false = (sum(not rule.allows(*d) for d in group if d[1] == tool) for group in (bad, good))
+                ideas.append({"rule": rule, "hits": hits, "mistakes": len(bad), "false": false,
+                              "good": sum(n == tool for _, n, _ in good)})
+    return ideas[:3]
 
 
 def _share_rules(tool: str, uses: list[tuple[Facts, dict]]) -> set[Rule]:
@@ -376,13 +422,13 @@ def _cover_rules(tool: str, by_value: dict[tuple, list[Facts]]) -> set[Rule]:
 
 # --- proving them
 
-LOOKS = (1, 3)  # replays of each run on each side: first, and more if still undecided
+ROUNDS = (1, 3)  # replays of each run on each side: first, and more if still undecided
 WORTH = 4  # a rule must save at least this many failed runs for every good run it spoils
 
 @dataclass
 class RuleProof:
     rule: Rule
-    hits: int                     # proven mistakes it would have stopped
+    hits: int                     # mistakes it would have stopped
     failures: int = 0             # replays of failed runs on each side
     fixed_on: int = 0             # of those, saved with the rule on
     fixed_off: int = 0            # saved by a plain retry from the same step
@@ -415,7 +461,8 @@ def _fires_at(rule: Rule, run: Run) -> int | None:
 
 
 def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], limit: int = 60,
-          alpha: float = 0.05, workers: int = 16, seed: int = 3) -> list[RuleProof]:
+          alpha: float = 0.05, workers: int = 16, seed: int = 3,
+          explain: bool = False, each: Callable | None = None) -> list[RuleProof]:
     """Replay every run in which a rule would have stepped in, with the rule and without it.
 
     Both sides use the same random seeds, and a plain retry is the control. Each
@@ -429,7 +476,7 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
         except (ReplayDrift, BlockedTool, CheckError):
             return None
 
-    bar = alpha / len(suggestions) / len(LOOKS) if suggestions else 0
+    bar = alpha / len(suggestions) / len(ROUNDS) if suggestions else 0
     job_seed = seed * 1_000_000
     proofs = []
     for item in suggestions:
@@ -439,9 +486,9 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
         proof = RuleProof(rule, item["hits"], stops_failed=sum(not c[0].passed for c in cases),
                           stops_passed=sum(c[0].passed for c in cases))
         cases = failed + [c for c in cases if c[0].passed][:limit]
-        guarded = Guarded(model, [rule])
+        guarded = Guarded(model, [rule], explain=explain)
         saved = [[0, 0, 0] for _ in cases]  # for each run: passes with the rule, passes without, pairs
-        for look, extra in enumerate(LOOKS):
+        for look, extra in enumerate(ROUNDS):
             jobs = []
             for _ in range(extra):
                 for run, at in cases:
@@ -479,16 +526,27 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
             if proof.fixed_on <= proof.fixed_off:
                 break
         proofs.append(proof)
+        if each:
+            each(proof)
     return proofs
 
 
-def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60) -> list[RuleProof]:
+def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, explain: bool = False,
+          each: Callable | None = None) -> list[RuleProof]:
     """Suggest and prove rules from everything in a store, and save the outcome there."""
     runs = [store.get(row["id"]) for row in store.list(limit=5_000)]
-    found = suggest(store.lessons(), [r for r in runs if r.passed])
-    proofs = prove(harness, model, found, runs, limit, workers=workers)
-    store.save_rules([p.to_dict() for p in proofs])
-    return proofs
+    found = suggest(store.lessons(), [r for r in runs if r.passed], failed=[r for r in runs if not r.passed])
+    done: list[RuleProof] = []
+
+    def finished(proof: RuleProof) -> None:
+        done.append(proof)
+        store.save_rules([p.to_dict() for p in done])  # an outage later on loses nothing that was proven
+        if each:
+            each(proof)
+
+    if not found:
+        store.save_rules([])
+    return prove(harness, model, found, runs, limit, workers=workers, explain=explain, each=finished)
 
 
 def accepted(proofs: list[dict]) -> list[Rule]:

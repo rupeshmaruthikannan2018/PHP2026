@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from .model import ModelError
-from .trace import ERROR, FAILED, PASSED, Run, Step, ToolResult, canonical
+from .trace import FAILED, PASSED, Run, Step, ToolResult, canonical, tool_calls
 
 
 class ReplayDrift(RuntimeError):
@@ -115,6 +115,12 @@ class Context:
     values: list = field(default_factory=list)
     recorded_values: list = field(default_factory=list)
     stopped: Exception | None = None
+    parallel: bool = False
+    was_parallel: bool = False
+    _lock: Any = field(default_factory=threading.RLock)
+    _mine: Any = field(default_factory=threading.local)
+    _caller: int | None = None
+    _open: int = 0
 
     def llm(self, messages: list[dict], tools: list[dict] | None = None, **params) -> dict:
         return self._guard(self._llm, messages, tools, **params)
@@ -140,60 +146,107 @@ class Context:
             raise _Stop from err
 
     def _value(self, name: str, read: Callable[[], Any]) -> Any:
-        position, at = len(self.values), len(self.steps)
-        if self.recorded and at <= self.keep and position < len(self.recorded_values) \
-                and self.recorded_values[position][0] <= self.keep:
-            step, known, value = self.recorded_values[position]
-            if (step, known) != (at, name):
-                raise ReplayDrift(f"the agent read {name!r} where it read {known!r} before")
-        else:
-            value = json.loads(json.dumps(_finish(read())))
+        at = sum(s is not None for s in self.steps)
+        with self._lock:
+            known = None
+            if self.was_parallel:  # only the order among readings of the same name can be relied on
+                nth = sum(n == name for _, n, _ in self.values)
+                known = next((v for i, v in enumerate(v for v in self.recorded_values if v[1] == name) if i == nth), None)
+            elif len(self.values) < len(self.recorded_values):
+                known = self.recorded_values[len(self.values)]
+            if self.recorded and known and at <= self.keep and known[0] <= self.keep:
+                if not self.was_parallel and known[:2] != [at, name]:
+                    raise ReplayDrift(f"the agent read {name!r} where it read {known[1]!r} before")
+                self.values.append([at, name, known[2]])
+                return known[2]
+        value = json.loads(json.dumps(_finish(read())))
         self.values.append([at, name, value])
         return value
 
     def _llm(self, messages: list[dict], tools: list[dict] | None = None, **params) -> dict:
-        messages = [_plain(m) for m in messages]
-        index = len(self.steps)
-        if index >= self.harness.max_steps:
+        step = Step(messages=[_plain(m) for m in messages], response={}, tools=list(tools or []))
+        with self._lock:
+            # Calls from several threads, or overlapping ones, can come in another order next time.
+            me = threading.get_ident()
+            self.parallel |= self._open > 0 or self._caller not in (None, me)
+            self._caller = me
+            index = self._place(step)
+            self._mine.step = step
+            self._open += 1
+        try:
+            if step.replayed:
+                response = self.recorded[index].response if index < self.keep else self.force
+            else:
+                started = time.monotonic()
+                seed = None if self.seed is None else self.seed * 1000 + index
+                response = self.model(step.messages, tools=tools, seed=seed, **params)
+                step.ms = int((time.monotonic() - started) * 1000)
+        finally:
+            with self._lock:
+                self._open -= 1
+        step.response = {k: v for k, v in response.items() if k != "_tokens"}
+        step.tokens = response.get("_tokens", 0)
+        return dict(step.response)
+
+    def _place(self, step: Step) -> int:
+        """Give a request its position. One that belongs to the repeated part gets its recorded position."""
+        if sum(s is not None for s in self.steps) >= self.harness.max_steps:
             raise StepLimit(f"stopped after {self.harness.max_steps} model calls")
+        fixed = min(self.keep + 1, len(self.recorded))  # the step after the kept ones is where the branch starts
+        if self.was_parallel:
+            self.steps += [None] * (fixed - len(self.steps))
+            for i in range(fixed):
+                then = self.recorded[i]
+                if self.steps[i] is None and step.messages == then.messages and step.tools == then.tools:
+                    self.steps[i] = step
+                    step.replayed = i < self.keep or self.force is not None
+                    return i
+            self.steps.append(step)  # new work; a repeated step that never comes is noticed at the end
+            return len(self.steps) - 1
+        index = len(self.steps)
         self._check_results(index - 1)
-        step = Step(messages=[dict(m) for m in messages], response={}, tools=list(tools or []))
-        scripted = index < self.keep or (index == self.keep and self.force is not None)
-        if scripted:
+        if index < self.keep or (index == self.keep and self.force is not None):
             then = self.recorded[index]
             if step.messages != then.messages or step.tools != then.tools:
                 raise ReplayDrift(f"the agent asked something different at step {index + 1}")
-            response = self.recorded[index].response if index < self.keep else self.force
             step.replayed = True
-        else:
-            started = time.monotonic()
-            seed = None if self.seed is None else self.seed * 1000 + index
-            response = self.model(messages, tools=tools, seed=seed, **params)
-            step.ms = int((time.monotonic() - started) * 1000)
-        step.response = {k: v for k, v in response.items() if k != "_tokens"}
-        step.tokens = response.get("_tokens", 0)
         self.steps.append(step)
-        return dict(step.response)
+        return index
+
+    def _owner(self, name: str, args: Any) -> tuple[Step, int]:
+        """The step whose decision a tool call carries out."""
+        made = [s for s in self.steps if s is not None]
+        if not made:
+            raise RuntimeError("a tool was called before the first model call")
+        step = made[-1]
+        if self.parallel or self.was_parallel:
+            def waiting(s: Step) -> bool:
+                asked = [(n, canonical(a)) for n, a in tool_calls(s.response)]
+                return asked.count((name, canonical(args))) > sum(
+                    (t.name, canonical(t.args)) == (name, canonical(args)) for t in s.results)
+
+            mine = getattr(self._mine, "step", None)
+            step = mine if mine and waiting(mine) else next((s for s in made if waiting(s)), mine or step)
+        return step, next(i for i, s in enumerate(self.steps) if s is step)
 
     def _tool(self, name: str, args: Any) -> str:
-        if not self.steps:
-            raise RuntimeError("a tool was called before the first model call")
-        step, index = self.steps[-1], len(self.steps) - 1
-        position = len(step.results)
-        if name in self.harness.irreversible and self.recorded:
-            known = self.recorded[index].results if index < self.keep else []
-            if position < len(known) and known[position].name == name \
-                    and canonical(known[position].args) == canonical(args):
-                step.results.append(known[position])
-                return known[position].result
-            raise BlockedTool(f"{name} cannot be undone, so a replay will not call it")
-        error = False
+        with self._lock:
+            step, index = self._owner(name, args)
+            position = len(step.results)
+            if name in self.harness.irreversible and self.recorded:
+                known = self.recorded[index].results if index < self.keep else []
+                if position < len(known) and known[position].name == name \
+                        and canonical(known[position].args) == canonical(args):
+                    step.results.append(known[position])
+                    return known[position].result
+                raise BlockedTool(f"{name} cannot be undone, so a replay will not call it")
+            entry = ToolResult(name, args, "")
+            step.results.append(entry)
         try:
-            result = str(_finish(self.harness.call_tool(self.world, name, args)))
+            entry.result = str(_finish(self.harness.call_tool(self.world, name, args)))
         except Exception as err:  # the agent sees tool failures; they do not end the run
-            result, error = f"Error: {err}", True
-        step.results.append(ToolResult(name, args, result, error))
-        return result
+            entry.result, entry.error = f"Error: {err}", True
+        return entry.result
 
     def _check_results(self, index: int) -> None:
         """A kept step must produce the same tool results it did when recorded."""
@@ -202,6 +255,18 @@ class Context:
             if [(r.name, canonical(r.args), r.result) for r in now] != \
                [(r.name, canonical(r.args), r.result) for r in then]:
                 raise ReplayDrift(f"the tools answered differently at step {index + 1}")
+
+    def _close(self) -> None:
+        """Last check of the repeated part, once the agent is done."""
+        if self.was_parallel:
+            for i in range(self.keep):
+                if i >= len(self.steps) or self.steps[i] is None:
+                    raise ReplayDrift(f"the agent did not repeat step {i + 1}")
+                self._check_results(i)
+            if self.force is not None and (len(self.steps) <= self.keep or self.steps[self.keep] is None):
+                raise ReplayDrift(f"the agent did not reach step {self.keep + 1} again")
+        elif self.steps:
+            self._check_results(len(self.steps) - 1)
 
     @property
     def openai(self):
@@ -228,20 +293,24 @@ def _execute(harness: Harness, task: Any, model, **options) -> Run:
     world = harness.world(task)
     ctx = Context(harness, world, model, **options)
     run = Run(task=task, agent=harness.name, model=getattr(model, "name", ""))
-    run.steps, run.values = ctx.steps, ctx.values
     try:
         run.output = _finish(harness.agent(ctx, task))
     except _Stop:
         pass
     except Exception as err:
         run.status, run.reason = FAILED, f"the agent crashed: {type(err).__name__}: {err}"
+    if ctx.was_parallel and not ctx.stopped:
+        ctx._close()
+    run.steps, run.values = [s for s in ctx.steps if s is not None], ctx.values
+    run.parallel = ctx.parallel or ctx.was_parallel
     if ctx.stopped:  # looked at even if the agent carried on: what came after means nothing
         if not isinstance(ctx.stopped, StepLimit):
             raise ctx.stopped
         run.status, run.reason = FAILED, str(ctx.stopped)
     if run.status == FAILED:
         return run
-    ctx._check_results(len(ctx.steps) - 1)
+    if not ctx.was_parallel:
+        ctx._close()
     try:
         ok, reason = _finish(harness.check(world, task, run.output))
     except Exception as err:
@@ -270,6 +339,6 @@ def replay(harness: Harness, run: Run, model, keep: int, force: dict | None = No
     if force is not None and keep == len(run.steps):
         raise ValueError("there is no step left to replace")
     branch = _execute(harness, run.task, model, seed=seed, recorded=run.steps, keep=keep, force=force,
-                      recorded_values=run.values)
+                      recorded_values=run.values, was_parallel=run.parallel)
     branch.source = f"replay:{run.id}:{keep}"
     return branch
