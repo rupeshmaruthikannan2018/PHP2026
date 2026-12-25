@@ -169,7 +169,7 @@ class Sidecar(Core):
             model = self.planner.name or "NVIDIA (chosen at first run)"
         await panel.send(
             {
-                "type": "ready", "model": model, "problem": problem, "logins": self.vault.origins(),
+                "type": "ready", "model": model, "problem": problem, "logins": self.vault.origins(), "details": self.vault.details(),
                 "settings": self.settings.model_dump(), "shield": self._shield_state,
                 "browsers": [{"key": c.key, "label": c.label, "protocol": c.protocol} for c in available()],
                 "running": bool(self._run and not self._run.done()),

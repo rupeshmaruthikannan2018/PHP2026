@@ -14,7 +14,7 @@ from aiohttp import web
 from agentsec import domain
 from agentsec.drivers.negotiate import available, create
 from agentsec.models import StepProposal
-from agentsec.site_run import start
+from agentsec.site_run import prepare, start
 from agentsec.tasks import PRONOUN, words
 from agentsec.vault import Vault
 from portal import shop as practice
@@ -288,7 +288,7 @@ async def shop_run(request, *, layout="table", bugs=(), details=None, planner=No
         try:
             await driver.attach(url + "/")
             driver.live = live
-            run = start(request=request, portal_url=url + "/", driver=driver, planner=planner or ShopPlanner(details), confirmer=answers, vault=vault, folder=folder)
+            run = await prepare(request=request, portal_url=url + "/", driver=driver, planner=planner or ShopPlanner(details), confirmer=answers, vault=vault, folder=folder)
             report = await run.run()
         finally:
             await driver.close()

@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import secrets
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .request import is_secret
 
 
 def origin_of(url: str) -> str:
@@ -25,6 +27,14 @@ def twins(a: str, b: str) -> bool:
     x, y = urlsplit(a), urlsplit(b)
     bare = (x.hostname or "").removeprefix("www.") == (y.hostname or "").removeprefix("www.") != ""
     return bare and x.port == y.port and y.scheme in (x.scheme, "https")
+
+
+DETAILS = "details"  # no address looks like this, so it cannot be taken for a login
+
+
+def _is_card(value: str) -> bool:
+    digits = [int(c) for c in re.sub(r"[ -]", "", value)] if re.fullmatch(r"[\d -]{13,23}", value) else []
+    return 13 <= len(digits) <= 19 and sum(d if i % 2 == 0 else d * 2 - 9 * (d > 4) for i, d in enumerate(reversed(digits))) % 10 == 0
 
 
 class Vault:
@@ -88,7 +98,23 @@ class Vault:
             self._save(data)
 
     def origins(self) -> list[str]:
-        return sorted(self._load())
+        return sorted(k for k in self._load() if k != DETAILS)
+
+    def details(self) -> dict[str, str]:
+        """What the user saved about themselves for filling in forms, such as a name or an address."""
+        return dict(self._load().get(DETAILS, {}))
+
+    def keep_detail(self, name: str, value: str) -> None:
+        """An empty value removes it. Secrets do not belong here: these values are typed into pages."""
+        name, value = " ".join(re.sub(r"[{}\[\]]", " ", name).split())[:40], " ".join(value.split())[:300]
+        if not name:
+            raise ValueError("Give this detail a name, such as Phone.")
+        if value and (is_secret(name) or _is_card(value)):
+            raise ValueError("Passwords, PINs and card numbers are not kept here. Save a password under Saved logins.")
+        data = self._load()
+        mine = {k: v for k, v in data.get(DETAILS, {}).items() if k.lower() != name.lower()}
+        data[DETAILS] = {**mine, **({name: value} if value else {})}
+        self._save(data)
 
     def lease(self, url: str, login: tuple[str, str] | None = None) -> str | None:
         """An opaque handle. It says nothing about the credentials behind it."""

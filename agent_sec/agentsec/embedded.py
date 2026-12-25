@@ -89,12 +89,16 @@ class Agent(Core):
     def _confirmer(self) -> Confirmer:
         return AppConfirmer(self)
 
+    async def _save_file(self, panel: Panel, name: str, data: bytes) -> None:
+        self.bridge.save_file(name, data)
+        await panel.send({"type": "saved_file", "text": f"Saved in your downloads as {name}"})
+
     async def ready(self) -> None:
         await self.panel.send(
             {
                 "type": "ready", "model": "" if self.planner is None else self.planner.name or "NVIDIA",
                 "problem": "" if self.planner else "Open Settings and enter your NVIDIA key.",
-                "logins": self.vault.origins(), "browsers": [], "running": False,
+                "logins": self.vault.origins(), "details": self.vault.details(), "browsers": [], "running": False,
             }
         )
         await self._send_unfinished(self.panel)

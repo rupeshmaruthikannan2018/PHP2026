@@ -251,6 +251,8 @@ class PolicyGate:
         text = f'{verb} "{e.name}"'
         if step.parameters.action in ("type", "select"):  # a field that saves itself
             text = f'Set "{e.name}" to "{step.parameters.value}"'
+        if e.shown:
+            text += f' (the page calls it "{e.shown}")'
         if e.scope:
             text += f" for {_labelled(e.scope, tables)}"
         filled = [f"{k}: {v}" for k, v in fields if v and v != "not checked" and not (k == e.name and step.parameters.action in ("type", "select"))]

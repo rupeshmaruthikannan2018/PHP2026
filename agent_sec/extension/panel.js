@@ -21,6 +21,7 @@
   let retry = 0;
   let askedHost = false;
   let unfinished = [];
+  let workSite = "";
 
   // ------------------------------------------------------------- connection
 
@@ -125,8 +126,11 @@
         }
         browsers(m.browsers);
         logins(m.logins);
+        details(m.details);
         refresh();
         break;
+      case "details": details(m.details); break;
+      case "saved_file": $("saved-file").textContent = m.text; break;
       case "logins": logins(m.logins); break;
       case "shield": shield(m); break;
       case "unfinished": cutOff(m.items); break;
@@ -136,12 +140,15 @@
         break;
       case "started":
         if (m.request) $("asked").textContent = $("request").value = m.request; // without any password
+        if (m.request) remember(m.request);
+        $("meaning").textContent = m.meaning ? `I understood: ${m.meaning}` : "";
+        $("meaning").hidden = !m.meaning;
         addStep(`Started in ${app ? "this app" : m.driver.match(/browser=(\S+)/)?.[1] || "the browser"}`, "", "look"); break;
       case "note": if (/failed/.test(m.text)) addStep("That browser did not start", m.text, "blocked"); break;
       case "step": step(m.entry); break;
       case "confirm": ask(m); break;
       case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
-      case "report": finish(m.report, m.portal); break;
+      case "report": finish(m.report, m.portal, m.list); break;
       case "driver_call": driverCall(m); break;
     }
   }
@@ -170,19 +177,39 @@
       : "Opens a fresh browser that knows nothing about you and is deleted afterwards. Save your login in Settings first.";
   }
 
+  /** A line of a list in Settings, with a button that removes it. */
+  function kept(text, label, forgetIt) {
+    const li = document.createElement("li");
+    const forget = document.createElement("button");
+    forget.type = "button";
+    forget.className = "quiet";
+    forget.textContent = "Forget";
+    forget.setAttribute("aria-label", `Forget ${label}`);
+    forget.addEventListener("click", forgetIt);
+    li.append(text, forget);
+    return li;
+  }
+
+  function details(saved = {}) {
+    $("details").replaceChildren(...Object.entries(saved).map(([name, value]) => kept(`${name}: ${value}`, name, () => send({ type: "save_detail", name, value: "" }))));
+  }
+
+  // The last requests, those for this site first. Logins were taken out of them before.
+  const examples = [...$("ideas").children];
+  const earlier = () => JSON.parse(localStorage.getItem("earlier") || "[]");
+  function remember(request) {
+    if (request.includes("[kept private]")) return;
+    localStorage.setItem("earlier", JSON.stringify([{ request, site: workSite }, ...earlier().filter((e) => e.request !== request || e.site !== workSite)].slice(0, 30)));
+  }
+  async function suggest() {
+    const tab = installed ? await currentTab().catch(() => null) : null;
+    const here = URL.canParse(tab?.url || "") ? new URL(tab.url).host : "";
+    const past = [...new Set([...earlier().filter((e) => e.site === here), ...earlier().filter((e) => e.site !== here)].map((e) => e.request))].slice(0, 4);
+    $("ideas").replaceChildren(...past.map((text) => Object.assign(document.createElement("button"), { type: "button", textContent: text, className: "past" })), ...examples.slice(0, Math.max(2, 4 - past.length)));
+  }
+
   function logins(list) {
-    $("logins").replaceChildren(
-      ...list.map((origin) => {
-        const li = document.createElement("li");
-        const forget = document.createElement("button");
-        forget.type = "button";
-        forget.className = "quiet";
-        forget.textContent = "Forget";
-        forget.setAttribute("aria-label", `Forget the login for ${origin}`);
-        forget.addEventListener("click", () => send({ type: "forget_login", url: origin }));
-        li.append(origin, forget);
-        return li;
-      }));
+    $("logins").replaceChildren(...list.map((origin) => kept(origin, `the login for ${origin}`, () => send({ type: "forget_login", url: origin }))));
     if (list.length && !$("url").value) $("url").value = list[0];
   }
 
@@ -242,6 +269,7 @@
       }
     } else if (!start.url) return problem("Enter the website address.");
     running = true;
+    workSite = URL.canParse(start.url) ? new URL(start.url).host : "";
     refresh();
     $("task").hidden = true;
     $("run").hidden = false;
@@ -274,6 +302,8 @@
     li.scrollIntoView({ block: "nearest" });
   }
 
+  const plain = (text) => (text || "").replaceAll("[REDACTED_PII]", "(hidden)"); // the log holds no emails or phone numbers
+
   function step(e) {
     if (e.step === "attach" || e.step === "report") return;
     if (e.step === "sign-in") return addStep(e.result === "signed_in" ? "Signed in" : "Sign-in was not accepted", "", e.result === "signed_in" ? "look" : "blocked");
@@ -297,7 +327,7 @@
         INDETERMINATE: "Approved and sent, but the outcome could not be confirmed.",
         not_sent: e.confirmation_status === "denied" ? e.reasons[0] || "You said no, so it was not sent." : "Not sent, because the page changed after you approved.",
       }[e.result];
-      return addStep(e.description || name, outcome, e.result === "APPLIED" ? "act" : "blocked");
+      return addStep(plain(e.description) || name, outcome, e.result === "APPLIED" ? "act" : "blocked");
     }
     if (e.policy_decision === "deny" || e.result === "blocked_write") {
       const why = e.result === "blocked_write" ? "The page tried to change something without your approval." : e.reasons.join("; ");
@@ -305,11 +335,12 @@
     }
     if (e.result === "failed") return addStep(`Could not ${e.action} ${name}`, e.reasons.join("; "), "blocked");
     if (e.result === "no_step") return;
-    const words = { click: `Opened ${name}`, type: `Typed "${e.value}" in ${name}`, select: `Chose "${e.value}" in ${name}`, enter: `Pressed Enter in ${name}`, observe: "Looked at the page" };
+    const said = /^\{\{.+\}\}$/.test(e.value) ? `your ${e.value.slice(2, -2).toLowerCase()}` : `"${plain(e.value)}"`;
+    const words = { click: `Opened ${name}`, type: `Typed ${said} in ${name}`, select: `Chose "${e.value}" in ${name}`, enter: `Pressed Enter in ${name}`, observe: "Looked at the page" };
     addStep(words[e.action] || "Checked the answer against the site", flagged, "look");
   }
 
-  function finish(report, portal) {
+  function finish(report, portal, list) {
     running = false;
     app?.native("show", { size: "half" });
     refresh();
@@ -326,11 +357,15 @@
     $("report").querySelector("h2").textContent = report.status === "done" ? "Done" : "Not done";
     $("report").querySelector("p").textContent = report.summary;
     $("portal-report").textContent = portal || "";
+    $("save-list").hidden = !list?.length;
+    $("saved-file").textContent = "";
     $("report").hidden = false;
     $("again").focus();
   }
 
+  $("save-list").addEventListener("click", () => send({ type: "save_list" }));
   $("again").addEventListener("click", () => {
+    suggest();
     $("run").hidden = true;
     $("task").hidden = false;
     cutOff(unfinished);
@@ -515,12 +550,19 @@
     problem("");
     send({ type: "save_settings", promptshield: $("promptshield").value, report_to: $("report-to").value });
   });
+  $("detail").addEventListener("submit", (e) => {
+    e.preventDefault();
+    problem("");
+    send({ type: "save_detail", name: $("detail-name").value.trim(), value: $("detail-value").value.trim() });
+    $("detail-name").value = $("detail-value").value = "";
+  });
   $("login").addEventListener("submit", (e) => {
     e.preventDefault();
     send({ type: "save_login", url: $("login-url").value.trim(), username: $("login-user").value, password: $("login-pass").value });
     $("login-pass").value = "";
   });
 
+  suggest();
   $("live").checked = localStorage.getItem("live") !== "no";
 
   document.body.dataset.home = inside ? "phone" : "computer"; // which settings are shown

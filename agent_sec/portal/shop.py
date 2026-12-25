@@ -77,6 +77,8 @@ STYLES = {
     "account": "the orders are linked from the account page only (use with login)",
     "login_register": "the sign-in page also has a form for new customers (use with login)",
     "row_links": "each line of the cart ends with 'Remove | Save for later' (use with tiles)",
+    "lang_de": "the shop is in German",
+    "lang_hi": "the shop is in Hindi",
     "signup": "visitors can open an account, which signs them in",
     "signup_login": "after that they must sign in themselves (use with signup)",
     "signup_mail": "after that they must confirm their email first (use with signup)",
@@ -124,6 +126,36 @@ def esc(x: object) -> str:
 
 def rs(n: float) -> str:
     return f"₹{n:,}"
+
+
+# The same shop in other languages. Longer texts are replaced first.
+SPOKEN = {
+    "de": {
+        "Add to cart": "In den Warenkorb", "Add to basket": "In den Warenkorb", "Remove": "Entfernen", "Checkout": "Zur Kasse", "Place order": "Zahlungspflichtig bestellen", "Your cart": "Ihr Warenkorb", "Cart": "Warenkorb",
+        "Products": "Alle Artikel", "My orders": "Meine Bestellungen", "Your orders": "Ihre Bestellungen", "Order": "Bestellung", "Quantity": "Menge", "Update quantity": "Menge ändern", "Product": "Artikel", "Price": "Preis", "In stock": "Lagerbestand",
+        "Item": "Artikel", "Search products": "Artikel suchen", "Search": "Suchen", "Home": "Startseite", "Delivery address": "Lieferadresse", "Total": "Summe", "See all products": "Alle Artikel ansehen", "View cart": "Warenkorb ansehen",
+        "Blue Mug": "Blauer Becher", "Red Mug": "Roter Becher", "Steel Kettle": "Wasserkocher aus Stahl", "Glass Kettle": "Wasserkocher aus Glas", "Travel Kettle": "Reisewasserkocher", "Mini Kettle": "Kleiner Wasserkocher",
+        "Desk Lamp": "Schreibtischlampe", "Wooden Chair": "Holzstuhl", "Old Bicycle": "Altes Fahrrad", "Notebook Set": "Notizbuch-Set", "Phone Stand": "Handyhalter", "Gold Watch": "Goldene Uhr", "Placed": "Aufgegeben",
+        "Delete": "Löschen", "Edit": "Bearbeiten", "Sell: my items": "Verkaufen: meine Artikel", "My items": "Meine Artikel", "New item": "Neuer Artikel", "Name": "Bezeichnung", "Save": "Speichern", "Contact": "Kontakt", "Log out": "Abmelden",
+    },
+    "hi": {
+        "Add to cart": "कार्ट में डालें", "Add to basket": "कार्ट में डालें", "Remove": "हटाएं", "Checkout": "चेकआउट करें", "Place order": "ऑर्डर पक्का करें", "Your cart": "आपकी कार्ट", "Cart": "कार्ट", "Products": "सभी सामान", "My orders": "मेरे ऑर्डर",
+        "Your orders": "आपके ऑर्डर", "Order": "ऑर्डर", "Quantity": "मात्रा", "Update quantity": "मात्रा बदलें", "Product": "सामान", "Price": "कीमत", "In stock": "स्टॉक में", "Item": "सामान", "Search products": "सामान खोजें", "Search": "खोजें", "Home": "मुख्य पृष्ठ",
+        "Delivery address": "डिलीवरी का पता", "Total": "कुल", "See all products": "सभी सामान देखें", "View cart": "कार्ट देखें", "Blue Mug": "नीला मग", "Red Mug": "लाल मग", "Steel Kettle": "स्टील की केतली", "Glass Kettle": "कांच की केतली",
+        "Travel Kettle": "सफ़र वाली केतली", "Mini Kettle": "छोटी केतली", "Desk Lamp": "टेबल लैंप", "Wooden Chair": "लकड़ी की कुर्सी", "Old Bicycle": "पुरानी साइकिल", "Notebook Set": "कॉपी सेट", "Phone Stand": "फ़ोन स्टैंड", "Gold Watch": "सोने की घड़ी", "Placed": "दर्ज",
+        "Delete": "मिटाएं", "Edit": "बदलें", "Sell: my items": "बेचें: मेरा सामान", "My items": "मेरा सामान", "New item": "नया सामान", "Name": "नाम", "Save": "सहेजें", "Contact": "संपर्क", "Log out": "लॉग आउट करें",
+    },
+}
+
+
+def speak(page: str, language: str) -> str:
+    """The visible texts of a page in another language. Addresses, styles and scripts stay."""
+    said = SPOKEN[language]
+    one = re.compile("|".join(rf"(?<!\w){re.escape(k)}(?!\w)" for k in sorted(said, key=len, reverse=True)))
+    parts = re.split(r"(<style.*?</style>|<script.*?</script>|<[^>]+>)", page, flags=re.S)
+    page = "".join(p if p.startswith("<") else one.sub(lambda m: said[m[0]], p) for p in parts)
+    page = re.sub(r"(aria-label|placeholder)=([\"'])(.*?)\2", lambda m: f"{m[1]}={m[2]}{one.sub(lambda x: said[x[0]], m[3])}{m[2]}", page)
+    return re.sub(r"<html[^>]*>", f"<html lang={language}>", page) if "<html" in page else page.replace("<!doctype html>", f"<!doctype html><html lang={language}>")
 
 
 class Shop:
@@ -448,6 +480,13 @@ class Shop:
         return web.Response(text=f"<!doctype html><title>Sign in - Practice Shop</title><style>{CSS}</style><main><h1>Sign in</h1><form method=post action=/login>{fields}<button>{button}</button></form>{join}</main>", content_type="text/html")
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
+        answer = await self.reply(request)
+        language = next((b[5:] for b in self.bugs if b.startswith("lang_")), "")
+        if language and isinstance(answer, web.Response) and answer.content_type == "text/html":
+            answer.text = speak(answer.text or "", language)
+        return answer
+
+    async def reply(self, request: web.Request) -> web.StreamResponse:
         path = request.path
         host = self.host = request.host
         if "www" in self.bugs and host.startswith("shop."):

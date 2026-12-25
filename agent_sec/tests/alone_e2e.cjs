@@ -15,12 +15,12 @@ const KEY = live ? process.env.NVIDIA_API_KEY : "test-key-0123456789";
 
 const reply = (action, role, name, more = {}) => ({
   step_id: "", action_type_hint: "READ_ONLY", target_semantic: role ? { role, name, within: more.within || "" } : null,
-  parameters: { action, ...(more.value ? { value: more.value } : {}) }, expected_effect: "",
+  parameters: { action, ...(more.value ? { value: more.value } : {}), ...(more.answer ? { answer: more.answer } : {}) }, expected_effect: "",
   provenance: role ? { target: "trusted_readonly_observation", ...(more.value ? { value: "user_request" } : {}) } : {},
 });
 const answerOf = (content) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
 
-async function scenario(name, { request, bugs = [], replies, answer = "yes", before, check }) {
+async function scenario(name, { request, bugs = [], replies, answer = "yes", before, details = {}, check }) {
   if (!name.includes(process.env.AGENTSEC_TEST_ONLY || "")) return;
   const port = 8950 + Math.floor(Math.random() * 900);
   const server = spawn(process.env.PYTHON || "python", ["-m", "portal.shop", "--port", String(port), ...bugs.flatMap((b) => ["--bug", b])], { cwd: root });
@@ -73,6 +73,14 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", bef
     await panel.fill("#key", KEY);
     await panel.click("#key-form button");
     await panel.waitForSelector('#status[data-state="on"]', { timeout: 60000 });
+    for (const [n, v] of Object.entries(details)) {
+      if (!(await panel.isVisible("#detail-name"))) await panel.click("#open-settings");
+      await panel.fill("#detail-name", n);
+      await panel.fill("#detail-value", v);
+      await panel.click("#detail button:not(.quiet)");
+      await panel.waitForSelector(`#details li:has-text("${v}")`);
+      if (shots) await panel.screenshot({ path: path.join(shots, `${name}-details.png`) });
+    }
     await open(); // the key is remembered
     await panel.waitForSelector('#status[data-state="on"]', { timeout: 60000 });
     const kept = () => panel.evaluate(async () => JSON.stringify(await chrome.storage.local.get()));
@@ -94,7 +102,7 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", bef
     if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-3-${n}.png`) });
     const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p") };
     await panel.waitForTimeout(300);
-    await check({ report, wrote, questions, prompts, own, kept: await kept() });
+    await check({ report, wrote, questions, prompts, own, panel, kept: await kept() });
     assert.deepEqual(await worker.evaluate(() => chrome.declarativeNetRequest.getSessionRules()), [], "the write block is lifted when the run ends");
     assert.deepEqual(problems.filter((p) => !/403|404|favicon|ERR_BLOCKED_BY_CLIENT/.test(p)), []);
     console.log(`ok   ${name}: ${report.title}. ${report.text}`);
@@ -128,6 +136,20 @@ const toMug = () => [reply("click", "link", "Products"), reply("click", "button"
     scenario("no", { request: mug, replies: toMug(), answer: "no", check: ({ report, wrote }) => {
       assert.equal(report.title, "Not done");
       assert.deepEqual(wrote, []);
+    } }),
+    scenario("details", { request: "Register an account with my details", bugs: ["signup"], before: null, details: { "First name": "Asha", "Last name": "Raghunathan", Email: "asha@example.com" }, replies: [
+      reply("click", "link", "Register"), ...["First name", "Last name", "Email"].map((n) => reply("type", "textbox", n, { value: `{{${n}}}` })), reply("click", "button", "Register"),
+    ], check: async ({ report, prompts, kept, panel }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.ok(!prompts.join("").includes("Raghunathan") && !kept.includes("Raghunathan"), "the model sees only the names of the details, and they are stored encrypted");
+      await panel.click("#again");
+      assert.equal(await panel.textContent("#ideas button"), "Register an account with my details", "an earlier task can be done again");
+    } }),
+    scenario("list", { request: "Which mugs do you sell?", replies: [reply("click", "link", "Products"), reply("finish", "", "", { answer: "Blue Mug ₹199\nRed Mug ₹219" })], check: async ({ report, panel }) => {
+      assert.equal(report.title, "Done", report.text);
+      const [file] = await Promise.all([panel.waitForEvent("download"), panel.click("#save-list")]);
+      assert.match(file.suggestedFilename(), /\.csv$/);
+      assert.match(fs.readFileSync(await file.path(), "utf8"), /Blue Mug,.*199/);
     } }),
     scenario("account", { request: "Register an account with first name Asha, last name Rao, email asha@example.com and password Secret#12", bugs: ["signup"], replies: [
       reply("click", "link", "Register"), reply("type", "textbox", "First name", { value: "Asha" }), reply("type", "textbox", "Last name", { value: "Rao" }),

@@ -13,12 +13,13 @@ from . import site
 from .drivers.base import NOISE, DriverError
 from .executor import page_state
 from .gate import _fields
+from .language import foreign, understood
 from .models import Decision, Element, Goal, Observation, StepProposal, Task, Verdict, canonical_hash
 from .runner import Run, Stop, _echo
 from .sanitizer import detect, redact_pii, with_earlier
 from .site import Result, State
 from .site_gate import SiteGate, opens_page
-from .tasks import action_class, everything, plan, stem, words
+from .tasks import action_class, everything, facts_given, plan, stem, tokens, words
 from .vault import origin_of, twins
 from .verifier import _NEVER, SessionLost
 
@@ -39,8 +40,13 @@ def start(**kw) -> Run:
     from .ps11 import PortalRun
     from .request import take_login
 
-    general = PortalRun.find(kw["portal_url"]) is None and plan(take_login(kw["request"].strip())[0])
+    general = PortalRun.find(kw["portal_url"]) is None and plan(kw.get("meaning") or take_login(kw["request"].strip())[0])
     return SiteRun(**kw) if general else Run(**kw)
+
+
+async def prepare(**kw) -> Run:
+    """The same, after a model has put a request that the rules cannot read into plain English."""
+    return start(**kw, meaning=await understood(kw["planner"], kw["request"]))
 
 
 def make_password() -> str:
@@ -86,15 +92,37 @@ class SiteRun(Run):
         self.scrolled: set[str] = set()  # pages whose growing lists were read to the end
         self.asked_loading: set[str] = set()  # addresses that the user was asked about, or that cannot be told apart
         self.shut = ""  # why a page of this site stayed without content
+        self.answer = ""
         self.read: dict[str, list[str]] = {}  # entries by page, for requests that ask for a list
 
     def _make_goal(self) -> Goal:
-        goal = plan(self.request)
+        goal = plan(self.meaning or self.request)
         assert goal is not None
         return goal
 
     def _make_gate(self) -> SiteGate:
-        return SiteGate(self.run_id, self.request, self.goal, self.journal, self.driver.firewall)
+        gate = self._gate()
+        gate.mine = _allowed_details(self.vault.details(), self.meaning or self.request, self.goal)
+        return gate
+
+    def _hide(self, text: str) -> str:
+        """Saved details go to the model by name only."""
+        for name, value in sorted(self.gate.mine.items(), key=lambda x: -len(x[1])):
+            if len(value) > 1:
+                text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", lambda _: f"{{{{{name}}}}}", text)  # noqa: B023
+        return text
+
+    def _reveal(self, text: str) -> str:
+        named = {k.lower(): v for k, v in self.gate.mine.items()}
+        return re.sub(r"\{\{\s*([^{}]+?)\s*\}\}", lambda m: named.get(m[1].lower(), m[0]), text)
+
+    def _log(self, step: str, action_type: str, result: str, **extra) -> None:
+        if isinstance(extra.get("value"), str) and self.gate.mine:
+            extra["value"] = self._hide(extra["value"])
+        super()._log(step, action_type, result, **extra)
+
+    def _gate(self) -> SiteGate:
+        return SiteGate(self.run_id, f"{self.request}\n{self.meaning}".strip(), self.goal, self.journal, self.driver.firewall)
 
     # ----------------------------------------------------------------- wording
 
@@ -141,8 +169,7 @@ class SiteRun(Run):
 
     def _note_places(self, obs: Observation) -> None:
         """Remember where this site keeps its cart, orders and lists."""
-        nouns = {w for t in self.goal.tasks for w in re.findall(r"[a-z]{4,}", t.text.lower())}
-        nouns = {stem(w) for w in nouns}
+        nouns = {stem(w) for t in self.goal.tasks for w in tokens(t.text) if len(w) > 3}
         lists = self._uses_lists
         here = obs.url.split("#")[0]
         if lists and here not in self.places and not site.place(obs.title) in ("cart", "orders") and site.entries(obs) and self.driver.inside(here):
@@ -164,7 +191,7 @@ class SiteRun(Run):
                 continue
             if e.state == "hidden" and kind != "cart" and kind != "orders":
                 continue
-            if kind == "list" and not (lists and (nouns & {stem(w) for w in re.findall(r"[a-z]{4,}", label.lower())} or re.search(r"\b(?:my|your|manage|dashboard)\b", label.lower()))):
+            if kind == "list" and not (lists and (nouns & {stem(w) for w in tokens(label) if len(w) > 3} or re.search(r"\b(?:my|your|manage|dashboard)\b", label.lower()))):
                 continue
             if sum(k == kind for k in self.places.values()) < (3 if kind == "list" else 1):
                 self.places[url] = kind
@@ -179,10 +206,10 @@ class SiteRun(Run):
         if not self.seen:
             raw = await self.driver.snapshot()
             if not raw.login_required:
-                self._note_places(await self.sanitizer.run(raw))
+                self._note_places(await self.reader.run(raw))
         await self._find_orders()
         while True:
-            state = await site.read_state(self.view, self.sanitizer, self._readable(), self.empty, patient)
+            state = await site.read_state(self.view, self.reader, self._readable(), self.empty, patient)
             if not state.locked:
                 return state
             if not self._login_for(state.locked[0]):
@@ -222,7 +249,7 @@ class SiteRun(Run):
             except site.DriverError:
                 continue
             if not raw.login_required and raw.status < 400:
-                self._note_places(await self.sanitizer.run(raw))
+                self._note_places(await self.reader.run(raw))
 
     def _at_home(self, url: str) -> bool:
         return twins(origin_of(self.portal_url), origin_of(url))
@@ -275,9 +302,11 @@ class SiteRun(Run):
 
     async def _page(self) -> tuple[Observation, Observation]:
         raw, obs = await super()._observe()
+        if self.gate.mine:
+            obs.prompt_safe_view = self._hide(obs.prompt_safe_view)
         if self._opening_account:  # a sign-in form beside the form for a new account has boxes with the same names
             fields = [e for e in raw.elements if e.form and e.state == "visible"]
-            signs_in = {e.form for e in fields if e.role == "button" and re.match(r"\W*(?:log|sign)[ -]?in\b", e.name, re.I)}
+            signs_in = {e.form for e in obs.elements if e.form and e.role == "button" and re.match(r"\W*(?:log|sign)[ -]?in\b", e.name, re.I)}
             asks = {f: sum(e.form == f and e.input_type == "password" for e in fields) for f in {e.form for e in fields}}
             signs_in = {f for f in signs_in if asks[f] == 1 and any(n and other != f for other, n in asks.items())}
             for e in obs.elements:
@@ -359,7 +388,7 @@ class SiteRun(Run):
 
     async def _watch(self) -> None:
         assert self.view is not None
-        now = await self._state() if not self.locked else await site.read_state(self.view, self.sanitizer, self._readable(), self.empty)
+        now = await self._state() if not self.locked else await site.read_state(self.view, self.reader, self._readable(), self.empty)
         what = site.changed(self.before, now)
         self._log("records", "READ_ONLY", "changed" if what else "unchanged", verified=what)
         if what:
@@ -388,7 +417,8 @@ class SiteRun(Run):
             url = e.href.split("#")[0]
             if e.href.startswith("http") and _ACCOUNT.match(e.name) and url not in self.accounts and self.driver.inside(url):
                 self.accounts.append(url)
-        return any(_NEVER.match(e.name.strip()) for e in raw.elements)
+        obs = await self.reader.run(raw)
+        return any(_NEVER.match(e.name.strip()) for e in obs.elements)
 
     async def _begin(self) -> None:
         kinds = [t.kind for t in self.goal.tasks]
@@ -498,7 +528,11 @@ class SiteRun(Run):
         return f'Please say which item you mean by "{self.unclear[0].text}", for example by its name. Nothing was changed for that part.'
 
     def _facts(self) -> list[str]:
-        facts = []
+        facts = [f"in plain English the request is: {self.meaning}"] if self.meaning else []
+        if self.gate.mine:
+            facts.append(f"the user lets you use these saved details: {', '.join('{{' + k + '}}' for k in self.gate.mine)}. You see only their names. To fill one in, type its mark as the value, such as {{{{{next(iter(self.gate.mine))}}}}}, with provenance user_request. Fill every field that has a matching detail")
+        if self.seen and any(e.shown for e in self.seen[-1].elements):
+            facts.append("this page is in another language and its labels are shown in English here. Copy names from CONTROLS as they are shown. Type search words in the language of the site")
         now = self.gate.task
         for n, t in enumerate(self.goal.tasks, 1):
             state = f"DONE, {t.done}" if t.done else "NOW" if t is now or (now is None and t.kind == "read") else "answer this at the end" if t.kind == "read" else "later"
@@ -525,8 +559,18 @@ class SiteRun(Run):
 
     async def _step(self, step: StepProposal, raw: Observation, obs: Observation) -> bool:
         self._regroup()
+        value = step.parameters.value
+        if value and self.gate.mine and (real := self._reveal(value)) != value:
+            step = step.model_copy(update={"parameters": step.parameters.model_copy(update={"value": real}), "provenance": {**step.provenance, "value": "user_request"}})
+            value = real
+        if step.parameters.action == "type" and value and foreign(raw) and not self.gate._in_request(value):
+            await self.interpreter.learn([value])  # the site is searched in its own language
+            self.gate.means[value] = self.interpreter.known.get(value, value)
         self.gate.cart = self.before.of("cart")
-        return await super()._step(step, raw, obs)
+        going_on = await super()._step(step, raw, obs)
+        if self.gate.mine:
+            self.history[:] = [self._hide(h) for h in self.history]
+        return going_on
 
     async def _read_only(self, step: StepProposal, decision: Decision, raw: Observation, index: int | None, base: dict) -> bool:
         target = self.gate.last
@@ -688,7 +732,7 @@ class SiteRun(Run):
     # ------------------------------------------------------------------- finish
 
     async def _finish(self, step: StepProposal, obs: Observation) -> None:
-        answer = redact_pii((step.parameters.answer or "").strip())[:6000]
+        answer = redact_pii(self._reveal((step.parameters.answer or "").strip()))[:6000]
         task = self.gate.task
         self.refused_finish += 1
         if task is not None:
@@ -705,10 +749,22 @@ class SiteRun(Run):
         problem = self._check_answer(answer, asked)
         self._log(step.step_id, "READ_ONLY", "INDETERMINATE" if problem else "APPLIED", evidence_hash=obs.evidence_hash(), verified=problem or "every line of the answer was matched to one entry on the site")
         if not problem:
+            self.answer = answer
             raise Stop(not self.unclear, answer + ("\nThe list on this site went on, so this may not be all of it." if self.gate.endless else "") + ("\n" + self._done_so_far().strip() if self._done_so_far() else "") + (f"\n{self._ask_which()}" if self.unclear else ""))
         self.history.append(f"{step.step_id}: finish was not accepted, {problem}")
         if self.refused_finish >= 4:
             raise Stop(False, self._uncertain("I could not find an answer that I can back up with what the site shows."))
+
+    def _list(self) -> list[list[str]]:
+        said = site.norm(self.answer)
+        found = [e for e in self.gate.known.values() if site.norm(e.name) in said]
+        if len(found) < 2:
+            return []
+        columns = list(dict.fromkeys(h for e in found for h, c in e.cells.items() if h and c and h != "details" and not action_class(c)))
+        if any(not e.cells or "details" in e.cells for e in found) or not columns:  # cards have no columns of their own
+            rows = [[e.name, "" if e.price is None else f"{e.price:g}", "" if e.stock is None else str(e.stock), e.shown] for e in found]
+            return [["Name", "Price", "In stock", "Details"], *rows]
+        return [[c.capitalize() for c in columns], *([e.cells.get(c, "") for c in columns] for e in found)]
 
     def _check_answer(self, answer: str, asked: str) -> str:
         """"" when each line can be matched to one entry or line of the site, else what is wrong."""
@@ -774,7 +830,7 @@ class SiteRun(Run):
         }), "utf-8")
 
     async def _recheck(self, record: dict) -> None:
-        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "meaning": self.meaning, "goal": self.goal.model_dump(), "driver": self.driver.label()})
         saved = record["site"]
         task = self.goal.tasks[saved["task"]]
         for t in self.goal.tasks[: saved["task"]]:
@@ -796,6 +852,14 @@ class SiteRun(Run):
 
 def index_of(obs: Observation, e: Element) -> int | None:
     return next((i for i, x in enumerate(obs.elements) if (x.role, x.name, x.scope, x.state) == (e.role, e.name, e.scope, e.state)), None)
+
+
+def _allowed_details(saved: dict[str, str], request: str, goal: Goal) -> dict[str, str]:
+    """Saved details are used only when the request speaks of them: "my details", "my address", or an account without any."""
+    low = request.lower()
+    if re.search(r"\bmy (?:\w+ )?(?:details?|info(?:rmation)?|data|profile)\b", low) or any(t.kind == "signup" and not facts_given(t) and not re.search(r"\bname\b", t.text.lower()) for t in goal.tasks):
+        return saved
+    return {k: v for k, v in saved.items() if re.search(rf"\bmy (?:\w+ )?{re.escape(k.lower())}\b", low) or any(re.search(rf"\bmy (?:\w+ )?{re.escape(w)}\b", low) for w in tokens(k) if len(w) > 3)}
 
 
 def _site_words(text: str) -> str:

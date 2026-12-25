@@ -14,13 +14,13 @@ from dataclasses import dataclass, field
 from .drivers.base import Driver, DriverError
 from .models import Element, Observation, Table, Task
 from .sanitizer import REDACTED, Sanitizer, fold
-from .tasks import CART, action_class, everything, number, stem, ticked
+from .tasks import AMOUNT, CART, MARK, action_class, everything, number, stem, ticked, tokens
 
 NAME_COL = r"\b(?:name|title|product|item|entry|description|task|subject|note|article)s?\b"
 PRICE_COL = r"\b(?:price|cost|mrp|rate|amount)\b"
 QTY_COL = r"\b(?:quantity|qty|units|count)\b"
 STOCK_COL = r"\b(?:stock|available|availability|inventory|left)\b"
-MONEY = re.compile(r"(?:₹|rs\.?|inr|\$|usd|€|eur|£|gbp)\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:₹|rs\b|rupees|inr|usd|eur|€|£)(?!\.?\s*\d)", re.I)
+MONEY = re.compile(rf"{MARK}\s*({AMOUNT})|(?<![\d.,])({AMOUNT})\s*{MARK}(?!\.?\s*\d)", re.I)
 _IDEAS = re.compile(r"recommend|also (?:like|bought|viewed)|recently|popular|related|similar|suggest|inspired|sponsored|you may|trending|deals", re.I)
 _SUMS = re.compile(r"\b(?:total|sub-?total|shipping|delivery|tax|gst|vat|discount|savings|voucher|coupon)\b", re.I)
 _PLACES = [
@@ -104,7 +104,7 @@ def entries(obs: Observation) -> list[Entry]:
             out.append(Entry(
                 name=name, text=norm(text), tick=next((e.value or "" for e in boxes if norm(name) in norm(f"{e.item} {e.scope} {e.name}")), ""), shown=" | ".join(c for c in row if c and (c == name or not action_class(c))) if t.headers[-1:] != ["details"] else row[-1], qty=int(amount) if amount.strip().isdigit() else None,
                 held=amount.strip().isdigit() or mine,
-                price=money(text) if not re.search(r"\d", price) else money(price) or number(re.search(r"\d[\d,]*(?:\.\d+)?", price)[0]),  # type: ignore[index]
+                price=money(text) if not re.search(r"\d", price) else money(price) or number(re.search(AMOUNT, price)[0]),  # type: ignore[index]
                 stock=0 if gone else int(left[0]) if left else None, cells={h.lower(): c for h, c in zip(t.headers, row)},
             ))
     return out
@@ -228,12 +228,16 @@ def _value_in(value: str, text: str) -> bool:
     return bool(re.search(rf"(?<![\w.]){re.escape(plain(value))}(?:\.0+)?(?![\w]|\.\d)", plain(text)))
 
 
+def _labels(text: str) -> set[str]:
+    return {stem(w) for w in tokens(text) if not w.isdigit()}
+
+
 def _mismatch(entry: Entry, values: list[tuple[str, str]]) -> str:
     """A field of the form whose own column in the list shows something else."""
     for name, value in values:
-        want = {stem(w) for w in re.findall(r"[a-z]+", name.lower())}
+        want = _labels(name)
         for header, cell in entry.cells.items():
-            if header != "details" and cell and want & {stem(w) for w in re.findall(r"[a-z]+", header)} and not _value_in(value, cell):
+            if header != "details" and cell and want & _labels(header) and not _value_in(value, cell):
                 return f"{name} is {cell} instead of {value}"
     return ""
 

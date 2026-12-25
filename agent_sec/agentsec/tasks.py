@@ -7,6 +7,7 @@ one kind of change, and nothing else may be changed while that part is being wor
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from . import domain
 from .models import Goal, Task
@@ -14,6 +15,10 @@ from .request import SIGN_IN, SIGN_UP
 from .sanitizer import fold
 
 CART = r"(?:cart|bag|basket|trolley)"
+_CODES = "aed|ars|aud|bdt|bgn|brl|cad|chf|clp|cny|cop|czk|dkk|egp|eur|gbp|hkd|huf|idr|ils|inr|jpy|kes|krw|kwd|lkr|mad|mxn|myr|ngn|nok|npr|nzd|omr|pen|php|pkr|pln|qar|ron|rub|sar|sek|sgd|thb|try|twd|uah|usd|vnd|zar"
+_SIGNS = "$¢£¤¥֏؋৲৳૱௹฿៛\u20a0-\u20cf﷼＄￠￡￥￦"
+MARK = rf"(?:(?:r|us|a|c|hk|s|nt)?[{_SIGNS}]|\b(?:{_CODES}|rs|rm|kr|lei|rupees?|dollars?|euros?|pounds?)\b\.?|z[łl]\b|k[čc]\b|ft\b|руб\b\.?)"  # of any currency, before or after the amount
+AMOUNT = r"\d{1,3}(?:[ '’\u00a0\u202f]\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d(?:[\d.,]*\d)?"
 _QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”|(?<!\w)'([^']+)'(?!\w)")
 _NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
 
@@ -82,19 +87,35 @@ def action_class(label: str) -> str:
     return next((kind for kind, rx in _LABELS if re.match(rx, low)), "")
 
 
+def meaning_known(text: str) -> bool:
+    """Do the rules for English labels read this already? Then no translation may replace it."""
+    return bool(action_class(text)) or bool(re.search(rf"\b{CART}\b", text.lower()))
+
+
 def stem(word: str) -> str:
     if len(word) > 4 and word.endswith(("sses", "xes", "zes", "ches", "shes")):
         return word[:-2]
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
+def tokens(text: str) -> list[str]:
+    """Words in any script. Vowel signs, as in Hindi or Tamil, belong to their word."""
+    plain = "".join(c if c in "-'" or unicodedata.category(c)[0] in "LNM" else " " for c in fold(text))
+    return [w for part in plain.split() if (w := part.strip("-'"))]
+
+
 def words(text: str) -> list[str]:
     """The words that can name something, without fillers and plural endings."""
-    return [stem(w) for w in re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*", fold(text)) if w not in _STOP and w not in _NUMBERS]
+    return [stem(w) for w in tokens(text) if w not in _STOP and w not in _NUMBERS]
 
 
 def number(text: str) -> float:
-    return float(text.replace(",", ""))
+    """1,299.50 and 1.299,50 and 1 299,50 are the same amount. Three digits after the last mark are thousands."""
+    text = re.sub(r"[^\d.,]", "", text).strip(".,")
+    at = max(text.rfind("."), text.rfind(","))
+    if at < 0 or (len(text) - at - 1 == 3 and text[:at] != "0") or text.count(text[at]) > 1:
+        return float(re.sub(r"[.,]", "", text))
+    return float(re.sub(r"[.,]", "", text[:at]) + "." + text[at + 1 :])
 
 
 def _kind(clause: str) -> str:
@@ -180,13 +201,13 @@ def ticked(task: Task) -> str:
 
 
 def _limit(text: str) -> float | None:
-    m = re.search(r"\b(?:under|below|less than|up to|at most|within|max(?:imum)?(?: price)?|not more than|cheaper than)\s*(?:of\s*)?(?:rs\.?|inr|₹|\$|€|£)?\s*(\d[\d,]*(?:\.\d+)?)", text.lower())
+    m = re.search(rf"\b(?:under|below|less than|up to|at most|within|max(?:imum)?(?: price)?|not more than|cheaper than)\s*(?:of\s*)?{MARK}?\s*({AMOUNT})", text.lower())
     return number(m[1]) if m else None
 
 
 def _is_college(request: str) -> bool:
     low = request.lower()
-    if re.search(rf"\b(?:{CART}|items?|products?|check ?out|shop|website)\b", low):
+    if re.search(rf"\b(?:{CART}|items?|products?|check ?out|shop|website|buy|price|order|wish ?list)\b", low):
         return bool(re.search(r"\b[A-Za-z]{2,4}-\d{3}[A-Za-z]?\b|\belectives?\b", request))
     return bool(
         re.search(r"\b[A-Z]{2,4}[ -]?\d{3}[A-Z]?\b|\b[a-z]{2,4}-\d{3}\b", request)
@@ -210,7 +231,7 @@ def plan(request: str) -> Goal | None:
             context = text
             continue
         if kind in ("", "find", "read"):
-            tasks.append(Task(kind="read", text=text))
+            tasks.append(Task(kind="read", text=text, known=bool(kind)))
             context = text
             continue
         phrase = _phrase(kind, text)

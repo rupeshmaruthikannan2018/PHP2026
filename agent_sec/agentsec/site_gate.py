@@ -9,7 +9,7 @@ from . import site
 from .drivers.base import asks_for_more
 from .gate import PolicyGate, _fields, _norm
 from .models import ActionType, Decision, Element, Observation, StepProposal, Table, Task
-from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given, stem, ticked, words
+from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given, stem, ticked, tokens, words
 
 _ACTS = {"order", "cart_add", "cart_remove", "delete", "other", "account"}
 _VERBS = r"remove|delete|destroy|buy|cancel|logout|signout|unsubscribe|subscribe|vote|like|follow|empty|clear"
@@ -53,6 +53,8 @@ class SiteGate(PolicyGate):
         self.endless = False  # a list went on after many screens of scrolling
         self.cart: list[site.Entry] = []
         self.added = 0  # how many of the current item are in the cart already
+        self.mine: dict[str, str] = {}  # saved details that the user said may be used in this run
+        self.means: dict[str, str] = {}  # what was typed in the language of the site, in English
         self.pressed: set[str] = set()  # buttons that turned out to change something
         self._told: set[str] = set()
         self._first: dict[tuple[str, str, str], str] = {}  # what each field held before the agent touched it
@@ -164,6 +166,9 @@ class SiteGate(PolicyGate):
     def _in_request(self, value: str) -> bool:
         if super()._in_request(value):
             return True
+        if value in self.mine.values():
+            to = self.last  # never into a search, whose address would carry it
+            return to is not None and self._obs is not None and not re.search(r"search|find|filter", to.name.lower()) and not any(e.submits == "get" and e.belongs_with(to) for e in self._obs.elements)
         if any(t.quantity is not None and value.strip() == str(t.quantity) for t in self.goal.tasks):
             return True
         target, obs = self.last, self._obs
@@ -172,7 +177,8 @@ class SiteGate(PolicyGate):
         if target is None or obs is None or any(e.submits == "post" and e.belongs_with(target) for e in obs.elements):
             return False  # what is stored on the site must be the user's exact words
         said = {stem(w) for w in re.findall(r"\w+", _norm(self.request))}
-        return bool(value.strip()) and all(stem(w) in said for w in re.findall(r"\w+", _norm(value)))
+        meant = {stem(w) for w in tokens(self.request)}
+        return bool(value.strip()) and any(all(stem(w) in s for w in ws) and ws for ws, s in ((re.findall(r"\w+", _norm(value)), said), (tokens(self.means.get(value, "")), meant)))
 
     # ----------------------------------------------------------------- the goal
 
@@ -297,7 +303,7 @@ class SiteGate(PolicyGate):
         if task.kind == "order":
             if boxes and klass != "order" and not _ORDER_PAGE.search(f"{self._obs.title} {urlsplit(self._obs.url).path} {e.scope}"):
                 return ["this form is not part of an order"]
-            return [f'"{x.value}" in {x.name} is not from the part of the request about the order' for x in changed if x.full and not (_norm(x.full).replace(",", "") in said and (words(x.full) or re.search(r"\d", x.full)))]
+            return [f'"{x.value}" in {x.name} is not from the part of the request about the order' for x in changed if x.full and x.full not in self.mine.values() and not (_norm(x.full).replace(",", "") in said and (words(x.full) or re.search(r"\d", x.full)))]
 
         if boxes and not any(x.full.strip() for x in boxes):
             return ["the form is still empty"]
@@ -314,7 +320,7 @@ class SiteGate(PolicyGate):
             expected = want[1] if want else _norm(called[1]).replace(",", "") if called and task.kind == "create" else ""
             if expected and value != expected:
                 reasons.append(f"{x.name} must be {expected}, as the user said")
-            elif x in changed and value and value not in facts:
+            elif x in changed and value and value not in facts and x.full not in self.mine.values():
                 if task.kind == "signup" and re.search(r"name", x.name.lower()) and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", said):
                     continue  # "Asha Rao" goes into two boxes
                 if any(value in f for f in quoted):
@@ -392,7 +398,9 @@ class SiteGate(PolicyGate):
         if self._marks(e):
             text = re.sub(r"^Press ", "Untick " if e.value == "checked" else "Tick ", text)
         if self.task and self.task.kind == "signup" and self.secret and any(x.input_type == "password" and x.state == "visible" for x in self._obs.elements):
-            text += f". Password: {self.secret}"
+            text += f". The password is filled in as well: {self.secret}"
+        if self._obs.untranslated:
+            text += ". This page is not in English and I could not translate it, so check it yourself"
         about = self._marks(e) or action_class(e.name) in ("cart_add", "cart_remove", "delete") or bool(self.task and self.task.kind.startswith("cart"))
         name = self.item(e, self._obs) if about else ""
         if name and _norm(name) not in _norm(text):

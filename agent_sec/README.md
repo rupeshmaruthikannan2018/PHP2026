@@ -22,6 +22,14 @@ The parts are done in order, and you approve each change. If you do not say whic
 **Accounts.** *"Register an account with first name Asha, last name Rao, email asha@example.com"* fills in the whole form. The password is the
 one in your request, or a new one that the agent makes. It is typed in by code, saved encrypted under Saved logins, and never shown to the model.
 
+**Any language.** Write the way you talk: *"मेरे कार्ट में नीला मग डालो"*, *"bhai sabse sasti kettle cart me daal do"*, *"I'm out of notebooks, grab me another set"*. The panel shows how it
+understood you. Websites in other languages work too: the model says what buttons and columns mean, the same rules then decide, and the question for your approval also gives the page's own words.
+
+**My details.** Save your name, email, phone and address once under Settings, then say *"Register an account with my details"* or *"order it to my address"*. The model sees only
+their names (`{{Phone}}`); code fills in the values, and you see them before anything is sent.
+
+**Lists as files.** After an answer with several entries, "Save as a spreadsheet file" writes them as CSV. Earlier requests can be repeated with one tap.
+
 ## On a phone
 
 The Android app is the whole agent: its own browser on top, your approvals below. It needs no computer. It needs Android 8 or
@@ -193,6 +201,7 @@ python app/build.py --web && node tests/app_e2e.cjs   # the app's agent and pane
 python tests/redteam.py 4              # a planner that is fully taken over, with a user who approves everything
 python tests/live_attacks.py 12        # attacks planted in pages, with the real model (add "bare" to turn both text filters off)
 python tests/live_shop.py              # the real model on the practice shop (needs NVIDIA_API_KEY)
+python tests/live_language.py          # the real model on other languages, loose wording and saved details (needs NVIDIA_API_KEY)
 python tests/live_public.py            # the real model on public websites, reading only (needs NVIDIA_API_KEY)
 python tests/live_nvidia.py            # the real model on the practice portal (needs NVIDIA_API_KEY)
 ```
@@ -203,6 +212,8 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 
 ## Known limits
 
+- **Other languages depend on the translation.** It adds a few seconds per new page. A wrong one can make the agent refuse or stop, and "blue cup" may miss an item called "Blue Mug". If it fails, the approval says that the page could not be translated. Reports are in English, with the site's own names.
+- **Earlier requests** are kept in the panel's own storage, unencrypted. Requests with a password are not kept.
 - **Pages stay on one site.** It follows a site from `shop.com` to `www.shop.com`, and an approved change may go to an address below that name, such as `api.shop.com`. Pages open below it only at the usual names of a shop's own parts: `cart.`, `basket.`, `bag.`, `checkout.`, `secure.`, `order(s).`, `my.`, `account(s).` and `m.`. Payment sites and other addresses are not opened. A login is only entered at the address it was saved for, so save it again for a sign-in page at `account.shop.com`.
 - **Sign-in in two steps** (user name, then password) works. A page that asks for a code after that does not.
 - **Each press counts.** Where a cart only has + and - buttons, you approve each press. A window of the page that asks "Are you sure?" is approved separately too.
@@ -219,7 +230,7 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 - **PromptShield misses some politely worded attacks**, and sometimes removes a harmless sentence such as "Forgot your password? Contact the system administrator." Very short texts (under four words) are not sent to it, because it flags the bare word "Register". The policy gate does not depend on it.
 - **A plain link that changes something** cannot be blocked in advance. The agent notices it in the records and stops.
 - **The model sees your page.** Names, marks and other page text go to NVIDIA. Only e-mail addresses, phone numbers, roll numbers and secrets are masked.
-- **Real portals vary.** For college tasks, the verifier recognises tables and cards by English titles such as "My courses". Carts and lists on other sites are found by English link names such as "Cart" or "My orders". On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
+- **Real portals vary.** For college tasks, the verifier recognises tables and cards by English titles such as "My courses". Carts and lists on other sites are found by link names such as "Cart" or "My orders", translated where the site is in another language. On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
 - **Safari and WebKit cannot block writes** through their automation protocol, so the agent asks before every unrecognised button there. It has been tested with WebKitGTK on Linux, not with Safari.
 - **In "This tab" mode** the agent uses your own profile, not an isolated one. During a run, other tabs cannot submit forms to the portal either.
 - **Frames of other sites and closed shadow DOM** are not read, so controls inside them are not found. Frames of the same site and open shadow DOM are.

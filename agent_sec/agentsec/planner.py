@@ -171,6 +171,12 @@ class NvidiaPlanner:
         found = set((await self._ask({"do": "screen", "model": await self.choose_model(), "texts": texts}))["steering"])
         return [i in found for i in range(len(texts))]
 
+    async def translate(self, texts: list[str]) -> list[str]:
+        return (await self._ask({"do": "translate", "model": await self.choose_model(), "texts": texts}))["english"]
+
+    async def restate(self, request: str) -> str:
+        return (await self._ask({"do": "restate", "model": await self.choose_model(), "text": request}))["said"]
+
     async def propose(self, request, goal, obs, history, facts, step_id) -> StepProposal:
         chat = messages(request, goal, obs, history, facts, step_id)
         reply = await self._ask({"do": "chat", "model": await self.choose_model(), "messages": chat, "may_switch": not self.chosen_by_user})

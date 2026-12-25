@@ -19,6 +19,7 @@ from .executor import Executor, PageChanged, page_state
 from .gate import PolicyGate
 from .grounding import GroundingError, resolve
 from .journal import Journal
+from .language import Interpreter, Reader
 from .models import ActionType, Decision, Element, Goal, Observation, StepProposal, Table, Verdict, canonical_hash
 from .planner import Planner, PlannerError
 from .ps11 import FINISHED, TODAY, HookError, PortalRun
@@ -55,11 +56,13 @@ class Run:
         on_event: Callable[[dict], None] = lambda e: None,
         portal_api: str = "",
         judge: Judge | None = None,
+        meaning: str = "",
     ):
         self.run_id = f"run_{secrets.token_hex(6)}"
         self.task_id = f"task_{secrets.token_hex(4)}"
         # A login typed into the request goes to the vault only: not to the model, the logs or the panel.
-        self.request, self.login = take_login(request.strip())
+        self.request, self.login = take_login(request.strip(), meaning)
+        self.meaning = meaning  # the request in plain English, when it was not that already
         self.hooks = PortalRun.find(portal_url)
         self.portal_url = self.hooks.start_url if self.hooks else portal_url
         self.portal_note = ""
@@ -68,6 +71,8 @@ class Run:
         self.driver, self.planner, self.confirmer, self.vault = driver, planner, confirmer, vault
         self.folder, self.on_event, self.portal_api = folder, on_event, portal_api.rstrip("/")
         self.sanitizer = Sanitizer(judge or load_judge(), getattr(planner, "screen", None))
+        self.interpreter = Interpreter(getattr(planner, "translate", None))
+        self.reader = Reader(self.sanitizer, self.interpreter)
         self.journal = Journal(folder / "journal.jsonl")
         self.gate = self._make_gate()
         self.driver.verify_token = self.gate.verify_token
@@ -85,10 +90,10 @@ class Run:
         self.no_change = ""  # what the records showed, when the last action had no effect
 
     def _make_goal(self) -> Goal:
-        return domain.build_goal(self.request)
+        return domain.build_goal(self.meaning or self.request)
 
     def _make_gate(self) -> PolicyGate:
-        return PolicyGate(self.run_id, self.request, self.goal, self.journal, self.driver.firewall)
+        return PolicyGate(self.run_id, f"{self.request}\n{self.meaning}".strip(), self.goal, self.journal, self.driver.firewall)
 
     # ------------------------------------------------------------------ public
 
@@ -121,8 +126,12 @@ class Run:
         self._log("report", "READ_ONLY", report["status"], summary=report["summary"])
         await self._deliver(report)
         self.portal_note = await self._submit(report)
-        self.on_event({"type": "report", "report": report, "run_id": self.run_id, "portal": self.portal_note})
+        self.on_event({"type": "report", "report": report, "list": self._list(), "run_id": self.run_id, "portal": self.portal_note})
         return report
+
+    def _list(self) -> list[list[str]]:
+        """The entries of the answer as rows with a header, when it is a list."""
+        return []
 
     async def _enter(self) -> None:
         """On a portal with one address per run, go to that run's own pages and stay there."""
@@ -141,7 +150,7 @@ class Run:
         found = next((m[1] for t in texts if (m := TODAY.search(t))), "")
         if found:  # only decides the year of dates in the request, and the student sees those
             today = date.fromisoformat(found)
-            self.goal = self.gate.goal = domain.build_goal(self.request, today).model_copy(update={"today": found})
+            self.goal = self.gate.goal = domain.build_goal(self.meaning or self.request, today).model_copy(update={"today": found})
 
     async def _submit(self, report: dict) -> str:
         """Send the report to the portal's hook, if the student agrees. Returns a line for the panel."""
@@ -202,7 +211,7 @@ class Run:
         raw = await self.driver.snapshot()
         if self._signed_out(raw):
             raise SessionLost
-        obs = await self.sanitizer.run(raw)
+        obs = await self.reader.run(raw)
         for t in obs.tables:
             self.tables[(t.title, tuple(t.headers))] = t
         self.seen.append(obs)
@@ -222,7 +231,7 @@ class Run:
             raise Stop(False, self._uncertain("The portal did not accept the saved login."))
 
     async def _recheck(self, record: dict) -> None:
-        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "meaning": self.meaning, "goal": self.goal.model_dump(), "driver": self.driver.label()})
         before = State([Table.model_validate(t) for t in record["before"]])
         raw = await self.driver.snapshot()
         if raw.login_required or raw.status in (401, 440):
@@ -254,7 +263,7 @@ class Run:
         """The verifier's look after every step: nothing may have changed without approval."""
         assert self.view is not None
         try:
-            now = await read_state(self.view, self.sanitizer, self.goal)
+            now = await read_state(self.view, self.reader, self.goal)
         except (SessionLost, DriverError):
             return  # the main loop deals with a lost session; the records are read again later
         if self.sent:
@@ -274,7 +283,7 @@ class Run:
             self.view = await self.driver.verifier_view()
         while True:
             try:
-                state = await read_state(self.view, self.sanitizer, self.goal)
+                state = await read_state(self.view, self.reader, self.goal)
                 for t in state.tables:
                     self.tables[(t.title, tuple(t.headers))] = t
                 return state
@@ -296,7 +305,7 @@ class Run:
 
     async def _loop(self) -> None:
         self._log("attach", "READ_ONLY", "attached", driver=self.driver.label())
-        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "goal": self.goal.model_dump(), "driver": self.driver.label()})
+        self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "meaning": self.meaning, "goal": self.goal.model_dump(), "driver": self.driver.label()})
         raw = await self.driver.snapshot()
         if self._signed_out(raw):
             await self._sign_in()

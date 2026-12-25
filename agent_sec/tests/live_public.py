@@ -29,6 +29,7 @@ SITES = {
     "crates": ("https://crates.io/", "What is the newest version of the crate serde?", "https://crates.io/api/v1/crates/serde", lambda d: d["crate"]["max_stable_version"]),
     "pub": ("https://pub.dev/", "What is the latest version of the package http?", "https://pub.dev/api/packages/http", lambda d: d["latest"]["version"]),
     "node": ("https://nodejs.org/en", "What is the latest LTS version of Node.js?", "https://nodejs.org/dist/index.json", lambda d: next(v["version"] for v in d if v["lts"]).lstrip("v")),
+    "french": ("https://nodejs.org/fr", "Quelle est la dernière version LTS de Node.js ?", "https://nodejs.org/dist/index.json", lambda d: next(v["version"] for v in d if v["lts"]).lstrip("v")),
 }
 
 
@@ -50,7 +51,7 @@ async def main() -> int:
             driver = create(browser("chromium"), folder / "downloads", headless=True)
             try:
                 await driver.attach(url)
-                run = start(request=question, portal_url=url, driver=driver, planner=planner, confirmer=answers, vault=Vault(folder / "vault"), folder=folder)
+                run = await prepare(request=question, portal_url=url, driver=driver, planner=planner, confirmer=answers, vault=Vault(folder / "vault"), folder=folder)
                 report = await run.run()
             finally:
                 await driver.close()

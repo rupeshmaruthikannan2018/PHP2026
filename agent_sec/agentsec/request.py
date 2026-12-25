@@ -9,13 +9,23 @@ from __future__ import annotations
 
 import re
 
-_LINK = r"\s*(?:\b(?:is|as)\b\s*|[:=]\s*)?"
+_LINK = r"\s*(?:\b(?:is|as|ist|es|est|è|é|है|హే)(?!\w)\s*|[:=]\s*)?"
 _VALUE = r"(?:\"(?P<q>[^\"]+)\"|'(?P<s>[^']+)'|(?P<v>[^\s,;]+))"
-_PASSWORD = re.compile(rf"(?i)\b(?:password|passcode|passphrase|pwd)\b(?P<link>{_LINK}){_VALUE}")
+# A password must be found before any model is asked what the request means, so here its name in other languages is needed.
+_SECRET = (
+    "password|passcode|passphrase|pwd|passwort|kennwort|wachtwoord|lösenord|adgangskode|passord|salasana|mot de passe|contraseña|clave|senha|palavra-passe|parola|hasło|heslo|jelszó|şifre|пароль|лозинка"
+    "|पासवर्ड|पासवर्ड|கடவுச்சொல்|பாஸ்வேர்ட்|పాస్‌వర్డ్|పాస్వర్డ్|ಪಾಸ್‌ವರ್ಡ್|പാസ്‌വേഡ്|പാസ്വേഡ്|পাসওয়ার্ড|পাসওয়ার্ড|પાસવર્ડ|ਪਾਸਵਰਡ|پاس ?ورڈ|كلمة المرور|كلمة السر|סיסמה|رمز عبور|รหัสผ่าน|mật khẩu|kata sandi|密码|密碼|パスワード|비밀번호"
+)
+_PASSWORD = re.compile(rf"(?i)(?<!\w)(?:{_SECRET})(?![^\W\d_])(?P<link>{_LINK}){_VALUE}")
 _USER = re.compile(
     rf"(?i)\b(?:roll\s*(?:number|no\.?|id)?|reg(?:istration|ister)?\s*(?:number|no\.?|id)|student\s*(?:number|no\.?|id)"
     rf"|user\s*-?\s*(?:name|id)|login\s*(?:name|id)|e-?mail(?:\s*(?:address|id))?)(?P<link>{_LINK}){_VALUE}"
 )
+
+
+def is_secret(name: str) -> bool:
+    """Does this name a password, a PIN or a card code?"""
+    return bool(re.search(rf"(?i)(?<!\w)(?:{_SECRET}|pin|cvv|cvc|otp|card number|security code)(?![^\W\d_])(?!\s*code)", name))
 
 
 def _value(m: re.Match) -> tuple[str, int, int]:
@@ -36,17 +46,19 @@ SIGN_UP = re.compile(
 SIGN_IN = re.compile(r"(?:please |can you |could you )?(?:log ?in|sign ?in|log me in|sign me in|fill (?:in |out |up )?(?:the |this )?(?:log ?in|sign[ -]?in))\b", re.I)
 
 
-def take_login(request: str) -> tuple[str, tuple[str, str] | None]:
+def take_login(request: str, meaning: str = "", keep_name: bool = False) -> tuple[str, tuple[str, str] | None]:
     """(request without the login, (user name, password) or None)."""
     user = next((m for m in _USER.finditer(request) if re.search(r"\d|@", _value(m)[0]) or m["link"].strip()), None)
-    secret = next((m for m in _PASSWORD.finditer(request) if user or m["link"].strip()), None)
+    secret = next((m for m in _PASSWORD.finditer(request) if user or m["link"].strip() or re.search(r"[\d@#$%&*!^]", _value(m)[0])), None)
     if secret is None:
         return request, None
     password, *_ = _value(secret)
+    if user is None:  # in another language, or without the word "email"
+        user = re.search(r"(?P<q>(?P<s>(?P<v>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)))", request)
     name = _value(user)[0] if user else ""
     clean = request
-    parts = [p.strip() for p in re.split(r"[.;\n]\s+|\bthen\b|\band\b", request)]
-    if next((bool(SIGN_UP.match(p)) for p in parts if SIGN_UP.match(p) or SIGN_IN.match(p)), False):
+    parts = [p.strip() for p in re.split(r"[.;\n]\s+|\bthen\b|\band\b", meaning or request)]
+    if next((bool(SIGN_UP.match(p)) for p in parts if SIGN_UP.match(p) or SIGN_IN.match(p)), keep_name):
         # A new account: its user name goes into the form like any other detail. Only the password is private.
         a, b = _value(secret)[1:]
         clean = clean[:a] + "[kept private]" + clean[b:]

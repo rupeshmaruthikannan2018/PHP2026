@@ -60,6 +60,12 @@ old one must be uninstalled first.
   at first (an item added a second time before the order, by button or by Enter; "Buy now" without the address; a quantity changed instead of a removal). After the fixes: 0 of 88.
   App version 1.4, extension 1.6.0.
 
+- "Don't hardcode" round (2026-12-25 night): `agentsec/language.py` puts foreign or loosely worded requests and pages into plain English, and every rule reads that. Saved details
+  (`Vault.details`, `{{Name}}` marks in `site_run.py`), CSV export (`core.as_csv`), earlier requests in the panel, all currencies and number formats (`tasks.MARK`, `number`), and any chat model when the known ones are missing.
+  With the real model: `tests/live_language.py` 9 of 9, and on Django Oscar in German the cheapest item and a complete order. A question on the French nodejs.org was answered right.
+  319 tests, 17 extension scenarios, 5 for the extension without a program, 7 for the app, 0 of 93 attack runs broken (also in German and Hindi, and against saved details).
+  App version 1.5, extension 1.7.0.
+
 ## Left to do
 
 1. A full task on a real phone. The app starts and connects on rupesh's phone; no task there is reported yet.

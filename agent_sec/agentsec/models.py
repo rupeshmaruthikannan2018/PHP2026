@@ -29,6 +29,7 @@ class Element(BaseModel):
     state: Literal["visible", "hidden", "disabled"] = "visible"
     value: str | None = None  # always None for password fields
     kept: str = Field(default="", exclude=True, repr=False)  # the value before private details were taken out; for the gate and the user, never for the model
+    shown: str = Field(default="", exclude=True, repr=False)  # what the page really calls it, when `name` is a translation
     options: list[str] = Field(default_factory=list)
     href: str = ""
     input_type: str = ""
@@ -76,6 +77,8 @@ class Observation(BaseModel):
     hidden_content: list[str] = Field(default_factory=list)
     attachments: list[Attachment] = Field(default_factory=list)
     login_required: bool = False
+    lang: str = ""  # what the page says its language is
+    untranslated: bool = False  # it is not in English, and its wording could not be translated
 
     # Filled in by the sanitizer.
     sanitized: bool = False
@@ -132,6 +135,7 @@ class Task(BaseModel):
 
     kind: Literal["read", "cart_add", "cart_remove", "cart_update", "create", "edit", "tick", "delete", "order", "submit", "signup", "signin"]
     text: str  # the user's own words for this part
+    known: bool = True  # do the words say what kind of task it is?
     phrase: str = ""  # the words that name the item
     whole: str = ""  # the phrase before "A and B" was split into two parts
     quantity: int | None = None

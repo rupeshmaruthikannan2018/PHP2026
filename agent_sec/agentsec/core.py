@@ -8,20 +8,32 @@ a thread or another process.
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import itertools
 import json
+import re
 import secrets
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from .drivers.base import Driver, DriverError
 from .drivers.extension import ExtensionDriver
 from .journal import Journal
 from .planner import Planner
-from .site_run import start
+from .site_run import prepare
 from .vault import Vault, origin_of
 
 CONFIRM_SECONDS = 240
+
+
+def as_csv(rows: list[list[str]]) -> bytes:
+    """For Excel and Sheets. Text from a page that would run as a formula is kept as text."""
+    out = io.StringIO()
+    csv.writer(out).writerows([("'" + c if c[:1] in "=+-@\t" and not re.fullmatch(r"[-+]?[\d.,]+", c) else c) if c else "" for c in row] for row in rows)
+    return b"\xef\xbb\xbf" + out.getvalue().encode()
 
 
 class Panel:
@@ -76,6 +88,8 @@ class Core:
         self._panel: Panel | None = None  # the panel that owns the current run
         self._run: asyncio.Task | None = None
         self._shield = None
+        self._list: list[list[str]] = []  # the entries of the last answer, to be saved as a file
+        self._list_name = "list.csv"
 
     # ------------------------------------------------- what each home supplies
 
@@ -157,6 +171,13 @@ class Core:
         elif kind == "forget_login":
             self.vault.forget(m["url"])
             await panel.send({"type": "logins", "logins": self.vault.origins()})
+        elif kind == "save_detail":
+            self.vault.keep_detail(str(m["name"]), str(m["value"]))
+            await panel.send({"type": "details", "details": self.vault.details()})
+        elif kind == "save_list":
+            if not self._list:
+                raise ValueError("There is no list to save.")
+            await self._save_file(panel, self._list_name, as_csv(self._list))
         elif kind == "dismiss":
             self._dismiss(str(m["run_id"]))
             await self._send_unfinished(panel)
@@ -184,6 +205,12 @@ class Core:
         else:
             await self._other(panel, m)
 
+    async def _save_file(self, panel: Panel, name: str, data: bytes) -> None:
+        self.downloads.mkdir(parents=True, exist_ok=True)
+        path = self.downloads / name
+        path.write_bytes(data)
+        await panel.send({"type": "saved_file", "text": f"Saved as {path}"})
+
     async def _other(self, panel: Panel, m: dict) -> None:
         """Messages that only one of the two homes understands."""
 
@@ -195,6 +222,9 @@ class Core:
 
         async def forward() -> None:
             while (event := await events.get()) is not None:
+                if event["type"] == "report" and event.get("list"):
+                    self._list = event["list"]
+                    self._list_name = f"{re.sub(r'[^a-z0-9.-]', '', urlsplit(m['url']).hostname or 'list')} {datetime.now():%Y-%m-%d %H.%M}.csv"
                 await panel.send(event)
 
         sender = asyncio.create_task(forward())
@@ -209,7 +239,7 @@ class Core:
             else:
                 driver = await self._open(m, confirmer, emit)
             driver.live = m.get("live") is True
-            run = start(
+            run = await prepare(
                 request=m["request"], portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
                 vault=self.vault, folder=self.folder, on_event=emit,
                 portal_api=self._report_to(), judge=self._shield,

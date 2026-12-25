@@ -571,6 +571,10 @@
   function signsUp(els, boxes) {
     const labels = els.filter((e) => e.role === "button" && e.state !== "hidden" && e.node.form === boxes[0].node.form).map((e) => e.name);
     if (labels.some((l) => ENTER.test(l))) return false;
+    // What the form says about itself holds in every language.
+    const says = boxes.map((b) => b.node.autocomplete);
+    if (says.includes("current-password")) return false;
+    if (says.includes("new-password") || (boxes.length === 2 && labels.length > 0)) return true;
     const heads = [document.title, location.pathname.replace(/\W+/g, " ").trim(), ...all("h1,h2").map((h) => clean(h.textContent))];
     return labels.some((l) => JOIN.test(l)) || (labels.length > 0 && heads.some((h) => /\b(?:register|registration|sign ?-?up|create (?:an? |your )?account|new account)\b/i.test(h)) && !heads.some((h) => /\b(?:log|sign)[ -]?in\b/i.test(h)));
   }
@@ -590,7 +594,9 @@
     if (!/log-?in|sign-?in|account/i.test(location.pathname)) return null;
     const signIn = boxes.filter((b) => b.node.form && boxes.filter((o) => o.node.form === b.node.form).length === 1 &&
       els.some((e) => e.role === "button" && e.node.form === b.node.form && /^(?:log|sign)[ -]?in$/i.test(e.name)));
-    return signIn.length === 1 ? signIn[0] : null;
+    if (signIn.length === 1) return signIn[0];
+    const old = boxes.filter((b) => b.node.autocomplete === "current-password");
+    return old.length === 1 ? old[0] : null;
   }
 
   /** The first of two pages that ask for a sign-in: it wants the user name alone. */
@@ -633,6 +639,7 @@
       url: location.href,
       origin: location.origin,
       title: document.title,
+      lang: document.documentElement.lang || "",
       status: (nav && nav.responseStatus) || 0,
       elements: els.slice(0, 400).map(publicElement),
       text_blocks: [...visible.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 300),
