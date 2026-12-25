@@ -197,7 +197,7 @@ def test_a_rule_must_save_far_more_than_it_spoils(monkeypatch, spoiled, accepted
         passed=(run in runs[:10]) if isinstance(model, Guarded) else run.passed))
     proof, = prove(harness, None, [{"rule": Rule("no_repeat", "get_order"), "hits": 5}], runs)
     assert (proof.accepted, proof.stops_failed, proof.stops_passed) == (accepted, 20, spoiled)
-    assert proof.fixed_off == 0 and (accepted or "spoiled" in proof.reason)
+    assert proof.fixed_off == 0 and (accepted or "it spoils" in proof.reason)
 
 
 def test_a_promising_rule_gets_more_replays(monkeypatch):

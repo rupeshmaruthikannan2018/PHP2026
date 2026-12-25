@@ -162,7 +162,8 @@ def cmd_rules(args) -> int:
               f"replays of passing runs that still pass: {p.kept_on}/{p.passing} with it, {p.kept_off}/{p.passing} without. {p.reason}",
               flush=True)
 
-    proofs = rules_mod.learn(load_object(args.harness), make_model(args), Store(args.db), args.workers, args.limit, args.explain, show)
+    proofs = rules_mod.learn(load_object(args.harness), make_model(args), Store(args.db), args.workers, args.limit, args.explain,
+                            args.worth, show)
     if not proofs:
         print("the recorded runs do not suggest any rule yet")
     if args.out:
@@ -270,6 +271,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=60, help="most failed and most passed runs to replay for each rule")
     p.add_argument("--explain", action="store_true",
                    help="tell the model which rule it broke when it is asked again; best for models that were not fine-tuned")
+    p.add_argument("--worth", type=float, default=rules_mod.WORTH,
+                   help="failed runs a rule must save for every good run it spoils (default %(default)s)")
     p.add_argument("--out", help="write the rules that were kept to this file")
 
     p = add("export", cmd_export, "write training examples or test files")

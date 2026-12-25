@@ -89,7 +89,7 @@ A blocked decision is asked for again, up to 6 times. Then it goes through, so r
 3. **Search.** The agent is restarted 8 times from several steps. The success rate falls at the damaging decision. Long runs are narrowed down in rounds.
 4. **Find a better decision.** Restarts that succeeded contain one. If the agent never finds one, an optional stronger model (`--helper`) or you, in the browser, can suggest one.
 5. **Prove it.** 6 to 36 fresh replays with the decision replaced, and as many with it kept. The difference must be at least 20 points and pass a one-sided Fisher exact test at 5%, shared across all suspects and looks at the data. Clear cases stop after 6.
-6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 12 fixed templates by contrasting proven mistakes with good decisions, with no model involved. One kind needs no proven mistake: if the agent has a tool to look first and does not use it, "look before you act" is suggested as a guess. Each rule is then replayed on the runs where it would have stepped in, with it on and off, once each and then three more times if that is promising but not enough. It is kept only if it saves failed runs that a plain retry does not (one-sided sign test at 5%, shared across all rules and looks), and at least four of them for every good run it spoils.
+6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 13 fixed templates by contrasting proven mistakes with good decisions, with no model involved. Two kinds need no proven mistake and are suggested as guesses: "look before you act", when the agent has a tool to look first and does not use it, and "do not say what you will do, do it". Each rule is then replayed on the runs where it would have stepped in, with it on and off, once each and then three more times if that is promising but not enough. It is kept only if it saves failed runs that a plain retry does not (one-sided sign test at 5%, shared across all rules and looks), and at least four of them for every good run it spoils.
 7. **Learn.** A proven cause becomes a test (put the agent back in that spot and count) and a training example: the whole repaired run, or a chosen/rejected pair.
 
 It can also answer "no single decision can be proven", "the agent cannot do this task yet", "the check is unstable" or "this run cannot be repeated".
@@ -124,6 +124,15 @@ Among the kept rules are the shop's real 30-day refund limit and its half refund
 The rule types for amounts and outcomes were added after seeing which mistakes the shop desk made most, so the shop numbers flatter the tool. The expense desk is the fairer test. It has different rules and its tools answer in JSON. Reading JSON and one rule type were added with it in mind, but that rule type was not needed, and no rule type was changed after seeing its runs. There, 57 of 120 failures got a proven cause. They suggested two rules, the desk's real 60-day limit and staying on the claims that were asked about, and both were kept.
 
 ![Failure patterns and proven rules](docs/rules.png)
+
+**Models nobody trained for the job: useful, and the check on good runs matters most.** The room desk was tried on two general Qwen3 models exactly as released, with `--explain`.
+
+| Model | Its habit | Suggested rule | Failed runs, replays saved with the rule / by a plain retry | Good runs, replays still good with / without | Verdict |
+|---|---|---|---|---|---|
+| Qwen3-0.6B | books without looking | look before booking | 108 / 0 of 160 | 0 / 160 of 160 | rejected |
+| Qwen3-1.7B | says "I will book it" and stops | do it, do not announce it | 88 / 9 of 100 | 0 / 25 of 28 | rejected, 3.4 saved per spoiled, 4 needed |
+
+The first rule looks wonderful on failed runs alone. In truth the small model then stopped booking anything, and only the good runs show that. The second rule just missed the bar. Tried anyway on 40 unseen tasks it took the 1.7B model from 14 to 31 passes (22 saved, 5 spoiled, p = 0.0008), so the default bar is strict; `--worth` changes it. These are small samples. Both rule types were added after watching these models fail, before the 40 tasks were run.
 
 **Training on the failures: not proven to add anything.** Every kind of training helped, but training on the agent's own successful runs did nearly all of the work.
 
@@ -174,8 +183,8 @@ What others have and Faultline does not: hosted monitoring of live traffic, aler
 
 - The agent must be repeatable in a sandbox and success must be checkable by code.
 - Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above, before the early stop was added.
-- Everything was measured on two example agents with one small model, taught by the same project. The command line was also run end to end on three tickets with an unmodified Qwen3-0.6B server, only to check that the parts connect. Large hosted models have not been tried.
-- Rules can only say what the 12 templates can say.
+- Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task. Large hosted models have not been tried.
+- Rules can only say what the 13 templates can say.
 - Agents that call the model from several threads can be replayed, but not if the threads change shared things in an order that matters, or send word-for-word identical requests at once. Faultline then says the run is not replayable.
 - A proven fix is what would have worked. It can be a lucky guess the agent had no way of knowing, such as booking the other room without looking. Read a lesson before you train on it.
 - When the agent fails from every starting point, there is nothing to compare; a helper model or a person has to suggest the better decision.

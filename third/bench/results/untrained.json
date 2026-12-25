@@ -1,0 +1,143 @@
+{
+ "qwen3-0.6b": {
+  "rule": "Before book_room, call room_status for the same thing.",
+  "recorded_passed": 69,
+  "recorded": 160,
+  "asked_again_silently": {
+   "failed_runs": [
+    0,
+    0,
+    40
+   ],
+   "good_runs": [
+    40,
+    40,
+    40
+   ]
+  },
+  "asked_again_with_the_rule": {
+   "failed_runs": [
+    108,
+    0,
+    160
+   ],
+   "good_runs": [
+    0,
+    160,
+    160
+   ]
+  },
+  "columns": "passes with the rule, passes by a plain retry, replays",
+  "accepted": false
+ },
+ "qwen3-1.7b": {
+  "proofs": [
+   {
+    "rule": {
+     "kind": "no_promises",
+     "tool": "",
+     "detail": [],
+     "text": "Do not say what you will do. Do it now with a tool."
+    },
+    "hits": 27,
+    "failures": 100,
+    "fixed_on": 88,
+    "fixed_off": 9,
+    "passing": 28,
+    "kept_on": 0,
+    "kept_off": 25,
+    "stops_failed": 27,
+    "stops_passed": 7,
+    "unseen": 0,
+    "p_value": 2.384185791015625e-07,
+    "accepted": false,
+    "reason": "It spoiled too many runs that used to pass."
+   }
+  ],
+  "unseen_tasks": 40,
+  "without_rule": [
+   1,
+   0,
+   1,
+   0,
+   0,
+   0,
+   0,
+   1,
+   0,
+   1,
+   1,
+   0,
+   0,
+   0,
+   1,
+   1,
+   0,
+   1,
+   0,
+   1,
+   0,
+   1,
+   0,
+   0,
+   0,
+   0,
+   1,
+   1,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   0,
+   0,
+   1
+  ],
+  "with_rule": [
+   0,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   0,
+   1,
+   1,
+   1,
+   0,
+   1,
+   1,
+   1,
+   1,
+   0,
+   1,
+   1,
+   0,
+   0,
+   1,
+   0,
+   1,
+   1,
+   1,
+   1,
+   1,
+   0,
+   0
+  ]
+ }
+}

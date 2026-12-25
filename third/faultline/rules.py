@@ -478,7 +478,7 @@ def _fires_at(rule: Rule, run: Run) -> int | None:
 
 def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], limit: int = 60,
           alpha: float = 0.05, workers: int = 16, seed: int = 3,
-          explain: bool = False, each: Callable | None = None) -> list[RuleProof]:
+          explain: bool = False, worth: float = WORTH, each: Callable | None = None) -> list[RuleProof]:
     """Replay every run in which a rule would have stepped in, with the rule and without it.
 
     Both sides use the same random seeds, and a plain retry is the control. Each
@@ -531,12 +531,12 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
             if proof.p_value <= bar:
                 gained = (proof.fixed_on - proof.fixed_off) / proof.failures * proof.stops_failed
                 lost = (proof.kept_off - proof.kept_on) / max(1, proof.passing) * proof.stops_passed
-                if gained >= WORTH * lost:
+                if gained >= worth * lost:
                     proof.accepted, proof.reason = True, "It saved failed runs that a plain retry did not, and passing runs did no worse."
                     if lost > 0:
                         proof.reason = "It saved failed runs that a plain retry did not, and far more than the good runs it cost."
                     break
-                proof.reason = "It spoiled too many runs that used to pass."
+                proof.reason = f"It saves {gained / lost:.1f} failed runs for every good run it spoils; {worth:g} are needed."
                 continue
             proof.reason = "It did not beat a plain retry clearly enough."
             if proof.fixed_on <= proof.fixed_off:
@@ -548,7 +548,7 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
 
 
 def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, explain: bool = False,
-          each: Callable | None = None) -> list[RuleProof]:
+          worth: float = WORTH, each: Callable | None = None) -> list[RuleProof]:
     """Suggest and prove rules from everything in a store, and save the outcome there."""
     runs = [store.get(row["id"]) for row in store.list(limit=5_000)]
     found = suggest(store.lessons(), [r for r in runs if r.passed], failed=[r for r in runs if not r.passed])
@@ -562,7 +562,7 @@ def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, ex
 
     if not found:
         store.save_rules([])
-    return prove(harness, model, found, runs, limit, workers=workers, explain=explain, each=finished)
+    return prove(harness, model, found, runs, limit, workers=workers, explain=explain, worth=worth, each=finished)
 
 
 def accepted(proofs: list[dict]) -> list[Rule]:

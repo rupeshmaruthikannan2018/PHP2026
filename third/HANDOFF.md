@@ -11,7 +11,7 @@ State on 25 December 2026. Everything for this project is in `third/`; nothing e
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # 96 tests, about 14 seconds, no model needed (one needs langgraph)
+pytest                 # 103 tests, about 14 seconds, no model needed (one needs langgraph)
 faultline --help       # README.md has the full walk-through
 ```
 
@@ -55,6 +55,9 @@ python -m bench.evaluate score --model work/v1 --db work/x.db --count 400 --rule
 python -m bench.expert 0 720 expense > work/ea.jsonl
 # failures the agent never recovers from, with a stronger model suggesting decisions
 python -m bench.evaluate diagnose --model work/v1 --verdict beyond_agent --helper work/repaired_model --count 40
+# untrained models (any OpenAI-compatible server, here llama.cpp with Qwen3-1.7B on port 8090)
+faultline record --harness examples.room_desk:harness --tasks examples.room_desk:make_task --count 40 --url http://127.0.0.1:8090/v1 --model qwen3 --param 'chat_template_kwargs={"enable_thinking":false}'
+faultline rules --harness examples.room_desk:harness --url http://127.0.0.1:8090/v1 --model qwen3 --explain --param 'chat_template_kwargs={"enable_thinking":false}'
 python -m bench.scale bench/results/scale.json
 ```
 
