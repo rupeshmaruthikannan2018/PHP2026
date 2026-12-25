@@ -18,6 +18,9 @@ from moto.secretsmanager.models import secretsmanager_backends
 from moto.secretsmanager.responses import SecretsManagerResponse
 from moto.server import main
 from moto.sns.responses import SNSResponse
+from moto.sqs.responses import SQSResponse
+from moto.ssm.responses import SimpleSystemManagerResponse
+from moto.sts.responses import TokenResponse
 
 
 def arn(self, service: str, name: str, region: bool = True) -> str:
@@ -49,8 +52,20 @@ def identity(self) -> str:
     return self._get_param("PolicyArn") or "*"
 
 
+def queue(self) -> str:
+    name = (self._get_param("QueueUrl") or "").rsplit("/", 1)[-1] or self._get_param("QueueName")
+    return arn(self, "sqs", name) if name else "*"
+
+
+def parameter(self) -> str:
+    name = self._get_param("Name")
+    return arn(self, "ssm", f"parameter/{name.lstrip('/')}") if name else "*"
+
+
 for response, resource in ((DynamoHandler, table), (SecretsManagerResponse, secret), (LambdaResponse, function),
-                           (IamResponse, identity), (SNSResponse, lambda self: self._get_param("TopicArn") or "*")):
+                           (IamResponse, identity), (SNSResponse, lambda self: self._get_param("TopicArn") or "*"),
+                           (SQSResponse, queue), (SimpleSystemManagerResponse, parameter),
+                           (TokenResponse, lambda self: self._get_param("RoleArn") or "*")):
     response._determine_resource = resource
 
 if __name__ == "__main__":

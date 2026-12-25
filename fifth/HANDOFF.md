@@ -25,6 +25,10 @@ with a test. Line endings are handled in `trimguard/textfile.py`, requests that 
 
 Version 0.6.1: a repair now survives the next run in JSON and Kubernetes too, and a wrong folder is an error.
 
+Version 0.7.0: the owner asked to finish the gap, a run on a real account. `live/start.sh` does it with one line in AWS CloudShell,
+and `lab/live_rehearsal.py` rehearses it. The run itself needs the owner's account. When its result is known, update the
+README, this file and the pull request.
+
 ## Run and test
 
 ```
@@ -35,6 +39,7 @@ TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py     # also 2/4, 3/4 and 4/
 python tools/eval_advice.py          # how often the hints are right; add --url and --model for the AI part
 python lab/clouds.py                # Google Cloud and Azure, simulated
 python lab/run.py --kube-bin DIR    # AWS (needs LocalStack 4.14.0 in Docker) and Kubernetes, see README.md
+python lab/live_rehearsal.py         # the live AWS test on Moto, about four minutes
 python lab/weekly.py --log /tmp/trimguard-lab/cloudtrail.json
 ```
 
@@ -43,7 +48,7 @@ releases.hashicorp.com into a filesystem mirror. For an offline Google plan set 
 
 ## What is left
 
-* Not tried: any live cloud account, the sample GitHub Actions workflows on GitHub, `--advice` with a large hosted model.
+* Not tried: any live cloud account (`live/start.sh` is ready for AWS), the sample GitHub Actions workflows on GitHub, `--advice` with a large hosted model.
   It was measured with Qwen3 4B (Docker Hub `ai/qwen3:4b-instruct-2507`, run with llama-cpp-python).
 * Not covered: Oracle, Alibaba and IBM Cloud; narrowing the scope of Google Cloud and Azure grants. See Limits in README.md.
 * No Google Cloud emulator was used. Running floci-gcp was refused by the safety check in the earlier session, as

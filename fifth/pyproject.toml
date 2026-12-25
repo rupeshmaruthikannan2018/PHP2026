@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trimguard"
-version = "0.6.1"
+version = "0.7.0"
 description = "Finds unused cloud permissions, proves the fix is safe, and opens the Terraform pull request."
 requires-python = ">=3.11"
 dependencies = ["networkx>=3.2", "PyYAML>=6.0", "z3-solver>=4.13"]

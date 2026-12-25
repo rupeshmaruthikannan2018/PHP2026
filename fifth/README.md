@@ -34,6 +34,24 @@ The same run with a tool that reads "not in the logs" as "not used" also stops t
 default. In the two simulated shops it would break 4 of 6 and 3 of 5 jobs, because Google Cloud never logs a Pub/Sub
 message and Azure never logs a read. That difference is the reason this project exists.
 
+## Try it on your own AWS account
+
+`live/` runs the whole tool against real AWS. Open CloudShell in the AWS website or the AWS phone app, where you are
+already signed in, and paste:
+
+```
+git clone --depth 1 -b claude/project-thread-h58on3 https://github.com/rupeshmaruthikannan2018/php2026 && bash php2026/fifth/live/start.sh
+```
+
+It asks before it starts. Then it builds one user, two roles, two settings and one queue, lets them work, reads AWS's own record of
+that work, trims the permissions, tries the work and five thefts again, repairs a rare job from its refusal, and removes
+everything. Every name starts with `trimguard-live-`, and the test's identities can only touch those names. The things it makes
+are ones AWS does not charge for at this size. It takes 10 to 30 minutes, because AWS shows its records some minutes late.
+If CloudShell closes half way, `bash php2026/fifth/live/start.sh --clean` removes the rest.
+
+This has been rehearsed on Moto (`lab/live_rehearsal.py`), also with a trim that does nothing, a trim that cuts too much, a
+lost record, a window closed at two moments and a killed program. **It has not been run on a real account yet.**
+
 ## Choosing the cloud
 
 `--cloud` takes `aws`, `gcp`, `azure`, `kubernetes`, several of them with commas, or `auto` (the default), which looks
@@ -191,7 +209,7 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
   refused and given back. Changes need 90 days of
   history to count as verified, and an identity with no activity is never emptied automatically.
 * The lab's log events come from real API calls to emulators, but are written in CloudTrail's format by the lab,
-  since the free emulators have no CloudTrail. It has not been run on a live AWS account.
+  since the free emulators have no CloudTrail. It has not been run on a live AWS account; `live/` is ready for that.
 * Moto passes "*" as the resource for most services, so `lab/moto_server.py` hands it the real name.
   Moto's own policy check is unchanged.
 * `--restore` works for AWS policies, custom roles written in Terraform and Kubernetes roles. Azure's Activity Log does not record requests
@@ -216,6 +234,7 @@ python tools/benchmark.py --roles 500 --events 1000000
 docker run -d --name ls -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock localstack/localstack:4.14.0
 python lab/run.py --kube-bin DIR                   # DIR holds kube-apiserver, etcd and kubectl
 python lab/clouds.py                               # Google Cloud and Azure; needs nothing else
+python lab/live_rehearsal.py                       # the live AWS test on Moto, with six deliberate failures
 ```
 
 LocalStack 4.14.0 is the last version found that needs no account. On a machine that cannot resolve

@@ -16,10 +16,14 @@ import boto3
 from botocore.exceptions import ClientError
 
 SOURCES = {"s3": "s3", "dynamodb": "dynamodb", "secretsmanager": "secretsmanager", "lambda": "lambda", "iam": "iam",
-           "sns": "sns", "sqs": "sqs", "ec2": "ec2"}
+           "sns": "sns", "sqs": "sqs", "ec2": "ec2", "ssm": "ssm", "sts": "sts"}
 # The lab trail records data events for S3 and DynamoDB only (see trail.json).
-NOT_RECORDED = {("sqs", "ReceiveMessage"), ("sqs", "DeleteMessage"), ("sqs", "GetQueueUrl"), ("sqs", "SendMessage"),
-                ("sns", "Publish"), ("lambda", "Invoke")}
+# For queues, AWS counts all of these as data events, even the lookups:
+# https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/logging-using-cloudtrail.html
+NOT_RECORDED = {("sqs", name) for name in (
+    "ChangeMessageVisibility", "ChangeMessageVisibilityBatch", "DeleteMessage", "DeleteMessageBatch", "GetQueueAttributes",
+    "GetQueueUrl", "ListDeadLetterSourceQueues", "ListQueues", "ListQueueTags", "ReceiveMessage", "SendMessage",
+    "SendMessageBatch")} | {("sns", "Publish"), ("lambda", "Invoke")}
 
 
 def zipped(text="def handler(event, context): return 1\n") -> bytes:
