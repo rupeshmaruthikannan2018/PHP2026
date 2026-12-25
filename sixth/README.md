@@ -38,7 +38,7 @@ Keep the program in a fixed place before `install`, because the apps' settings p
 |---|---|
 | Is this a password, key or token? | Rule: formats and the names around the value |
 | Is this file private? | Rule: a list you can edit |
-| Was this text, address or file copied from another server's answer, also in base64, hex, percent encoding or backwards? | Rule: exact matching of fingerprints |
+| Was this text, address or file copied from another server's answer, also when it is encoded, compressed, spelled backwards or cut into pieces? | Rule: exact matching of fingerprints |
 | Which passages of this text give orders to the assistant? | Small language model inside the program, 17 million weights |
 | Does this tool change, delete or reach outside? | Three trained models that read the description. The server's own "read only" claim is shown but not trusted |
 | Is this command destructive? | Trained model |
@@ -49,6 +49,12 @@ Keep the program in a fixed place before `install`, because the apps' settings p
 Some things always end with you, whatever the models say: credentials leaving, private files, tools on hold, and addresses planted by suspicious text. Calls that touch the guard itself are always refused. When a model is missing or slow, you are asked. When you do not answer, the call is stopped.
 
 **Redact works in both directions.** The assistant sees `cp_secret_…` in place of a key. The real value is put back only when it goes to the same server and the same file it came from, so the assistant can edit your `.env` without ever seeing what is in it.
+
+**What leaves is read without its disguise.** Keys and copied text are found in base64, base32, hex, gzip, ROT13, character codes, escapes, spaced or invisible letters, field names, lists of small pieces, and pieces spread over several calls. A key is also looked for outside the arguments of a call. Copied text from another server that is on its way to a web address nobody mentioned before always gets a question, and so does disguised text.
+
+**It learns what is ordinary for you.** After about 14 yeses to pages that a search found, it stops asking about new sites. This covers opening a page only, with a short address and no private or planted text. "Forget what was learned" in Settings brings the questions back.
+
+**A damaged file does not stop it.** Settings are kept with the version before them. If a file is damaged, for example by a power cut, that version is used, the damaged file is kept and the dashboard says so.
 
 **A yes covers one exact call.** The window shows the values as the guard read them, with invisible characters made visible, and the answer is tied to that content. There is no command to approve from a terminal, because an assistant with a terminal could use it.
 
@@ -132,6 +138,8 @@ Finding planted text is covered under [Hidden instructions](#hidden-instructions
 - The hooks for Cursor follow its documentation, but have not been run inside Cursor.
 - In Claude Code, an edit whose old text contains a hidden key does not match the file. The assistant is told to leave the key out or write the whole file.
 - A program that already runs as you can read the guard's files or stop it. It guards against a misled assistant and hostile servers or content, not against malware on the computer. A hostile local server is still a program with your rights: Checkpost sees what it says, not what it does on its own.
+- Small pieces are added up over the last 60 short values sent to a server. In a test with pieces of 18 letters, up to three (54 letters) left before the first question.
+- A very large reply takes about a second per megabyte.
 - Private text that the assistant rewrites in its own words cannot be traced by matching. Then only the address, the kind of tool and the suspicious text count.
 - The text models were trained on English; other languages are covered by a word list. A reply can lose a harmless sentence: you see it on the dashboard and can let it through. In Cursor nothing can be cut out, because a hook there cannot change a result, so the assistant gets a warning instead.
 - The Android app has not been run on a real phone yet. Its guard passes the practice checks under Android 14's arm64 system files on an emulated processor.

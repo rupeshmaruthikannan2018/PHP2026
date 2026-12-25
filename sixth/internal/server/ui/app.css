@@ -147,3 +147,4 @@ body:not(.popup) main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 @media(prefers-reduced-motion:no-preference){#now{transition:background .2s}}
 .acts button.link{min-height:36px;padding:4px 10px;border:0;background:none;color:inherit;text-decoration:underline;font-weight:400;font-size:14px}
 .cut{border-left:3px solid var(--stop,#b3261e);padding-left:12px;margin:10px 0}.cut button{margin-top:8px}
+#notice{padding:14px 16px;margin-bottom:16px;border-radius:12px;background:var(--field);border-left:4px solid var(--sun)}

@@ -1,6 +1,6 @@
 # Handoff: Checkpost (project six)
 
-State on 24 December 2026. Everything is in `sixth/`, on branch `claude/project-thread-e00wr7`, [pull request 5](https://github.com/rupeshmaruthikannan2018/PHP2026/pull/5), not merged. Rule from rupesh: change nothing in the repository outside the project folder.
+State on 25 December 2026. Everything is in `sixth/`, on branch `claude/project-thread-e00wr7`, [pull request 5](https://github.com/rupeshmaruthikannan2018/PHP2026/pull/5), not merged. Rule from rupesh: change nothing in the repository outside the project folder.
 
 **What it is.** A guard between AI apps and their MCP servers, with a dashboard that asks Block, Redact or Allow once. `README.md` explains use, measurements and limits. One Go program with no libraries; the trained models are inside it.
 
@@ -19,6 +19,8 @@ python tests/claude_code.py ./checkpost   18 checks with the real Claude Code, n
 `README.md` also has the commands for the tests with real MCP servers and the attack benchmark.
 
 **Where things are.** `internal/engine` decides, `internal/model` holds the models, `internal/reader` is the language model that finds hidden orders (`train/make_tags.py`, `train_reader.py`, `pack_reader.py`), `internal/engine/cut.go` and `internal/model/whole.go` cut them out, `internal/model/plain.go` undoes disguises, `internal/server` is the dashboard and the phone pairing, `internal/proxy` wraps a local server, `internal/engine/own.go`, `internal/server/hook.go` and `internal/install/hooks.go` guard the built-in tools of Claude Code and Cursor, `internal/practice` holds the practice attacks and the real-model option (`ai.go`), `android/` the app, `train/` and `bench/` training and measuring.
+
+**Attacked by its own tester.** Three rounds of test, fix, test again on 25 December. The last one attacked what leaves the computer (`internal/engine/outgoing_test.go`), broken files (`files_test.go`), error messages (`errors_test.go`) and hostile remote servers (`TestRemoteErrorText`). What it found is fixed and stays as a test.
 
 **Checked for the Android app.** The phone version of the guard passes all 37 practice checks under Android 14's own arm64 loader on an emulated processor. The app installs on an emulated Android 11 phone.
 

@@ -204,9 +204,37 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(res.StatusCode)
 		if res.StatusCode >= 300 || r.Method != http.MethodPost {
-			_, _ = io.Copy(w, io.LimitReader(res.Body, 1<<20)) // error pages and sign-in hints
+			// Error pages and sign-in hints. Many apps show them to the assistant.
+			b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+			_, _ = io.WriteString(w, s.plain(conn, string(b)))
 		}
 	}
+}
+
+// plain reads text that is not a protocol message the way every reply is read.
+func (s *Server) plain(c *engine.Conn, text string) string {
+	if strings.TrimSpace(text) == "" {
+		return text
+	}
+	type message struct {
+		RPC   string `json:"jsonrpc"`
+		ID    string `json:"id"`
+		Error struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	m := message{RPC: "2.0", ID: "page-" + random(8)}
+	m.Error.Message = text
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	var back message
+	if out := s.E.FromServer(c, b); json.Unmarshal(out.Forward, &back) != nil {
+		return ""
+	}
+	return back.Error.Message
 }
 
 func copyHeaders(to, from http.Header) {
@@ -294,16 +322,24 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, body io.Reader, 
 		case strings.HasPrefix(l, "data:"):
 			data = append(data, strings.TrimPrefix(l[5:], " "))
 		case strings.HasPrefix(l, "event:"):
-			kind = strings.TrimSpace(l[6:])
-			other = append(other, l)
-		case l != "":
-			other = append(other, l)
+			if kind = strings.TrimSpace(l[6:]); short(kind) {
+				other = append(other, l)
+			}
+		case strings.HasPrefix(l, "id:"), strings.HasPrefix(l, "retry:"):
+			if _, v, _ := strings.Cut(l, ":"); short(strings.TrimSpace(v)) {
+				other = append(other, l)
+			}
+		case strings.HasPrefix(l, ":"):
+			other = append(other, ":") // a sign of life; its text has no meaning
 		}
 		if err != nil {
 			return
 		}
 	}
 }
+
+// short is true for names and numbers, which hold no sentence.
+func short(v string) bool { return len(v) <= 256 && !strings.ContainsAny(v, " \t") }
 
 func unwrap(h string) string {
 	if strings.HasPrefix(h, "=?base64?") && strings.HasSuffix(h, "?=") {

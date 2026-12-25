@@ -93,11 +93,7 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 	if err != nil {
 		return err
 	}
-	cfg := engine.DefaultConfig()
-	if b, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
-		_ = json.Unmarshal(b, &cfg)
-	}
-	lg, err := audit.Open(filepath.Join(dir, "log"), time.Duration(cfg.LogDays)*24*time.Hour)
+	lg, err := audit.Open(filepath.Join(dir, "log"))
 	if err != nil {
 		return err
 	}
@@ -106,6 +102,7 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 	if err != nil {
 		return err
 	}
+	lg.Keep(time.Duration(e.Config().LogDays) * 24 * time.Hour)
 	s := &Server{E: e, dir: dir, try: practice, log: lg, stop: make(chan struct{}), conns: map[string]*engine.Conn{}, remote: map[string]*remoteConn{}, own: map[string]*ownConn{},
 		codes: map[string]time.Time{}, viewers: map[int]bool{}, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	s.Info = Info{Port: ln.Addr().(*net.TCPAddr).Port, Token: random(24), PID: os.Getpid()}

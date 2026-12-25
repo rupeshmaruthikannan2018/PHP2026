@@ -152,6 +152,7 @@ function ring() {
   }
 }
 function drawNow() {
+  $('#notice').textContent = state.notice || ''; $('#notice').hidden = !state.notice;
   const box = $('#now'), cs = state.cards;
   // The question on screen stays until it is answered, whatever else arrives.
   const c = live && (cs.find(x => x.id === current) || cs.find(x => !x.late) || cs[0]);

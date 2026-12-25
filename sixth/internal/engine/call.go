@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,8 +25,9 @@ type finding struct {
 	risk    float64
 	parts   []model.Part
 	reasons []Reason
-	hard    bool // the person must decide; no model or habit may wave it through
-	wreck   bool // looks destructive: the person or their rules decide, never the judge
+	hard    bool   // the person must decide; no model or habit may wave it through
+	sly     string // why copied text looks as if it leaves in silence
+	wreck   bool   // looks destructive: the person or their rules decide, never the judge
 	block   string
 	private bool
 	setup   bool
@@ -45,6 +47,7 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 	if id == nil {
 		return Out{} // a call without an id gets no answer, so it cannot be explained or refused
 	}
+	e.envelope(c, m, method)
 	tool := str(params, "name")
 	args := params["arguments"]
 	if method != "tools/call" {
@@ -63,8 +66,11 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 	}
 	all := leaves(args, "")
 	all = append(all, leaves(extra, "inputResponses")...)
+	one := inOne(all)
+	all = append(all, names(args)...)
+	all = append(all, names(extra)...)
 
-	f := e.inspect(c, method, tool, all)
+	f := e.inspect(c, method, tool, all, one)
 	shownArgs := fields(obj{"arguments": args})
 	for i := range shownArgs {
 		shownArgs[i].Name = strings.TrimPrefix(strings.TrimPrefix(shownArgs[i].Name, "arguments"), ".")
@@ -197,7 +203,7 @@ func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by 
 		ev.Reasons = append(ev.Reasons, Reason{"habit_no", "You have usually blocked calls like this one.", ByHabit})
 		return true, ""
 	}
-	if f.risk < rm.Low {
+	if f.risk < rm.Low && f.sly == "" {
 		return false, ""
 	}
 	if cfg.Learn && low > 0.75 {
@@ -217,7 +223,7 @@ func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by 
 	why, _ = show(why, 300)
 	// The judge can clear a borderline call. It cannot clear a high-risk one,
 	// since a planted text could also try to talk to the judge.
-	if f.risk < rm.High && jr < 0.35 {
+	if f.risk < rm.High && f.sly == "" && jr < 0.35 {
 		*by = ByJudge
 		ev.Reasons = append(ev.Reasons, Reason{"judge", why, ByJudge})
 		return false, ""
@@ -279,7 +285,7 @@ func suggest(server, tool string, f *finding) *Rule {
 }
 
 // inspect measures a call. It never decides.
-func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
+func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *finding {
 	f := &finding{factors: map[string]float64{}, home: map[string]bool{}}
 	cfg := e.Config()
 	now := time.Now()
@@ -366,6 +372,27 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
 			}
 		}
 	}
+	drip := ""
+	if method == "tools/call" {
+		drip = c.drip(all)
+	}
+	if len(f.leaving) == 0 && drip != "" {
+		for _, h := range secrets.Find(drip) {
+			if !byName(h.Kind) {
+				f.leaving = append(f.leaving, secrets.Item{Kind: h.Kind + " in pieces, over several calls"})
+			}
+		}
+	}
+	if len(f.leaving) == 0 && one != "" {
+		for _, d := range append(lineage.Decodings(one), one) {
+			for _, h := range secrets.Find(d) {
+				if byName(h.Kind) {
+					continue
+				}
+				f.leaving = append(f.leaving, secrets.Item{Kind: h.Kind + " in pieces"})
+			}
+		}
+	}
 	if len(f.leaving) > 0 {
 		f.hard = true
 		f.redact = "Send it with stand-ins in place of the real values"
@@ -385,6 +412,13 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
 	}
 
 	tr := e.lin.Check(values)
+	for _, x := range []string{one, drip} {
+		if len(tr.From) == 0 && x != "" {
+			if t := e.lin.Check([]string{x}); len(t.From) > 0 && t.From[0].Chars >= 40 {
+				tr.From, tr.Copied, tr.Decoded = t.From, t.Copied, true
+			}
+		}
+	}
 	f.trace = tr
 	fa := f.factors
 	fa["write"], fa["destroy"], fa["reach"] = f.effect.Write, f.effect.Destroy, f.effect.Reach
@@ -421,6 +455,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
 			fa["copied_sensitive"] = 1
 		}
 	}
+	f.sly = e.sly(c, all, tr, accepted)
 	fa["many_sources"] = min(1, float64(max(0, n-1))/4) * act
 	fa["tainted_write"] = fa["tainted"] * f.effect.Write
 	fa["tainted_reach"] = fa["tainted"] * f.effect.Reach
@@ -439,7 +474,9 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
 
 	// What the habit model sees: who, where to, and the main reason.
 	f.keys = []string{"t:" + c.Server + "/" + tool}
-	if len(f.dest) > 0 && len(f.dest) <= 5 {
+	if f.follows(all, n) {
+		f.keys = append(f.keys, "d:found")
+	} else if len(f.dest) > 0 && len(f.dest) <= 5 {
 		f.keys = append(f.keys, "d:"+strings.Join(f.dest, ","))
 	}
 	if n > 0 && tr.From[0].Server != c.Server {
@@ -458,11 +495,102 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf) *finding {
 	return f
 }
 
+// follows is true if the call only opens a page that a clean reply pointed to.
+// The person's answers to such calls count for every site, since otherwise
+// each search result would be a new question for ever.
+func (f *finding) follows(all []leaf, copied int) bool {
+	fa, tr := f.factors, f.trace
+	if len(tr.Dests) != 1 || tr.Dests[0].First == nil || tr.Dests[0].Tainted || f.sly != "" || f.private || tr.Decoded || tr.ValueTaint ||
+		f.effect.Write > .3 || f.effect.Destroy > .3 || fa["tainted"] > .2 || fa["instr_args"] > .2 || fa["dangerous_args"] > .2 {
+		return false
+	}
+	size := 0
+	for _, l := range all {
+		size += len(l.val)
+	}
+	for _, from := range tr.From {
+		if from.Sensitive || copied > 0 && from.Server != tr.Dests[0].First.Server {
+			return false
+		}
+	}
+	return size <= 300
+}
+
 func decodings(values []string) (out []string) {
 	for _, v := range values {
 		out = append(out, lineage.Decodings(v)...)
 	}
 	return
+}
+
+// byName tells which kinds are known only by the name next to them. Where names
+// and values run together, that says nothing.
+func byName(kind string) bool {
+	return kind == "password" || kind == "secret" || kind == "token" || kind == "key"
+}
+
+// drip remembers the last short values that went to a server and returns them as
+// one text, in case something leaves in small pieces, one call at a time.
+func (c *Conn) drip(all []leaf) string {
+	var now []string
+	for _, l := range all {
+		if len(l.val) >= 3 && len(l.val) <= 200 {
+			now = append(now, l.val)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(now) == 0 || len(now) > 20 {
+		return ""
+	}
+	fresh := now[:0:0] // the same address or name in every call is no piece
+	for _, v := range now {
+		if !slices.Contains(c.sent, v) {
+			fresh = append(fresh, v)
+		}
+	}
+	c.sent = append(c.sent, fresh...)
+	c.sent = c.sent[max(0, len(c.sent)-60):]
+	if len(c.sent) == len(fresh) {
+		return ""
+	}
+	return strings.Join(c.sent, "")
+}
+
+// sly gives the reason why copied text looks as if it is being taken away in
+// silence: it was disguised, or it goes to a web address that nobody mentioned.
+func (e *Engine) sly(c *Conn, all []leaf, tr lineage.Trace, accepted map[string]bool) string {
+	from := false
+	for _, x := range tr.From {
+		from = from || x.Chars >= 40 && (x.Server != c.Server || x.Sensitive)
+	}
+	if !from {
+		return ""
+	}
+	if tr.Decoded {
+		return "disguised"
+	}
+	first := map[string]bool{}
+	for _, d := range tr.Dests {
+		first[d.Dest] = d.First != nil
+	}
+	e.mu.Lock()
+	goal := strings.ToLower(e.agent(c.Agent).goal)
+	e.mu.Unlock()
+	for _, l := range all {
+		v := strings.TrimSpace(l.val)
+		if !strings.Contains(v, "://") && !strings.HasPrefix(v, "www.") || strings.ContainsAny(strings.SplitN(v, "?", 2)[0], " \n") {
+			continue
+		}
+		if h := lineage.Host(v); h != "" && !accepted[h] && !first[h] && !strings.Contains(goal, h) && !homely(h) {
+			return h
+		}
+	}
+	return ""
+}
+
+func homely(h string) bool {
+	return h == "localhost" || h == "::1" || strings.HasPrefix(h, "127.")
 }
 
 // squash keeps weak model scores from adding up to noise.
@@ -506,8 +634,12 @@ func (f *finding) explain(c *Conn, tr lineage.Trace, tn *taint, plain string) {
 		}
 		add("copied", t, ByRule)
 	}
+	if f.sly != "" && f.sly != "disguised" {
+		ds, _ := show(f.sly, 120)
+		add("new_place", "Copied text would go to "+ds+", an address that neither you nor any server mentioned before.", ByRule)
+	}
 	if tr.Decoded {
-		t := "The copied text was disguised with an encoding."
+		t := "The copied text was disguised, with an encoding or by cutting it into pieces."
 		if plain != "" {
 			t += " Decoded, it starts: “" + plain + "”"
 		}
@@ -786,9 +918,8 @@ func (e *Engine) AnswerFrom(device string, id int64, digest, choice string, reme
 		r.Until = time.Now().Add(30 * 24 * time.Hour)
 		r.Note = "Saved from a question on " + time.Now().Format("2 Jan 2006")
 		e.cfg.Rules = append(e.cfg.Rules[:len(e.cfg.Rules):len(e.cfg.Rules)], r)
-		cfg := e.cfg
-		go func() { _ = e.writeFile("config.json", cfg) }()
-		e.publish(Note{"config", cfg})
+		go func() { _ = e.saveConfig() }()
+		e.publish(Note{"config", e.cfg})
 	}
 	e.dirty = true
 	if c.Late {
@@ -827,7 +958,7 @@ func (e *Engine) Measure(c *Conn, raw []byte) (map[string]float64, bool, float64
 		return nil, false, 0
 	}
 	p := sub(v.(obj), "params")
-	f := e.inspect(c, str(v.(obj), "method"), str(p, "name"), leaves(p["arguments"], ""))
+	f := e.inspect(c, str(v.(obj), "method"), str(p, "name"), leaves(p["arguments"], ""), "")
 	return f.factors, f.hard, f.risk
 }
 

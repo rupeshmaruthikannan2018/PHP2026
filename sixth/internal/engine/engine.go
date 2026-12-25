@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +28,9 @@ type Recorder interface{ Write(Event) error }
 // Engine is shared by every connection on this computer, which is what lets it
 // notice data moving from one server to another.
 type Engine struct {
+	files   files
+	saving  sync.Mutex
+	damage  string // what went wrong with the saved files at the start
 	dir     string
 	models  *model.Shipped
 	vault   *secrets.Vault
@@ -104,7 +105,8 @@ type saved struct {
 
 // Conn is one client-to-server connection.
 type Conn struct {
-	Fixed         bool // replies can be read here but not changed
+	sent          []string // the last short values that went to this server
+	Fixed         bool     // replies can be read here but not changed
 	Agent, Server string
 	client        string
 	named         bool // the setup said which app this is
@@ -131,24 +133,32 @@ func New(dir string, j Judge, rec Recorder) (*Engine, error) {
 	if dir == "" {
 		return e, nil
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
-		if err := json.Unmarshal(b, &e.cfg); err != nil {
-			return nil, fmt.Errorf("config.json: %w", err)
-		}
+	cfg, note, err := ReadConfig(dir)
+	if err != nil {
+		return nil, err
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "state.json")); err == nil {
-		s := saved{Habit: e.habit}
-		if err := json.Unmarshal(b, &s); err != nil {
-			return nil, fmt.Errorf("state.json: %w", err)
-		}
-		if s.Servers != nil {
-			e.servers = s.Servers
-		}
-		if s.Habit != nil && s.Habit.Mean != nil && s.Habit.Var != nil {
-			e.habit = s.Habit
-		}
-		e.ids.Store(s.LastID)
+	e.cfg = cfg
+	st := saved{}
+	more, err := load(dir, "state.json", func(b []byte) error {
+		st = saved{Habit: model.NewHabit()}
+		return json.Unmarshal(b, &st)
+	})
+	if err != nil {
+		return nil, err
 	}
+	if st.Servers != nil {
+		for n, v := range st.Servers {
+			if v == nil {
+				delete(st.Servers, n)
+			}
+		}
+		e.servers = st.Servers
+	}
+	if st.Habit != nil && st.Habit.Mean != nil && st.Habit.Var != nil {
+		e.habit = st.Habit
+	}
+	e.ids.Store(st.LastID)
+	e.damage = strings.TrimSpace(note + " " + more)
 	return e, nil
 }
 
@@ -269,7 +279,58 @@ func (e *Engine) FromClient(ctx context.Context, c *Conn, raw []byte) Out {
 			c.remember(id, &pending{method: method})
 		}
 	}
+	e.envelope(c, m, method)
 	return Out{Forward: encode(m)}
+}
+
+// envelope hides keys in the parts of a message that are not arguments of a
+// call. Nothing has a reason to carry one there.
+func (e *Engine) envelope(c *Conn, m obj, method string) {
+	params := sub(m, "params")
+	hide := func(_, s string) string {
+		out, items := e.hide(s, c.Server, method, "")
+		if len(items) == 0 && e.Config().HideSecrets {
+			for _, d := range lineage.Decodings(s) {
+				if len(secrets.Find(d)) > 0 {
+					out, items = "[hidden key]", []secrets.Item{{Kind: "disguised key"}}
+					break
+				}
+			}
+		}
+		if len(items) > 0 {
+			e.record(Event{ID: e.ids.Add(1), At: time.Now(), Agent: c.Agent, Client: c.name(), Server: c.Server, Method: method, Verdict: Hidden, By: ByRule,
+				Reasons: []Reason{{"hidden", count(items) + " hidden from the server. It stood outside the arguments of a call.", ByRule}}})
+		}
+		return out
+	}
+	kept := map[string]any{}
+	switch method { // what call looks at itself
+	case "tools/call":
+		for _, k := range []string{"arguments", "inputResponses"} {
+			if v, ok := params[k]; ok {
+				kept[k] = v
+				delete(params, k)
+			}
+		}
+	case "resources/read", "prompts/get", "completion/complete", "resources/subscribe":
+		for _, k := range sortedKeys(params) {
+			if k != "_meta" {
+				kept[k] = params[k]
+				delete(params, k)
+			}
+		}
+	}
+	id := m["id"]
+	delete(m, "id")
+	for _, k := range sortedKeys(m) {
+		m[k] = mapKeys(mapStrings(m[k], k, hide), hide)
+	}
+	if id != nil {
+		m["id"] = id
+	}
+	for k, v := range kept {
+		params[k] = v
+	}
 }
 
 func batch(list []any, f func([]byte) Out) Out {
@@ -357,36 +418,13 @@ func (e *Engine) Config() Config { e.mu.Lock(); defer e.mu.Unlock(); return e.cf
 
 // SetConfig replaces the settings and saves them.
 func (e *Engine) SetConfig(c Config) error {
-	if c.AskSeconds < 5 || c.AskSeconds > 3600 {
-		return fmt.Errorf("the waiting time must be between 5 and 3600 seconds")
-	}
-	if c.Judge.Seconds < 1 || c.Judge.Seconds > 120 {
-		c.Judge.Seconds = 12
-	}
-	for _, r := range c.Rules {
-		if r.Action != "allow" && r.Action != "ask" && r.Action != "block" {
-			return fmt.Errorf("a rule's action must be allow, ask or block")
-		}
+	if err := c.check(); err != nil {
+		return err
 	}
 	e.mu.Lock()
 	e.cfg = c
 	e.mu.Unlock()
-	return e.writeFile("config.json", c)
-}
-
-func (e *Engine) writeFile(name string, v any) error {
-	if e.dir == "" {
-		return nil
-	}
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := filepath.Join(e.dir, name+".tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(e.dir, name))
+	return e.saveConfig()
 }
 
 // Save writes state if something changed. The daemon calls it on a timer.
@@ -402,7 +440,7 @@ func (e *Engine) Save() error {
 	if err != nil {
 		return err
 	}
-	return e.writeFile("state.json", json.RawMessage(b))
+	return e.files.write(e.dir, "state.json", json.RawMessage(b))
 }
 
 // publish must be called with the lock held: it encodes the value at once, so
@@ -494,6 +532,7 @@ type Snapshot struct {
 	Config  Config    `json:"config"`
 	Learned int       `json:"learned"`
 	Hidden  int       `json:"hidden"`
+	Notice  string    `json:"notice,omitempty"`
 }
 
 // Subscribe returns the current picture and a channel of later changes.
@@ -506,7 +545,7 @@ func (e *Engine) Subscribe() (json.RawMessage, chan Note, func()) {
 }
 
 func (e *Engine) snapshot() json.RawMessage {
-	s := Snapshot{Started: e.started, Config: e.cfg, Learned: e.habit.Size(), Hidden: e.vault.Len(), Events: e.recent, Cards: []*Card{}, Servers: []*Server{}}
+	s := Snapshot{Started: e.started, Config: e.cfg, Learned: e.habit.Size(), Hidden: e.vault.Len(), Notice: e.damage, Events: e.recent, Cards: []*Card{}, Servers: []*Server{}}
 	if len(s.Events) > 500 {
 		s.Events = s.Events[len(s.Events)-500:]
 	}

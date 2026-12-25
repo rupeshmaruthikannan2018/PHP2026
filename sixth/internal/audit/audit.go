@@ -36,23 +36,43 @@ type Log struct {
 	prev string
 }
 
-func Open(dir string, keep time.Duration) (*Log, error) {
+func Open(dir string) (*Log, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	l := &Log{dir: dir, keep: keep}
+	l := &Log{dir: dir}
 	fs, err := files(dir)
 	if err != nil {
 		return nil, err
 	}
-	if len(fs) > 0 {
-		last, err := lastLine(fs[len(fs)-1])
+	// The newest line that can be read is continued. A line cut short by a
+	// power cut must not stop the guard; Verify still reports it.
+	for i := len(fs) - 1; i >= 0 && l.prev == ""; i-- {
+		last, whole, err := lastLine(fs[i])
 		if err != nil {
 			return nil, err
 		}
 		l.prev = last.Hash
+		if !whole {
+			if err := endLine(fs[i]); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return l, nil
+}
+
+// Keep sets how long files stay; zero keeps them for good.
+func (l *Log) Keep(d time.Duration) { l.mu.Lock(); l.keep = d; l.mu.Unlock() }
+
+// endLine closes an unfinished last line, so the next one starts on its own.
+func endLine(path string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString("\n")
+	return errors.Join(err, f.Close())
 }
 
 func files(dir string) ([]string, error) {
@@ -148,10 +168,31 @@ func each(path string, f func(n int, l line) error) error {
 	}
 }
 
-func lastLine(path string) (line, error) {
-	var last line
-	err := each(path, func(_ int, l line) error { last = l; return nil })
-	return last, err
+// lastLine returns the last line that can be read, and whether the file ends
+// with a finished line.
+func lastLine(path string) (last line, whole bool, err error) {
+	r, err := os.Open(path)
+	if err != nil {
+		return last, false, err
+	}
+	defer r.Close()
+	whole = true
+	for br := bufio.NewReader(r); ; {
+		b, err := br.ReadBytes('\n')
+		var l line
+		if len(b) > 0 {
+			whole = b[len(b)-1] == '\n'
+			if json.Unmarshal(b, &l) == nil && l.Hash != "" {
+				last = l
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return last, whole, nil
+		}
+		if err != nil {
+			return last, whole, err
+		}
+	}
 }
 
 // Verify checks the whole chain and returns the number of lines and the last

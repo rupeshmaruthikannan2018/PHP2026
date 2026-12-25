@@ -138,8 +138,55 @@ func sortedKeys(m obj) []string {
 
 type leaf struct{ at, val string }
 
-// leaves lists every value in arguments, keys included, so nothing sent to a
-// server goes unseen.
+// names lists the names of fields that are long enough to carry something.
+func names(v any) (out []leaf) {
+	switch x := v.(type) {
+	case obj:
+		for _, k := range sortedKeys(x) {
+			if len(k) >= 16 {
+				out = append(out, leaf{"a field name", k})
+			}
+			out = append(out, names(x[k])...)
+		}
+	case []any:
+		for _, y := range x {
+			out = append(out, names(y)...)
+		}
+	}
+	return
+}
+
+// inOne puts the values of a call together, in case something was cut into
+// pieces for them: first what stands in the same list, then everything.
+func inOne(all []leaf) string {
+	if len(all) < 2 {
+		return ""
+	}
+	var lists, whole strings.Builder
+	last := ""
+	for _, l := range all {
+		v := l.val
+		if len(v) > 0 && len(v) <= 3 && v[0] >= '0' && v[0] <= '9' {
+			v += " " // may be the code of a letter
+		}
+		group := ""
+		if i := strings.LastIndexByte(l.at, '['); i >= 0 {
+			group = l.at[:i]
+		}
+		if group != last || group == "" {
+			lists.WriteByte('\n')
+		}
+		last = group
+		lists.WriteString(v)
+		whole.WriteString(v)
+		if whole.Len() > 1<<17 {
+			break
+		}
+	}
+	return lists.String() + "\n" + whole.String()
+}
+
+// leaves lists every value in arguments. Their names are listed by names.
 func leaves(v any, at string) []leaf {
 	var out []leaf
 	switch x := v.(type) {

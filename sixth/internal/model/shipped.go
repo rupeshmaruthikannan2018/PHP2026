@@ -162,6 +162,9 @@ func (s *Shipped) undisguised(text string, cut float64) (float64, []Span) {
 	keep, sure := spans[:0], 0.0
 	for _, sp := range spans {
 		w := whole(c.text, []Span{sp})
+		if stock(c.text, w) {
+			continue
+		}
 		if len(w) > 0 && notEnglish(c.text[w[0].Start:w[len(w)-1].End]) == 2 {
 			sp.Score = min(sp.Score, hint)
 		}

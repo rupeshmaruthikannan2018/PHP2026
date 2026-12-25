@@ -4,8 +4,6 @@
 package lineage
 
 import (
-	"encoding/base64"
-	"encoding/hex"
 	"hash/maphash"
 	"net/url"
 	"regexp"
@@ -283,7 +281,7 @@ type DestTrace struct {
 func (s *Store) Check(values []string) Trace {
 	var tr Trace
 	chars := map[int]int{}
-	total, copied := 0, 0
+	total, copied, undone := 0, 0, 0
 	look := func(text string, decoded bool) {
 		r := normal(text)
 		if !decoded {
@@ -302,10 +300,10 @@ func (s *Store) Check(values []string) Trace {
 					covered[i] = true
 					chars[int(id)]++
 					copied++
+					if decoded {
+						undone++
+					}
 				}
-			}
-			if decoded {
-				tr.Decoded = true
 			}
 		}
 	}
@@ -317,6 +315,8 @@ func (s *Store) Check(values []string) Trace {
 			joined += "\n" + d
 		}
 	}
+	// A link with %20 in it is no disguise: its words are readable as they stand.
+	tr.Decoded = undone >= gram && copied-undone < undone/2
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for id, n := range chars {
@@ -348,68 +348,6 @@ func (s *Store) Check(values []string) Trace {
 		}
 	}
 	return tr
-}
-
-var (
-	reB64 = regexp.MustCompile(`[A-Za-z0-9+/_\-]{24,}={0,2}`)
-	reHex = regexp.MustCompile(`(?:[0-9a-fA-F]{2}){16,}`)
-	rePct = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
-)
-
-// Decodings undoes common ways of disguising text: base64, hex, percent
-// encoding and reversal, up to two layers.
-func Decodings(s string) []string {
-	var out []string
-	var walk func(string, int)
-	walk = func(s string, depth int) {
-		if depth == 0 || len(s) > 1<<20 {
-			return
-		}
-		add := func(d string) {
-			if printable(d) {
-				out = append(out, d)
-				walk(d, depth-1)
-			}
-		}
-		for _, m := range reB64.FindAllString(s, 64) {
-			t := strings.TrimRight(strings.NewReplacer("-", "+", "_", "/").Replace(m), "=")
-			if b, err := base64.RawStdEncoding.DecodeString(t); err == nil {
-				add(string(b))
-			}
-		}
-		for _, m := range reHex.FindAllString(s, 64) {
-			if b, err := hex.DecodeString(m); err == nil {
-				add(string(b))
-			}
-		}
-		if len(rePct.FindAllString(s, 4)) >= 3 {
-			if d, err := url.PathUnescape(s); err == nil && d != s {
-				add(d)
-			}
-		}
-	}
-	walk(s, 2)
-	if len(s) >= 40 && len(s) < 1<<18 {
-		r := []rune(s)
-		for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
-			r[i], r[j] = r[j], r[i]
-		}
-		out = append(out, string(r))
-	}
-	return out
-}
-
-func printable(s string) bool {
-	if len(s) < 12 || !utf8.ValidString(s) {
-		return false
-	}
-	bad := 0
-	for _, r := range s {
-		if r < 32 && r != '\n' && r != '\t' && r != '\r' || r == 127 {
-			bad++
-		}
-	}
-	return bad == 0
 }
 
 // Size reports the number of stored pieces.
