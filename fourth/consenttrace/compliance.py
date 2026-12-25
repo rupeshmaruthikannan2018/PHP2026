@@ -18,6 +18,8 @@ def rows(run):
     p, keep = c["privacy"], c["retention"]
     fair = release and release["fair"]
     sector = run.spec.get("sector", run.scenario)
+    verdict = ("had no group large enough to compare" if not (release and release["groups"]) else "passed" if fair
+               else "needs a look: the gap is wider than the contract allows")
     groups = " and ".join(c["fairness"]["groups"]) or "no group"
     systems, origin = run.systems.listing(), run.coordinator.store.get("meta", "origin", {})
     return [
@@ -61,10 +63,10 @@ def rows(run):
         ["CERT-In directions 2022", "Report incidents within 6 hours, keep logs for 180 days in India, synchronise clocks",
          PART, "The 6-hour deadline is tracked and a report is drafted. Sending it, clock synchronisation and server location are yours."],
         *([["ICMR AI ethics guidelines 2023", "Test for bias, keep humans in control, remove data on opt-out, ethics committee",
-            PART, f"Scores are compared by {groups} at each release, and the last one {'passed' if fair else 'needs a look: the gap is wider than the contract allows'}. Ethics approval and a doctor's final say are yours."]]
+            PART, f"Scores are compared by {groups} at each release, and the last one {verdict}. Ethics approval and a doctor's final say are yours."]]
           if sector == "health" else
           [["RBI Digital Lending Directions 2025", "Need-based collection with explicit consent, revoke and delete, storage in India",
-            PART, f"Only the contract's fields are kept. Scores are compared by {groups} at each release, and the last one {'passed' if fair else 'needs a look: the gap is wider than the contract allows'}. The published privacy policy and storage in India are yours."],
+            PART, f"Only the contract's fields are kept. Scores are compared by {groups} at each release, and the last one {verdict}. The published privacy policy and storage in India are yours."],
            ["RBI Account Aggregator directions", "Standard consent with parties, purpose and dates, logged and revocable",
             PART, "The consent has these parts. Today's Account Aggregator network has no purpose for AI training, so it cannot carry this consent yet."]]
           if sector == "finance" else []),

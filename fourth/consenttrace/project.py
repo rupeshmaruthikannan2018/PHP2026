@@ -70,8 +70,8 @@ def load(path):
 
 def _check_fields(spec):
     names = [f.get("name") for f in [*spec["features"], spec["label"]]]
-    need(all(isinstance(n, str) and n for n in names) and len(set(names)) == len(names),
-         "every feature and the label need a name of their own")
+    need(all(isinstance(n, str) and n and ":" not in n for n in names) and len(set(names)) == len(names),
+         "every feature and the label need a name of their own, without a colon")
     taken = set(names) & {*IDENTITY, *CONSENT, "note"}
     need(not taken, f"these names have another meaning: {', '.join(sorted(taken))}")
     for f in spec["features"]:
@@ -162,6 +162,9 @@ def rows(spec, now, files=None):
     agreed = sum(r["consent"] is not None for r in out)
     need(files or agreed >= FEWEST, f"only {agreed} people have a consent. At least {FEWEST} are needed, "
          "and a few thousand for a useful model")
+    label = spec["label"]["name"]
+    need(files or len({r["record"][label] for r in out if r["consent"]} - {None}) == 2,
+         f"{label} is the same for everyone, so there is nothing to learn")
     return out
 
 
@@ -191,6 +194,13 @@ def _row(spec, provider, where, number, now, line):
         "adult": _yes(line.get("adult", ""), where, "adult") and not any(
             f["name"].lower() == "age" and (record.get(f["name"]) or 18) < 18 for f in spec["features"])}
     return row
+
+
+def outside(spec, found):
+    """How many values lie beyond their feature's min and max. They count as the limit itself."""
+    ranges = [(f["name"], f["min"], f["max"]) for f in spec["features"] if "min" in f and "fromNote" not in f]
+    return sum(not lo <= r["record"][name] <= hi for r in found for name, lo, hi in ranges
+               if r["record"][name] is not None)
 
 
 def shown_notice(spec, provider, language):

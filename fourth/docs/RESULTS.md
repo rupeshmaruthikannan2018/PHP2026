@@ -95,6 +95,20 @@ father's surname). All five are fixed, but the first figure is again the fair on
 A missed name does not reach training, because only the contract's fields are taken from a note
 before it is discarded.
 
+## Does it survive rough use?
+
+We ran random sessions of joining, renewing, correcting, withdrawing, rebuilding and waiting, and
+checked the evidence after every step. In some we stopped the program in the middle of a write, and in
+others we took providers offline.
+
+| | Result |
+|---|---|
+| First try | A stop in the middle of a withdrawal could lock the project, or leave the withdrawal without effect until the next one. A model with no records left could not be rebuilt. |
+| After the fixes | No failure in the same tests or in new random ones. A shorter version runs with the tests (`tests/test_stops.py`). |
+
+The dashboard also passes an automatic accessibility check (axe-core, WCAG 2.2 AA rules) on every page,
+light and dark. That finds common problems only. Nobody who uses a screen reader has tried it yet.
+
 ## Does it scale?
 
 | | |
@@ -102,6 +116,7 @@ before it is discarded.
 | Consents signed | about 13,900 per second on one core |
 | Withdrawal checks | over 5 million per second |
 | Withdrawal list for 2 million consents | 250 KB, or about 2.5 KB compressed with 1,000 withdrawn |
+| 50,000 people at two organisations, on one computer | 1 minute to take in, train and inspect, 8 seconds for a rebuild, 290 MB of memory |
 | Independent check of 723 batches and 33,504 record uses | 2.6 seconds |
 
 The checking part should carry to millions of people. Three things would not without more work: each

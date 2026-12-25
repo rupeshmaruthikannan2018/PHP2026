@@ -144,12 +144,13 @@ class Provider:
             unit = row["consent"]["principal"]["ref"]
             vault.append((unit, self._seal(unit, row["consent"]["consentId"], clean)))
             artefacts.append((unit, row["consent"]))
-        self.store.put_many("vault", vault)
-        self.store.put_many("artefact", artefacts)
+        report["admitted"] += len(vault)
+        with self.store.together():
+            self.store.put_many("vault", vault)
+            self.store.put_many("artefact", artefacts)
+            self.store.put("meta", "intake", report)
         self._artefacts.update(artefacts)
         self._cache = None
-        report["admitted"] += len(vault)
-        self.store.put("meta", "intake", report)
         return report
 
     def replace_consent(self, consent, head, bits):
@@ -160,8 +161,9 @@ class Provider:
         row = self.store.get("vault", unit) if unit else None
         if reason or row is None or consent["replaces"] != row["consentId"]:
             raise ProviderError(f"the new consent cannot be used: {reason or 'nothing to replace'}")
-        self.store.put("vault", unit, self._seal(unit, consent["consentId"], self._open(unit, row)))
-        self.store.put("artefact", unit, consent)
+        with self.store.together():
+            self.store.put("vault", unit, self._seal(unit, consent["consentId"], self._open(unit, row)))
+            self.store.put("artefact", unit, consent)
         self._artefacts[unit] = consent
         self._cache = None
 
@@ -223,9 +225,9 @@ class Provider:
                 leaves.append({"unit": unit, "consentId": row["consentId"],
                                "consentHash": digest(self._artefacts[unit]),
                                "record": row["commitment"]})
-            shards = np.array([shard_of(c["id"], u, c["training"]["shards"]) for u in units])
+            shards = np.array([shard_of(c["id"], u, c["training"]["shards"]) for u in units], dtype=int)
             holdout = np.array([int(digest(["holdout", c["id"], u])[:8], 16) / 2**32 < HOLDOUT_SHARE
-                                for u in units])
+                                for u in units], dtype=bool)
             self._cache = {
                 "units": units, "records": records, "leaves": leaves,
                 "x": np.array(rows, dtype=np.float64).reshape(-1, feature_count(c)),
@@ -429,13 +431,14 @@ class Provider:
         gone = [(u, row) for u, row in self.store.all("vault").items()
                 if is_revoked(bits, self._artefacts[u]["statusIndex"])
                 or now >= self._artefacts[u]["permission"]["expiresAt"]]
-        for unit, row in gone:
-            if keep["days"]:
-                self.store.put("held", unit, {
-                    "until": now + keep["days"] * 86400, "consentId": row["consentId"],
-                    "sealed": seal(keep["officerKey"], canonical(self._open(unit, row)),
-                                   [self.name, unit])})
-            self.store.delete("vault", unit)  # the wrapped key goes with the ciphertext
+        with self.store.together():
+            for unit, row in gone:
+                if keep["days"]:
+                    self.store.put("held", unit, {
+                        "until": now + keep["days"] * 86400, "consentId": row["consentId"],
+                        "sealed": seal(keep["officerKey"], canonical(self._open(unit, row)),
+                                       [self.name, unit])})
+                self.store.delete("vault", unit)  # the wrapped key goes with the ciphertext
         if gone:
             self._cache = None
         self.purge()

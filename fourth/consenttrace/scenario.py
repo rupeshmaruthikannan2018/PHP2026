@@ -15,6 +15,7 @@ from .coordinator import Coordinator, Offline, TrainingError
 from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
 from .notice import TEXT, build_notice
+from .project import outside
 from .project import rows as own_rows
 from .project import shown_notice
 from .provider import Provider, valid_value
@@ -73,6 +74,7 @@ class Run:
         self.hold = Hold(Path(folder) / f"{scenario}.lock")
         self.clock = lambda: round(clock(), 3)
         self.stores, self.processes = {}, {}
+        self._recovered = False
         self.coordinator = Coordinator(self.spec["consumer"], self._store("consumer"), self.clock)
         self.custodian = Custodian(self._store("retention-officer"), self.clock)
         self.desk = RightsDesk(self._store("rights-desk"), self.clock)
@@ -214,7 +216,9 @@ class Run:
         if own:
             rows = own_rows(self.spec, self.clock())
             rows = rows[::max(1, len(rows) // limit)][:limit] if limit else rows
-            origin = "your own files"
+            wild = outside(self.spec, rows)
+            origin = "your own files" + (
+                f". {wild} values lie outside min and max, and count as the limit. Please check them" if wild else "")
         else:
             rows, origin = load_rows(self.scenario, limit, seed)
         contract = self._sign(self.terms(len(rows), overrides))
@@ -261,6 +265,7 @@ class Run:
             slots.append(row)
         for row, consent in zip(slots, self.manager.issue_many(requests)):
             row["consent"] = consent
+        self._joining([r["consent"] for r in slots])
         head, bits = self.manager.latest()
         for provider in self.providers:
             mine = [r for r in rows if r["provider"] == provider.name]
@@ -269,6 +274,7 @@ class Run:
             provider.ingest([{k: r[k] for k in ("identity", "record", "note", "consent")}
                              for r in mine], head, bits)
             self._write_ids(provider, mine)
+        self._joining([])
 
     def _count_in(self):
         self.coordinator.store.put("meta", "countedIn", self._admitted())
@@ -377,6 +383,25 @@ class Run:
 
     # --- What people can do
 
+    def _joining(self, consents):
+        """Remember consents whose records are not yet with their provider."""
+        self.desk.store.put("meta", "joining", [[c["dataProvider"], c["consentId"]] for c in consents])
+
+    def recover(self):
+        """After a sudden stop: finish withdrawals and intake that were cut off."""
+        store = self.desk.store
+        half = store.get("meta", "joining", [])
+        if half:  # a consent with no record helps nobody
+            held = {c for p in self.providers for c in p.consent_ids()}
+            self.manager.revoke([c for _, c in half if c not in held])
+            self._joining([])
+        cut = store.get("meta", "withdrawing", [])
+        if cut:
+            self.manager.revoke(cut)
+            self._told(cut)
+        self.coordinator.recover()
+        self._recovered = True
+
     def enrol(self, provider, language, agree, values, name, note, adult, max_uses=None,
               synthetic=True):
         """One person's answer to the notice. Returns the consent ID, or None if they said no."""
@@ -405,6 +430,7 @@ class Run:
             "expires_at": now + CONSENT_DAYS * DAY, "notice": shown, "adult": True,
             "max_uses": max_uses, "uses": self._uses(synthetic)}])[0]
         row = {"identity": {"name": name}, "record": values, "note": note, "consent": consent}
+        self._joining([consent])
         try:
             report = self.provider(provider).ingest([row], *self.fresh_list())
         except Offline as error:
@@ -415,6 +441,7 @@ class Run:
             self.coordinator.react()
             why = "the note looks like it holds an ID number" if report else "it was refused"
             raise NotPossible(f"the record was not taken in: {why}")
+        self._joining([])
         return consent["consentId"]
 
     @staticmethod
@@ -490,6 +517,8 @@ class Run:
         Ended consents leave training, sealed copies past their period are deleted, unfinished
         renewals are completed, and a rebuild starts when its deadline comes.
         """
+        if not self._recovered:
+            self.recover()
         done = []
         since = self.desk.store.get("meta", "endedUntil", self.coordinator.contract["createdAt"])
         now = self.clock()
@@ -550,11 +579,18 @@ class Run:
                                             entries + ([live] if live else []), *self.fresh_list())
 
     def withdraw(self, consent_ids):
-        new = [c for c in consent_ids if not self.manager.revoked_at(c)]
+        new = [c for c in dict.fromkeys(consent_ids)
+               if self.manager.history(c) and not self.manager.revoked_at(c)]
+        self.desk.store.put("meta", "withdrawing", new)  # so that a sudden stop cannot lose it
         self.manager.revoke(consent_ids)
-        for consent_id in new:
-            self._tell("withdrawn", consent_id)
+        self._told(new)
         return self.coordinator.react()
+
+    def _told(self, consent_ids):
+        with self.desk.store.together():
+            for consent_id in consent_ids:
+                self._tell("withdrawn", consent_id)
+            self.desk.store.put("meta", "withdrawing", [])
 
     def _tell(self, kind, consent_id):
         """Systems may know a person by any version of the consent, so each one is named."""

@@ -11,6 +11,7 @@ from .contract import check_contract, contract_hash
 from .crypto import Signer, b64, digest, sha, unb64, verify, weights_hash
 from .models import initial
 from .privacy import model_epsilon
+from .provider import ProviderError
 
 
 class TrainingError(Exception):
@@ -61,15 +62,18 @@ class Coordinator:
 
     # --- The log
 
-    def _append(self, body, seq=None, payloads=None, weights=None):
+    def _append(self, body, seq=None, payloads=None, weights=None, served=None, drop=()):
         """Sign an entry, have the consent manager register it, then save it.
 
+        `served` is the model in use from this entry on, and `drop` lists what it removes.
+        They are saved with the entry, so a sudden stop cannot separate them.
         Returns None if it relied on list `seq` and a newer withdrawal list came first.
         """
         entry = self.signer.sign({
             "index": len(self.log), "prev": digest(self.log[-1]) if self.log else None,
             "at": self.clock(), **body})
-        pending = {"entry": entry, "seq": seq, "payloads": payloads, "weights": weights}
+        pending = {"entry": entry, "seq": seq, "payloads": payloads, "weights": weights,
+                   "served": served, "drop": [list(d) for d in drop]}
         self.store.put("pending", "0", pending)
         return self._save(pending)
 
@@ -78,13 +82,18 @@ class Coordinator:
         if not self.manager.record(entry["index"] + 1, digest(entry), pending["seq"]):
             self.store.delete("pending", "0")
             return None
-        if pending["payloads"]:
-            self.store.put("payload", entry["index"], pending["payloads"])
-        if pending["weights"]:
-            self.store.put("weights", f"{entry['shard']}/{entry['round']}", pending["weights"])
-        self.store.put("log", entry["index"], entry)
+        with self.store.together():
+            if pending["payloads"]:
+                self.store.put("payload", entry["index"], pending["payloads"])
+            if pending["weights"]:
+                self.store.put("weights", f"{entry['shard']}/{entry['round']}", pending["weights"])
+            if pending.get("served") is not None:
+                self.store.put("served", "models", pending["served"])
+            for kind, key in pending.get("drop", ()):
+                self.store.delete(kind, key)
+            self.store.put("log", entry["index"], entry)
+            self.store.delete("pending", "0")
         self.log.append(entry)
-        self.store.delete("pending", "0")
         return entry
 
     # --- State derived from the log
@@ -152,6 +161,8 @@ class Coordinator:
             except Offline as error:
                 self.away.add(name)
                 raise TrainingError(f"{name} went offline") from error
+            except ProviderError as error:  # for example a step cut off by a sudden stop
+                raise TrainingError(f"{name} refused: {error}") from error
             key = next(p["key"] for p in self.contract["providers"] if p["id"] == name)
             want = {"provider": name, "contract": contract_hash(self.contract),
                     "headSeq": head["seq"], "headHash": digest(head), "update": sha(masked),
@@ -233,13 +244,24 @@ class Coordinator:
         except Exception as error:
             self._append({"type": "SyntheticDiscard", "run": run, "reason": str(error)[:200]})
             raise
+        return self._publish_rows(entry, seed)
+
+    def _publish_rows(self, entry, seed=0):
         problems = self._inspect([entry])
         if problems:
-            self._withdraw_synthetic(head["seq"])
+            self._withdraw_synthetic(self.manager.latest()[0]["seq"])
             raise TrainingError("the auditor found a problem: " + problems[0])
+        counts = self._sum(self.store.get("payload", entry["index"]))
         rows = sample_rows(counts.astype(float), self.contract, seed)
         self.store.put("synthetic", "rows", rows)
         return rows
+
+    def recover(self):
+        """Finish what a sudden stop cut off, before anything else is done."""
+        self.react()
+        live = self.live_synthetic()
+        if live and self.store.get("synthetic", "rows") is None:
+            self._publish_rows(live)
 
     def _inspect(self, entries):
         """Have the independent auditor redo these steps."""
@@ -307,14 +329,13 @@ class Coordinator:
         models = {str(s): self.weights(s, rounds) for s in lineage}
         scores = self._scores(list(models.values()))
         groups = {k: v for k, v in scores.items() if k != "all"}
-        entry = self._append({
+        released = self._append({
             "type": "Release", "models": {s: weights_hash(w) for s, w in models.items()},
             "headSeq": head["seq"], "epsilon": round(self.epsilon(), 6),
-            "auc": scores.get("all"), "groups": groups, "fair": self._fair(groups)}, head["seq"])
-        if entry is None:
+            "auc": scores.get("all"), "groups": groups, "fair": self._fair(groups)}, head["seq"], served=models)
+        if released is None:
             raise TrainingError("a consent changed during the release")
-        self.store.put("served", "models", models)
-        return entry
+        return released
 
     def _scores(self, models):
         """Average each provider's scores, weighted by how many people it tested."""
@@ -371,9 +392,8 @@ class Coordinator:
             bad, paused = {}, sorted(served)
         if paused:
             self._append({"type": "Pause", "shards": [int(s) for s in paused],
-                          "headSeq": head["seq"]})
-            self.store.put("served", "models",
-                           {s: w for s, w in served.items() if s not in paused})
+                          "headSeq": head["seq"]},
+                         served={s: w for s, w in served.items() if s not in paused})
         if "synthetic" in bad:
             self._withdraw_synthetic(head["seq"])
         if unreachable and paused:
@@ -382,9 +402,8 @@ class Coordinator:
 
     def _withdraw_synthetic(self, seq):
         index = self.live_synthetic()["index"]
-        self._append({"type": "SyntheticWithdrawn", "headSeq": seq})
-        self.store.delete("payload", index)
-        self.store.delete("synthetic", "rows")
+        self._append({"type": "SyntheticWithdrawn", "headSeq": seq},
+                     drop=[("payload", index), ("synthetic", "rows")])
 
     def plan(self):
         """What a rebuild would redo and cost, before anyone starts it."""
@@ -409,8 +428,8 @@ class Coordinator:
             raise TrainingError("the privacy limit does not allow training everyone again")
         served = self.store.get("served", "models", {})
         if served:  # says when it stopped, so an interrupted run is finished later
-            self._append({"type": "Pause", "shards": sorted(int(s) for s in served), "headSeq": seq})
-            self.store.put("served", "models", {})
+            self._append({"type": "Pause", "shards": sorted(int(s) for s in served), "headSeq": seq},
+                         served={})
         if self.live_synthetic():
             self._withdraw_synthetic(seq)
         return {str(s): [1] for s, done in self.lineage().items() if done}
@@ -438,25 +457,30 @@ class Coordinator:
             old = [e for r, e in self.lineage()[shard].items() if r >= first]
             affordable = (self.epsilon(extra_steps=again, shard=shard)
                           <= self.contract["privacy"]["epsilonCap"])
+            if not affordable:
+                old = list(self.lineage()[shard].values())
+            # Keep the hashes in the log, erase the updates themselves.
+            drop = [d for e in old for d in (("payload", e["index"]), ("weights", f"{shard}/{e['round']}"))]
             if affordable:
                 self._append({"type": "Rollback", "shard": shard, "toRound": first - 1,
-                              "headSeq": head["seq"]})
+                              "headSeq": head["seq"]}, drop=drop)
                 report["rebuilt"][str(shard)] = again
             else:
-                old = list(self.lineage()[shard].values())
                 self._append({"type": "Retire", "shard": shard, "headSeq": head["seq"],
-                              "reason": "privacy budget"})
+                              "reason": "privacy budget"}, drop=drop)
                 report["retired"].append(shard)
-            for e in old:  # keep the hashes in the log, erase the updates themselves
-                self.store.delete("payload", e["index"])
-                self.store.delete("weights", f"{shard}/{e['round']}")
         self.train(progress)
         served = self.store.get("served", "models", {})
         if self.lineage() and {int(s) for s in served} != set(self.lineage()):
             self.release()
         if self.synthetic_runs() and not self.live_synthetic():
             try:
-                self.synthesise()
+                try:
+                    self.synthesise()
+                except BudgetExhausted:
+                    raise
+                except TrainingError:  # a set cut off by a sudden stop cannot be used, the next can
+                    self.synthesise()
                 report["synthetic"] = "replaced"
             except BudgetExhausted:
                 report["synthetic"] = "withdrawn"

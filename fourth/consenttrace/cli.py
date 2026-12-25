@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from . import backup, bundle, compliance, languages, project, verify
+from .coordinator import Offline, TrainingError
 from .demo_data import SCENARIOS
 from .remote import run_party
 from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run
@@ -31,6 +32,10 @@ def build(folder, name, limit=None, separate=False, network=False):
         except NotPossible:
             run.close()
             raise
+        try:
+            run.recover()
+        except (Offline, TrainingError) as error:  # tried again every minute while the dashboard runs
+            print(f"[{name}] still to finish: {error}", flush=True)
         return run
     if run.coordinator.log:
         run.close()  # a half-finished set-up: start that scenario again

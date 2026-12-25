@@ -487,7 +487,7 @@ def check_person(b, trust=None):
     report.test(signed_by(keys.get(consent["dataProvider"], ""), held) and held["type"] == "UseStatement"
                 and held["contract"] == chash and held["consentId"] == mine
                 and held["person"] == consent["principal"]["ref"]
-                and held["steps"] == sorted(u["step"] for u in b["uses"])
+                and held["steps"] == sorted([u["step"] for u in b["uses"]] + b["abandoned"])
                 and held["custody"] == b["custody"],
                 "the provider did not sign this list of steps, or where the record is")
     report.test(signed_by(contract["consentManager"]["key"], state) and state["type"] == "ConsentStatement"
@@ -495,7 +495,7 @@ def check_person(b, trust=None):
                 "the consent manager did not sign this withdrawal state")
     report.test(signed_by(contract["consumer"]["key"], model) and model["type"] == "ModelStatement"
                 and model["contract"] == chash and model["consentId"] == mine
-                and model["steps"] == sorted(u["step"] for u in b["uses"] if u["inCurrentModel"]),
+                and model["abandoned"] == b["abandoned"] and model["steps"] == sorted(u["step"] for u in b["uses"] if u["inCurrentModel"]),
                 "the model builder did not sign which steps are in today's model")
     if b["revokedAt"] is not None:
         report.section("After withdrawal, the data is out of use and out of the current model")

@@ -103,6 +103,7 @@ def test_a_bad_cell_is_named(folder, cells, problem):
     ({"features": [{"name": "a", "min": 0, "max": 1, "fromNote": "("}]}, "valid pattern"),
     ({"groups": ["nothing"]}, "groups"),
     ({"contact": ""}, "contact"),
+    ({"features": [{"name": "a: b", "min": 0, "max": 1}]}, "colon"),
 ])
 def test_a_bad_project_is_refused(folder, new, problem):
     change(folder, **new)
@@ -238,3 +239,18 @@ def test_commands_write_the_examples(tmp_path, capsys):
     assert cli.main(["language", "te", "--out", str(tmp_path / "te.json")]) == 0
     assert json.loads((tmp_path / "te.json").read_text(encoding="utf-8"))["code"] == "te"
     assert cli.main(["language", "te", "--out", str(tmp_path / "te.json")]) == 2  # never overwritten
+
+
+def test_useless_and_unlikely_data_is_pointed_out(folder):
+    name = project.load(folder)
+    edit(folder, 9, consent="yes", age="999")
+    rows = project.rows(SCENARIOS[name], time.time())
+    assert project.outside(SCENARIOS[name], rows) == 1
+    head = (folder / "clinic-a.csv").read_text(encoding="utf-8-sig").splitlines()[0].split(",").index("diabetes")
+    for file in ("clinic-a.csv", "clinic-b.csv"):
+        lines = [r.split(",") for r in (folder / file).read_text(encoding="utf-8-sig").splitlines()]
+        for r in lines[1:]:
+            r[head] = "0"
+        (folder / file).write_text("\n".join(map(",".join, lines)), encoding="utf-8")
+    with pytest.raises(project.ProjectError, match="same for everyone"):
+        project.rows(SCENARIOS[name], time.time())

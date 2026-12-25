@@ -71,20 +71,23 @@ def personal_receipt(run, consent_id):
             uses.append({"step": step_key(entry), "inCurrentModel": step_key(entry) in live,
                          "leaf": leaf, "proof": proof, "receipt": receipt})
     used = sorted(u["step"] for u in uses if u["inCurrentModel"])
+    # Steps the provider ran that never became part of any model, because something failed.
+    abandoned = sorted(mine - {u["step"] for u in uses})
     return {
         "format": "consenttrace-person/4", "contract": coordinator.contract,
         "keys": trust_file(run), "consent": artefact,
         "notice": manager.notices().get(artefact["notice"]["hash"]),
         "versions": versions, "removal": run.auditor.certificate(artefact["consentId"]),
         "revokedAt": manager.revoked_at(artefact["consentId"]),
-        "custody": provider.custody(unit), "uses": uses,
+        "custody": provider.custody(unit), "uses": uses, "abandoned": abandoned,
         # Without these, a receipt could quietly leave a step out.
         "statements": {
             "provider": provider.statement(unit, artefact["consentId"]),
             "consentManager": manager.statement(artefact["consentId"]),
             "modelBuilder": coordinator.signer.sign({
                 "type": "ModelStatement", "contract": contract_hash(coordinator.contract),
-                "consentId": artefact["consentId"], "steps": used, "at": coordinator.clock()})},
+                "consentId": artefact["consentId"], "steps": used, "abandoned": abandoned,
+                "at": coordinator.clock()})},
     }
 
 

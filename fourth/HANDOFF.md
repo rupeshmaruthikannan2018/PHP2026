@@ -34,7 +34,9 @@ products: your own data files (`project.py`, `docs/OWN_DATA.md`), connected syst
 Then, after another search for gaps (`tests/test_gaps.py`): one window per data folder, a free port
 when the usual one is busy, repeated people refused, adding people later, training everyone again,
 locked backups (`backup.py`), a public https address, signed
-statements in each person's receipt, and stricter checks of the log's end and the synthetic totals.
+statements in each person's receipt, and stricter checks of the log's end and the synthetic totals. After a second round: writes that belong
+together are saved as one and finished after a sudden stop (`Store.together`, `Run.recover`,
+`tests/test_stops.py`), and the page keeps the keyboard focus.
 
 ## Left
 

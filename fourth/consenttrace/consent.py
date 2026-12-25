@@ -112,6 +112,16 @@ class ConsentManager:
         self._heads = sorted(store.all("head").values(), key=lambda h: h["seq"])
         self._anchor = store.get("meta", "anchor")
         self._lock = threading.RLock()
+        self._repair()
+
+    def _repair(self):
+        """Earlier versions could stop halfway through a withdrawal. Finish it."""
+        with self.store.together():
+            for consent_id, a in self._artefacts.items():
+                if is_revoked(self._bits, a["statusIndex"]) and self.revoked_at(consent_id) is None:
+                    self.store.put("revocation", consent_id, {"consentId": consent_id, "at": self.clock()})
+            if self._heads and self._heads[-1]["listHash"] != sha(bytes(self._bits)):
+                self._publish()
 
     @property
     def public(self):
@@ -227,9 +237,10 @@ class ConsentManager:
             if not is_revoked(self._bits, index):
                 self._bits[index // 8] |= 1 << (7 - index % 8)
                 events.append((consent_id, {"consentId": consent_id, "at": self.clock()}))
-        self.store.put("list", "current", self._bits.hex())
-        self.store.put_many("revocation", events)
-        return self.publish()
+        with self.store.together():
+            self.store.put("list", "current", self._bits.hex())
+            self.store.put_many("revocation", events)
+            return self._publish()
 
     def publish(self):
         with self._lock:
@@ -247,9 +258,10 @@ class ConsentManager:
             "listBits": self.capacity,
             "logAnchor": self._anchor,
         })
-        if not previous or previous["listHash"] != head["listHash"]:
-            self.store.put("snapshot", head["listHash"], b64(bits))
-        self.store.put("head", head["seq"], head)
+        with self.store.together():
+            if not previous or previous["listHash"] != head["listHash"]:
+                self.store.put("snapshot", head["listHash"], b64(bits))
+            self.store.put("head", head["seq"], head)
         self._heads.append(head)
         return head
 

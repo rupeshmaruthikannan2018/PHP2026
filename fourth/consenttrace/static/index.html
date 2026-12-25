@@ -69,7 +69,7 @@ section { background: var(--surface); border: 1px solid var(--line); border-radi
 .steps li::after { content: ""; position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: 6px; background: var(--live); }
 .steps b { display: block; font-size: 24px; line-height: 1.25; font-weight: 650; }
 .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 20px 32px; margin-top: 16px; }
-.cells { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin-top: 7px; }
+.cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(24px, 1fr)); gap: 3px; margin-top: 7px; }
 .cells button { border: 0; padding: 0; aspect-ratio: 1; border-radius: 4px; background: var(--live); min-width: 0; }
 .cells .again { background: var(--again); }
 .cells .gone { background: var(--gone) linear-gradient(45deg, transparent 42%, #fff 42% 58%, transparent 58%); }
@@ -128,11 +128,11 @@ pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--b
   .steps { grid-template-columns: 1fr; gap: 14px; }
   .steps li { padding: 0 0 0 26px; } .steps li::after { top: 8px; }
   .steps li::before { top: 14px; bottom: -22px; left: 5px; right: auto; width: 2px; height: auto; }
-  .cells { grid-template-columns: repeat(15, 1fr); }
   .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 10px; }
   .bar { grid-template-columns: 116px 1fr 46px; }
 }
 .onpaper { display: none; } .ask ul { padding-left: 20px; }
+h2:focus { outline: none; }
 @media print {
   .onpaper { display: block; }
   :root { color-scheme: light; } body { background: #fff; color: #000; }
@@ -313,8 +313,8 @@ function consentTable(items) {
     h("td", { class: c.withdrawn ? "bad-t" : "" }, c.withdrawn ? "✕ Withdrawn" : `Live until ${day(c.expiresAt)}`)]));
 }
 function groupName(key) {
-  const [name, value] = key.split(": "), f = S.contract.features.find(x => x.name === name) || {};
-  const i = (f.values || []).indexOf(value);
+  const cut = key.indexOf(": "), name = key.slice(0, cut), value = key.slice(cut + 2), f = S.contract.features.find(x => x.name === name) || {};
+  const i = (f.values || []).map(String).indexOf(value);
   return i >= 0 && f.shown ? f.shown[i] : `${f.meaning || name} ${value}`;
 }
 function quality() {
@@ -330,8 +330,8 @@ function quality() {
       h("div", { class: "meter", role: "meter", "aria-valuenow": Math.round(used), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Privacy limit used" }, h("i", { style: `width:${used}%` })),
       muted("Noise hides each person. Every rebuild uses more of the limit. At 100%, parts are dropped instead."),
       fold("eps", "Exact numbers", h("p", { class: "small" }, `Epsilon ${S.epsilon.toFixed(2)} of ${p.epsilonCap}, delta ${p.delta}. For an auditor who also sees who was in each batch, epsilon is ${S.auditorEpsilon.toFixed(2)}. Give the full evidence only to auditors.`))),
-    h("section", {}, h("h2", {}, "Fairness"), h("div", { class: "big " + (r.fair ? "" : "bad-t") }, r.fair ? "✓ Similar" : "Needs a look"),
-      muted(r.fair ? "Accuracy is similar across the groups measured." : `Accuracy differs by more than ${Math.round(100 * S.contract.fairness.maxGap)} points between groups.`),
+    h("section", {}, h("h2", {}, "Fairness"), h("div", { class: "big " + (r.fair ? "" : "bad-t") }, !groups.length ? "Not measured" : r.fair ? "✓ Similar" : "Needs a look"),
+      muted(!groups.length ? "No groups to compare were chosen, or they are too small to show safely." : r.fair ? "Accuracy is similar across the groups measured." : `Accuracy differs by more than ${Math.round(100 * S.contract.fairness.maxGap)} points between groups.`),
       groups.map(([k, v]) => bar(groupName(k), v, 1, "", `${Math.round(100 * v)}%`))));
 }
 function programs() {
@@ -350,7 +350,7 @@ function joined() {
       "They count fully only after everyone is trained on again. The privacy limit does not allow another full training, so a new project is needed."));
 }
 const overview = () => [hero(), joined(), journey(), batchMap(), quality(), programs(),
-  h("p", { class: "small muted" }, S.origin.own ? "This project uses your own files." :
+  h("p", { class: "small muted" }, S.origin.own ? `This project uses ${S.origin.rows}.` :
     `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
 
 // ---- People
@@ -468,9 +468,10 @@ function renewal(c) {
 }
 function field(f, value) {
   const choices = f.values || (f.min == null ? [0, 1] : null);
-  return choices ? h("select", { "data-name": f.name }, value === undefined && h("option", { value: "" }, "Choose…"),
+  const name = t(f.meaning || f.name);
+  return choices ? h("select", { "data-name": f.name, "aria-label": name }, value === undefined && h("option", { value: "" }, "Choose…"),
       choices.map((v, i) => h("option", { value: i, selected: v === value }, shown(f, v))))
-    : h("input", { "data-name": f.name, inputmode: "decimal", value: value ?? "" });
+    : h("input", { "data-name": f.name, "aria-label": name, inputmode: "decimal", value: value ?? "" });
 }
 function readFields(box) {
   return Object.fromEntries([...box.querySelectorAll("[data-name]")].map(el => {
@@ -560,7 +561,7 @@ function systems(list) {
   const name = h("input", {}), url = h("input", { placeholder: "https://… (optional)" }), key = held.key;
   const redraw = async () => { await loadDuties(); draw(); };
   return h("section", {}, h("h2", {}, "Connected systems"), muted("Your other software can ask if a consent is still live. It is told of every withdrawal, change and end, until it confirms."),
-    list.length > 0 && table(["System", "Told", "Status", ""], list.map(s => [[s.name, s.url && h("div", { class: "small muted", style: "overflow-wrap:anywhere" }, s.url)], n(s.told),
+    list.length > 0 && table(["System", "Told", "Status", "Change"], list.map(s => [[s.name, s.url && h("div", { class: "small muted", style: "overflow-wrap:anywhere" }, s.url)], n(s.told),
       h("td", { class: s.waiting ? "bad-t" : "ok-t" }, s.waiting ? `${plural(s.waiting, "message")} waiting since ${when(s.since)}` : "✓ Up to date"),
       button("plain", "Remove", "Removing…", async () => { await api("/api/system-remove", {}, { id: s.id }); held.key = null; await redraw(); say(`${s.name} can no longer ask, and is no longer told.`); })])),
     key && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Key for ${key.name}`), h("p", {}, "Copy it now. It is not shown again. The guide in docs/CONNECT.md shows how to use it."),
@@ -648,7 +649,24 @@ async function prepare() {
   if (page === "duties") await loadDuties();
   if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
 }
+// Drawing replaces what had the focus. Give it back, or put it on the page's heading, so that a
+// keyboard or screen reader does not start from the top again.
+let focused = null;
+const mark = el => `${el.tagName} ${el.getAttribute("aria-label") || el.getAttribute("href") || el.textContent}`;
+view.addEventListener("focusin", e => { focused = e.target.matches("button, a, select, summary, h2") ? mark(e.target) : null; });
+view.addEventListener("pointerdown", () => { focused = null; });
+function refocus() {
+  if (!focused || document.activeElement !== document.body) return;
+  const same = [...view.querySelectorAll("button, a, select, summary")].find(el => mark(el) === focused);
+  const to = same || view.querySelector("h2");
+  if (!same && to) to.tabIndex = -1;
+  if (to) to.focus({ preventScroll: true });
+}
 function draw() {
+  render(); refocus();
+  document.title = (S.me ? t("Your consent") : PAGES[page]) + " – ConsentTrace";
+}
+function render() {
   if (S.me) { view.replaceChildren(...[personPage()].flat(9).filter(Boolean)); return frame(); }
   const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : personPage, proof: { rules: rulesPage, log }[sub] || evidence };
   view.replaceChildren(...[pages[page]()].flat(9).filter(Boolean)); frame();

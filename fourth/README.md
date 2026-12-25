@@ -108,6 +108,9 @@ nobody rebuilds a paused part before its 30-day deadline, the rebuild starts by 
 was trained while a consent was live stays in use after that consent simply runs out. The person can
 still withdraw to have it rebuilt without them.
 
+If the computer stops suddenly, nothing is left half done: what was cut off is finished or undone at
+the next start, and a withdrawal is never lost.
+
 The consent manager, the auditor and each provider run as separate programs with their own keys and
 storage, and calls between them are signed.
 If one provider goes offline, training continues with the rest. If consents are withdrawn while a

@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 
 
 class InUse(Exception):
@@ -39,6 +40,7 @@ class Store:
             os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._lock = threading.RLock()
+        self._depth, self._wiped = 0, False
         # One wait for the disk per write instead of several. Windows is slow at these.
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=FULL")
@@ -49,12 +51,32 @@ class Store:
         )
         self._db.commit()
 
+    @contextmanager
+    def together(self):
+        """Everything written inside is saved as one, or not at all if the program stops."""
+        with self._lock:
+            self._depth += 1
+            try:
+                yield
+            except BaseException:
+                if self._depth == 1:
+                    self._db.rollback()
+                raise
+            else:
+                if self._depth == 1:
+                    self._db.commit()
+                    if self._wiped:  # empty the write-ahead file too, which still holds the old copy
+                        self._wiped = False
+                        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            finally:
+                self._depth -= 1
+
     def put(self, kind, key, obj):
         self.put_many(kind, [(key, obj)])
 
     def put_many(self, kind, pairs):
         rows = [(kind, str(k), json.dumps(v, ensure_ascii=False)) for k, v in pairs]
-        with self._lock, self._db:
+        with self.together():
             self._db.executemany("INSERT OR REPLACE INTO kv VALUES (?,?,?)", rows)
 
     def get(self, kind, key, default=None):
@@ -72,10 +94,9 @@ class Store:
         return {k: json.loads(v) for k, v in rows}
 
     def delete(self, kind, key):
-        with self._lock, self._db:
+        with self.together():
             self._db.execute("DELETE FROM kv WHERE kind=? AND id=?", (kind, str(key)))
-        with self._lock:  # empty the write-ahead file too, which still holds the old copy
-            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            self._wiped = True
 
     def close(self):
         self._db.close()
