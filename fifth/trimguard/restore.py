@@ -5,6 +5,7 @@ marked as verified. A person has to recognise the job first.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import time
 from collections import defaultdict
@@ -17,7 +18,7 @@ from .events import Usage
 from .grants import named_statement
 from .iam import Statement, allows, parse_policy, parse_statement
 from .prove import never_wider, rbac_never_wider
-from .refine import Change, Decision, Refiner, Skipped, add_statements, apply_edits
+from .refine import KEEP_SID, Change, Decision, Refiner, Skipped, add_statements, apply_edits
 from .tfmodel import Project
 
 RESTORED = "restored"
@@ -157,6 +158,10 @@ def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
 
 def _change(project, doc, runs, new, within, decisions, known) -> Change:
     text = project.texts[doc.file]
+    if doc.kind not in ("obj", "block"):  # JSON has no comments, so the statement id tells later runs to leave it alone
+        taken = {v.sid for st in doc.statements for v in st.values}
+        free = (sid for i in itertools.count(1) if (sid := f"{KEEP_SID}{i}") not in taken)
+        new = [replace(s, sid=next(free)) for s in new]
     count = max(len(st.values) for st in doc.statements)
     pairs = []
     for i in range(count):
@@ -168,9 +173,6 @@ def _change(project, doc, runs, new, within, decisions, known) -> Change:
                pairs[0][0] + new, [], decisions, doc.limit, kind="restore", source=doc, pairs=pairs,
                review=["make sure this was your own job. A stolen key trying doors looks the same in the logs"])
     c.added, c.within = new, within  # statement by statement: what the policy allowed before that run
-    if doc.kind not in ("obj", "block"):
-        c.notes.append("JSON has no comments, so list these under keep_actions in your config, or a later run may "
-                       "remove them again")
     try:
         c.edits = add_statements(project, doc, new, known)
     except ValueError as err:

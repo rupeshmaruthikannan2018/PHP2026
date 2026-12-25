@@ -124,11 +124,27 @@ def main(argv=None) -> int:
             if path and not path.exists():
                 print(f"{path} does not exist.", file=sys.stderr)
                 return 2
+    for name, endings in (("terraform", (".tf", ".tf.json", ".tofu")), ("k8s", (".yaml", ".yml"))):
+        folder = getattr(args, name)
+        if folder and (why := _nothing_in(folder, endings, deep=name == "k8s")):
+            print(f"--{name}: {why}", file=sys.stderr)
+            return 2
     try:
         return _work(args)
     except (RuntimeError, ValueError, OSError) as err:
         print(f"Stopped: {err}", file=sys.stderr)
         return 1
+
+
+def _nothing_in(folder: Path, endings: tuple, deep: bool) -> str:
+    """Why there is nothing to check. Without this, a mistyped folder would look like a clean result."""
+    if not folder.is_dir():
+        return f"{folder} is a file. Give the folder it is in"
+    if any(p.name.endswith(endings) for p in (folder.rglob("*") if deep else folder.iterdir())):
+        return ""
+    below = sorted({p.parent for e in endings for p in folder.rglob(f"*{e}") if ".terraform" not in p.parts})
+    hint = f". Did you mean {below[0]}?" if below else ""
+    return f"{folder} holds no {' or '.join(endings[:1] if not deep else endings)} files{hint}"
 
 
 def _advice(args, data: dict, say) -> dict | None:
@@ -153,6 +169,8 @@ def _work(args) -> int:
     say = lambda m: print(m, file=sys.stderr)
     clouds = _clouds(args)
     files = _route(args, clouds, say)
+    if not any(files.values()):
+        say("No logs were given, so no permission can be judged. Only misconfigurations are checked")
     inputs = Inputs(
         terraform=args.terraform, cloudtrail=files.get("aws"), manifests=args.k8s, k8s_audit=files.get("kubernetes"),
         gcp_logs=files.get("gcp"), azure_logs=files.get("azure"), clouds=clouds, evidence=args.evidence,

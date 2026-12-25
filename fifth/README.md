@@ -148,7 +148,8 @@ A job that runs once a year is the classic way such clean-ups go wrong. Three th
   private as the logs.
 * `trimguard --restore REPORT --terraform infra --logs logs` (or `--k8s DIR`) gives back what is refused since that
   report. `REPORT` is one `report.json` or a folder of them. A restored statement carries a `trimguard:keep`
-  comment, so the next run leaves it alone. Always check that you know the job: a stolen key trying doors
+  comment, or in JSON an id that starts with `TrimguardKeep`, so the next run leaves it alone. In Google Cloud and Azure
+  roles the refusal itself is the reason to keep it, so use `--history` there to remember it. Always check that you know the job: a stolen key trying doors
   leaves the same trace, so these changes are never marked as verified.
 * `keep_actions` and `trimguard:keep` protect what you already know about.
 

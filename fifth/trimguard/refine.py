@@ -12,6 +12,7 @@ from .tfmodel import is_unknown
 
 USED, UNUSED, BLIND, KEEP, ASSUMED = "used", "unused", "blind", "keep", "assumed"
 KEEP_MARK = "trimguard:keep"
+KEEP_SID = "TrimguardKeep"  # the same for JSON, which has no comments: a statement id that starts like this
 
 # Permissions CloudTrail never names, and the visible calls they are checked with.
 # "service:x" means only roles trusted by that AWS service ever need it.
@@ -368,7 +369,8 @@ class Refiner:
             first = st.values[0]
             before += list(dict.fromkeys(st.values))
             span = text[text.rfind("\n", 0, max(0, text.rfind("\n", 0, st.start))) + 1:st.end]
-            hold = st.hold or (KEEP_MARK in span and st.kind != "json" and "it is marked trimguard:keep")
+            hold = st.hold or ((first.sid or "").startswith(KEEP_SID) and f"its id starts with {KEEP_SID}") or (
+                KEEP_MARK in span and st.kind != "json" and "it is marked trimguard:keep")
             if first.effect != "Allow" or hold:
                 if hold:
                     notes.append(f"Statement {first.sid or st.index + 1} was left alone: {hold}.")

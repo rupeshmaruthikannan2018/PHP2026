@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from . import logs, textfile
-from .refine import ASSUMED, BLIND, KEEP, UNUSED, USED, Change, Decision, Edit, Settings, Skipped
+from .refine import ASSUMED, BLIND, KEEP, KEEP_MARK, UNUSED, USED, Change, Decision, Edit, Settings, Skipped
 
 WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
 # Resource names worth remembering. Pod names change on every rollout, these do not.
@@ -490,6 +490,13 @@ class RbacRefiner:
         text = self.c.texts[role.file]
         rules_node = next(v for k, v in role.node.value if k.value == "rules")
         for rule, node in zip(before, rules_node.value):
+            line = text.rfind("\n", 0, node.start_mark.index) + 1
+            above = text[text.rfind("\n", 0, max(0, line - 1)) + 1:line].strip()
+            if above.startswith("#") and KEEP_MARK in above:
+                indent = " " * (node.start_mark.column - 2)
+                after.append(rule)
+                texts.append(f"{indent}{above}\n{indent}- {text[node.start_mark.index:_leaf_end(node)]}")
+                continue
             d, kept = self._judge(rule, uses, subjects)
             decisions += d
             new = self._rules(rule, kept, uses, subjects) if kept else []
@@ -653,7 +660,8 @@ def give_back(cluster: Cluster, usage: AuditUsage, removed: list) -> tuple[list[
         indent = " " * (node.value[0].start_mark.column - 2)
         before = role.raw.get("rules") or []
         c = Change(role.title, role.file, role.line, sorted({a.user for a in wanted}), before, before + new,
-                   [Edit(role.file, end, end, "".join("\n" + _dump_rule(r, indent) for r in new))], decisions, 0,
+                   [Edit(role.file, end, end, "".join(
+                       f"\n{indent}# {KEEP_MARK}: given back after a refusal\n{_dump_rule(r, indent)}" for r in new))], decisions, 0,
                    kind="rbac", cloud="kubernetes", source=role,
                    review=["make sure this was your own job. A stolen key trying doors looks the same in the logs"])
         c.added, c.within = [], [rules for _, _, rules, _, _ in runs]

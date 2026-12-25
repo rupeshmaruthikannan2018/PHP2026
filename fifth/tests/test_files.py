@@ -103,3 +103,28 @@ def test_a_key_does_not_follow_a_redirect():
         ask("/away")
     assert seen[-1] == "/away"
     server.shutdown()
+
+
+def test_a_repair_in_json_survives_the_next_run(tmp_path, go):
+    """JSON has no comments, so the statement id carries the mark."""
+    policy = json.dumps({"Statement": [{"Effect": "Allow", "Action": ["ec2:CreateVolume", "ec2:DeleteVolume"], "Resource": "*"}]})
+    tf = role(BODY).split('resource "aws_iam_role_policy"')[0] + \
+        f'resource "aws_iam_role_policy" "p" {{\n  role = aws_iam_role.app.id\n  policy = <<-EOT\n{policy}\n  EOT\n}}\n'
+    file = tmp_path / "tf/main.tf"
+    go(tf.encode(), "--apply")
+    assert "DeleteVolume" not in file.read_text()
+    log = json.dumps({"Records": [*USED, event("app", "ec2", "DeleteVolume", day=125, errorCode="Client.UnauthorizedOperation")]})
+    go(file.read_bytes(), "--restore", str(tmp_path / "out/report.json"), "--apply", out="back", log=log.encode())
+    repaired = file.read_text()
+    assert '"TrimguardKeep1"' in repaired and "DeleteVolume" in repaired
+    go(repaired.encode(), "--apply", log=log.encode())
+    assert file.read_text() == repaired
+
+
+def test_a_wrong_folder_is_not_a_clean_result(tmp_path, capsys):
+    (tmp_path / "a/infra").mkdir(parents=True)
+    file = tmp_path / "a/infra/main.tf"
+    file.write_text("")
+    assert main(["--terraform", str(tmp_path / "a")]) == 2 and "Did you mean" in capsys.readouterr().err
+    assert main(["--terraform", str(file)]) == 2 and "is a file" in capsys.readouterr().err
+    assert main(["--k8s", str(tmp_path / "a")]) == 2 and "holds no .yaml or .yml" in capsys.readouterr().err

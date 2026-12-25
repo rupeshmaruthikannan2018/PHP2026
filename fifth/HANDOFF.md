@@ -23,6 +23,8 @@ Version 0.6.0 came from testing it like an outsider: random clusters, trails and
 rules, until a full round found nothing. The mistakes it found are listed under "Traps" in `docs/reading-notes.md`, each
 with a test. Line endings are handled in `trimguard/textfile.py`, requests that carry a key in `trimguard/net.py`.
 
+Version 0.6.1: a repair now survives the next run in JSON and Kubernetes too, and a wrong folder is an error.
+
 ## Run and test
 
 ```

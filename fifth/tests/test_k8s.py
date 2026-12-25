@@ -219,3 +219,9 @@ def test_a_second_run_changes_nothing(tmp_path, rules):
     assert bool(r.changes) == (rules == ALL)  # where nothing can be taken away, nothing is offered
     _, twice, _ = go(tmp_path, once, calls, f"rules: [{rules}]")
     assert twice == once
+
+
+def test_a_marked_rule_is_left_alone(tmp_path):
+    kept = '  # trimguard:keep yearly clean-up\n  - apiGroups: [""]\n    resources: [jobs]\n    verbs: [delete]'
+    _, new, after = go(tmp_path, manifest(RULE + "\n" + kept), [call("get", "pods", "x")])
+    assert kept in new and after[-1]["verbs"] == ["delete"] and "secrets" not in new
