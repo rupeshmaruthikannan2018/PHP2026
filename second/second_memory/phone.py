@@ -12,10 +12,11 @@ import unicodedata
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .ledger import load_key
-from .meaning import CLEAR, NAME, PREFIX, ask, centres, settle, writing
+from .meaning import CLEAR, NAME, PREFIX, ask, by_word, centres, settle, writing
 from .memory import Memory
 from .server import Access, Api
 from .text import glossed
@@ -69,7 +70,7 @@ class PhoneModel:
 
     def __init__(self, vocab: list[tuple[str, float]], run: Callable[[bytes, bytes, int, int], bytes], batch: int = 16,
                  known: dict[str, bytes] | None = None) -> None:
-        self.words = Pieces(vocab)
+        self.pieces = Pieces(vocab)
         self.known = known or {}  # the shipped examples, worked out when the app was built
         self.middles = centres()
         self.run = run
@@ -85,10 +86,24 @@ class PhoneModel:
         made = dict(zip(new, self._work_out(new), strict=True))
         return [made.get(t) or self.known[t] for t in texts]
 
+    def words(self, texts: list[str]) -> list[Any]:
+        """For each text, one row of numbers for each word between spaces, as the word is meant in that sentence."""
+        import numpy as np
+
+        out = []
+        for text in texts:
+            words = [self.pieces.encode(w)[1:-1] for w in (PREFIX.strip(), *text.split())]
+            belongs = [None, *(n for n, pieces in enumerate(words) for _ in pieces), None]
+            ids = [self.pieces.start, *(p for pieces in words for p in pieces), self.pieces.end]
+            given = np.array([ids], dtype=np.int64)
+            made = np.frombuffer(self.run(given.tobytes(), np.ones_like(given).tobytes(), 1, len(ids)), dtype=np.float32)
+            out.append(by_word(made.reshape(len(ids), -1), [None if w is None else w - 1 for w in belongs], len(text.split())))
+        return out
+
     def _work_out(self, texts: list[str]) -> list[bytes]:
         import numpy as np
 
-        ids = [self.words.encode(PREFIX + glossed(t)) for t in texts]
+        ids = [self.pieces.encode(PREFIX + glossed(t)) for t in texts]
         out = [b""] * len(texts)
         order = sorted(range(len(texts)), key=lambda n: len(ids[n]))
         for start in range(0, len(order), self.batch):

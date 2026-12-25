@@ -60,3 +60,16 @@ def settle(hidden: Any, mask: Any, middles: Any) -> list[bytes]:
     v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9) - middles
     v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
     return [row.astype(np.float32).tobytes() for row in v]
+
+
+def by_word(hidden: Any, belongs: list[int | None], count: int) -> Any:
+    """The average over the pieces of each word. ``belongs`` tells the word of each piece; -1 is the prefix."""
+    import numpy as np
+
+    out = np.zeros((count, hidden.shape[1]), np.float32)
+    seen = np.zeros(count, np.float32)
+    for piece, word in enumerate(belongs):
+        if word is not None and 0 <= word < count:
+            out[word] += hidden[piece]
+            seen[word] += 1
+    return out / np.maximum(seen, 1)[:, None]

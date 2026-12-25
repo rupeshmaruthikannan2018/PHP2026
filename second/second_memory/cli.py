@@ -78,6 +78,14 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--origin", choices=[o.value for o in Origin], default="user")
     c.add_argument("--source", default="")
     c.add_argument("--at", help="when it was said, such as 2026-05-01")
+    c.add_argument("--until", help="a date after which it erases itself")
+    c = s.add_parser("teach", help="show what a note says: teach ID mechanic Ravi; without words it holds no fact")
+    c.add_argument("id")
+    c.add_argument("what", nargs="?", default="")
+    c.add_argument("value", nargs="?", default="")
+    c = s.add_parser("erase-on", help="let a memory erase itself on a date, or 'never'")
+    c.add_argument("id")
+    c.add_argument("date")
     c = s.add_parser("ask", help="find memories")
     c.add_argument("query")
     c.add_argument("--as-of", help="answer from what was true at this date")
@@ -133,12 +141,19 @@ def run(a: argparse.Namespace) -> int:
     with Memory(a.db, key_file=a.key_file, embedder=_load_embedder(a.model_folder), password=a.secret) as m:
         while m.index_missing():  # what was stored without the model, or with an earlier one
             pass
+        m.expire()
         if a.command == "add":
             result = m.remember(a.space, a.text, origin=a.origin, source=a.source, at=a.at)
+            if a.until and result.id:
+                m.erase_on(a.space, result.id, a.until)
             _show(asdict(result))
             return 0 if result.status != "rejected" else 1
         if a.command == "ask":
             _show(m.recall(a.space, a.query, as_of=a.as_of, purpose="action" if a.action else "answer").to_dict())
+        elif a.command == "teach":
+            _show(m.teach(a.space, a.id, a.what, a.value).to_dict())
+        elif a.command == "erase-on":
+            _show(m.erase_on(a.space, a.id, None if a.date == "never" else a.date).to_dict())
         elif a.command == "history":
             _show([i.to_dict() for i in m.history(a.space, a.entity, a.attribute)])
         elif a.command == "facts":

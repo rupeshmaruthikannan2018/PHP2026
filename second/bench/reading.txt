@@ -1,0 +1,1241 @@
+# What the learned reader is taught with. {slot} is filled from the lists at the end. Lines under "none" state no lasting fact.
+# The languages: English, then Tamil and Hindi in English letters and in their own script. bench/reading.py learns from it.
+== facts
+I live in {home}
+I'm living in {home} these days
+we stay in {home} now
+living in {home} with my cousins
+staying with my {who} in {home}
+I live with my {who} in {home}
+I moved to {home} last month
+moved to {home}
+shifted to {home} for work
+just relocated from {oldhome} to {home}
+back in {home} for good
+my new place is in {home}
+my flat is in {home}, near the station
+home is {home} now
+settled in {home} after the wedding
+got a room in {home}
+we bought a house in {home}
+I'm from {oldhome} but I live in {home}
+{home} is where I live now
+renting a small place in {home}
+the whole family has moved to {home}
+I'm based in {home}
+I'm {name}
+hi, I'm {name}
+im {name}
+hello this is {name}
+my name is {name}
+call me {name}
+everyone calls me {name}
+{name} here
+I'm {name} and I like long walks
+I'm {name}, {age}, {job}
+I'm {name}, a {job} in {home}
+name's {name}
+I go by {name}
+hey there, {name} here, nice to meet you
+I am a {job}
+I'm a {job}
+im a {job}
+I'm a {job} at {employer}
+I work as a {job}
+working as a {job} since last year
+I work as a {job} at {employer}
+I'm a {job} by trade
+I got promoted to {job}
+I'm the {job} at {employer}
+my job is {job}
+I started as a {job} this week
+I earn my living as a {job}
+been a {job} for ten years
+training as a {job}
+I'm a part-time {job}
+retrained as a {job}
+I work at {employer}
+I work for {employer}
+working at {employer} now
+joined {employer} last week
+got a job at {employer}
+I'm with {employer} now
+{employer} hired me
+I moved from my old firm to {employer}
+started at {employer} on Monday
+my employer is {employer}
+I switched jobs, now at {employer}
+I'm {age}
+im {age}
+I am {age} years old
+I turned {age} yesterday
+I turned {age} in May
+just turned {age}
+{age} years old
+my age is {age}
+I'm {age} now
+I'll be {age}, no wait, I am {age} already
+age {age}
+I celebrated my birthday, I'm {age} now
+my {label} is {figure}
+my {label} is now {figure}
+{label} {figure}
+{label} is {figure}
+{label}: {figure}
+{label} {figure} now
+{label} now {figure}
+{label} went up to {figure}
+{label} has gone down to {figure}
+{label} changed to {figure}
+{label} increased from {oldfigure} to {figure}
+I pay {figure} for {label}
+new {label} is {figure}
+new {label} {figure}
+the {label} is {figure} this year
+our {label} is {figure} a month
+they raised my {label} to {figure}
+{label} dropped to {figure}
+the {label} comes to {figure}
+changed my {label} to {figure}
+{label} came down from {oldfigure} to {figure}
+{label} revised to {figure}
+my {label} went from {oldfigure} to {figure}
+my {who} is called {name}
+my {who}'s name is {name}
+{who} name is {name}
+{name} is my {who}
+my {who} {name} came over
+my {who} {name} loves cricket
+my {who} lives in {home}
+my {who} is in {home}
+my {who} moved to {home}
+my {who} is a {job}
+my {who} works as a {job}
+my {who} works at {employer}
+my {who} {name} works at {employer}
+my {who} {name} is a {job}
+my {who} joined {employer}
+my {who}'s {label} is {figure}
+{who}'s {label} {figure}
+my {who} is {age}
+my {who} turned {age}
+my {who} {name} is {age}
+sold my {gone}
+I sold the {gone}
+gave away my {gone}
+got rid of my old {gone}
+cancelled my {gone}
+I no longer have a {gone}
+returned the {gone}
+naan {name}
+en peru {name}
+en per {name}
+ennoda peru {name}
+vanakkam, naan {name}
+naan {home} la iruken
+{home} la irukken
+naan {home} la thangi iruken
+ippo {home} la iruken
+naan {home} ku maariten
+{home} ku shift aayiten
+naan ippo {home} ku vandhuten
+en veedu {home} la iruku
+naan oru {job}
+naan {job} ah velai paakuren
+naan {job}
+naan {employer} la velai paakuren
+{employer} la velai kidaichiduchu
+{employer} la serndhuten
+enaku {age} vayasu
+en vayasu {age}
+enaku ippo {age} vayasu aagudhu
+en {label} {figure}
+{label} {figure} aagiduchu
+{label} ippo {figure}
+en {label} {figure} ku yeriduchu
+en {who} peru {name}
+en {who} {home} la iruka
+en {who} {employer} la velai paakura
+en {who} oru {job}
+en {who}ku {age} vayasu
+en {gone} vithuten
+en {label} number {figure}
+mera naam {name} hai
+main {name} hoon
+main {name}
+main {home} mein rehta hoon
+main {home} me rehti hu
+main ab {home} mein rehta hu
+{home} shift ho gaya
+main {home} aa gaya hoon rehne
+mera ghar {home} mein hai
+ghar {home} mein hai
+hum {home} mein rehte hain
+main ek {job} hoon
+main {job} hoon
+main {job} ka kaam karta hoon
+main {employer} mein kaam karta hoon
+{employer} mein naukri lag gayi
+main {employer} mein job karti hu
+meri umar {age} saal hai
+meri umar ab {age} hai
+meri age {age} hai
+main {age} saal ka hoon
+main {age} ka ho gaya
+mera {label} {figure} hai
+meri {label} {figure} hai
+{label} {figure} ho gaya
+{label} {figure} ho gayi
+mera {label} badh ke {figure} ho gaya
+{label} ab {figure} hai
+mere {who} ka naam {name} hai
+meri {who} ka naam {name} hai
+mera {who} {home} mein rehta hai
+meri {who} {employer} mein kaam karti hai
+mera {who} {job} hai
+meri {who} {age} saal ki hai
+maine apni {gone} bech di
+நான் {name}
+என் பெயர் {name}
+எனது பெயர் {name}
+நான் {home} இல் வசிக்கிறேன்
+நான் இப்போது {home} இல் இருக்கிறேன்
+நான் {home} க்கு மாறிவிட்டேன்
+என் வீடு {home} இல் உள்ளது
+எங்கள் வீடு {home} இல்
+நான் ஒரு {job}
+நான் {job} ஆக வேலை செய்கிறேன்
+நான் {employer} இல் வேலை செய்கிறேன்
+எனக்கு {age} வயது
+என் வயது {age}
+என் {label} {figure}
+என் {label} இப்போது {figure}
+{label} {figure} ஆகிவிட்டது
+என் {who} பெயர் {name}
+என் {who} {home} இல் இருக்கிறார்
+என் {who} {employer} இல் வேலை செய்கிறார்
+என் {who} ஒரு {job}
+मेरा नाम {name} है
+मैं {name} हूँ
+मैं {home} में रहता हूँ
+मैं {home} में रहती हूँ
+अब मैं {home} में रहता हूँ
+हम {home} में रहते हैं
+मैं {home} आ गया हूँ रहने
+मेरा घर {home} में है
+मैं एक {job} हूँ
+मैं {job} हूँ
+मैं {job} का काम करता हूँ
+मैं {employer} में काम करता हूँ
+मैं {employer} में {job} हूँ
+मेरी उम्र {age} साल है
+मैं {age} साल का हूँ
+मेरा {label} {figure} है
+मेरी {label} {figure} है
+{label} {figure} हो गया
+{label} {figure} हो गई
+मेरी {label} अब {figure} है
+मेरी {who} का नाम {name} है
+मेरे {who} का नाम {name} है
+मेरा {who} {home} में रहता है
+मेरी {who} {employer} में काम करती है
+मेरे {who} {job} हैं
+मेरा {who} {home} में {job} है
+{person} lives in {home}
+{person} moved to {home}
+{person} works at {employer}
+{person} is a {job}
+{person} is {age}
+{person}'s {label} is {figure}
+{person}'s number is {figure}
+my {who} {person} lives in {home}
+<he> lives in {home}
+<she> moved to {home} last year
+<he> is a {job}
+<she> works at {employer}
+<she> is {age} now
+<his> name is {name}
+<they> live in {home}
+<they> raised my own pay
+<woh> {home} mein rehta hai
+<avan> {home} la irukan
+<avar> peru {name}
+<वह> {home} में रहता है
+<அவர்> {home} இல் இருக்கிறார்
+I'm {name}, {age}
+hi im {name}, second year {job}
+I'm {name} from {home}
+{name}, {age}, from {home}
+I run a {job} business in {home}
+I do some work as a {job}
+I drive a van for {employer}
+I teach at {employer}
+I am {name} and I work at {employer}
+I'm {name}, I work as a {job}
+I'm {name}, {job} at {employer}
+my new job is at {employer}
+my new job: {job}
+new job as a {job}
+new job at {employer}
+new home in {home}
+new address is in {home}
+we shifted house to {home}
+moved from {oldhome} to {home} yesterday
+moved from a hostel to a flat in {home}
+after ten years in {oldhome} I am in {home} now
+I left {oldhome} and came to {home}
+actually it is {home} now
+{who} {name}
+my {who}, {name}, came by
+have a {who} called {name}
+we have a {who} named {name}
+{who} got a job at {employer}
+{who} shifted to {home}
+{who} is {age} now
+{figure} is my {label}
+my {label} used to be {oldfigure}, now {figure}
+{label} from {oldfigure} to {figure}
+I weigh {figure} now, my weight is {figure}
+the {label} we pay is {figure}
+{label} = {figure}
+{label} - {figure}
+{label} no {figure}
+{label} was {oldfigure}, it is {figure} now
+got a raise, {label} {figure} now
+save my {label} {figure}
+note my {label}: {figure}
+my {gone} was sold
+finally sold the {gone}
+en {gone} ah vithutten
+{gone} vithaachu
+{gone} bech diya
+meri umar ab {age} hai
+main ab {age} saal ki hoon
+{age} saal ka ho gaya hoon
+{home} mein rehta hoon
+{home} mein ghar liya hai
+{employer} join kiya
+main {employer} mein {job} hoon
+naan {employer} la {job} ah iruken
+naan ippo {employer} la velai paakuren
+en {who} {name}
+en {who} ippo {home} la iruka
+{who} ku {employer} la velai
+{label} {figure} rupees
+{label} {figure} rupa
+{label} {figure} ho gaya hai ab
+{label} {figure} aayiduchu
+{label} {figure} irundhudhu, ippo {figure}
+ab mera {label} {figure} hai
+my {what} is {thing}
+my {what} is {thing} now
+my {what} changed to {thing}
+changed my {what} to {thing}
+new {what} is {thing}
+switched {what} to {thing}
+{what} is {thing}
+{what} {thing}
+en {what} {thing}
+mera {what} {thing} hai
+my {role} is {name}
+my {role} is {name} now
+{role} changed to {name}
+{role} is {name}
+new {role} {name}
+new {role} is {name}
+my new {role}, {name}, starts today
+en {role} {name}
+mera {role} {name} hai
+{=birthday} {date}
+my {=birthday} is {date}
+my {=birthday} is on {date}
+{exam} {=date} {date}
+{exam} {=date} is {date}
+{exam} is moved to {date}
+{exam} {=date} changed to {date}
+en {=birthday} {date}
+mera {=birthday} {date} ko hai
+என் {=பிறந்தநாள்} {date}
+मेरा {=जन्मदिन} {date} है
+मेरा {=जन्मदिन} {date} को है
+{label} brought up to {figure}
+{label} hiked to {figure}
+{label} reduced to {figure}
+{label} updated to {figure}
+{label} no is {figure} now
+{label} no {figure}
+{label} number {figure}
+my {label} no is {figure}
+{label} from {oldfigure} to {figure} now
+{label} aagi ippo {figure}
+{label} ghat ke {figure} ho gaya
+{label} badh kar {figure} ho gayi
+{label} बढ़कर {figure} हो गई
+{label} बढ़कर {figure} हो गया
+{label} {figure} ஆனது
+நான் {home}க்கு மாறிவிட்டேன்
+நான் {home}யில் வசிக்கிறேன்
+நான் {home}ல் இருக்கிறேன்
+என் வீடு {home}யில்
+{label} {figure} due on {olddate}
+{label} of {figure} is due {olddate}
+my {who} {person} is allergic to nuts
+i study {job} at {employer}
+{job} student
+{job} student, {age}
+{age}, {job} student
+my {who}'s {label} {figure}
+{who} {label} {figure}
+We have a {age} year old called {name}
+my {who} {person} works at {employer}
+my {who} {person} is a {job}
+meri {who} {home} mein {job} hai
+mera {who} {home} mein rehta hai
+en {who} {employer} la {job}
+मेरी {who} {home} में {job} है
+மகள் {home}யில் படிக்கிறாள்
+என் {number} {figure}
+எனது {number} {figure}
+என் புதிய {number} {figure}
+मेरा {number} {figure} है
+मेरा नया {number} {figure} है
+mera {number} {figure} hai
+en {number} {figure}
+{number} {figure}
+{number}: {figure}
+my {number} is {figure}
+my new {number} is {figure}
+{number} is {figure} now
+{number} changed to {figure}
+changed my {number} to {figure}
+{number} no {figure}
+{number} no is {figure}
+எங்கள் {number} {figure}
+என் {=பிறந்தநாள்} {date}
+எனது {=பிறந்தநாள்} {date}
+en {=piranthanaal} {date}
+mera {=janamdin} {date} hai
+मेरा {=बर्थडे} {date} को है
+i changed my {what} to {thing}
+we changed our {what} from {oldthing} to {thing}
+changed my {what} from {oldthing} to {thing}
+switched my {what} from {oldthing} to {thing}
+changed my {role} to {name}
+changed our {role} from {oldname} to {name}
+i changed {role} to {name}
+{label} changed to {figure}
+{label} changed from {oldfigure} to {figure}
+{label} has gone up to {figure}
+{label} went up from {oldfigure} to {figure}
+{label} went down to {figure}
+{label} came down to {figure}
+{label} increased to {figure}
+{label} increased from {oldfigure} to {figure}
+{label} dropped to {figure}
+{label} was raised to {figure}
+the {label} is now {figure}
+the {label} has been changed to {figure}
+they raised the {label} to {figure}
+i set my {label} to {figure}
+{label} badh ke {figure} ho gaya
+{label} badh ke {figure} ho gayi
+{label} kam hoke {figure} ho gayi
+{label} {figure} aagiduchu
+{label} {figure} ho gaya
+{label} {figure} aachu
+{label} {figure} hua
+किराया घट कर {figure} हो गया
+{label} घटकर {figure} हो गई
+{exam} {=date} changed from {olddate} to {date}
+{exam} {=date} {date} now
+{exam} {=date} postponed to {date}
+{exam} {=date} extended to {date}
+{exam} {=date} shifted to {date}
+my {who} name is {name}
+{who} name {name}
+{who} name is {name}
+{who}'s name is {name}
+{who} is called {name}
+my {who} now works at {employer}
+my {who} joined {employer}
+{who} joined {employer}
+{who} works at {employer} now
+my {who} left {oldemployer} and joined {employer}
+my {who} moved to {home}
+{who} moved to {home}
+en {who} peru {name}
+enoda {who} peru {name}
+mere {who} ka naam {name} hai
+meri {who} ka naam {name} hai
+naan {name}
+naan {name}, {age} vayasu
+main {name} hoon
+main {name} hu
+मैं {name} हूं
+hi all i'm {name}
+hello, {name} here
+{name} here
+this is {name}
+hi there i am {name}
+hey its {name}
+i'm {name}, i live in {home}
+i'm {name} and i live in {home}
+i'm {name}, i work at {employer}
+naan {home} la iruken
+naan {home} la irukken
+naan ippo {home} la irukiren
+naan {home} la vasikiren
+{home} ku maaritten
+naan {home} ku shift aagiten
+{home} ku shift aayachu
+main {home} me rehta hu
+main {home} mein rehti hoon
+ab main {home} mein rehti hoon
+{home} shift ho gaya hoon
+main {home} shift ho gayi
+main {employer} mein kaam karta hoon
+main {employer} me job karti hu
+naan {employer} la velai seiren
+naan {employer} la vela pakuren
+நான் {employer} வேலை செய்கிறேன்
+நான் {employer}யில் வேலை பார்க்கிறேன்
+हम {home} शिफ्ट हो गए
+मैं {home} में शिफ्ट हो गई
+मैं अब {home} में रहती हूँ
+naan oru {job}
+main ek {job} hoon
+main ek {job} hu
+i am a {job} now
+i'm a {job} in a small shop
+im a {job}
+i'm an apprentice {job}
+i work nights as a {job}
+i work as a {job} at {employer}
+i just started at {employer}
+i started at {employer} last week
+just joined {employer}
+joined {employer} today
+i've joined {employer} as a {job}
+now working for {employer}
+i now live in {home}
+we now live in {home}
+we've moved to {home}
+we moved into a house in {home}
+i've just moved to {home}
+moved to {home}
+shifted to {home}
+relocated to {home}
+i stay in {home}
+staying in {home} now
+living with my {person} in {home}
+living with my parents in {home}
+i'm living in {home} at the moment
+i'm based in {home}
+turned {age} today
+i just turned {age}
+i turned {age} yesterday
+age {age}
+i'm {age} years old
+{age} yrs old now
+i am {age} now
+my age is {age}
+i'm allergic to nuts and i live in {home}
+{role} is now {name}
+our {role} is {name}
+the {role} is called {name}
+{role}: {name}
+{role} {name}
+en {role} peru {name}
+{person}'s {=birthday} is {date}
+my {who}'s {=birthday} is {date}
+{who} {=birthday} {date}
+{who}'s {=birthday} is on {date}
+{=birthday}: {date}
+our {=anniversary} is {date}
+{=anniversary} {date}
+{=height} {figure}
+{=weight} {figure}
+{=height}: {figure}
+{=blood group} {thing}
+{=blood group} is {thing}
+changed {what} to {thing}
+I switched my {what} to {thing}
+we switched {what} to {thing}
+moved my {what} to {thing}
+my {who} and I live in {home}
+my {who} {person} and I live in {home}
+{who} and I stay in {home}
+hello I'm {name}, I'm a {job} in {home}
+hi I'm {name}, a {job} from {home}
+{who}'s {label} {figure}
+{who}'s {number} {figure}
+my {who}'s {number} is {figure}
+en {label} {figure}
+en {label} {figure} rubaa
+en {who} {home} la velai
+{who} ka {number} {figure}
+my {role} is {titled}
+{role} is {titled} now
+switched my {role} to {titled}
+changed {role} to {titled}
+changed my {role} from {oldtitled} to {titled}
+{role} {titled}
+new {role} is {titled}
+{role} changed to {titled}
+i'm {name} and i'm a {job}
+i'm {name} and i am a {job} in {home}
+i am {name}, i am a {job}
+i'm {name}, i work as a {job} in {home}
+{who} name is {name}
+wife name {name}
+bro name is {name}
+mum name is {name}
+my {who} and I moved to {home}
+my {who} {person} and I moved to {home}
+{who} started at {employer}
+my {who} joined {employer} last month
+my {who} is at {employer} now
+<she> joined {employer}
+shifted to {home} today
+shifted from {oldhome} to {home}
+main {home} shift ho gaya
+main {home} shift ho gayi hoon
+ab {home} shift ho gaye
+naan {home} vandhuten, inga dhaan veedu
+मेरी {who} का नाम {name} है
+मेरा {who} का नाम {name}
+मेरे {who} का नाम {name}
+{who} का नाम {name} है
+मेरी {who} {name}
+मेरा नाम {name}
+मेरा नाम {name} है और मैं {home} में रहता हूँ
+नमस्ते, मेरा नाम {name} है
+हमारा नाम {name} है
+மகன் பெயர் {name}
+என் {who} பெயர் {name}
+வணக்கம், நான் {name}
+{age}, {job} student in {home}
+{job} student {age}
+en {who} {name} {employer} la velai
+{who} {person} lives in {home} these days
+my {who} {person} lives in {home}
+{who} {person} works for {employer}
+{who} {person} is a {job} in {home}
+my {who} {person} is {age}
+{person}, my {who}, lives in {home}
+i live in {home} these days
+i work at {employer} these days
+my {who} is a {job} at {employer}
+my {who} teaches at {employer}
+my {who} drives for {employer}
+hello i am {name}
+hello i am {name}
+hey i am {name}
+i am {name}
+my friends call me {name}
+people call me {name}
+call me {name}
+mera naam {name} hai
+mera naam {name} hai
+mera naam {name}
+mera nam {name} hai aur main {home} se hoon
+hamara naam {name} hai
+en peru {name}
+ennoda peru {name}
+en peyar {name}
+என் {number} {figure}
+எனது {number} {figure}
+{number} {figure}
+sister {person} lives in {home} now
+brother {person} works at {employer}
+my {who} {person} moved to {home}
+i study at {home} university
+my {label} is {figure} rupees
+my {label} is {figure}
+{label} is {figure} a month
+good morning, {name} here
+good evening, {name} here
+hiya its {name}
+hiya it's {name}
+hey this is {name}
+नमस्ते, मैं {name}
+नमस्कार मैं {name}
+மாலை வணக்கம், நான் {name}
+{label} going up to {figure}
+{label}'s going up to {figure} from {olddate}
+the {label}'s gone up to {figure}
+we rent a place in {home}
+we rent a flat in {home}, {age} a month
+renting in {home}
+renting a room in {home}
+got a room in {home}
+got a flat in {home} now
+leaving {oldhome}, got a room in {home} now
+leaving {oldhome} for {home}
+settled in {home}
+we've just settled in {home}
+we have settled in {home} now
+{person} is based in {home}
+{person} lives in {home}
+{person} works at {employer}
+{person} drives for {employer}
+saw {titled} instead of {oldtitled}, they are my {role} now
+{titled} is my {role} now
+{titled} is now my {role}
+{titled} instead of {oldtitled}, my new {role}
+started at {employer}
+started at {employer} on Saturdays
+started working at {employer} yesterday
+part time {job} at {employer}
+full time {job} at {employer}
+weekend {job} at {employer}
+got hired at {employer}
+back at {employer} again
+{age} this year
+turned {age} last week
+turning {age} this month
+girlfriend's called {name}
+{who}'s called {name}
+my {who} is called {name}
+{name} speaking
+hello all, {name} speaking
+main {name}
+main {name}, umar {age}
+umar {age}
+umar {age} saal
+code for the {code} is {figure}
+code for the {code} is now {figure}
+password for the {code} is {figure}
+ab {home} mein ghar le liya
+{home} mein ghar le liya
+{home} mein naya ghar liya hai
+main {oldhome} mein {job} ka kaam karta hoon
+{label} ab {figure}
+{label} ab {figure} hai
+{label} ab {figure} ho gaya
+{label} ippo {figure}
+meri biwi {name}
+meri {who} {name} {job} hai
+meri {who} {name} hai
+mera {who} {name} {job} hai
+en {who} {name} {job}
+en manaivi {employer} la velai paakura
+en {who} {employer} la velai paakuran
+en {who} {employer} la velai seiyuraanga
+en {who} {employer} la irukanga velai ku
+{person} {home} la iruka
+{person} {home} la irukan
+{person} {home} la irukaanga
+{person} {employer} la velai paakura
+{person} {home} mein rehta hai
+{person} {home} mein rehti hai
+{person} {home} में रहता है
+{person} {home}யில் இருக்கிறார்
+{who} peru {name}
+{who} ka naam {name}
+house is in {home}
+our house is in {home}
+{home} la dhaan veedu
+pudhu number {figure}
+new number {figure}
+{label} increment aagi {figure} aachu
+== none
+{age} now
+{age}
+now {age}
+told {person} I am busy
+told {person} i am busy today
+told {person} we are ready
+called {person} I am free
+where do I live
+what is my name
+how old am I now
+where does my {who} work
+what is my {label}
+how much is the {label}
+what is my {who}'s name
+who is {person}
+is {home} far from here
+I want to visit {home} one day
+I went to {home} for two days
+flying to {home} tomorrow
+{person} called me today
+met {person} at the bus stop
+{person} is coming for dinner
+{person} owes me {figure}
+I gave {person} {figure}
+<he> is {age}
+<she> is a {job}
+<he> lives in {home}
+<she> works at {employer}
+<they> moved to {home}
+<his> {label} is {figure}
+<her> name is {person}
+<he> quit his job
+I'm tired
+im bored
+I'm fine
+i am so happy
+I'm a mess today
+I'm a bit late
+im a night owl
+I'm a big fan of this song
+i'm a father of two
+I'm a vegetarian
+I am ready
+im done
+this is great
+this is urgent
+hi all
+{figure} people came
+{figure} more to go
+{age} pages left
+{age} people in the queue
+{figure} steps today
+bought milk for {figure}
+paid {figure} at the shop
+the meeting moved to Monday
+moved the sofa to the hall
+moved on to other things
+moving to plan b
+the bus comes at {age} past
+call the {job} tomorrow
+the {job} was rude
+I need a good {job}
+I need to find a {job}
+I ordered from {employer}
+bought shoes from {employer}
+{employer} is closed today
+I love {home}
+rain in {home} again
+I had tea with my {who}
+my {who} is angry
+my {who} is tired today
+my {who} likes sweets
+my {who} is allergic to nuts
+fight with my {who}
+gift for my {who}
+the {label} is too high
+{label} is a headache
+{label} is due on Friday
+I paid the {label}
+the {label} talk went well
+lost my way
+sold out again
+returned the call
+forgot my {gone} at home
+my {gone} is dirty
+washed the {gone}
+I have a headache
+I'm allergic to dust
+I take a tablet every night
+I like filter coffee
+I play the violin on Sundays
+I'm learning to swim
+exam in March
+dentist on Tuesday at {age}
+we lost {age} to {age}
+my phone is dead
+my laptop is slow
+living the dream
+living in chaos
+working late again
+working from home today
+call me later
+call me if it rains
+call me old fashioned
+call me crazy
+old me would have cried
+my life is good
+I'm in a queue
+I'm in the kitchen
+I'm at the airport
+I'm from a big family
+I'm about to leave
+im up at {age}
+naan romba tired
+naan busy
+naan pavam
+naan veetla iruken
+naan bus la iruken
+naan varen
+enaku pasikudhu
+enaku thala vali
+enaku dosai pidikum
+enaku {figure} venum
+en {who} varanga
+en {who} kovama iruka
+neethu {home} ku ponom
+{person} vandhan
+{person} ku {figure} kuduthen
+mazhai peyyudhu
+main thak gaya
+main theek hoon
+main ghar par hoon
+main aa raha hoon
+main bus mein hoon
+mujhe chai pasand hai
+mujhe bukhar hai
+mujhe {figure} chahiye
+{person} aaya tha
+{person} ko {figure} diye
+kal {home} jaana hai
+mera mood off hai
+meri {who} naraaz hai
+aaj bahut kaam tha
+{label} kitna hai
+en {label} evlo
+நான் சோர்வாக இருக்கிறேன்
+நான் வீட்டில் இருக்கிறேன்
+நான் பேருந்தில் இருக்கிறேன்
+எனக்கு தலைவலி
+எனக்கு டீ பிடிக்கும்
+நேற்று {home} போனேன்
+{person} வந்தான்
+என் {who} கோபமாக இருக்கிறார்
+என் {label} எவ்வளவு
+நான் எங்கே வசிக்கிறேன்
+मैं थका हूँ
+मैं ठीक हूँ
+मैं घर पर हूँ
+मैं बस में हूँ
+मुझे चाय पसंद है
+मुझे बुखार है
+कल {home} जाना है
+{person} आया था
+मेरी {who} नाराज़ है
+मेरा {label} कितना है
+मैं कहाँ रहता हूँ
+paid the {label} yesterday
+the {gone} needs a repair
+I want to sell my {gone}
+thinking of selling the {gone}
+I may move to {home}
+I might join {employer}
+I applied to {employer}
+interview at {employer} on Friday
+parcel from {home} came
+train to {home} at {age}
+my {who} went to {home} for a week
+my {who} called
+dinner with my {who} on Friday
+my {who} finished school
+birthday of {person} in June
+{person} got married
+{person} likes {home}
+gave {figure} to my {who}
+lent my {who} {figure}
+my {who} paid {figure}
+I earned {figure} from the sale
+walked {figure} today
+I'm good at chess
+I'm allergic to fish
+I'm on antibiotics
+I'm learning guitar
+I'm scared of dogs
+I'm on leave tomorrow
+I'm so done
+I'm Indian
+I'm married
+I'm left handed
+I'm a coffee addict
+I'm a twin
+I'm a slow reader
+I'm a member of a chess club
+I am a mother of three
+I have two kids
+I have three cats
+my code did not compile
+my number came up in the draw
+my weekend was good
+my back hurts
+my name came up in the talk
+my name is on the list
+my boss is on leave
+my room is dirty
+class at {age}
+alarm at {age}
+page {age} of the book
+row {age} seat 4
+{age} now showing on the meter
+{age} left in the wallet
+salary credited
+joined a gym
+joined the call late
+joined a pottery class
+quit smoking
+left the keys at work
+left early today
+lost the match
+cancelled the meeting
+returned the book
+sold tickets at the fair
+main bhi aa raha hu
+main kal aaunga
+main bahut khush hoon
+main soch raha hoon
+mujhe neend aa rahi hai
+ghar pe sab theek
+naan late
+naan thoonga poren
+naan saaptuten
+enaku kovam
+enaku BP iruku
+naan {home} ku poren
+{home} la mazhai
+{who} ku {figure} kuduthen
+{who} kitta {figure} vaanginen
+{who} ko {figure} diye
+the {role} was late
+the {role} called about the job
+{role} is angry
+we have {age} dogs
+{age} kids in the class
+{age} km run done
+class starts at {age}
+baby is {age} weeks old
+kid is {age} months
+{role} asked for {figure}
+{role} took {figure}
+saved {figure} this month
+{person} and I went to {home}
+trip to {home} in {date}
+{exam} went well
+bill paid on {date}
+wedding on {date}
+lunch at {employer} was good
+school is closed
+the bank was full
+naan school la iruken
+kaalai la {employer} ponen
+nalaikku {home} porom
+{label} expires on {date}
+{label} expires in {date}
+{label} day is {date}
+{label} due on {date}
+{label} got moved to {date}
+{label} renewal is in {date}
+{exam} on {date}
+my {who} {person} is getting married in {date}
+my {who} is getting married on {date}
+my {who} wants to become a {job}
+my {who} wants to work at {employer}
+my {who} is going to be a {job}
+my {who} dreams of {home}
+I want to work at {employer}
+I want to live in {home}
+I want to be a {job}
+I would love to live in {home}
+hoping to join {employer}
+I am moving to {home} next year
+we will move to {home} next month
+planning to shift to {home}
+मेरा {who} {job} बनना चाहता है
+मैं {job} बनना चाहता हूँ
+मुझे बुखार है
+मुझे खांसी है
+मुझे एलर्जी है
+मुझे डर लगता है
+मंगलवार को छुट्टी है
+रविवार को दुकान बंद रहती है
+शनिवार को काम नहीं है
+सोमवार को मेरी परीक्षा है
+हर महीने {figure} बचाता हूँ
+हर हफ्ते {figure} देता हूँ
+enakku thirumanam {date}
+told {person} I am busy
+told {person} about it
+asked {person} to wait
+met {person} at the shop
+sugar is {figure} a kilo
+petrol is {figure} a litre
+tomatoes are {age} rupees
+saving {figure} a month for a trip
+we save {figure} a month
+put {figure} into savings
+topped up the {label} by {figure}
+paid {figure} towards the {label}
+{label} went up by {figure}
+I owe the bank {figure}
+I owe {person} {figure}
+sent {figure} to {person}
+I was in {home} for a day
+was in {home} last week
+back from {home}
+my {who} {person} went to {home}
+meri {who} {home} gayi
+{who} {home} ponan
+changed to plan b
+switched to option two
+moved to the next round
+{age} now waiting outside
+{age} orders finished
+order {age} is ready
+my {who} runs a shop
+मेरे {who} दुकान पर हैं
+sab theek ho gaya
+bahut kaam ho gaya
+{person} ho gaya
+kaam ho gaya
+naan romba busy
+naan pavam
+naan ready
+main thak gaya hoon
+main taiyaar hoon
+main busy hoon
+main aa gaya hoon
+i'm ready
+i'm hungry
+i'm home
+i'm busy now
+i'm here
+i'm fine
+i'm in a meeting
+i'm at the gym
+i'm in the bus
+i'm in room {age}
+i'm at the bank
+i am at the hospital
+changed my mind
+changed the bulb
+changed the sheets
+changed to winter tyres
+switched off the fan
+moved the sofa
+moved my appointment
+turned the heater on
+the plan changed
+my mood changed
+{who} joined the gym
+{who} joined us for lunch
+{who} left early
+my {who} works late
+my {who} works hard
+my {who} is a good cook
+my {who} is a slow driver
+my {who} is a morning person
+{person} here on Friday
+{person} is here
+this is hard
+this is great
+this is the last one
+it's raining
+its late
+நான் தயார்
+நான் பசியாக இருக்கிறேன்
+நான் நலமாக இருக்கிறேன்
+நான் வருகிறேன்
+मैं तैयार हूँ
+मैं भूखा हूँ
+मैं बीमार हूँ
+मैं आ रहा हूँ
+मैं खुश हूँ
+काम हो गया
+बहुत देर हो गई
+my employer is strict
+coffee with my {who} at {home}
+had coffee
+at the coffee shop
+i'm at the station
+at the airport now
+gate {age} at the airport
+gate number is {age}
+मुझे माइग्रेन है
+मुझे शुगर है
+मुझे अस्थमा है
+{who} ko sugar hai
+mummy ko bp hai
+appa ku sugar
+enaku migraine
+मुझे मलेरिया हुआ था
+told {person} i am busy
+told {person} i am late
+told {person} I will call back
+texted {person} i am free
+asked {person} if i am late
+{person} said i am lucky
+{person} told me
+{goods} is {figure} rupees
+{goods} is {figure}
+{goods} costs {figure}
+{goods} {figure} rupees a kilo
+{goods} price is {figure}
+{goods} {figure} ka hai
+{goods} vilai {figure}
+{goods} is at {figure} today
+bought {goods} for {figure}
+order {age} done
+{goods} order {age} done
+{goods} order {age} mudinjudhu
+{exam} on {date}
+my {who} {person} sings in a choir
+मुझे थकान है
+मुझे मधुमेह है
+मुझे जुकाम है
+मुझे माइग्रेन है
+मुझे दमा है
+मुझे खुशी है
+मुझे नींद आ रही है
+enakku sugar iruku
+topped up the {label} by {figure}
+added {figure} to the {label}
+i owe the {employer} {figure}
+i owe {figure} to the bank
+my {who} snores
+my {who} {person} snores
+back in {home} for a day
+got a room for the meeting
+got a table at the cafe
+started the course on Monday
+started at page {age}
+started reading a new book
+leaving at {age}
+gave {figure} to {person}
+{person} anna kitta {figure} kuduthen
+{who} kitta {figure} kuduthen
+{who} la irundhu vandhen
+{code} lock is broken
+{person} bhai ko {figure} diye
+{person} ko {figure} diye
+== lists
+titled en: Dr Rao | Dr Meena | Ms Clark | Mr Thomas | Mrs Devi | Prof Iyer | Dr Hassan | Miss Lee | Coach Dan
+what en: gym | bank | favourite food | favourite colour | diet | operator | brand of tea | flour supplier | phone model | insurance company | blood group | plan
+thing en: Talwalkars | Axis | HDFC | poha | dark green | vegan | Airtel | Red Label | Shipton Mill | Pixel 9 | Star Health | O positive | AB negative | B+ | Gold | Vodafone | Cult Fit | biryani
+role en: GP | vet | physio | CA | piano teacher | driving instructor | supervisor | accountant | mentor | doctor | dentist | supplier | trainer | union leader | manager | guide | lawyer | tutor | landlord | helper | coach
+date all: 4 June | 19 april | March 2 | 14 march | Oct 5 | 21 Dec | ஜூலை 9 | 11 मई | August 30
+exam en: exam | interview | driving test | anatomy test | surgery | visa appointment
+person en: Kala | Selvi | Harini | Hana | Farida | Kavin | Priya | Sam | Rekha | Omar | Julia | Bala | Anil | Rosa | Dinesh | Mina | Hugo | Shalini | Yusuf
+person ta: குமார் | லதா | மணி
+person hi: सुनील | नेहा | रमेश
+home en: Salem | Madurai | Pune | Kochi | Leeds | Bristol | Nairobi | Lisbon | New Delhi | Navi Mumbai | Porto | Austin | Trivandrum | Thanjavur | Mysore | Glasgow | Lagos | Jaipur | Dharwad | San Diego | Cuddalore | Hyderabad | Osaka | Berlin | Kanyakumari | Surat | Green Park | Tambaram
+home ta: சேலம் | மதுரை | சென்னை | கோவை | திருச்சி | தஞ்சாவூர் | வேலூர் | பெங்களூர்
+home hi: जयपुर | पुणे | दिल्ली | भोपाल | पटना | सूरत | वाराणसी | नागपुर
+name en: Divya | Karan | Ines | Marta | Yusuf | Balaji | Suresh | Kamala | Imran | Rohit | Swathi | Elena | George | Mei | Chandru | Jaya | Asha | Ravi | Tom | Priya | Daniel | Fatima | Meenakshi | Oliver | Sundar | Zoya | Grace | Arun | Karthika | Liam | Noor | Vikram | Sofia | Mani | Ayesha | Peter | Lakshmi Narayan | Anna Bell | Joseph | Deepa
+name ta: குமார் | லதா | தேவி | சரவணன் | பிரியா | கார்த்திக் | சுந்தரி | கவிதா | முருகன் | ராஜா | செல்வி | அருண் | மீனா | பாலு
+name hi: राधा | सविता | रोहन | अनीता | प्रिया | मनोज | कमला | सुरेश | आशा | विजय | किरण | संजय | मीना | अंजलि | दीपक | राहुल | सीता | मोहन | पूजा | अमित | गीता | फातिमा
+job en: nurse | plumber | software developer | school teacher | bus conductor | chef | civil engineer | dental assistant | beekeeper | journalist | security guard | tailor | data analyst | farmer | hairdresser | lecturer | crane operator | shop manager | bank teller | midwife | graphic designer | courier | welder | team lead
+job ta: ஆசிரியர் | ஓட்டுநர் | விவசாயி | செவிலியர் | மெக்கானிக் | சமையல்காரர்
+job hi: शिक्षक | डॉक्टर | किसान | दर्जी | इंजीनियर | नर्स | दुकानदार | बढ़ई
+employer en: Infosys | Zoho | Apollo Hospital | Tata Motors | City Library | Green Leaf Cafe | Siemens | the post office | St Mary's School | HDFC Bank | Northwind | Lakeside Clinic | Reliance | the metro | Bluebird Travels | TVS
+employer ta: இன்ஃபோசிஸ் | அரசு மருத்துவமனை | தபால் நிலையம் | வங்கி | பள்ளி
+employer hi: अस्पताल | रेलवे | डाकघर | टाटा मोटर्स | बैंक | स्कूल
+age all: 18 | 19 | 21 | 23 | 24 | 26 | 28 | 31 | 33 | 36 | 39 | 42 | 47 | 52 | 58 | 63 | 71 | 84
+label en: rent | salary | weight | shop rent | car loan emi | roll number | phone number | passport number | blood pressure | gym fee | wifi password | locker code | milk bill | electricity bill | height | school fees | bus pass number | daily wage | council tax | tractor loan | email | pin code | sugar level | hostel rent | pension | library card number | monthly saving | order number | room number | insurance premium | bike emi | employee id
+label ro: vadagai | sambalam | kiraya | tankhwah | bijli bill | vandi emi | kadai vadagai | weight | roll number | paal bill | dukaan ka kiraya | school fees | sakkarai alavu | phone number | loan ki kist | vayasu sandhaa
+label ta: வாடகை | சம்பளம் | எடை | தொலைபேசி எண் | பால் கட்டணம் | கடை வாடகை
+label hi: किराया | तनख्वाह | वज़न | फ़ोन नंबर | बिजली का बिल | दुकान का किराया | वेतन | किस्त
+figure all: 45000 | 12,500 | 9000 | 62 | 72 kg | 55k | 140/90 | 4471 | TN 38 AB 1200 | 98400 11223 | 21BCS045 | 7.4 | $900 | 640 | 1.2 lakh | ₹8500 | B12 | 3300 | 118 | M4417209 | mango#88 | 5 ft 7 | £72 | 20
+who en: wife | husband | sister | brother | mum | dad | son | daughter | boss | elder brother | best friend | aunt | cousin | roommate | grandmother | landlord | younger sister | teacher | uncle | girlfriend | neighbour | nephew
+who ro: amma | appa | akka | thambi | manaivi | ponnu | paiyan | nanban | bhai | behen | beti | beta | papa | mummy | dost | biwi | mama | chitti | thatha
+who ta: அம்மா | அப்பா | அக்கா | தம்பி | மனைவி | மகள் | மகன் | நண்பன் | கணவர்
+who hi: माँ | पिता | बहन | भाई | पत्नी | बेटी | बेटा | पति | दोस्त | चाचा
+gone all: bike | scooter | old car | gym membership | netflix subscription | guitar | tablet | shop | cow | fish tank | camera | tractor
+number en: phone | mobile | cell | phone no | mobile number | roll no | gst no | bike no | auto no | van no | locker no | employee id | ration card no | library card no | pan | upi pin | alarm code | bus pass | seat no | flat no | meter number | account number
+number ro: phone number | mobile number | bike number | roll number | gaadi number | vandi number | phone no
+number ta: தொலைபேசி எண் | மொபைல் எண் | கைபேசி எண் | போன் நம்பர் | வண்டி எண் | அட்டை எண்
+number hi: फ़ोन नंबर | फोन नंबर | मोबाइल नंबर | गाड़ी नंबर | खाता नंबर
+job ro: velaikaran | tailor | driver | carpenter | electrician | nurse | teacher | painter | darzi | mistri | engineer | cook
+date ta: ஜூன் 4 | மார்ச் 12 | ஏப்ரல் 21 | டிசம்பர் 9 | ஜனவரி 30
+date hi: 9 मई | 14 अगस्त | 2 मार्च | 21 दिसंबर
+goods en: rice | onion | tomato | petrol | gold | milk | dal | sugar | bread | the ticket | the book | chicken | oil | saree | a coffee
+code en: gate | locker | wifi | main door | alarm | phone

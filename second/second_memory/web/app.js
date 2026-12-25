@@ -13,6 +13,7 @@ function el(tag, text, className) {
 }
 
 function notice(text) {
+  ($("sheet").open ? $("sheet") : document.body).append($("notice")); // an open sheet covers the page
   $("notice").textContent = text;
   $("notice").hidden = false;
   clearTimeout(noticeTimer);
@@ -114,6 +115,7 @@ function card(item, labels = []) {
   const from = FROM[item.origin] + (named ? ": " + item.source : "");
   meta.append(el("span", from, "tag" + (item.origin === "user" ? " you" : "")), el("span", day(item.valid_from)));
   if (item.status !== "active") meta.append(el("span", STATUS[item.status]));
+  if (item.until) meta.append(el("span", `Erases itself on ${day(item.until)}`, "tag"));
   const marked = item.superseded_by && item.status === "active";
   const tags = new Set([...labels.map(plain), ...(marked ? ["Outdated"] : [])]);
   tags.delete("Not checked"); // the source already says so
@@ -131,8 +133,9 @@ function memory(item, labels, after) {
     end.append(action("Still true", "plain", async () => { await api("still_true", { id: item.id }); await after(); notice("The mark is gone."); }));
   }
   if (item.origin === "user" && item.kind !== "fact" && item.status === "active") {
-    end.append(action("Edit", "plain", () => edit(item, after)));
+    end.append(action("Teach", "plain", () => teach(item, after)), action("Edit", "plain", () => edit(item, after)));
   }
+  if (item.kind !== "fact" && item.status === "active") end.append(action("Set a date", "plain", () => eraseOn(item, after)));
   end.append(action("Erase", "plain", () => erase({ ids: [item.id] }, `"${item.text.slice(0, 200)}"`, after)));
   box.querySelector(".meta").append(end);
   return box;
@@ -166,6 +169,64 @@ function edit(item, after) {
     });
   });
   openSheet("Edit memory", form);
+}
+
+function field(name, id, given, options = {}) {
+  const label = el("label", name);
+  const input = Object.assign(el("input"), { id, value: given, maxLength: 200, ...options });
+  label.htmlFor = id;
+  return [label, input];
+}
+
+// The owner shows once what a note says. Later notes in like words are then read the same way.
+function teach(item, after) {
+  const form = el("form");
+  const said = el("p", `"${item.text.slice(0, 300)}"`, "say");
+  const [whatLabel, what] = field("What is it about?", "teach-what", "", { required: true, maxLength: 60, placeholder: "mechanic, or wife's birthday" });
+  const [valueLabel, answer] = field("Which words of the note are the answer?", "teach-value", "", { required: true, placeholder: "Ravi" });
+  const save = el("button", "Teach", "primary");
+  const send = async (body, done) => {
+    const r = await api("teach", { id: item.id, ...body });
+    $("sheet").close();
+    await after(r);
+    notice(done(r));
+  };
+  const nothing = action("This note holds no fact", "plain", () => send({ what: "" }, () => "Learned. I will not read facts from notes like this."));
+  const row = el("div", undefined, "row");
+  row.append(save, nothing);
+  form.append(said, whatLabel, what, valueLabel, answer, row, el("p", "This stays on your device, and goes when you erase the note.", "quiet"));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(save, () => send({ what: what.value, value: answer.value }, () => "Learned. I will read notes like this the same way."));
+  });
+  openSheet("What does this note say?", form);
+}
+
+function localDay(when) {
+  return `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
+}
+
+function eraseOn(item, after) {
+  const form = el("form");
+  const [label, date] = field("Last day to keep it", "until", item.until ? localDay(new Date(new Date(item.until).getTime() - 1000)) : "", { type: "date", required: true, min: localDay(new Date()) });
+  const save = el("button", "Save", "primary");
+  const send = async (until, done) => {
+    await api("erase_on", { id: item.id, until });
+    $("sheet").close();
+    await after();
+    notice(done);
+  };
+  const row = el("div", undefined, "row");
+  row.append(save);
+  if (item.until) row.append(action("Keep it", undefined, () => send(null, "It stays until you erase it.")));
+  form.append(el("p", "After this day it is erased for good, and what it had replaced comes back."), label, date, row);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    // Midnight after the chosen day, in the visitor's own time zone.
+    const [y, m, d] = date.value.split("-").map(Number);
+    busy(save, () => send(new Date(y, m - 1, d + 1).getTime() / 1000, "Set. It erases itself after that day."));
+  });
+  openSheet("Erase by itself", form);
 }
 
 function confirmErase(text) {
@@ -297,6 +358,7 @@ async function save() {
   if (r.contested.length) lines.push("It disagrees with something you trust more, so that part waits under Approve.");
   const said = el("p", lines.join(" "), "note tag" + (r.status === "active" && !r.contested.length ? " good" : ""));
   $("answer").replaceChildren(said);
+  if (r.status === "active" && $("origin").value === "user") $("answer").append(understood(Object.assign(r, { text: $("text").value })));
   if (r.id && ["active", "quarantined"].includes(r.status)) {
     $("answer").append(action("Undo", "plain", async () => {
       const gone = await api("undo", { id: r.id });
@@ -308,6 +370,20 @@ async function save() {
   $("origin").value = "user"; // so the next thing the owner types is not saved as a web page
   $("source").value = "";
   await refresh();
+}
+
+// What was read from the note just saved, so that a mistake is seen at once and can be put right.
+function understood(r) {
+  const box = el("div", undefined, "card");
+  const facts = r.read.map((f) => `${f.entity === "user" ? "" : title(f.entity) + ": "}${title(f.attribute)}: ${f.value}`);
+  box.append(el("p", facts.length ? "I read: " + facts.join("; ") : "I read no fact in it. You can still find it by asking.", "say"));
+  const text = r.text;
+  box.append(action(facts.length ? "Not right?" : "Teach me", "plain", () => teach({ id: r.id, text }, async (now) => {
+    Object.assign(r, { id: now.id, read: now.read }); // the note was written again, and Undo needs its new number
+    box.replaceWith(understood(r));
+    await refresh();
+  })));
+  return box;
 }
 
 let view = "all";

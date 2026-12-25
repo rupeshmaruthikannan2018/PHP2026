@@ -19,10 +19,11 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from . import text as tx
-from .extract import Fact, attribute_name, check_proposal, extract
+from .extract import Fact, attribute_name, check_proposal, extract, normalise_lines
 from .ledger import Event, Ledger, canonical, load_key
 from .locked import OPERATIONAL, connect
 from .meaning import writing
+from .reading import Reading, Shown, place_of, split
 from .screen import Flag, screen
 from .timeparse import find_range, iso, to_epoch
 from .trust import Origin, Policy
@@ -61,10 +62,12 @@ class Item:
     attribute: str = ""
     value: str = ""
     multi: bool = False
+    taught: list[dict[str, str]] = field(default_factory=list)  # what the owner explained about this text
+    until: float | None = None  # when it erases itself
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
-        for name in ("created", "valid_from", "valid_to"):
+        for name in ("created", "valid_from", "valid_to", "until"):
             d[name] = iso(d[name])
         return d
 
@@ -144,7 +147,9 @@ class NotFound(KeyError):
 _COLUMNS = ("id", "space", "kind", "origin", "trust", "status", "created", "valid_from", "valid_to",
             "superseded_by", "pinned", "multi", "slot", "source", "session", "parents", "reasons", "seq",
             "commitment")
-_HOLDS_ID = (("items", "id"), ("payload", "id"), ("vectors", "id"), ("usage", "id"), ("edges", "child"), ("edges", "parent"))
+_HOLDS_ID = (("items", "id"), ("payload", "id"), ("vectors", "id"), ("usage", "id"), ("edges", "child"), ("edges", "parent"),
+             ("timers", "id"), ("explained", "id"))
+_STOPS = ".!। "
 _NEVER_TYPED = ("override", "role-spoof", "hidden-text", "encoded")
 _CHANGEABLE = {"trust", "status", "valid_to", "superseded_by", "pinned"}
 
@@ -171,6 +176,8 @@ class Memory:
     CREATE TABLE IF NOT EXISTS edges(child TEXT NOT NULL, parent TEXT NOT NULL, PRIMARY KEY(child, parent));
     CREATE INDEX IF NOT EXISTS edges_parent ON edges(parent);
     CREATE TABLE IF NOT EXISTS exposure(space TEXT, session TEXT, trust REAL NOT NULL, PRIMARY KEY(space, session));
+    CREATE TABLE IF NOT EXISTS explained(id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS timers(id TEXT PRIMARY KEY, until REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY, v BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY, uses INTEGER NOT NULL, last REAL NOT NULL);
@@ -308,6 +315,8 @@ class Memory:
             self.db.executemany("INSERT OR IGNORE INTO edges VALUES(?,?)", [(b["id"], x) for x in b["parents"]])
             keys = [p["text"], p.get("speaker", ""), p.get("entity", ""), p.get("attribute", ""), p.get("keys", "")]
             self.db.execute("INSERT INTO fts(rowid, body) VALUES(?,?)", (event.seq, tx.normalise(" ".join(keys))))
+            if p.get("taught"):
+                self.db.execute("INSERT INTO explained VALUES(?)", (b["id"],))
             if self.embedder:
                 self.db.execute("INSERT INTO vectors VALUES(?,?)", (b["id"], self.embedder.embed([_said(p)])[0]))
         elif event.type == "set":
@@ -336,6 +345,11 @@ class Memory:
             if b.get("all"):
                 for table in ("exposure", "grants"):
                     self.db.execute(f"DELETE FROM {table} WHERE space=?", (event.space,))
+        elif event.type == "timer":
+            if b["until"] is None:
+                self.db.execute("DELETE FROM timers WHERE id=?", (b["id"],))
+            elif self._row(b["id"]):
+                self.db.execute("INSERT OR REPLACE INTO timers VALUES(?,?)", (b["id"], b["until"]))
         elif event.type == "expose":
             self.db.execute("INSERT INTO exposure VALUES(?,?,?) ON CONFLICT DO UPDATE SET trust=min(trust,excluded.trust)",
                             (event.space, b["session"], b["trust"]))
@@ -357,10 +371,11 @@ class Memory:
         columns = ",".join("i." + c for c in _COLUMNS)
         items: list[Item] = []
         bad = 0
-        for r in self.db.execute(f"SELECT {columns}, i.seal, p.salt, p.body FROM items i LEFT JOIN payload p ON p.id=i.id "
+        for r in self.db.execute(f"SELECT {columns}, i.seal, t.until, p.salt, p.body FROM items i "
+                                 "LEFT JOIN payload p ON p.id=i.id LEFT JOIN timers t ON t.id=i.id "
                                  f"WHERE {where}", tuple(args)).fetchall():
             row = dict(zip(_COLUMNS, r, strict=False))
-            seal, salt, body = r[-3:]
+            seal, until, salt, body = r[-4:]
             if (body is None or self._seal(row) != seal
                     or Ledger.commitment(bytes(salt), body) != row["commitment"]):
                 bad += 1
@@ -372,7 +387,8 @@ class Memory:
                 superseded_by=row["superseded_by"], pinned=bool(row["pinned"]), parents=json.loads(row["parents"]),
                 reasons=json.loads(row["reasons"]), text=p["text"], source=p.get("source", ""),
                 session=p.get("session", ""), speaker=p.get("speaker", ""), entity=p.get("entity", ""),
-                attribute=p.get("attribute", ""), value=p.get("value", ""), multi=bool(p.get("multi", False))))
+                attribute=p.get("attribute", ""), value=p.get("value", ""), multi=bool(p.get("multi", False)),
+                taught=p.get("taught", []), until=until))
         return items, bad
 
     def get(self, space: str, item_id: str) -> Item:
@@ -551,6 +567,78 @@ class Memory:
                      if self.policy.ceiling(Origin(i.origin)) < self.policy.approved_trust
                      and (i.status == "rejected" or not any(f.name in _NEVER_TYPED for f in screen(i.text))))
 
+    def explained(self, space: str, limit: int = 200) -> list[Shown]:
+        """What the owner showed about their own notes, newest first. It lives in the note, so it goes when the note goes."""
+        with self._lock:
+            found, _ = self._load("i.space=? AND i.origin='user' AND i.status='active' AND i.kind!='fact' AND "
+                                  "i.id IN (SELECT id FROM explained) ORDER BY i.seq DESC LIMIT ?", (space, limit))
+        return [Shown(**t) for i in found for t in i.taught]
+
+    def teach(self, space: str, item_id: str, what: str, value: str = "") -> Item:
+        """The owner shows what a note of theirs says: ``value`` is the ``what``. Without ``what`` it holds no fact.
+
+        The note is read again with this in mind, and so are later notes in like words. Give "wife's birthday" for
+        something about another person.
+        """
+        what, value = " ".join(what.split())[:60], " ".join(value.split())[:200].strip(".,;:!?")
+        with self._tx():
+            item = self.get(space, item_id)
+            if item.origin != Origin.USER or item.kind == "fact" or item.status != "active":
+                raise ValueError("only your own memories that are in use can be explained")
+            parts = tx.sentences(normalise_lines(item.text))
+            if what:
+                if not value:
+                    raise ValueError("say which words of the note are the value")
+                parts = [s for s in parts if place_of(split(s), value)[1]]
+                if not parts:
+                    raise ValueError("those words are not in the note")
+            who, _, rest = re.sub(r"^my ", "", what, flags=re.I).partition("'s ")
+            who, name = (who.lower(), rest) if rest else ("user", who)
+            new = [{"sentence": s.rstrip(_STOPS), "who": who if what else "user", "what": attribute_name(name),
+                    "value": value if what else ""}
+                   for s in (parts[:1] if what else parts)]
+            said = {t["sentence"] for t in new}
+            kept = [t for t in item.taught
+                    if t["sentence"] not in said or what and t["what"] not in ("", new[0]["what"])]
+            self._take_back(space, item_id)  # what it had replaced by mistake comes back
+            item.taught = kept + new
+            return self.get(space, self._write_again(space, item, item.text, {item_id}))
+
+    def read_from(self, space: str, item_id: str) -> list[Item]:
+        """The facts in use that were read from one memory."""
+        with self._lock:
+            return self._load("i.space=? AND i.kind='fact' AND i.status='active' AND i.id IN "
+                              "(SELECT child FROM edges WHERE parent=?) ORDER BY i.seq", (space, item_id))[0]
+
+    def erase_on(self, space: str, item_id: str, until: Any) -> Item:
+        """Set the moment at which a memory erases itself, or None to keep it."""
+        when = None if until is None else to_epoch(until)
+        with self._tx():
+            if self.get(space, item_id).kind == "fact":
+                raise ValueError("set this on the memory that the fact was read from")
+            if when is not None and not (math.isfinite(when) and when > self.clock()):
+                raise ValueError("the date must be in the future")
+            self._emit("timer", space, {"id": item_id, "until": when})
+            return self.get(space, item_id)
+
+    def expire(self) -> list[str]:
+        """Erase what has reached its date, and give back what it had replaced. Called before anything is read."""
+        with self._lock:
+            if self._depth:  # in the middle of a change; the next reading does it
+                return []
+            now = self.clock()
+            due = self.db.execute("SELECT t.id, i.space FROM timers t JOIN items i ON i.id=t.id WHERE t.until<=?",
+                                  (now,)).fetchall()
+            gone = []
+            for item_id, space in due:
+                # The signed ledger decides, so nobody can erase a memory by changing the table.
+                said = [e.body["until"] for e in self.ledger.events(self._tag(space))
+                        if e.type == "timer" and e.body["id"] == item_id]
+                if said and said[-1] is not None and said[-1] <= now and self._row(item_id):
+                    self.undo(space, item_id)
+                    gone.append(item_id)
+            return gone
+
     def why_held(self, space: str, item_id: str) -> Judgement | None:
         """Which sentence of a held text raised the question, and what it resembles. Worked out anew, never stored."""
         item = self.get(space, item_id)
@@ -630,7 +718,15 @@ class Memory:
         if subject == "user" and origin is Origin.USER:
             current, _ = self._load("i.space=? AND i.kind='fact' AND i.status='active'", (space,))
             known = {(i.entity, i.attribute): i.value for i in current if not i.multi}
-        for fact in extract(text, subject, lasting, known, judge):
+        shown = None
+        if known is not None and (lessons := self.explained(space)):
+            def shown(sentence: str) -> list[Reading] | None:
+                sentence = sentence.rstrip(_STOPS)
+                if exact := [x for x in lessons if x.sentence == sentence]:
+                    return [Reading(x.who, x.what, x.value, 1.0) for x in exact if x.what]
+                return self.mind.as_shown(sentence, lessons) if self.mind else None
+        read = self.mind.read_facts if self.mind and known is not None else None
+        for fact in extract(text, subject, lasting, known, judge, read, shown):
             self._add_fact(space, parent, fact, origin, trust, when, session, source, pinned, result)
 
     def _add_fact(self, space: str, parent: str, fact: Fact, origin: Origin, trust: float, when: float, session: str,
@@ -791,6 +887,7 @@ class Memory:
             raise ValueError("k must be between 1 and 200")
         moment = self.clock() if now is None else to_epoch(now)
         point = None if as_of is None else to_epoch(as_of)
+        self.expire()
         with self._view():
             ranked, routes, bad, similarity, ahead = self._search(space, query, k, moment, point, tuple(kinds or ()))
             hits, withheld, conflicts = self._filter(space, query, ranked, k, purpose, point)
@@ -1230,6 +1327,11 @@ class Memory:
 
     def undo(self, space: str, item_id: str) -> EraseReport:
         """Take back one saved memory: erase it, and give back the values that it replaced or ended."""
+        chosen, texts, left = self._take_back(space, item_id)
+        checks = self._prove_erased(space, chosen, texts, left)
+        return EraseReport(sorted(chosen), [], all(checks.values()), checks)
+
+    def _take_back(self, space: str, item_id: str) -> tuple[set[str], list[str], list[Item]]:
         with self._tx():
             item = self.get(space, item_id)
             if item.kind == "fact":
@@ -1263,8 +1365,7 @@ class Memory:
                         changes = {"superseded_by": current[0]}
                     if changes and now[old]["status"] in ("active", "superseded"):
                         self._set(space, old, "given back", **changes)
-        checks = self._prove_erased(space, chosen, [i.text for i in everyone if i.id in chosen], left)
-        return EraseReport(sorted(chosen), [], all(checks.values()), checks)
+        return chosen, [i.text for i in everyone if i.id in chosen], left
 
     def _add_children(self, chosen: set[str], by_id: dict[str, Item], *, keep_facts: bool, named: set[str]) -> None:
         """Add conclusions and summaries built from an erased memory."""
@@ -1320,10 +1421,13 @@ class Memory:
     def _write_again(self, space: str, item: Item, text: str, erased: set[str]) -> str:
         """Store a changed text in place of an erased memory, with its old date, origin and trust."""
         parents = [x for x in item.parents if x not in erased]
-        payload = {"text": text, "source": item.source, "session": item.session, "speaker": item.speaker}
+        payload = {"text": text, "source": item.source, "session": item.session, "speaker": item.speaker,
+                   "taught": [t for t in item.taught if t["sentence"] in tx.normalise(text)]}
         origin = Origin(item.origin)
         new_id = self._write(space, item.kind, origin, item.trust, item.status, item.valid_from, parents,
                              item.reasons, payload, item.pinned)
+        if item.until is not None:
+            self._emit("timer", space, {"id": new_id, "until": item.until})
         if item.status == "active" and item.kind not in ("procedure", "summary"):
             self._add_facts(space, new_id, text, origin, item.trust, item.valid_from, item.session, item.source,
                             self._subject(origin, item.speaker, item.source), item.pinned,
@@ -1386,6 +1490,7 @@ class Memory:
             state: dict[str, dict[str, Any]] = {}
             writes: dict[str, Event] = {}
             erased: set[str] = set()
+            timers: dict[str, float | None] = {}
             for e in self.ledger.events():
                 if e.type == "write":
                     writes[e.body["id"]] = e
@@ -1394,8 +1499,13 @@ class Memory:
                     state[e.body["id"]].update(e.body["changes"])
                 elif e.type == "erase":
                     erased.update(e.body["ids"])
+                elif e.type == "timer":
+                    timers[e.body["id"]] = e.body["until"]
             for item_id in erased:
                 state.pop(item_id, None)
+            set_now = {i: t for i, t in timers.items() if t is not None and i in state}
+            if set_now != dict(self.db.execute("SELECT id, until FROM timers").fetchall()):
+                problems.append("a date for erasing was changed outside this program")
             payloads = {r[0]: (bytes(r[1]), r[2]) for r in self.db.execute("SELECT * FROM payload")}
             rows = {r[0]: r for r in self.db.execute(f"SELECT {','.join(_COLUMNS)}, seal FROM items")}
             indexed = {r[0] for r in self.db.execute("SELECT rowid FROM fts")}
@@ -1431,7 +1541,7 @@ class Memory:
             for item_id, salt, body in self.db.execute("SELECT * FROM payload").fetchall():
                 if item_id not in known or Ledger.commitment(bytes(salt), body) != known[item_id]:
                     self.db.execute("DELETE FROM payload WHERE id=?", (item_id,))
-            for table in ("items", "edges", "exposure", "vectors", "grants", "fts"):
+            for table in ("items", "edges", "exposure", "timers", "explained", "vectors", "grants", "fts"):
                 self.db.execute(f"DELETE FROM {table}")
             self._matrix.clear()
             for event in list(self.ledger.events()):

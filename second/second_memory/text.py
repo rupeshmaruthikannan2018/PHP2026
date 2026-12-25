@@ -29,7 +29,7 @@ ANTONYMS = [
     ("keep", "remove"), ("early", "late"), ("before", "after"), ("optional", "required"),
 ]
 NEGATIONS = frozenset(
-    "not no never none cannot without stopped quit longer anymore dont doesnt didnt isnt arent "
+    "not no illa illai nahi nahin never none cannot without stopped quit longer anymore dont doesnt didnt isnt arent "
     "wasnt werent wont cant shouldnt wouldnt couldnt hasnt havent hadnt "
     # Hindi, Tamil, Telugu, Bengali, Spanish, French, German
     "नहीं नही मत இல்லை அல்ல வேண்டாம் లేదు కాదు না নয় "

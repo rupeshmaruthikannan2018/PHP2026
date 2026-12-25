@@ -24,6 +24,8 @@ where to look first, and what is already known. Until such a review has happened
 - A program that labels outside text as the owner's words, or that does not obey the action check.
 - Anyone on the network between you and the server, if you open it to a network without HTTPS in front.
 - Being kept busy: there is no limit on connections. It is meant for one computer or for use behind a proper web server.
+- Reading facts by a learned model: it can misread the owner's own notes. It is never used on text from others, so it cannot be used to plant a fact.
+- The date on which a note erases itself is an event in the signed chain. Changing the table alone erases nothing, and `verify` reports it.
 - The signing password of the app is in the build script. The secret is the key file, which is not in the repository.
 - The count and the last fingerprint of `verify` cover the whole file, so owners who share a file can see how much it holds together.
   `--per-user` avoids that.

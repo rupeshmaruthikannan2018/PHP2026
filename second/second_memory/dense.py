@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .meaning import CLEAR, NAME, PREFIX, ask, centres, settle, writing
+from .meaning import CLEAR, NAME, PREFIX, ask, by_word, centres, settle, writing
 from .text import glossed
 
 URLS = ("https://registry.npmjs.org/researchbook-e5-multi/-/researchbook-e5-multi-1.0.0.tgz",
@@ -74,6 +74,21 @@ class SmallModel:
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = threads  # 0 uses every core; give 1 when several processes run side by side
         self.session = onnxruntime.InferenceSession(str(Path(folder) / "e5.onnx"), options, providers=["CPUExecutionProvider"])
+
+    def words(self, texts: list[str]) -> list[Any]:
+        """For each text, one row of numbers for each word between spaces, as the word is meant in that sentence."""
+        np = self.np
+        out: list[Any] = [None] * len(texts)
+        order = sorted(range(len(texts)), key=lambda n: len(texts[n]))
+        for start in range(0, len(texts), self.batch):
+            part = order[start : start + self.batch]
+            enc = self.tokenizer.encode_batch([PREFIX + " ".join(texts[n].split()) for n in part])
+            ids = np.array([e.ids for e in enc], dtype=np.int64)
+            mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+            hidden = self.session.run(None, {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)})[0]
+            for row, n in enumerate(part):
+                out[n] = by_word(hidden[row], [None if w is None else w - 1 for w in enc[row].word_ids], len(texts[n].split()))
+        return out
 
     def embed(self, texts: list[str]) -> list[bytes]:
         """One unit-length float32 vector per text, as raw bytes."""

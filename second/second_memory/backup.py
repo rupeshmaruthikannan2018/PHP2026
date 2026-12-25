@@ -24,13 +24,22 @@ def make(m: Memory, space: str) -> dict[str, Any]:
     with m._view():
         state = m._replay(m._tag(space), m.ledger.head()["seq"])
         bodies = dict(m.db.execute("SELECT p.id, p.body FROM payload p JOIN items i ON i.id=p.id WHERE i.space=?", (space,)))
+        timers = dict(m.db.execute("SELECT id, until FROM timers"))
         rows = []
         for e in m.ledger.events(m._tag(space)):
             if e.type == "write" and e.body["id"] in state and e.body["id"] in bodies:
                 said = json.loads(bodies[e.body["id"]])
                 rows.append({**{n: e.body[n] for n in ("id", "kind", "origin", "valid_from", "parents", "reasons")},
-                             **state[e.body["id"]], **{n: said[n] for n in (*_WORDS, "multi") if n in said}})
+                             **state[e.body["id"]], **{n: said[n] for n in (*_WORDS, "multi", "taught") if n in said},
+                             **({"until": timers[e.body["id"]]} if e.body["id"] in timers else {})})
         return {"format": FORMAT, "version": 1, "made": iso(m.clock()), "memories": rows}
+
+
+def _lessons(given: Any) -> bool:
+    names = {"sentence", "who", "what", "value"}
+    return isinstance(given, list) and len(given) <= 200 and all(
+        isinstance(t, dict) and t.keys() == names and all(isinstance(v, str) and len(v) <= MAX_TEXT for v in t.values())
+        for t in given)
 
 
 def _checked(row: Any, n: int) -> dict[str, Any]:
@@ -43,6 +52,8 @@ def _checked(row: Any, n: int) -> dict[str, Any]:
             and all(isinstance(row.get(w, ""), str) for w in _WORDS)
             and isinstance(row.get("trust"), number) and 0 <= row["trust"] <= 1
             and isinstance(row.get("valid_from"), number) and abs(row["valid_from"]) < 1e11
+            and (row.get("until") is None or isinstance(row["until"], number) and abs(row["until"]) < 1e11)
+            and _lessons(row.get("taught", []))
             and (row.get("valid_to") is None or isinstance(row["valid_to"], number) and abs(row["valid_to"]) < 1e11)
             and isinstance(row.get("superseded_by"), str | None) and isinstance(row.get("pinned"), bool | int)
             and all(isinstance(row.get(w), list) and all(isinstance(x, str) for x in row[w]) for w in ("parents", "reasons"))):
@@ -88,12 +99,15 @@ def restore(m: Memory, space: str, data: Any) -> dict[str, int]:
             # A changed file cannot claim more trust than this origin, or the owner's own yes, could have given.
             trust = min(float(row["trust"]), max(m.policy.ceiling(Origin(row["origin"])), m.policy.approved_trust))
             said = {w: row[w] for w in _WORDS if row.get(w)} | ({"multi": True} if row.get("multi") else {})
+            said |= {"taught": row["taught"]} if row.get("taught") and row["origin"] == "user" else {}
             # The number is kept, so a memory erased here later cannot come back from the same file.
             free = not m.db.execute("SELECT 1 FROM payload WHERE id=?", (row["id"],)).fetchone()
             new_ids[row["id"]] = m._write(
                 space, row["kind"], Origin(row["origin"]), trust, state["status"], row["valid_from"],
                 [new_ids.get(p, p) for p in row["parents"]], row["reasons"], said, bool(row["pinned"]), state["valid_to"],
                 item_id=row["id"] if free else "")
+            if row.get("until") is not None:
+                m._emit("timer", space, {"id": new_ids[row["id"]], "until": float(row["until"])})
             later[new_ids[row["id"]]] = state["superseded_by"]
             if m.policy.untrusted(row["trust"]) and row.get("session"):
                 m._expose(space, row["session"], row["trust"])

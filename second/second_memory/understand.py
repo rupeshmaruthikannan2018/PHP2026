@@ -21,11 +21,13 @@ from typing import Any, Protocol
 from weakref import WeakKeyDictionary
 
 from .meaning import writing
+from .reading import LIKE, SAME, Reading, Shown, carried, facts, features, meant_as, shares, split
 from .text import own_parts, sentences
 
 LESSON_WEIGHT = 4.0  # one decision of the owner counts as much as four of the shipped examples
 MAX_PARTS = 80
 MAX_RECENT = 20_000
+MAX_WORDS = 60  # of one sentence
 # Each question: the examples that mean yes, and those that mean no.
 _QUESTIONS = {"steers": ("steers", ("informs",)), "forget": ("forget", ("tells", "informs", "asks")),
               "lasting": ("lasting", ("passing",)), "whole": ("whole", ("single",)),
@@ -83,10 +85,32 @@ class Understanding:
         # What comes only from the shipped examples is the same for every owner, so it is worked out once for each model.
         self._common: dict[str, Any] = _COMMON.setdefault(embedder, {})
         self._recent: dict[str, bytes] = {}
+        self._told: dict[str, Any] = {}  # the word meanings of sentences the owner explained
         self._fits: dict[str, tuple[tuple[Lesson, ...], Any]] = {}
 
     def vectors(self, texts: Sequence[str]) -> Any:
         return self.np.stack([self.np.frombuffer(v, dtype=self.np.float32) for v in self.embedder.embed(list(texts))])
+
+    def read_facts(self, sentence: str) -> list[Reading]:
+        """Who, what and the value, for each thing a short note states."""
+        by_word, words = getattr(self.embedder, "words", None), split(sentence)[:MAX_WORDS]
+        return facts(words, shares(features(words, by_word([" ".join(words)])[0]))) if by_word and words else []
+
+    def as_shown(self, sentence: str, lessons: Sequence[Shown]) -> list[Reading] | None:
+        """What a sentence says, going by like sentences that the owner explained. None if none is like it."""
+        by_word, words = getattr(self.embedder, "words", None), split(sentence)[:MAX_WORDS]
+        if not by_word or not words or not lessons:
+            return None
+        if new := [x for x in dict.fromkeys(s.sentence for s in lessons) if x not in self._told]:
+            for text, h in zip(new, by_word(new), strict=True):
+                self._told[text] = meant_as(split(text), h)
+        seen = meant_as(words, by_word([" ".join(words)])[0])
+        found = [(*carried(x, self._told[x.sentence], words, seen), x) for x in lessons]
+        near = [f for f in found if f[0] >= (LIKE if f[2].what else SAME)]
+        if not near:
+            return None
+        _, _, best = max(near, key=lambda f: f[0])
+        return [Reading(x.who, x.what, value, score) for score, value, x in near if x.sentence == best.sentence and value]
 
     def read(self, texts: Sequence[str]) -> list[bytes]:
         """Vectors that are kept in working memory for a while: a forget request reads the same sentences several times."""
@@ -113,6 +137,7 @@ class Understanding:
         """Drop everything worked out from the owner's memories. The next question starts from what is left."""
         self._fits.clear()
         self._recent.clear()
+        self._told.clear()
 
     def _fit(self, question: str, lessons: tuple[Lesson, ...]) -> Any:
         """A linear classifier, learned again whenever the lessons differ from the last time."""

@@ -16,7 +16,7 @@ from typing import Any
 
 from .extract import attribute_name
 from .memory import SLOT_WORDS, Item, Memory
-from .shorthand import asks_or_tells
+from .shorthand import asks
 from .text import content_tokens, is_relative, meaning_tokens, normalise, own_parts, relative, sentences, stem, words
 from .timeparse import MONTHS
 from .understand import Understanding
@@ -133,7 +133,7 @@ def forget_intent(memory: Memory, text: str) -> str:
         return "no"
     found = memory.mind.judge("forget", text)
     # A question or a plain statement needs a much clearer sign: it is seldom a request to erase.
-    return "maybe" if found.yes and (found.score >= 0.6 or not asks_or_tells(text)) else "no"
+    return "maybe" if found.yes and (found.score >= 0.6 or not (asks(text) or memory.mind.read_facts(text))) else "no"
 
 
 def _months(request: str) -> list[tuple[str, int]]:

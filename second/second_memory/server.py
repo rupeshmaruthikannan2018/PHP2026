@@ -70,6 +70,7 @@ class Api:
             ("POST", "/api/verify"): (self.verify, True), ("POST", "/api/rollback"): (self.rollback, True),
             ("GET", "/api/export"): (self.export, True),
             ("GET", "/api/notes"): (self.notes, True), ("POST", "/api/correct"): (self.correct, True),
+            ("POST", "/api/teach"): (self.teach, True), ("POST", "/api/erase_on"): (self.erase_on, True),
             ("POST", "/api/observe"): (self.observe, True), ("POST", "/api/check"): (self.check, False),
             ("GET", "/api/calls"): (self.calls, True), ("POST", "/api/decide"): (self.decide, True),
             ("POST", "/api/forget/plan"): (self.plan, True), ("POST", "/api/forget/cut"): (self.cut, True),
@@ -94,7 +95,9 @@ class Api:
             raise Denied("only the owner may do this")
         if isinstance(self.source, MemoryPool):
             with self.source.use(access.space) as m:
+                m.expire()
                 return handler(m, access, body)
+        self.source.expire()
         return handler(self.source, access, body)
 
     def respond(self, method: str, path: str, access: Access, body: Any) -> tuple[int, Any]:
@@ -150,10 +153,23 @@ class Api:
         """What the owner's decisions have taught, as the memories they were about."""
         taught = m.lessons(a.space) if m.mind else ()
         return {"on": m.mind is not None,
-                "lessons": [{**m.get(a.space, x.id).to_dict(), "steers": x.yes} for x in reversed(taught)]}
+                "lessons": [{**m.get(a.space, x.id).to_dict(), "steers": x.yes} for x in reversed(taught)],
+                "explained": [asdict(x) for x in m.explained(a.space)]}
 
     def correct(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         return m.correct(a.space, _text(b, "id"), _text(b, "text")).to_dict()
+
+    def teach(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        item = m.teach(a.space, _text(b, "id"), _text(b, "what"), _text(b, "value", ""))
+        return {**item.to_dict(), "read": self.read(m, a, item.id)}
+
+    @staticmethod
+    def read(m: Memory, a: Access, item_id: str) -> list[dict[str, str]]:
+        """The facts that were read from one memory and count now."""
+        return [{"entity": f.entity, "attribute": f.attribute, "value": f.value} for f in m.read_from(a.space, item_id)]
+
+    def erase_on(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return m.erase_on(a.space, _text(b, "id"), b.get("until")).to_dict()
 
     def history(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
         return [i.to_dict() for i in m.history(a.space, _text(q, "entity", "user"), _text(q, "attribute"))]
@@ -169,6 +185,8 @@ class Api:
             a.space, _text(b, "text"), origin=origin, kind=_text(b, "kind", "note"), source=_text(b, "source", ""),
             session=self.session(a, b), speaker=_text(b, "speaker", "") if a.role == "owner" else "",
             at=b.get("at"), parents=parents)
+        if b.get("until") is not None and a.role == "owner" and written.id and written.status != "duplicate":
+            m.erase_on(a.space, written.id, b["until"])
         outdated: list[str] = []
         if self.chat and written.id and written.status == "active":
             try:
@@ -179,7 +197,8 @@ class Api:
                     written.contested += [f["id"] for f in new if f["status"] == "contested"]
             except (llm.ModelError, ValueError):
                 pass  # the memory is saved; only the extra check is missing
-        return {**asdict(written), "outdated": outdated}
+        return {**asdict(written), "outdated": outdated,
+                "read": self.read(m, a, written.id) if written.id and a.role == "owner" else []}
 
     def recall(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         budget = b.get("token_budget")

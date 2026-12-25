@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import shorthand
+from .reading import SLOTS, Reading
 from .text import HEDGES, anchors, containment, content_tokens, is_relative, negated, normalise, sentences, words
 
 
@@ -101,9 +102,11 @@ _SAME = {
     "contact number": "phone",
     "email address": "email", "e-mail": "email", "home address": "address", "city": "home",
     "company": "employer", "work": "employer", "workplace": "employer",
-    "wi-fi password": "wifi password", "title": "job", "role": "job",
+    "wi-fi password": "wifi password", "birthday": "birthday", "title": "job", "role": "job",
     "job title": "job", "location": "home", "home city": "home",
 }
+LEAST, REPLACE = 0.65, 0.7  # how sure the reader must be of a new fact, and of one that takes the place of another
+_NO = re.compile(r"\bno\b\.?(?=:? (?:is |[A-Z]{0,5} ?\d))", re.I)  # "roll no 7" denies nothing
 _CUT = re.compile(
     r"(?:,(?=\s+[^\d\s])|;|\s+(?:and|but|because|since|so|which|who|where|while|instead|anymore|any more|now|"
     r"these days|(?:last|this|next) (?:week|month|year|\w+day)|yesterday|today|recently|as of|starting|from now on|"
@@ -130,7 +133,9 @@ def _tidy(value: str, attribute: str) -> str:
 
 
 def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | None = None,
-            known: shorthand.Known | None = None, judge: Callable[[str, str], bool] | None = None) -> list[Fact]:
+            known: shorthand.Known | None = None, judge: Callable[[str, str], bool] | None = None,
+            read: Callable[[str], list[Reading]] | None = None,
+            shown: Callable[[str], list[Reading] | None] | None = None) -> list[Fact]:
     """Facts stated outright by the speaker. Questions, guesses and plans are left alone.
 
     ``lasting`` decides if a sentence states something that stays true. With it, "my X is Y" counts for any X,
@@ -148,11 +153,58 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
                    for f in facts):
             facts.append(fact)
 
+    def learned(sentence: str) -> None:
+        """What the reader finds in one sentence, next to what the phrases found."""
+        if known is None or read is None or shorthand.asks(sentence) or negated(_NO.sub("", sentence)):
+            return
+        found = {(f.entity, f.attribute) for f in facts if f.text == sentence}  # the phrases below were surer of these
+        for r in read(shorthand.greeted(sentence)):
+            who, what, value = r.who, r.what, r.value
+            if found and (what not in SLOTS or any(value.lower() in f.value.lower() for f in facts if f.text == sentence)):
+                continue
+            if near := [n for n, w in enumerate(who.split()) if is_relative(w)]:
+                who = " ".join(who.split()[: near[-1] + 1])  # "sister Pavithra" is the sister
+            elif who in ("i", "my", "we"):
+                who = "user"
+            elif who != "user" and what in SLOTS and what != "name" and who.isalpha() and who.title() in sentence.split():
+                pass  # "Tariq is based in Salford" is about Tariq
+            elif who != "user":
+                if what != "name":
+                    continue
+                if found:
+                    continue
+                who, what = "user", who  # "my dentist is Dr Rao"
+            what = attribute_name(re.sub(r"['’]s$| (?:is|was|now|ippo|ipo|ab)$", "", what))
+            if (english := attribute_name(shorthand.english(what))) in _SAME.values():
+                what = english
+            what = shorthand.meant(what, known) or what
+            value = re.sub(r"^(?:now|ippo|ipo|ab) (?=\S)", "", value, flags=re.I)
+            old = (who, what) in known
+            least = 0.5 if old and what not in SLOTS else LEAST
+            if (who, what) in found or r.sure < least or old and (who, what) == ("user", "name"):
+                continue
+            if old and what in SLOTS and r.sure < REPLACE and not r.ended:
+                continue
+            if r.what not in SLOTS and who == "user" and not old and not r.ended and lasting and not lasting(sentence):
+                continue  # "Rice is 60 rupees" is no fact about the owner
+            if (who, what) == ("user", "job") and judge and not judge("trades", sentence):
+                continue  # "a hopeless cook" is no trade
+            if r.ended:
+                if now := known.get((who, what)):
+                    add(who, what, now, sentence, False, ends=True)
+            else:
+                add(who, what, shorthand.place(value) if what in ("home", "employer") else value, sentence, False)
+
     for sentence in sentences(normalise_lines(text)):
-        if sentence.endswith("?") or HEDGES.search(sentence):
+        if sentence.endswith("?") or shorthand.TURNED_ROUND.match(sentence) or HEDGES.search(sentence):
             continue
         ended = False
         said = sentence  # facts quote the note as it was written
+        told = shown(sentence) if shown and not shorthand.asks(sentence) and not negated(_NO.sub("", sentence)) else None
+        if told is not None:  # the owner explained this wording, and that counts before anything else
+            for r in told:
+                add(r.who, r.what, r.value, sentence, False)
+            continue
         if known is not None:
             short = shorthand.find(sentence, known, attribute_name, judge)
             for who, what, value, over in short:
@@ -161,6 +213,8 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
             for who, what, value, over in shorthand.find(rest, known, attribute_name, judge) if rest else ():
                 add(who, what, value, sentence, False, ends=over)
             if short and not rest:
+                if not any(f.ends for f in facts):
+                    learned(said)
                 continue
             said, sentence = sentence, shorthand.plain(rest or sentence)
         for pattern, attribute in _ENDS:
@@ -227,6 +281,8 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
         m = _NAMED_VERB.search(sentence)
         if m and m["entity"].split()[0] not in ("I", "He", "She", "They", "We", "It", "You", "Who", "That", "This"):
             add(m["entity"], _VERBS[m["verb"].lower()], m["value"], said, False)
+        if not ended:
+            learned(said)
     return facts
 
 
