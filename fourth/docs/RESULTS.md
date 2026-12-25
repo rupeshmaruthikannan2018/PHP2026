@@ -109,6 +109,31 @@ others we took providers offline.
 The dashboard also passes an automatic accessibility check (axe-core, WCAG 2.2 AA rules) on every page,
 light and dark. That finds common problems only. Nobody who uses a screen reader has tried it yet.
 
+## Does it work on data it has never seen?
+
+We gave `new` twelve public tables from the `rdatasets` package with a made-up consent, and trained on
+what it proposed without editing.
+
+| | Result |
+|---|---|
+| Trained, evidence checked | 9 of 12 tables, with 3 to 85 features |
+| Asked for the outcome column | 3. Two had no column with two values, one had several |
+| AUC in two runs | 0.83 to 0.99 for five tables. 0.54 to 0.81 for the other four, and it moved by up to 0.17 between runs, because the noise and the people tested differ. Below 0.60 the page says the model is hardly better than guessing |
+
+The first try was worse: it took long decimals for phone numbers, and row numbers for a feature. Both are
+fixed. AUC near 1 means a column that gives the outcome away, such as wages for predicting
+employment. The program cannot see that, so a person has to.
+
+**Number of parts.** Average AUC of three seeds, health example, learning rate 2.0:
+
+| People | 1 part | 2 parts | 4 parts |
+|---|---|---|---|
+| 600 | 0.82 | 0.73 | 0.54 |
+| 1,500 | 0.85 | 0.84 | 0.81 |
+| 4,000 | 0.83 | 0.85 | 0.84 |
+
+So small projects get fewer parts. Three seeds are few, so read this as a direction only.
+
 ## Does it scale?
 
 | | |

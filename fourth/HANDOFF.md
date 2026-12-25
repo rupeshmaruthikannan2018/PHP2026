@@ -37,7 +37,11 @@ locked backups (`backup.py`), a public https address, signed
 statements in each person's receipt, and stricter checks of the log's end and the synthetic totals. After a second round: writes that belong
 together are saved as one and finished after a sudden stop (`Store.together`, `Run.recover`,
 `tests/test_stops.py`), and the page keeps the keyboard focus. Then our own security review (`SECURITY.md`,
-`tests/test_security.py`): password lock (`--lock`), access log, stricter calls between parties.
+`tests/test_security.py`): password lock (`--lock`), access log, stricter calls between parties. Then less hardcoding
+(`tests/test_general.py`): examples and languages are data files (`consenttrace/examples`, `texts`),
+project `settings`, own column names and masks, `new` to work out a project from CSV files (`guess.py`),
+links for colleagues (`staff.py`), signed model answers (`verify.py --answer`), and more messages to
+connected systems.
 
 ## Left
 
@@ -46,6 +50,6 @@ together are saved as one and finished after a sudden stop (`Store.together`, `R
 - A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3).
 - Reading what could not be opened: GitHub `consent-managed-ai`, openmed pull request 5863 and US
   patent 12,339,995. An outside security review. Make no "first" claim before that.
-- Optional: sending reminders by SMS or email, and secure hardware for providers.
+- Optional: password logins, and secure hardware for providers.
 
 No API key or password is needed or stored.

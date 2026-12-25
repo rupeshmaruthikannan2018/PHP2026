@@ -163,6 +163,9 @@ if (location.hash && !location.hash.startsWith("#/")) {
 const token = sessionStorage.getItem("token") || "";
 const $ = id => document.getElementById(id), view = $("view"), runBox = $("run");
 const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof" };
+// A colleague's link opens part of the program. The server decides. This only hides what it would refuse.
+const JOBS = { support: ["overview", "people", "duties"], reviewer: ["overview", "proof"] };
+const boss = () => !S.role, may = p => boss() || JOBS[S.role].includes(p);
 let S = null, run = sessionStorage.getItem("run") || "", page = "overview", sub = "", held = {};
 const fresh = () => ({ picked: null, person: null, found: null, notice: null, duties: null, rules: null, report: null,
   drills: null, link: null, query: "", only: "", lang: "en", at: "", renewal: null, sure: false, open: new Set() });
@@ -226,7 +229,7 @@ const reload = async () => { S = await api(token.startsWith("me-") ? "/api/me" :
 const changed = () => { held.report = held.drills = held.picked = held.rules = null; };
 
 // ---- Overview
-const startButton = () => S.separate && button("act", "Start again", "Starting…", async () => {
+const startButton = () => S.separate && boss() && button("act", "Start again", "Starting…", async () => {
   await api("/api/restart", {}, {}); await reload(); draw(); });
 function hero() {
   const card = (bad, title, text, action) => h("section", { class: "hero" + (bad ? " bad" : "") },
@@ -239,7 +242,7 @@ function hero() {
     return card(true, S.shards.some(s => s.cells.some(c => c.bad)) ? "Someone withdrew their consent" : "Part of the model is paused",
       `${plural(off.length, "part")} of the model ${off.length > 1 ? "are" : "is"} paused. ` +
       (some ? "The rest still works. " : "No model is in use. ") + planText(),
-      button("", "Rebuild without them", "Rebuilding…", async () => {
+      boss() && button("", "Rebuild without them", "Rebuilding…", async () => {
         const r = await api("/api/rebuild", {}, {}), done = Object.keys(r.rebuilt).length;
         changed(); await reload(); draw();
         say(`${done ? plural(done, "part") + " rebuilt with fresh noise. " : ""}${r.retired.length ? plural(r.retired.length, "part") + " dropped, because the privacy limit was reached." : ""}` || "The model is back in use.");
@@ -248,7 +251,7 @@ function hero() {
   if (!parts.length) return card(true, "No model is in use", "Every part was dropped when the privacy limit was reached.");
   return card(false, "Every batch has live consent", dropped ? `${dropped} of ${S.shards.length} parts were dropped when the privacy limit was reached.` :
     `Checked against the withdrawal list signed ${when(S.list.at)}.`,
-    !S.origin.own && button("", "Try a withdrawal", "Withdrawing…", async () => { const r = await api("/api/try", {}, {}); changed(); await reload(); draw(); say(r.said); }));
+    boss() && !S.origin.own && button("", "Try a withdrawal", "Withdrawing…", async () => { const r = await api("/api/try", {}, {}); changed(); await reload(); draw(); say(r.said); }));
 }
 const share = eps => Math.round(100 * eps / S.contract.privacy.epsilonCap);
 function planText() {
@@ -286,7 +289,7 @@ function batchMap() {
       const what = `Part ${s.shard + 1}, step ${c.round}: ${plural(c.people, "person", "people")}${c.bad ? ", one has withdrawn" : c.gen ? ", rebuilt" : ""}`;
       return h("button", { class: c.bad ? "gone" : c.gen ? "again" : "", title: what, "aria-label": what,
         "aria-pressed": String(!!p && p.shard === s.shard && p.round === c.round),
-        onclick: () => busy(null, "", async () => {
+        onclick: () => may("proof") && busy(null, "", async () => {
           held.picked = await api("/api/batch", { shard: s.shard, round: c.round }); draw();
           $("batch").scrollIntoView({ behavior: "smooth", block: "nearest" });
         }) });
@@ -322,9 +325,10 @@ function quality() {
   return h("div", { class: "three" },
     h("section", {}, h("h2", {}, "Accuracy"), h("div", { class: "big" }, r.auc == null ? "–" : `${Math.round(100 * r.auc)}%`),
       muted("Shown two people, one with the outcome and one without, the model gives the right one a higher risk this often. Guessing gets 50%."),
+      weak() && h("p", { class: "bad-t" }, "This is hardly better than guessing, so do not use it. More people, better fields or fewer model parts can help."),
       S.before && S.before.auc != null && h("p", { class: "small" }, `Before the last rebuild it was ${Math.round(100 * S.before.auc)}%.`),
       h("p", { class: "small muted" }, S.synthetic ? "Synthetic data is also ready to use." : "Synthetic data is out of use, because someone in it ended that use."),
-      !S.synthetic && S.shards.every(s => s.retired || s.inUse) && button("plain", "Make it again", "Making…", async () => {
+      boss() && !S.synthetic && S.shards.every(s => s.retired || s.inUse) && button("plain", "Make it again", "Making…", async () => {
         await api("/api/rebuild", {}, {}); changed(); await reload(); draw(); say(S.synthetic ? "New synthetic data is ready." : "The privacy limit does not allow another set."); })),
     h("section", {}, h("h2", {}, "Privacy limit"), h("div", { class: "big" }, `${Math.round(used)}% used`),
       h("div", { class: "meter", role: "meter", "aria-valuenow": Math.round(used), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Privacy limit used" }, h("i", { style: `width:${used}%` })),
@@ -344,12 +348,28 @@ function programs() {
 function joined() {
   if (!S.joined || !S.known || S.shards.some(s => !s.retired && !s.inUse)) return "";
   return h("section", {}, h("div", { class: "row apart" }, h("h2", {}, `${plural(S.joined, "person", "people")} joined since the last full training`),
-      S.canStartOver && button("act", "Train again with them", "Training…", async () => {
+      boss() && S.canStartOver && button("act", "Train again with them", "Training…", async () => {
         await api("/api/rebuild", {}, { everyone: true }); changed(); await reload(); draw(); say("The new model is in use."); })),
     muted(S.canStartOver ? "They count fully only after everyone is trained on again. That starts every part from zero, uses more of the privacy limit, and stops the model until it is done." :
       "They count fully only after everyone is trained on again. The privacy limit does not allow another full training, so a new project is needed."));
 }
-const overview = () => [hero(), joined(), journey(), batchMap(), quality(), programs(),
+// Below this, chance alone could explain the score.
+const weak = () => S.release.auc == null || S.release.auc < 0.6;
+function askModel() {
+  const a = held.answer, form = h("div", { class: "form" }, S.contract.features.map(f => h("label", {}, f.meaning || f.name, field(f, a ? a.values[f.name] : undefined))));
+  const ready = S.known && S.shards.some(s => s.inUse);
+  return h("section", {}, h("h2", {}, "Ask the model"),
+    muted(ready ? "Get an estimate for one person. Each answer is signed and names the model behind it, so it can be traced to the consents. Nothing you type is stored." :
+      "The model answers again once it is back in use."),
+    ready && fold("ask", "Enter the details", form, button("act", "Get the estimate", "Asking…", async () => {
+      held.answer = await api("/api/predict", {}, { values: readFields(form) }); draw(); })),
+    a && h("div", { class: "notice", style: "padding-bottom:18px", role: "status" }, h("div", { class: "big" }, `${Math.round(100 * a.score)}%`),
+      h("p", {}, `The model's estimate for: ${S.contract.label.meaning || S.contract.label.name}.`),
+      weak() && h("p", { class: "bad-t" }, "This model is hardly better than guessing. Do not rely on it."),
+      muted("This is an estimate from noisy training, not a decision. A person has to decide."),
+      button("plain", "Download the signed answer", "…", async () => save(new Blob([JSON.stringify(a)]), "answer.json"))));
+}
+const overview = () => [hero(), joined(), journey(), batchMap(), quality(), boss() && askModel(), programs(),
   h("p", { class: "small muted" }, S.origin.own ? `This project uses ${S.origin.rows}.` :
     `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
 
@@ -369,7 +389,7 @@ function people() {
     muted("People are listed by consent ID. Their names are not stored."),
     h("div", { class: "row", style: "margin:14px 0" }, box, h("button", { class: "act", onclick: go }, "Find"),
       h("select", { "aria-label": "Show", onchange: e => { held.only = e.target.value; go(); } },
-        [["", "Everyone"], ["ending", "Ends within 30 days"], ["withdrawn", "Withdrawn"]].map(([k, v]) => h("option", { value: k, selected: held.only === k }, v)))),
+        [["", "Everyone"], ["ending", `Ends within ${S.remindDays} days`], ["withdrawn", "Withdrawn"]].map(([k, v]) => h("option", { value: k, selected: held.only === k }, v)))),
     f.total ? consentTable(f.items) : muted("No consent matches."),
     f.total > f.items.length && h("p", { class: "muted small", style: "margin-top:12px" }, `Showing ${f.items.length} of ${n(f.total)}. Type more of the ID to narrow it down.`))];
 }
@@ -508,9 +528,9 @@ function join() {
   const t = held.notice, words = S.languages[held.lang];
   const pick = (value, items, key, label) => h("label", {}, label, h("select", { "aria-label": label, onchange: e => busy(null, "", async () => { held[key] = e.target.value; await loadNotice(); draw(); }) },
     items.map(([k, v]) => h("option", { value: k, selected: value === k }, v))));
-  const name = h("input", { autocomplete: "off" }), note = h("textarea", { placeholder: S.origin.own ? "" : S.scenario === "health" ? "For example: Creatinine 1.1 mg/dL" : "For example: Monthly expenses 60" });
+  const name = h("input", { autocomplete: "off" }), note = h("textarea", { placeholder: S.exampleNote && `For example: ${S.exampleNote}` });
   const hasNote = fields().some(f => f.fromNote);
-  const chosen = choices(held.lang, S.useLimits[1], false);  // the careful choice comes first
+  const chosen = choices(held.lang, S.useLimits[S.useLimits.length - 1], false);  // the careful choice comes first
   const adult = h("input", { type: "checkbox" }), agree = h("input", { type: "checkbox" });
   const form = h("div", { class: "form" }, h("label", {}, "Name (only used to mask the note)", name),
     fields().filter(f => !f.fromNote).map(f => h("label", {}, f.meaning || f.name, field(f))), hasNote && h("label", { class: "wide" }, "Note", note));
@@ -541,12 +561,15 @@ function dutiesPage() {
     measures: "What is being done", advice: "What people can do" };
   const who = h("select", {}, S.parties.map(p => h("option", {}, p.name))), D = held.duties;
   const boxes = Object.fromEntries(Object.keys(ask).map(k => [k, h("textarea", {})]));
-  return [h("section", {}, h("h2", {}, "Requests from people"), D.requests.length ? requestList(D.requests, true) :
+  const requests = [h("section", {}, h("h2", {}, "Requests from people"), D.requests.length ? requestList(D.requests, true) :
       muted(`None yet. Each one must be answered within ${S.contract.rights.answerWithinDays} days.`)),
     h("section", {}, h("h2", {}, "Consents ending soon"), S.endingSoon ?
-      [muted(`${plural(S.endingSoon, "consent")} will end within 30 days. Each person sees a reminder on their page. If they do nothing, their record leaves training on that day.`),
-        h("button", { class: "plain", onclick: () => { held.only = "ending"; held.found = null; location.hash = "#/people"; } }, "See who")] : muted("None in the next 30 days.")),
-    D.breaches.map(breachCard),
+      [muted(`${plural(S.endingSoon, "consent")} will end within ${S.remindDays} days. Each person sees a reminder on their page. If they do nothing, their record leaves training on that day.`),
+        h("button", { class: "plain", onclick: () => { held.only = "ending"; held.found = null; location.hash = "#/people"; } }, "See who")] : muted(`None in the next ${S.remindDays} days.`)),
+  ];
+  if (!boss()) return requests;
+  return [...requests, D.breaches.map(breachCard),
+    staff(D),
     systems(D.systems),
     lawful(D.openings),
     visits(D.visits),
@@ -558,18 +581,32 @@ function dutiesPage() {
           held.open.delete("breach"); changed(); await reload(); await loadDuties(); draw(); scrollTo(0, 0); say("The notices are ready below. The first two are due now.");
         })))];
 }
+function staff(D) {
+  const name = h("input", { autocomplete: "off" }), role = h("select", {}, Object.entries(D.roles).map(([k, v]) => h("option", { value: k }, v)));
+  const redraw = async () => { await loadDuties(); draw(); };
+  return h("section", {}, h("h2", {}, "People who work here"), muted("Give each colleague their own link. It opens only what their job needs, and the list below shows their name."),
+    D.staff.length > 0 && table(["Name", "Job", "Change"], D.staff.map(s => [s.name, D.roles[s.role],
+      button("plain", "Remove", "Removing…", async () => { await api("/api/staff-remove", {}, { id: s.id }); held.pass = null; await redraw(); say(`The link of ${s.name} no longer works.`); })])),
+    held.pass && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Link for ${held.pass.name}`), h("p", {}, "Copy it now. It is not shown again. Whoever has it can use it."),
+      h("input", { readonly: true, value: held.pass.url, "aria-label": "Link", style: "width:100%", onfocus: e => e.target.select() })),
+    fold("staff", "Add a colleague", h("div", { class: "form" }, h("label", {}, "Name", name), h("label", {}, "Job", role)),
+      button("act", "Create the link", "Creating…", async () => {
+        const made = await api("/api/staff", {}, { name: name.value, role: role.value });
+        held.pass = { name: made.name, url: `${location.origin}/#${made.token}` }; held.open.delete("staff"); await redraw(); })));
+}
 function systems(list) {
+  const ask = h("input", { type: "checkbox" });
   const name = h("input", {}), url = h("input", { placeholder: "https://… (optional)" }), key = held.key;
   const redraw = async () => { await loadDuties(); draw(); };
-  return h("section", {}, h("h2", {}, "Connected systems"), muted("Your other software can ask if a consent is still live. It is told of every withdrawal, change and end, until it confirms."),
+  return h("section", {}, h("h2", {}, "Connected systems"), muted("Your other software can ask if a consent is still live. It is told of every withdrawal, change and end, of consents that end soon, and of answers and breach notices to pass on, until it confirms."),
     list.length > 0 && table(["System", "Told", "Status", "Change"], list.map(s => [[s.name, s.url && h("div", { class: "small muted", style: "overflow-wrap:anywhere" }, s.url)], n(s.told),
       h("td", { class: s.waiting ? "bad-t" : "ok-t" }, s.waiting ? `${plural(s.waiting, "message")} waiting since ${when(s.since)}` : "✓ Up to date"),
       button("plain", "Remove", "Removing…", async () => { await api("/api/system-remove", {}, { id: s.id }); held.key = null; await redraw(); say(`${s.name} can no longer ask, and is no longer told.`); })])),
     key && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Key for ${key.name}`), h("p", {}, "Copy it now. It is not shown again. The guide in docs/CONNECT.md shows how to use it."),
       h("input", { readonly: true, value: key.key, "aria-label": "Key", style: "width:100%", onfocus: e => e.target.select() })),
-    fold("system", "Connect a system", h("div", { class: "form" }, h("label", {}, "System name", name), h("label", {}, "Address to send to", url)),
+    fold("system", "Connect a system", h("div", { class: "form" }, h("label", {}, "System name", name), h("label", {}, "Address to send to", url)), h("label", { class: "tick" }, ask, "It may also ask the model for estimates"),
       button("act", "Create its key", "Creating…", async () => {
-        held.key = { name: name.value, ...await api("/api/system", {}, { name: name.value, url: url.value }) };
+        held.key = { name: name.value, ...await api("/api/system", {}, { name: name.value, url: url.value, answers: ask.checked }) };
         held.open.delete("system"); await redraw(); })));
 }
 function visits(list) {
@@ -647,7 +684,7 @@ async function loadPerson(id) {
       await api("/api/notice", { provider: c.dataProvider, language: S.me ? held.lang : spoken(notice.language) }) : null;
 }
 async function prepare() {
-  held.opened = held.key = null;
+  held.opened = held.key = held.pass = held.answer = null;
   if (S.me) return loadPerson("");
   if (page === "people" && !sub) { if (!held.found) await search(); }
   else if (page === "people" && sub === "join") await loadNotice();
@@ -683,13 +720,13 @@ function frame() {
     return runBox.replaceChildren(...Object.entries(S.languages).map(([k, v]) => h("option", { value: k, selected: k === held.lang }, v.name)));
   }
   runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)));
-  $("nav").replaceChildren(...Object.entries(PAGES).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
+  $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => may(k)).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
     k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties))));
 }
 async function show() {
   const [to, rest = ""] = location.hash.slice(2).split("/");
   page = PAGES[to] ? to : "overview"; sub = rest;
-  try { await reload(); await prepare(); } catch (e) {
+  try { await reload(); if (!S.me && !may(page)) { page = "overview"; sub = ""; } await prepare(); } catch (e) {
     if (e.status !== 503) throw e;
     if (S) frame();
     view.replaceChildren(h("section", { class: "hero bad" }, h("div", {}, h("h2", {}, "A program has stopped"), h("p", {}, upper(e.message) + ".")),

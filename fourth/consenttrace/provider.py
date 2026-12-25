@@ -178,7 +178,7 @@ class Provider:
 
     def _clean(self, row):
         """Drop identity fields, mask the note, and keep only what the contract lists."""
-        note, masked = redact(row.get("note", ""), row["identity"])
+        note, masked = redact(row.get("note", ""), row["identity"], self.contract.get("masks", ()))
         if residue(note):
             return None, masked, "quarantined"
         record = {}
@@ -574,7 +574,7 @@ def valid_value(value, feature):
     if "min" not in feature:
         return value in (0, 1)
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value >= 0)
+            and math.isfinite(value) and value >= min(0, feature["min"]))
 
 
 def group_of(value, feature):

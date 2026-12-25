@@ -11,7 +11,7 @@ from .contract import check_contract, contract_hash
 from .crypto import Signer, b64, digest, sha, unb64, verify, weights_hash
 from .models import initial
 from .privacy import model_epsilon
-from .provider import ProviderError
+from .provider import ProviderError, featurise, score, valid_value
 
 
 class TrainingError(Exception):
@@ -369,6 +369,24 @@ class Coordinator:
         if not clean:
             raise TrainingError("no model may be served right now")
         return clean
+
+    def answer(self, values):
+        """Ask the model about one person. Refused when a consent behind every part has ended.
+
+        The signed answer names the release, so it can be traced to the consents. It is not stored.
+        """
+        for f in self.contract["features"]:
+            if values.get(f["name"]) is not None and not valid_value(values[f["name"]], f):
+                raise TrainingError(f"please check the value for {f['name']}")
+        values = {f["name"]: values.get(f["name"]) for f in self.contract["features"]}
+        if all(v is None for v in values.values()):
+            raise TrainingError("please give at least one value")
+        models = self.model()
+        x = np.array([featurise(values, self.contract)])
+        return self.signer.sign({
+            "type": "Answer", "contract": contract_hash(self.contract), "release": self.last_release()["index"],
+            "models": {s: weights_hash(w) for s, w in models.items()}, "values": values,
+            "score": round(float(score(self.contract["model"], list(models.values()), x)[0]), 4), "at": self.clock()})
 
     def react(self):
         """Take ended consents, and whatever they reached, out of use without retraining.

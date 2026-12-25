@@ -99,15 +99,15 @@ def _known_values(identity):
     return sorted(values, key=lambda v: -len(v[1]))
 
 
-def redact(text, identity=None):
-    """Return (masked text, {kind: count})."""
+def redact(text, identity=None, own=()):
+    """Return (masked text, {kind: count}). `own` are the project's extra {name, pattern} masks."""
     text = normalise(text)
     counts = {}
 
     def mask(kind):
         def replace(match):
             counts[kind] = counts.get(kind, 0) + 1
-            if "v" in match.re.groupindex:
+            if "v" in match.re.groupindex and match.group("v") is not None:
                 start = match.start("v") - match.start()
                 end = match.end("v") - match.start()
                 whole = match.group()
@@ -118,6 +118,8 @@ def redact(text, identity=None):
             return f"[{kind}]"
         return replace
 
+    for extra in own:
+        text = re.sub(extra["pattern"], mask(extra["name"]), text)
     for kind, pattern in PATTERNS[:3]:  # before names, or "ravi@bank" loses only its "ravi"
         text = pattern.sub(mask(kind), text)
     for kind, value in _known_values(identity or {}):

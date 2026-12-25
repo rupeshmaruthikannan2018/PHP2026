@@ -45,6 +45,8 @@ jobs:
           .venv\Scripts\python.exe consenttrace\verify.py own-evidence\audit.json.gz --trust own-evidence\trust.json || exit /b 1
           powershell -Command "(Get-Content my-project\clinic-a.csv)[0..5] -replace '^A-','L-' | Set-Content -Encoding utf8 late.csv"
           call start.bat add late.csv --provider clinic-a --project my-project || exit /b 1
+          call start.bat my-project\clinic-a.csv my-project\clinic-b.csv --label diabetes --out guessed || exit /b 1
+          findstr /c:"sugar" guessed\project.json || exit /b 1
           set CONSENTTRACE_PASSWORD=only-for-this-test
           call start.bat backup --out all.backup || exit /b 1
           call start.bat restore all.backup --data restored || exit /b 1

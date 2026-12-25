@@ -1,0 +1,190 @@
+{
+ "title": "Loan default risk",
+ "consumer": "udhaar-score-ai",
+ "providers": [
+  "bank-a",
+  "bank-b",
+  "nbfc-c"
+ ],
+ "source": [
+  "modeldata",
+  "credit_data"
+ ],
+ "size": 4454,
+ "purpose": "Train a model that estimates the risk of loan default",
+ "features": [
+  {
+   "name": "Seniority",
+   "meaning": "Years in job",
+   "min": 0,
+   "max": 40
+  },
+  {
+   "name": "Home",
+   "meaning": "Home",
+   "values": [
+    "owner",
+    "rent",
+    "parents",
+    "priv",
+    "other",
+    "ignore"
+   ],
+   "shown": [
+    "Owned",
+    "Rented",
+    "With parents",
+    "Private",
+    "Other",
+    "Not known"
+   ]
+  },
+  {
+   "name": "Time",
+   "meaning": "Loan length in months",
+   "min": 6,
+   "max": 72
+  },
+  {
+   "name": "Age",
+   "meaning": "Age",
+   "min": 18,
+   "max": 70
+  },
+  {
+   "name": "Records",
+   "meaning": "Past payment problems",
+   "values": [
+    "no",
+    "yes"
+   ],
+   "shown": [
+    "No",
+    "Yes"
+   ]
+  },
+  {
+   "name": "Job",
+   "meaning": "Type of job",
+   "values": [
+    "fixed",
+    "freelance",
+    "partime",
+    "others"
+   ],
+   "shown": [
+    "Permanent",
+    "Freelance",
+    "Part time",
+    "Other"
+   ]
+  },
+  {
+   "name": "Expenses",
+   "meaning": "Monthly expenses",
+   "min": 30,
+   "max": 180,
+   "fromNote": "(?i)expenses\\s*(?:are|of|:)?\\s*(\\d{2,3})\\b"
+  },
+  {
+   "name": "Income",
+   "meaning": "Monthly income",
+   "min": 0,
+   "max": 1000,
+   "log": true
+  },
+  {
+   "name": "Assets",
+   "meaning": "Assets",
+   "min": 0,
+   "max": 300000,
+   "log": true
+  },
+  {
+   "name": "Debt",
+   "meaning": "Debts",
+   "min": 0,
+   "max": 30000,
+   "log": true
+  },
+  {
+   "name": "Amount",
+   "meaning": "Loan amount",
+   "min": 100,
+   "max": 5000
+  },
+  {
+   "name": "Price",
+   "meaning": "Price of the item",
+   "min": 100,
+   "max": 11000,
+   "log": true
+  }
+ ],
+ "label": {
+  "name": "default",
+  "meaning": "Did not repay on time"
+ },
+ "groups": [
+  "Age",
+  "Home"
+ ],
+ "purposeText": {
+  "en": "train an AI model that estimates the risk of loan default",
+  "hi": "ऋण न चुकाए जाने के जोखिम का अनुमान लगाने वाले AI मॉडल का प्रशिक्षण",
+  "ta": "கடன் திருப்பிச் செலுத்தப்படாத அபாயத்தைக் கணிக்கும் AI மாதிரியைப் பயிற்றுவித்தல்"
+ },
+ "fieldText": {
+  "en": [
+   "Age",
+   "Years in job and type of job",
+   "Type of home",
+   "Income, expenses, assets and debts",
+   "Past payment problems",
+   "Loan amount, length and price of the item",
+   "Whether the loan was repaid on time",
+   "Loan officer's note (only monthly expenses are taken, the note is discarded)"
+  ],
+  "hi": [
+   "आयु",
+   "नौकरी के वर्ष और प्रकार",
+   "घर का प्रकार",
+   "आय, खर्च, संपत्ति और कर्ज़",
+   "पिछली भुगतान समस्याएँ",
+   "ऋण राशि, अवधि और वस्तु की कीमत",
+   "ऋण समय पर चुकाया गया या नहीं",
+   "ऋण अधिकारी का नोट (केवल मासिक खर्च लिया जाता है, नोट हटा दिया जाता है)"
+  ],
+  "ta": [
+   "வயது",
+   "பணி ஆண்டுகளும் வகையும்",
+   "வீட்டின் வகை",
+   "வருமானம், செலவு, சொத்து, கடன்",
+   "முந்தைய கட்டணச் சிக்கல்கள்",
+   "கடன் தொகை, காலம், பொருளின் விலை",
+   "கடன் உரிய நேரத்தில் செலுத்தப்பட்டதா என்பது",
+   "கடன் அதிகாரியின் குறிப்பு (மாதச் செலவு மட்டும் எடுக்கப்படும், குறிப்பு அழிக்கப்படும்)"
+  ]
+ },
+ "useText": {
+  "en": "Fairer and quicker loan decisions. A loan officer always decides.",
+  "hi": "अधिक निष्पक्ष और तेज़ ऋण निर्णय। निर्णय हमेशा ऋण अधिकारी लेते हैं।",
+  "ta": "நியாயமான, விரைவான கடன் முடிவுகள். முடிவை எப்போதும் கடன் அதிகாரியே எடுப்பார்."
+ },
+ "sector": "finance",
+ "ageField": "Age",
+ "otherPurpose": "LOANSERVICE",
+ "contact": "privacy-officer@example.com",
+ "labelFrom": {
+  "column": "Status",
+  "values": {
+   "bad": 1,
+   "good": 0
+  }
+ },
+ "exampleNote": {
+  "value": "Expenses",
+  "known": "Monthly expenses {}.",
+  "unknown": "Expenses not stated."
+ }
+}

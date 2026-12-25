@@ -24,7 +24,8 @@ from .privacy import auditor_epsilon
 from .provider import ProviderError
 from .remote import LOOPBACK
 from .rights import RightsError
-from .scenario import DAY, REMIND_DAYS, USE_LIMITS, NotPossible
+from .scenario import DAY, NotPossible
+from .staff import ROLES, StaffError
 from .systems import SystemsError, send
 from .words import WORDS
 
@@ -35,7 +36,8 @@ PAGE = Path(__file__).parent / "static" / "index.html"
 LOGGED = {
     "/api/person": "opened the record", "/api/standard": "downloaded the consent",
     "/api/batch": "opened a training step", "/api/export": "downloaded the evidence",
-    "/api/try": "tried a withdrawal", "/api/rebuild": "rebuilt the model", "/api/link": "made a personal link",
+    "/api/staff": "gave someone a link", "/api/staff-remove": "removed someone's link",
+    "/api/predict": "asked the model", "/api/try": "tried a withdrawal", "/api/rebuild": "rebuilt the model", "/api/link": "made a personal link",
     "/api/system": "connected a system", "/api/system-remove": "removed a system",
     "/api/lawful": "opened a sealed copy", "/api/enrol": "added a person", "/api/renew": "changed the consent",
     "/api/removal": "asked for proof of removal", "/api/request": "sent a request",
@@ -132,7 +134,8 @@ class Dashboard:
             "release": {k: release[k] for k in ("index", "at", "auc", "epsilon", "groups", "fair")},
             "before": {k: releases[-2][k] for k in ("auc", "fair")} if len(releases) > 1 else None,
             "joined": run.joined(totals["admitted"]) if all(p["online"] for p in parties) else 0, "canStartOver": co.can_start_over(), "public": self.public,
-            "plan": plan, "useLimits": USE_LIMITS, "endingSoon": len(run.ending()),
+            "plan": plan, "useLimits": run.choice("useLimits"), "remindDays": run.choice("remindDays"),
+            "exampleNote": run.spec.get("exampleNote", {}).get("known", "").format(1), "endingSoon": len(run.ending()),
             "rebuildBy": run.rebuild_by(),
             "synthetic": bool(live) and "synthetic" not in blockers,
             "epsilon": co.epsilon(),
@@ -193,7 +196,7 @@ class Dashboard:
         live, ends = receipt["revokedAt"] is None, receipt["consent"]["permission"]["expiresAt"]
         gone = receipt["revokedAt"] is not None
         return {"receipt": receipt, "preview": None if gone else run.preview(receipt), "check": report.as_dict(), "access": run.access(consent_id),
-                "endsSoon": live and run.clock() < ends < run.clock() + REMIND_DAYS * DAY}
+                "endsSoon": live and run.clock() < ends < run.clock() + run.choice("remindDays") * DAY}
 
     def standard(self, name, consent_id):
         run = self.runs[name]
@@ -222,7 +225,8 @@ class Dashboard:
         run = self.runs[name]
         return {"requests": run.desk.requests(), "breaches": run.desk.breaches(),
                 "openings": run.custodian.openings(), "systems": run.systems.listing(),
-                "visits": run.desk.visits()[:50]}
+                "visits": run.desk.visits()[:50], "staff": run.staff.listing(),
+                "roles": {k: r["title"] for k, r in ROLES.items()}}
 
     # --- One person's own page
 
@@ -240,7 +244,7 @@ class Dashboard:
         contract = run.coordinator.contract
         return {
             "me": True, "scenario": name, "scenarios": {}, "words": WORDS,
-            "purpose": run.spec["purposeText"], "useLimits": USE_LIMITS,
+            "purpose": run.spec["purposeText"], "useLimits": run.choice("useLimits"),
             "contract": {k: contract[k] for k in ("title", "purpose", "features", "label", "rights")},
             "languages": self.forms(run),
             "release": {"index": run.coordinator.last_release()["index"]}}
@@ -250,7 +254,7 @@ class Dashboard:
             "POST": {"/api/request", "/api/renew", "/api/removal"}}
 
     # What a connected system's key may call.
-    SYSTEM = {"GET": {"/api/status", "/api/events"}, "POST": {"/api/events"}}
+    SYSTEM = {"GET": {"/api/status", "/api/events"}, "POST": {"/api/events", "/api/predict"}}
 
     def system(self, key):
         for name, run in self.runs.items():
@@ -258,6 +262,39 @@ class Dashboard:
             if system_id:
                 return name, system_id
         return None
+
+    def colleague(self, key):
+        for name, run in self.runs.items():
+            person = run.staff.owner(key)
+            if person:
+                return name, person
+        return None
+
+    def guest(self, key):
+        """(run, who for the log, whose data, what they may call) behind a key, or None."""
+        kind = key.split("-")[0]
+        if kind == "me" and (found := self.owner(key)):
+            return found[0], "The person", found[1], self.MINE
+        if kind == "sys" and (found := self.system(key)):
+            return found[0], "A system", found[1], self.SYSTEM
+        if kind == "st" and (found := self.colleague(key)):
+            return found[0], found[1]["name"], None, ROLES[found[1]["role"]] | {"role": found[1]["role"]}
+        return None
+
+    def predict(self, name, body, system=None):
+        run = self.runs[name]
+        if system and not run.systems.may_ask(system):
+            raise NotPossible("this key may not ask the model")
+        return run.coordinator.answer(dict(body["values"]))
+
+    @staticmethod
+    def trimmed(path, out, name, role):
+        """What a colleague sees of a page that holds more than their job needs."""
+        if path == "/api/state":
+            return {**out, "role": role, "scenarios": {name: out["scenarios"][name]}}
+        if path == "/api/duties":
+            return {"requests": out["requests"], "breaches": [], "openings": [], "systems": [], "visits": [], "staff": []}
+        return out
 
     def deliver(self):
         """Tell systems that have an address. What is not taken is sent again next time."""
@@ -325,7 +362,10 @@ class Dashboard:
             "/api/rebuild": lambda: run.rebuild(body.get("everyone") is True),
             "/api/link": lambda: {"token": run.personal_link(body["id"])},
             "/api/events": lambda: {"confirmed": run.systems.confirm(body["id"], list(body["events"]))},
-            "/api/system": lambda: run.systems.add(str(body["name"]), str(body.get("url", ""))),
+            "/api/system": lambda: run.systems.add(str(body["name"]), str(body.get("url", "")), body.get("answers") is True),
+            "/api/staff": lambda: run.staff.add(str(body["name"]), body["role"]),
+            "/api/staff-remove": lambda: run.staff.remove(body["id"]) or {},
+            "/api/predict": lambda: self.predict(name, body, body.get("id")),
             "/api/system-remove": lambda: run.systems.remove(body["id"]) or {},
             "/api/lawful": lambda: run.lawful_open(
                 body["id"], str(body["authority"]), str(body["reason"])),
@@ -340,10 +380,10 @@ class Dashboard:
             "/api/removal": lambda: run.prove_removal(body["id"]),
             "/api/request": lambda: run.request(
                 body["kind"], body["id"], str(body.get("text", "")), body.get("changes")),
-            "/api/answer": lambda: run.desk.answer(body["id"], str(body["text"])),
+            "/api/answer": lambda: run.answer_request(body["id"], str(body["text"])),
             "/api/breach": lambda: {"id": run.breach(body["provider"], dict(body["facts"]))["id"]},
             "/api/breach-facts": lambda: run.desk.complete(body["id"], dict(body["facts"])) or {},
-            "/api/duty": lambda: run.desk.duty_done(body["id"], body["duty"]) or {},
+            "/api/duty": lambda: run.duty_done(body["id"], body["duty"]) or {},
             "/api/restart": lambda: self.restart(name),
         }.get(path)
 
@@ -400,14 +440,12 @@ def make_handler(dash, token, port, public=None):
             given, mine = self.headers.get("X-Token", ""), None
             if not secrets.compare_digest(given.encode(), token.encode()):
                 with dash.lock:
-                    mine = (dash.owner(given) if given.startswith("me-") else
-                            dash.system(given) if given.startswith("sys-") else None)
+                    mine = dash.guest(given)
                 if mine is None:
                     return self.reply(401, {"error": "this link is not valid. Open the newest one"})
-                allowed = dash.MINE if given.startswith("me-") else dash.SYSTEM
-                if url.path not in allowed["POST" if post else "GET"]:
+                if url.path not in mine[3]["POST" if post else "GET"]:
                     return self.reply(403, {"error": "a personal link opens only your own page"
-                                            if allowed is dash.MINE else "this key cannot do that"})
+                                            if mine[3] is dash.MINE else "this key cannot do that"})
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             name = mine[0] if mine else q.get("run") or next(iter(dash.runs))
             if name not in dash.runs:
@@ -419,16 +457,18 @@ def make_handler(dash, token, port, public=None):
                         self.close_connection = True
                         return self.reply(413, {"error": "too large"})
                     q = json.loads(self.rfile.read(size) or b"{}")
-                if mine:
-                    q["id"] = mine[1]
+                whose = mine and mine[2]
+                if whose:
+                    q["id"] = whose
                 action = (dash.post if post else dash.get)(url.path, name, q)
                 if action is None:
                     return self.reply(404, {"error": "no such page"})
                 with dash.lock:
                     out = action()
                     if url.path in LOGGED:
-                        who = "The operator" if not mine else "The person" if given.startswith("me-") else "A system"
-                        dash.runs[name].desk.note_visit(who, LOGGED[url.path], self.about_whom(name, url.path, q))
+                        dash.runs[name].desk.note_visit(mine[1] if mine else "The operator", LOGGED[url.path], self.about_whom(name, url.path, q))
+                if mine and "role" in mine[3]:
+                    out = dash.trimmed(url.path, out, name, mine[3]["role"])
                 if post:
                     dash.wake.set()
                 self.reply(200, out, "application/octet-stream" if isinstance(out, bytes)
@@ -436,7 +476,7 @@ def make_handler(dash, token, port, public=None):
             except NotFound as error:
                 self.reply(404, {"error": str(error)})
             except (TrainingError, NotPossible, RightsError, ConsentError, ProviderError,
-                    SystemsError) as error:
+                    SystemsError, StaffError) as error:
                 self.reply(409, {"error": str(error)})
             except Offline as error:
                 self.reply(503, {"error": str(error)})

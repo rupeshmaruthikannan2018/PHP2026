@@ -1,4 +1,4 @@
-"""Command line: python -m consenttrace <serve|demo|export|template|add|language|backup|restore|party>"""
+"""Command line: python -m consenttrace <serve|demo|export|new|template|add|language|backup|restore|party>"""
 
 import argparse
 import getpass
@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import backup, bundle, compliance, languages, project, verify
+from . import backup, bundle, compliance, guess, languages, project, settings, verify
 from .coordinator import Offline, TrainingError
 from .demo_data import SCENARIOS
 from .remote import run_party
@@ -44,7 +44,7 @@ def build(folder, name, limit=None, separate=False, network=False):
     started = time.time()
     try:
         print(f"[{name}] rows: {run.set_up(limit, NETWORK if network else None)}", flush=True)
-    except project.ProjectError:
+    except (project.ProjectError, settings.SettingError):
         run.close()
         raise
     for p in run.providers:
@@ -89,6 +89,22 @@ def demo(run, out):
 
 
 def write_example(args, parser):
+    if args.command == "new":
+        ask = input if sys.stdin.isatty() else None
+        path, spec, left, copied = guess.write(args.code, args.out or "my-project", args.label, args.by, ask)
+        print(f"\nwrote {path}\n  outcome: {spec['label']['name']}, "
+              f"counted as yes when it is {spec['label'].get('yes', 1)}\n  used to learn: "
+              f"{', '.join(f['name'] for f in spec['features'])}")
+        private = [*spec["columns"].values(), *spec["identity"]]
+        print(f"  not learned from: {', '.join(private) or 'nothing'}")
+        for name, why in left:
+            print(f"  left out: {name}, because {why}")
+        if copied:
+            print("  the rows were copied into one file per organisation. Protect that folder like the original")
+        print("\nThis is a guess. Open the file and check it: put in the notice people really saw, take min and max "
+              "from general knowledge, and remove fields you do not need. Then set \"checked\" to true and run:\n"
+              f"  python -m consenttrace serve --project {path.parent} --open     (or drop the folder on start.bat)")
+        return 0
     if args.command == "template":
         folder = project.template(args.out or "my-project")
         print(f"wrote an example with made-up people to {folder}. Change it, then run:\n"
@@ -151,12 +167,17 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) == 1 and (Path(argv[0]).is_dir() or argv[0].endswith("project.json")):
         argv = ["serve", "--open", "--project", argv[0]]  # a folder dropped on start.bat
+    if argv and argv[0].lower().endswith(".csv"):
+        argv = ["new", *argv]  # data files dropped on start.bat
     parser = argparse.ArgumentParser(prog="consenttrace")
-    parser.add_argument("command", choices=["serve", "demo", "export", "template", "add", "language", "backup",
+    parser.add_argument("command", choices=["serve", "demo", "export", "new", "template", "add", "language", "backup",
                                             "restore", "party"])
-    parser.add_argument("code", nargs="?", help="for language: its letters. For add: the new CSV file. For restore: the backup")
+    parser.add_argument("code", nargs="*", help="for new: your CSV files. For language: its letters. "
+                        "For add: the new CSV file. For restore: the backup")
+    parser.add_argument("--label", help="for new: the column with the outcome to predict")
+    parser.add_argument("--by", help="for new, with one file: the column that names the organisation")
     parser.add_argument("--data", default="workspace", help="folder for the parties' stores")
-    parser.add_argument("--scenario", choices=list(SCENARIOS), default="health")
+    parser.add_argument("--scenario", choices=list(SCENARIOS), default=next(iter(SCENARIOS)))
     parser.add_argument("--project", help="folder with your own project.json and data files")
     parser.add_argument("--limit", type=int, help="use fewer people")
     parser.add_argument("--out", help="where to write")
@@ -180,6 +201,14 @@ def main(argv=None):
     party.add_argument("--follow-parent", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
+    if args.command == "new":
+        if not args.code:
+            parser.error("new needs your CSV files")
+    elif len(args.code) > 1:
+        parser.error(f"unexpected: {' '.join(args.code[1:])}")
+    else:
+        args.code = args.code[0] if args.code else None
+
     if args.command == "party":
         if not (args.kind and args.name and args.store and args.peers):
             parser.error("party needs --kind, --name, --store and --peers")
@@ -201,7 +230,7 @@ def main(argv=None):
     try:
         if args.command in ("backup", "restore"):
             return keep_safe(args)
-        if args.command in ("template", "language"):
+        if args.command in ("new", "template", "language"):
             return write_example(args, parser)
         languages.load_all()
         own = args.project and project.load(args.project)
@@ -223,7 +252,7 @@ def main(argv=None):
             return demo(run, Path(args.out or "evidence"))
         print(f"wrote the evidence to {export(run, args.out or 'evidence')}")
         return 0
-    except (project.ProjectError, languages.LanguageError, NotPossible, InUse, Locked, backup.BackupError,
+    except (project.ProjectError, settings.SettingError, languages.LanguageError, NotPossible, InUse, Locked, backup.BackupError,
             FileExistsError, FileNotFoundError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 2

@@ -21,6 +21,7 @@ Files you import, export or saved before in a backup are not covered: delete or 
 |---|---|
 | has a copy of the disk or laptop | The password lock. Without it, the keys lie next to the data |
 | opens the dashboard address without the link | A random 192-bit token, checked on every call |
+| has a colleague's link | It opens only what that job needs, its name is in the access log, and it can be removed |
 | has one person's link | It opens that person's page only, and a new link stops the old one |
 | runs another website you visit | The token is sent in a header, and unknown host names are refused |
 | puts a script into a name, note or project file | Text is never read as HTML, and the browser runs only our own script |
@@ -46,7 +47,7 @@ above are repeated in `tests/test_security.py`.
 
 ## Still open
 
-- Everyone who has the operator's link counts as "The operator". There are no separate staff logins.
+- Colleagues have their own links, limited to their job, but no password or second factor. Whoever has a link can use it until it is removed.
 - Someone who controls the running computer can read what the program reads. The access log is on that computer too.
 - Many connections at once can slow a public address down. Put a web server with limits in front.
 - A provider and the auditor who work together can certify a false step.

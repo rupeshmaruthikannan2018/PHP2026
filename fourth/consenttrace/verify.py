@@ -514,6 +514,57 @@ def check_person(b, trust=None):
     return report
 
 
+def answer_score(contract, models, values):
+    """The averaged model's score for one person, worked out again from the weights."""
+    row = [1.0]
+    for f in contract["features"]:
+        v = values.get(f["name"])
+        if "values" in f:
+            row += [1.0 if v == choice else 0.0 for choice in f["values"]]
+        elif v is None:
+            row.append(0.0)
+        else:
+            lo, hi = f["min"], f["max"]
+            if f.get("log"):
+                v, lo, hi = math.log1p(max(v, 0.0)), math.log1p(lo), math.log1p(hi)
+            row.append(2 * (min(max(v, lo), hi) - lo) / (hi - lo) - 1)
+    total = 0.0
+    for w in models:
+        if contract["model"]["kind"] == "logistic":
+            z = math.fsum(a * x for a, x in zip(w, row))
+        else:
+            hidden, n = contract["model"]["hidden"], len(row)
+            out = w[n * hidden:]
+            z = out[hidden] + math.fsum(
+                out[j] * math.tanh(math.fsum(row[i] * w[i * hidden + j] for i in range(n))) for j in range(hidden))
+        total += 1 / (1 + math.exp(-min(max(z, -500), 500)))
+    return total / len(models)
+
+
+def check_answer(answer, b, trust=None):
+    """Was this answer given by the released model that the evidence in `b` traces to its consents?"""
+    report = check(b, trust)
+    if not report.ok:
+        return report
+    report.section("The answer came from a released model whose batches are traced above")
+    try:
+        contract = b["contract"]
+        release = next((e for e in b["log"] if e["type"] == "Release" and e["index"] == answer["release"]), None)
+        report.test(signed_by(contract["consumer"]["key"], answer) and answer["type"] == "Answer"
+                    and answer["contract"] == b["keys"]["contract"],
+                    "the answer is not signed by the model builder")
+        report.test(release is not None and len(answer["models"]) > 0 and answer["at"] >= release["at"]
+                    and all(release["models"].get(s) == w for s, w in answer["models"].items()),
+                    "the answer names a model that was not released")
+        now = {s: weights_hash(w) for s, w in (b.get("served") or {}).items() if w}
+        if answer["models"] and all(now.get(s) == w for s, w in answer["models"].items()):  # else it was rebuilt since
+            report.test(abs(answer_score(contract, [b["served"][s] for s in answer["models"]], answer["values"])
+                            - answer["score"]) < 0.0002, "the model does not give this score")
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:
+        report.test(False, f"malformed answer: {type(error).__name__}")
+    return report
+
+
 def load(path):
     with open(path, "rb") as f:
         data = f.read(MAX_BYTES)
@@ -541,9 +592,11 @@ def check(bundle, trust=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check a ConsentTrace evidence file.")
     parser.add_argument("file")
+    parser.add_argument("--answer", help="also check one signed answer of the model")
     parser.add_argument("--trust", help="keys you obtained separately from the evidence")
     args = parser.parse_args(argv)
-    report = check(load(args.file), load(args.trust) if args.trust else None)
+    evidence, trust = load(args.file), load(args.trust) if args.trust else None
+    report = check_answer(load(args.answer), evidence, trust) if args.answer else check(evidence, trust)
     if not args.trust:
         print("WARNING: no --trust file. This only shows the evidence agrees with itself.\n")
     for c in report.checks:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .demo_data import SCENARIOS
 from .notice import TEXT
-from .words import WORDS
+from .words import ENGLISH, WORDS
 
 FOLDER = Path(__file__).resolve().parents[1] / "languages"
 PER_SCENARIO = ("purposeText", "fieldText", "useText")
@@ -22,8 +22,7 @@ class LanguageError(Exception):
 
 
 def blank(code):
-    english = next(iter(WORDS.values()))
-    return {"code": code, "notice": TEXT["en"], "words": {k: k for k in english},
+    return {"code": code, "notice": TEXT["en"], "words": {k: k for k in ENGLISH},
             "scenarios": {n: {t: s[t]["en"] for t in PER_SCENARIO} for n, s in SCENARIOS.items()}}
 
 
@@ -48,8 +47,8 @@ def _same(english, other, where):
 def add(pack):
     """Check one language and make it available."""
     code = pack.get("code", "")
-    if not re.fullmatch(r"[a-z]{2,3}", code) or code in ("en", "hi", "ta"):
-        raise LanguageError("the code must be two or three letters, and not en, hi or ta")
+    if not re.fullmatch(r"[a-z]{2,3}", code) or code == "en":
+        raise LanguageError("the code must be two or three letters, and not en")
     english = blank(code)
     _same(english["notice"], pack.get("notice"), "notice")
     _same(english["words"], pack.get("words"), "words")

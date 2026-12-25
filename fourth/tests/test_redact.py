@@ -2,7 +2,7 @@ import random
 import re
 
 import pytest
-from consenttrace.demo_data import make_identity, make_note
+from consenttrace.demo_data import SCENARIOS, make_identity, make_note
 from consenttrace.redact import redact, residue, verhoeff_digit, verhoeff_ok
 
 
@@ -71,7 +71,7 @@ def test_demo_notes_never_leak():
     rng = random.Random(1)
     for _ in range(3000):
         person = make_identity(rng)
-        clean, _ = redact(make_note("health", {"creatinine": 1.1}, person, rng), person)
+        clean, _ = redact(make_note(SCENARIOS["health"], {"creatinine": 1.1}, person, rng), person)
         if residue(clean):
             continue
         low = clean.lower()

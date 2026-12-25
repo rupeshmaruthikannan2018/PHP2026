@@ -141,8 +141,11 @@ class RightsDesk:
         breach = self.store.get("breach", breach_id)
         if breach is None or duty not in breach["duties"]:
             raise RightsError("there is no such notice")
-        breach["duties"][duty]["doneAt"] = breach["duties"][duty]["doneAt"] or self.clock()
+        if breach["duties"][duty]["doneAt"]:
+            return []
+        breach["duties"][duty]["doneAt"] = self.clock()
         self.store.put("breach", breach_id, breach)
+        return breach["affected"]
 
 
 def letters(b):

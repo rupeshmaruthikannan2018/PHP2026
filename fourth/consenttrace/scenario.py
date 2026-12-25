@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import settings
 from .auditor import Auditor
 from .consent import TRAINING_PURPOSE, ConsentManager
 from .contract import sign_contract
@@ -21,15 +22,13 @@ from .project import shown_notice
 from .provider import Provider, valid_value
 from .remote import LocalParty, Remote, role_signer
 from .rights import RightsDesk
+from .staff import Staff
 from .store import Hold, Store
 from .systems import Systems
 
 DAY = 86400
 IST = timezone(timedelta(hours=5, minutes=30))
 CONTRACT_VERSION = "3.0"
-CONSENT_DAYS = 365
-REMIND_DAYS = 30
-USE_LIMITS = (2, 5)  # what a person can pick on the consent form, besides no limit
 
 DEFAULTS = {
     "model": {"kind": "logistic"},
@@ -38,7 +37,10 @@ DEFAULTS = {
     "privacy": {"unit": "one person's consent at one provider", "clip": 1.0,
                 "noiseMultiplier": 4.0, "sampleRate": 0.1, "delta": 1e-5, "epsilonCap": 3.0},
     "synthetic": {"bins": 12, "rows": 2000, "noiseMultiplier": 8.0},
-    "consent": {"maxListAgeSeconds": 300, "clockSkewSeconds": 2, "rebuildWithinDays": 30},
+    "consent": {"maxListAgeSeconds": 300, "clockSkewSeconds": 2, "rebuildWithinDays": 30,
+                "days": 365, "remindDays": 30,
+                # what a person can pick on the consent form, besides no limit
+                "useLimits": list(settings.DEFAULT_LIMITS)},
     # Rule 8(3) of the DPDP Rules: keep data and logs for a year. Zero days means erase at once.
     "retention": {"days": 365, "basis": "DPDP Rules 2025, rule 8(3)"},
     # Section 9 of the Act. The health exemption covers a child's treatment, not AI training.
@@ -48,7 +50,7 @@ DEFAULTS = {
     "dataLocation": "India",
 }
 # A small network has far more weights than the logistic model, so it needs bigger batches.
-NETWORK = {"model": {"kind": "network", "hidden": 6, "seed": "consenttrace"},
+NETWORK = {"model": settings.MODELS["network"],
            "training": {"learningRate": 1.5}}
 
 KINDS = {"consent-manager": "manager", "data-auditor": "auditor"}
@@ -79,6 +81,7 @@ class Run:
         self.custodian = Custodian(self._store("retention-officer"), self.clock)
         self.desk = RightsDesk(self._store("rights-desk"), self.clock)
         self.systems = Systems(self.desk.store, self.clock)
+        self.staff = Staff(self.desk.store, self.clock)
         if separate or parties:
             self._join(parties)
         else:
@@ -164,7 +167,8 @@ class Run:
         c, s = self.coordinator.contract, self.spec
         if c and (c["features"], c["label"], c["purpose"]["text"], c["consumer"]["id"],
                   [p["id"] for p in c["providers"]]) != (
-                s["features"], s["label"], s["purpose"], s["consumer"], s["providers"]):
+                s["features"], s["label"], s["purpose"], s["consumer"], s["providers"]) or (
+                    not settings.kept(c, s.get("settings", {})) or c.get("masks", []) != s.get("masks", [])):
             raise NotPossible("project.json changed after the contract was signed. "
                               "People agreed to the old terms, so give the new ones a new name")
 
@@ -174,6 +178,15 @@ class Run:
 
     def provider(self, name):
         return next(p for p in self.providers if p.name == name)
+
+    def choice(self, name):
+        """One of the contract's consent terms. Contracts signed before these were terms had the defaults."""
+        return self.coordinator.contract["consent"].get(name, DEFAULTS["consent"][name])
+
+    def child(self, values):
+        """Is this person under 18, by the age field the project names?"""
+        age = values.get(self.spec.get("ageField"))
+        return age is not None and age < 18
 
     def fresh_list(self):
         """The current withdrawal list, signed again if it is getting old."""
@@ -187,9 +200,11 @@ class Run:
     # --- Setting up
 
     def terms(self, people, overrides=None):
-        s, overrides = self.spec, overrides or {}
-        parts = {k: {**v, **overrides.get(k, {})} if isinstance(v, dict) else overrides.get(k, v)
-                 for k, v in DEFAULTS.items()}
+        s, parts = self.spec, DEFAULTS
+        chosen = settings.overrides(s.get("settings", {}), people) if "files" in s else {}
+        for layer in (chosen, overrides or {}):
+            parts = {k: {**v, **layer.get(k, {})} if isinstance(v, dict) else layer.get(k, v)
+                     for k, v in parts.items()}
         # Set from the agreed size of the project, not from a count of the data.
         parts["training"].setdefault("lotSize", round(
             people * 0.7 * parts["privacy"]["sampleRate"] / parts["training"]["shards"], 3))
@@ -197,6 +212,7 @@ class Run:
         parts["fairness"]["groups"] = s["groups"]
         parts["rights"]["contact"] = s.get("contact", parts["rights"]["contact"])
         fields = [f["name"] for f in s["features"]] + [s["label"]["name"], "note"]
+        settings.affordable(parts)
         return {
             "type": "ElectronicContract", "version": CONTRACT_VERSION,
             "id": f"{self.scenario}-{secrets.token_hex(4)}", "createdAt": self.clock(),
@@ -207,7 +223,7 @@ class Run:
             "consentManager": {"id": "consent-manager", "key": self.manager.public},
             "auditor": {"id": self.auditor.name, "key": self.auditor.public},
             "features": s["features"], "label": s["label"], "consentFields": sorted(fields),
-            **parts,
+            **({"masks": s["masks"]} if s.get("masks") else {}), **parts,
         }
 
     def set_up(self, limit=None, overrides=None, seed=7):
@@ -242,7 +258,7 @@ class Run:
 
     def notice(self, provider, language):
         contract = self.coordinator.contract
-        until = datetime.fromtimestamp(self.clock() + CONSENT_DAYS * DAY, IST)
+        until = datetime.fromtimestamp(self.clock() + self.choice("days") * DAY, IST)
         return build_notice(self.spec, contract, provider, language, until.strftime("%d-%m-%Y"))
 
     def _ingest_own(self, rows, contract):
@@ -338,21 +354,20 @@ class Run:
             person = make_identity(rng)
             name = self.providers[i % len(self.providers)].name
             row = {"identity": person, "record": record, "consent": None,
-                   "note": make_note(self.scenario, record, person, rng)}
+                   "note": make_note(self.spec, record, person, rng)}
             intake[name].append(row)
             kind = rng.random()
             if kind < 0.04:
                 continue  # never asked, or said no
-            age = record.get("age") or record.get("Age") or 30
             request = {
                 "provider": name, "consumer": contract["consumer"]["id"],
                 "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
                 "fields": contract["consentFields"], "created_at": now - DAY,
-                "expires_at": now + CONSENT_DAYS * DAY,
-                "notice": notices[name, rng.choice(self.languages)], "adult": age >= 18,
+                "expires_at": now + self.choice("days") * DAY,
+                "notice": notices[name, rng.choice(self.languages)], "adult": not self.child(record),
                 **self._demo_choices(choices, now)}
             if kind < 0.08:
-                request["purpose"] = "CAREMGT" if self.scenario == "health" else "LOANSERVICE"
+                request["purpose"] = self.spec["otherPurpose"]
             elif kind < 0.11:
                 request["fields"] = contract["consentFields"][1:]
             elif kind < 0.13:
@@ -369,12 +384,12 @@ class Run:
         for provider in self.providers:
             provider.ingest(intake[provider.name], head, bits)
 
-    @staticmethod
-    def _demo_choices(rng, now):
+    def _demo_choices(self, rng, now):
         """Give some invented people a use limit, no synthetic use, or a consent ending soon."""
         out, pick = {}, rng.random()
         if pick < 0.2:
-            out["max_uses"] = USE_LIMITS[pick < 0.1]
+            limits = self.choice("useLimits")[::-1]
+            out["max_uses"] = limits[int(pick / 0.2 * len(limits))]
         if rng.random() < 0.1:
             out["uses"] = ("federated",)
         if rng.random() < 0.02:
@@ -419,15 +434,14 @@ class Run:
         for f in [*contract["features"], contract["label"]]:
             if "fromNote" not in f and not valid_value(values.get(f["name"]), f):
                 raise NotPossible(f"please check the value for {f['name']}")
-        age = values.get("age", values.get("Age"))
-        if age is not None and age < 18:
+        if self.child(values):
             raise NotPossible("only adults can take part in this project")
         now = self.clock()
         consent = self.manager.issue_many([{
             "provider": provider, "consumer": contract["consumer"]["id"],
             "principal": secrets.token_hex(16), "purpose": TRAINING_PURPOSE,
             "fields": contract["consentFields"], "created_at": now,
-            "expires_at": now + CONSENT_DAYS * DAY, "notice": shown, "adult": True,
+            "expires_at": now + self.choice("days") * DAY, "notice": shown, "adult": True,
             "max_uses": max_uses, "uses": self._uses(synthetic)}])[0]
         row = {"identity": {"name": name}, "record": values, "note": note, "consent": consent}
         self._joining([consent])
@@ -448,9 +462,8 @@ class Run:
     def _uses(synthetic):
         return ("federated", "synthetic") if synthetic else ("federated",)
 
-    @staticmethod
-    def _check_limit(max_uses):
-        if max_uses not in (None, *USE_LIMITS):
+    def _check_limit(self, max_uses):
+        if max_uses not in (None, *self.choice("useLimits")):
             raise NotPossible("please choose one of the listed limits")
 
     def renew(self, consent_id, language, max_uses=None, synthetic=True):
@@ -470,7 +483,7 @@ class Run:
         new = self.manager.issue_many([{
             "provider": old["dataProvider"], "consumer": old["dataConsumer"], "principal": unit,
             "purpose": old["purpose"], "fields": old["fields"], "created_at": now,
-            "expires_at": now + CONSENT_DAYS * DAY,
+            "expires_at": now + self.choice("days") * DAY,
             "notice": self.manager.add_notice(self.notice(old["dataProvider"], language)),
             "adult": old["principal"]["adult"], "guardian": old["principal"]["guardian"],
             "max_uses": max_uses, "uses": self._uses(synthetic), "replaces": old["consentId"]}])[0]
@@ -525,6 +538,7 @@ class Run:
         for consent_id in self.manager.ended(since):
             self._tell("ended", consent_id)
         self.desk.store.put("meta", "endedUntil", now)
+        self._remind()
         self.systems.tidy()
         self.desk.forget_visits()
         if self.desk.store.all("renewal"):
@@ -541,6 +555,27 @@ class Run:
             self.rebuild()
             done.append("rebuild")
         return done
+
+    def _remind(self):
+        """Tell connected systems once about each consent that ends soon. They know how to reach people."""
+        if not self.systems.listing():
+            return
+        told = self.desk.store.all("reminded")
+        new = [c for c in self.ending() if c not in told]
+        with self.desk.store.together():
+            self.systems.tell("ending", new)
+            self.desk.store.put_many("reminded", [(c, self.clock()) for c in new])
+
+    def answer_request(self, request_id, text):
+        request = self.desk.answer(request_id, text)
+        self._tell("answered", request["consentId"])
+        return request
+
+    def duty_done(self, breach_id, duty):
+        """Mark a notice as sent. Releasing the one to people also tells the connected systems."""
+        affected = self.desk.duty_done(breach_id, duty)
+        if duty == "people":
+            self.systems.tell("breach", affected)
 
     def lawful_open(self, consent_id, authority, reason):
         """Open one sealed record for a lawful written demand. It is logged before it is shown."""
@@ -563,7 +598,7 @@ class Run:
         return self.desk.make_link(versions[0]["consentId"])
 
     def ending(self):
-        return self.manager.ending(self.clock() + REMIND_DAYS * DAY)
+        return self.manager.ending(self.clock() + self.choice("remindDays") * DAY)
 
     def prove_removal(self, consent_id):
         """Ask the auditor to confirm that a withdrawn person is not in today's model."""

@@ -30,7 +30,7 @@ def rows(run):
         ["DPDP Act s.6(10)", "Be able to prove notice and consent",
          MET, "The audit file holds the signed consents and notices. Anyone can check it offline."],
         ["MeitY consent management requirements 2025 (not binding)", "Renew and change consents, remind before they end, reference numbers, escalate grievances",
-         PART, f"{len(run.ending())} consents end within 30 days, and each person sees a reminder on their page. A renewal shows the notice again. A grievance goes to the Data Protection Officer when two thirds of its time is used. Sending reminders by SMS or email is yours."],
+         PART, f"{len(run.ending())} consents end within {run.choice('remindDays')} days, and each person sees a reminder on their page. A renewal shows the notice again. A grievance goes to the Data Protection Officer when two thirds of its time is used. Sending reminders by SMS or email is yours."],
         *([["DPDP Act s.5(2)", "For consents given earlier, send a fresh notice as soon as you can",
             PART, "These consents were brought in from your own files with the words shown at the time. Give each person their page link, where the full notice and all choices are ready. That the files are true is yours to vouch for."]]
           if origin.get("own") else []),

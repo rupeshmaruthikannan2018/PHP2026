@@ -6,12 +6,14 @@ Everything is checked before anything is stored, and a problem names the file an
 
 import csv
 import json
+import math
 import random
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .demo_data import SCENARIOS
+from . import settings
+from .demo_data import EXAMPLES, SCENARIOS
 
 IST = timezone(timedelta(hours=5, minutes=30))
 FEWEST = 200  # people with consent. Fewer drown in the privacy noise.
@@ -46,8 +48,8 @@ def load(path):
                 "noticeShown", "purposeText", "fieldText", "useText"):
         need(spec.get(key), f"project.json needs {key}")
     name = spec["name"]
-    need(isinstance(name, str) and SLUG.fullmatch(name) and name not in ("health", "finance"),
-         "name must be short, in small letters, digits and dashes, and not health or finance")
+    need(isinstance(name, str) and SLUG.fullmatch(name) and name not in EXAMPLES,
+         f"name must be short, in small letters, digits and dashes, and not {' or '.join(EXAMPLES)}")
     files = spec["providers"]
     need(isinstance(files, dict) and len(files) >= 2,
          "at least two providers are needed, so that neither can read the other's update")
@@ -56,7 +58,14 @@ def load(path):
             "consent-manager", "data-auditor", "consumer", "rights-desk", "retention-officer",
             "operator"), f"{provider} cannot be used as the name of an organisation")
     need(spec["consumer"] not in files, "the consumer cannot also be a provider")
+    need(spec.get("checked", True) is True,
+         f"please look at every line of {path}, above all min and max, then set checked to true")
     _check_fields(spec)
+    _check_columns(spec)
+    try:
+        settings.check(spec.setdefault("settings", {}))
+    except settings.SettingError as error:
+        raise ProjectError(str(error)) from error
     for text in ("purposeText", "fieldText", "useText", "noticeShown"):
         need(isinstance(spec[text], dict) and spec[text].get("en"), f"{text} needs at least English (en)")
     spec["files"] = {p: str(path.parent / f) for p, f in files.items()}
@@ -72,7 +81,7 @@ def _check_fields(spec):
     names = [f.get("name") for f in [*spec["features"], spec["label"]]]
     need(all(isinstance(n, str) and n and ":" not in n for n in names) and len(set(names)) == len(names),
          "every feature and the label need a name of their own, without a colon")
-    taken = set(names) & {*IDENTITY, *CONSENT, "note"}
+    taken = set(names) & {*IDENTITY, *spec.setdefault("identity", []), *CONSENT, "note"}
     need(not taken, f"these names have another meaning: {', '.join(sorted(taken))}")
     for f in spec["features"]:
         if "values" in f:
@@ -81,14 +90,42 @@ def _check_fields(spec):
             need(len(f["shown"]) == len(f["values"]), f"{f['name']}: shown must match values")
         else:
             lo, hi = f.get("min"), f.get("max")
-            need(all(isinstance(v, (int, float)) for v in (lo, hi)) and 0 <= lo < hi,
-                 f"{f['name']} needs min and max from 0 up, taken from general knowledge and not from the data")
+            need(all(isinstance(v, (int, float)) for v in (lo, hi)) and lo < hi,
+                 f"{f['name']} needs min and max, taken from general knowledge and not from the data")
+            need(lo >= 0 or not f.get("log"), f"{f['name']}: log needs a min from 0 up")
         if "fromNote" in f:
             try:
                 groups = re.compile(f["fromNote"]).groups
             except re.error as error:
                 raise ProjectError(f"{f['name']}: fromNote is not a valid pattern") from error
             need(groups == 1 and "values" not in f, f"{f['name']}: fromNote needs one group that holds a number")
+
+
+def _check_columns(spec):
+    """The project's own column names, extra identifying columns, masks, and how the outcome is written."""
+    label, features = spec["label"], [f["name"] for f in spec["features"]]
+    need(("yes" in label) == ("no" in label) and (label.get("yes") != label.get("no") or "yes" not in label),
+         "the label needs both yes and no, which must differ, or neither")
+    if "ageField" not in spec:  # any other name has to be given
+        spec["ageField"] = next((n for n in features if n.lower() == "age"), None)
+    need(spec["ageField"] in (None, *features), "ageField must be the name of a feature")
+    need(isinstance(spec["identity"], list) and all(isinstance(i, str) and i for i in spec["identity"]),
+         "identity must be a list of column names")
+    ours = {*features, label["name"], *IDENTITY, *spec["identity"], *CONSENT, "note"}
+    columns = spec.setdefault("columns", {})
+    need(isinstance(columns, dict) and all(isinstance(v, str) and v for v in columns.values()),
+         "columns must say which column in your file holds each of ours")
+    need(set(columns) <= ours, f"columns has unknown names: {', '.join(sorted(set(columns) - ours))}")
+    need(isinstance(spec.setdefault("missing", []), list), "missing must be a list of texts, such as NA")
+    need(isinstance(spec.setdefault("masks", []), list), "masks must be a list")
+    for m in spec["masks"]:
+        need(isinstance(m, dict) and re.fullmatch(r"[A-Z][A-Z_]*", str(m.get("name", ""))),
+             "each mask needs a name in capital letters, like PATIENT_NUMBER")
+        try:
+            empty = re.compile(m.get("pattern") or "").search("")
+        except re.error as error:
+            raise ProjectError(f"mask {m['name']}: that is not a valid pattern") from error
+        need(empty is None, f"mask {m['name']} needs a pattern that does not match nothing")
 
 
 def _date(text, where, end=False):
@@ -107,18 +144,27 @@ def _yes(text, where, column):
     return text in YES
 
 
-def _value(text, feature, where):
-    if text == "":
+def number(text):
+    """The number in a cell, also when written like ₹1,20,000. None if it is not one."""
+    text = re.sub(r"^(?:₹|\$|€|£|Rs\.?|INR)\s*", "", text)
+    if re.fullmatch(r"-?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?", text):
+        text = text.replace(",", "")
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _value(text, feature, where, missing=()):
+    if text == "" or text in missing:
         return None
     if "values" in feature:
         found = [v for v in feature["values"] if str(v).lower() == text.lower()]
         need(found, f"{where}: {feature['name']} is {text}, which is not one of its values")
         return found[0]
-    try:
-        value = float(text)
-    except ValueError:
-        value = float("nan")
-    need(0 <= value < float("inf"), f"{where}: {feature['name']} is {text}, not a number from 0 up")
+    value, low = number(text), min(0, feature["min"])
+    need(value is not None and value >= low, f"{where}: {feature['name']} is {text}, not a number from {low:g} up")
     return value
 
 
@@ -140,10 +186,13 @@ def rows(spec, now, files=None):
         try:
             with open(file, newline="", encoding="utf-8-sig") as f:
                 reader = csv.DictReader(f)
-                columns = set(reader.fieldnames or ())
+                theirs = {v: k for k, v in spec["columns"].items()}
+                reader.fieldnames = [theirs.get(name, name) for name in reader.fieldnames or ()]
+                columns = set(reader.fieldnames)
                 wanted = {f["name"] for f in spec["features"] if "fromNote" not in f}
                 wanted |= {spec["label"]["name"], "consent", "consent_date"}
-                need(wanted <= columns, f"{file} has no column {', '.join(sorted(wanted - columns))}")
+                missing = sorted(spec["columns"].get(name, name) for name in wanted - columns)
+                need(not missing, f"{file} has no column {', '.join(missing)}")
                 for i, line in enumerate(reader, 2):
                     where = f"{Path(file).name} line {i}"
                     line = {k: (v or "").strip() for k, v in line.items() if isinstance(k, str)
@@ -159,8 +208,8 @@ def rows(spec, now, files=None):
             raise ProjectError(f"{file} does not exist") from error
         except UnicodeDecodeError as error:
             raise ProjectError(f"{file} is not UTF-8. In Excel, save it as “CSV UTF-8”") from error
-    agreed = sum(r["consent"] is not None for r in out)
-    need(files or agreed >= FEWEST, f"only {agreed} people have a consent. At least {FEWEST} are needed, "
+    agreed = sum(r["consent"] is not None and r["consent"]["adult"] and r["consent"]["expires_at"] > now for r in out)
+    need(files or agreed >= FEWEST, f"only {agreed} adults have a consent that is still live. At least {FEWEST} are needed, "
          "and a few thousand for a useful model")
     label = spec["label"]["name"]
     need(files or len({r["record"][label] for r in out if r["consent"]} - {None}) == 2,
@@ -169,13 +218,16 @@ def rows(spec, now, files=None):
 
 
 def _row(spec, provider, where, number, now, line):
-    record = {f["name"]: _value(line[f["name"]], f, where)
+    record = {f["name"]: _value(line[f["name"]], f, where, spec["missing"])
               for f in spec["features"] if "fromNote" not in f}
-    label = line[spec["label"]["name"]]
-    need(label in ("0", "1", ""), f"{where}: {spec['label']['name']} must be 0 or 1")
-    record[spec["label"]["name"]] = int(label) if label else None
+    outcome, name = line[spec["label"]["name"]], spec["label"]["name"]
+    outcome = "" if outcome in spec["missing"] else outcome
+    no, yes = (str(spec["label"].get(k, usual)) for k, usual in (("no", 0), ("yes", 1)))
+    found = [v for v, text in ((0, no), (1, yes)) if outcome.lower() == text.lower()]
+    need(found or not outcome, f"{where}: {name} must be {no} or {yes}")
+    record[name] = found[0] if found else None
     row = {"provider": provider, "line": number, "record": record, "note": line.get("note", ""), "consent": None,
-           "identity": {k: line[k] for k in IDENTITY if line.get(k)}}
+           "identity": {k: line[k] for k in (*IDENTITY, *spec["identity"]) if line.get(k)}}
     if not _yes(line["consent"], where, "consent"):
         return row
     need(line["consent_date"], f"{where}: a consent needs its date")
@@ -188,11 +240,11 @@ def _row(spec, provider, where, number, now, line):
     row["consent"] = {
         "created_at": given, "language": language, "max_uses": int(limit) if limit else None,
         "expires_at": (_date(line["consent_expires"], where, True) if line.get("consent_expires")
-                       else given + 365 * 86400),
+                       else given + spec["settings"].get("consentDays", 365) * 86400),
         # What nobody wrote down counts as no.
         "synthetic": _yes(line.get("synthetic", ""), where, "synthetic"),
-        "adult": _yes(line.get("adult", ""), where, "adult") and not any(
-            f["name"].lower() == "age" and (record.get(f["name"]) or 18) < 18 for f in spec["features"])}
+        "adult": _yes(line.get("adult", ""), where, "adult") and not (
+            spec["ageField"] and (record.get(spec["ageField"]) or 18) < 18)}
     return row
 
 

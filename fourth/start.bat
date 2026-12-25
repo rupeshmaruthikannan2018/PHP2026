@@ -18,6 +18,8 @@ if "%~1"=="" set "ARGS=serve --open"
 echo Starting. The first start trains two models and takes about a minute.
 .venv\Scripts\python.exe -m consenttrace %ARGS%
 if errorlevel 1 goto failed
+rem Keep the window open after data files were dropped here, so the text can be read.
+if /i "%~x1"==".csv" if not defined CONSENTTRACE_NO_PAUSE pause
 exit /b 0
 :failed
 echo Something went wrong. The message above says what.

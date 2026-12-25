@@ -65,6 +65,25 @@ def personal(page, link, shot, errors):
     own.close()
 
 
+def colleague(page, url, shot, errors):
+    """A colleague's link shows only what their job needs."""
+    theirs = page.context.browser.new_page(viewport={"width": 390, "height": 800})
+    theirs.on("pageerror", lambda e: errors.append(str(e)))
+    theirs.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    theirs.goto(url)
+    theirs.click("nav >> text=Duties")
+    theirs.wait_for_selector("text=Requests from people")
+    assert theirs.locator("nav a").count() == 3 and not theirs.locator("text=Report a breach").count()
+    theirs.click("nav >> text=People")
+    theirs.locator("table a").first.click()
+    theirs.wait_for_selector("text=How the data was used")
+    theirs.goto(url.split("#")[0] + "#/proof")
+    theirs.wait_for_selector("text=Every training step")
+    assert not theirs.locator("text=Try a withdrawal").count()
+    shot("colleague", theirs)
+    theirs.close()
+
+
 def walk(page, url, shots):
     page.set_default_timeout(90_000)
     errors = []
@@ -78,6 +97,14 @@ def walk(page, url, shots):
     page.locator(".cells button").nth(5).click()
     page.wait_for_selector("text=The auditor redid this step")
     shot("overview")
+    page.click("text=Enter the details")
+    page.fill("[data-name=age]", "84")
+    for name in ("sex", "mgus"):
+        page.select_option(f"[data-name={name}]", index=1)
+    page.click("text=Get the estimate")
+    page.wait_for_selector("text=A person has to decide")
+    assert page.input_value("[data-name=age]") == "84"  # what was typed stays beside the answer
+    shot("ask")
 
     page.click("nav >> text=People")
     page.click("text=Give consent")
@@ -151,8 +178,13 @@ def walk(page, url, shots):
     page.click("text=Create its key")
     page.wait_for_selector("text=Copy it now")
     assert page.input_value("[aria-label=Key]").startswith("sys-")
-    page.wait_for_selector("text=✓ Up to date")
+    page.wait_for_selector("text=/✓ Up to date|waiting since/")
     shot("connected")
+    page.click("text=Add a colleague")
+    page.locator("details:has-text('Add a colleague') input").fill("Asha")
+    page.click("text=Create the link")
+    page.wait_for_selector("text=Link for Asha")
+    colleague(page, page.input_value("[aria-label=Link]"), shot, errors)
     page.click("button:has-text('See who')")
     page.locator("table a").first.click()
     page.wait_for_selector(".notice[lang]")
@@ -161,7 +193,7 @@ def walk(page, url, shots):
     page.click("button:has-text('Make a personal link')")
     personal(page, page.input_value("[aria-label='Personal link']"), shot, errors)
     page.click("nav >> text=Duties")
-    page.wait_for_selector("text=1 message waiting")
+    page.wait_for_selector("text=waiting since")
     page.fill("[aria-label=Answer]", "It estimates risk from blood tests.")
     page.click("button:has-text('Answer')")
     page.wait_for_selector("text=Answer saved")

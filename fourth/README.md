@@ -33,7 +33,10 @@ Tested on Windows Server (Python 3.11 and 3.13, with Microsoft Edge) and Linux (
 
 ## Use your own data
 
-`start.bat template --out my-project` writes a small example project: one settings file and one CSV
+**Drop your CSV files on `start.bat`** and it works out the project for you: which columns say who agreed,
+which identify people, what to predict and what to learn from. You check its guess before anything runs.
+
+Or `start.bat template --out my-project` writes a small example project: one settings file and one CSV
 file per organisation. Put your data in it, then drop the folder on `start.bat`. Existing consents
 come in with their dates, languages and limits, and rows without one are refused. See
 [docs/OWN_DATA.md](docs/OWN_DATA.md).
@@ -132,8 +135,15 @@ python -m consenttrace serve --public https://consent.example.org --host 0.0.0.0
 
 If a web server or tunnel in front already handles https, leave out `--host`, `--cert` and `--key`.
 Personal links and connected systems then work from anywhere. The link printed at start opens
-everything, so keep it to yourself. There is no login with a name and password, and no outside
+everything, so keep it to yourself. Give colleagues their own link under Duties: one
+job helps people, the other checks the evidence. There is no login with a name and password, and no outside
 security review, so do not put real people's data on the internet with it yet.
+
+## Ask the model
+
+The overview has "Ask the model". The answer is signed and names the release behind it, so an auditor can
+trace it to the consents. While every part is paused by a withdrawal, there is no answer. An
+estimate is not a decision, and noise makes it rough.
 
 ## Your other software
 
@@ -175,7 +185,8 @@ Software alone cannot close these:
 
 And these are limits of this version:
 
-- The program shows reminders and breach notices on the person's page. It does not send SMS or email.
+- The program holds no phone numbers, so it sends no SMS or email. It tells
+  [your own system](docs/CONNECT.md) when to send one.
 - A personal link works like a key: whoever has it can open that page. Send it safely, or make a new
   one, which stops the old one. A public service would add a login.
 - Timed duties run only while the program is running. They catch up when it starts again.
