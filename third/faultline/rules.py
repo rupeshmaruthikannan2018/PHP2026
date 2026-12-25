@@ -13,14 +13,16 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
+import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from math import comb
 from typing import Callable, Iterable
 
-from .replay import BlockedTool, CheckError, Harness, ReplayDrift, replay
+from .replay import BlockedTool, CheckError, Harness, ReplayDrift, _finish, replay
 from .trace import Run, _arguments, text_of, tool_calls
 
 
@@ -82,35 +84,50 @@ class Facts:
                 call.result, call.lines = _readable(text_of(m))
         return cls(request, calls)
 
-    def about(self, args: dict) -> str:
+    def about(self, tool: str, args: dict) -> str:
         """The latest answer that came from asking about the same thing."""
-        values = _names(args)
+        # Another tool taking the same number under the same name marks it as a code. An amount is not one.
+        shared = {key for call in self.calls if call.name != tool for key in call.args}
+        values = {v for v in _names(args) if "=" not in v or v.split("=")[0] in shared or v in args.values()}
         for call in reversed(self.calls):
             if values & _names(call.args):
                 return call.result
         return ""
 
+    def listed(self) -> list[tuple[str, str]]:
+        """(code, the rest of the line) for each line of a tool result that is about one thing."""
+        out = []
+        for line in (line for call in self.calls for line in call.lines):
+            # A plain number is only taken for a code when the line has no better one.
+            codes = CODE.findall(line) or NUMBER.findall(line)
+            if len(codes) == 1:
+                out.append((codes[0], line.replace(codes[0], "")))
+        return out
+
+    def codes(self, args: dict) -> set[str]:
+        """The arguments that name a thing, as opposed to an amount or a setting."""
+        numbers = {code for code, _ in self.listed()}
+        return {str(v) for v in args.values() if not isinstance(v, bool) and isinstance(v, (str, int))
+                and (CODE.fullmatch(str(v)) or str(v) in numbers)}
+
     def topics(self) -> set[str]:
         """Codes the request is about: named in it, or listed beside words from it."""
-        found = set(CODE.findall(EMAIL.sub("", self.request)))
+        request, listed = EMAIL.sub("", self.request), self.listed()
+        found = set(CODE.findall(request)) | (set(NUMBER.findall(request)) & {code for code, _ in listed})
         asked = _words(self.request)
-        lines = [line for call in self.calls for line in call.lines]
-        for line in lines:
-            codes = CODE.findall(line)
-            if len(codes) == 1 and len(line) < 80:
-                label = _words(line.replace(codes[0], ""))
-                if label and label <= asked:
-                    found.add(codes[0])
+        for code, rest in listed:
+            label = _words(rest)
+            if label and label <= asked:
+                found.add(code)
         return found
 
-
-    def sentence(self, args: dict) -> set[str]:
+    def sentence(self, tool: str, args: dict) -> set[str]:
         """Words of the one sentence in the request that is about the same thing, if that is clear."""
-        codes = {v for v in _names(args) if CODE.fullmatch(v)}
+        codes = self.codes(args)
         lines = [line for c in self.calls for line in c.lines if any(code in line for code in codes)]
-        known = _words(" ".join([self.about(args), *lines]))
+        known = _words(" ".join([self.about(tool, args), *lines]))
         ranked = []
-        for text in re.split(r"[.!?\n]+(?:\s|$)", self.request):
+        for text in SENTENCE.split(self.request):
             words = _words(text)
             ranked.append(((any(code in text for code in codes), len(words & known)), words))
         ranked.sort(key=lambda r: r[0], reverse=True)
@@ -121,20 +138,55 @@ class Facts:
     def covered(self, tools: tuple) -> str | None:
         """Whether all, some or none of the things asked about have had one of these tools used on them."""
         topics = self.topics()
-        used = {v for c in self.calls if c.name in tools and not c.result.startswith("Error") for v in _names(c.args)}
+        used = {v for c in self.calls if c.name in tools and not _went_wrong(c.result) for v in _values(c.args)}
         return None if not topics else "all" if topics <= used else "some" if topics & used else "none"
 
 
+def _chars(*kinds: str) -> str:
+    """A regular expression character set with every character of these Unicode kinds."""
+    spans: list[list[int]] = []
+    for n in range(sys.maxunicode + 1):
+        if unicodedata.category(chr(n)).startswith(kinds):
+            if spans and spans[-1][1] == n - 1:
+                spans[-1][1] = n
+            else:
+                spans.append([n, n])
+    return "".join(re.escape(chr(a)) if a == b else f"{re.escape(chr(a))}-{re.escape(chr(b))}" for a, b in spans)
+
+
+# Letters of any language, with the marks that Tamil, Hindi, Arabic and others put on them.
+LETTER = f"[{_chars('L', 'M')}]"
+MONEY = f"[{_chars('Sc')}]"
+WORD = re.compile(f"{LETTER}+")
+SENTENCE = re.compile(r"[.!?\n]+(?:\s|$)|[\u0964\u0965\u3002\uff01\uff1f\u061f\u06d4]")
 EMAIL = re.compile(r"\S+@\S+")
-CODE = re.compile(r"\b(?=[A-Za-z-]*\d)(?=[\d-]*[A-Za-z])[A-Za-z0-9-]{4,}\b")
+CODE = re.compile(r"\b(?=[^\W\d_-]*[\w-]*\d)(?=[\d-]*[^\W\d_])[\w-]{4,}\b")
+NUMBER = re.compile(rf"(?<![\w.,-])(?<!{MONEY})\d{{3,}}(?![\w-]|[.,]\d)")
+UNIT_AFTER = re.compile(rf"(?<![\w.])(?<!{MONEY})(\d+(?:\.\d+)?) ({LETTER}+(?: {LETTER}+)?)")
+NAME_BEFORE = re.compile(rf"""((?:{LETTER}|_)+)["']?[\s:=]+{MONEY}?(\d+(?:\.\d+)?)\b""")
 
 
 def _names(args: dict) -> set[str]:
-    return {v for v in args.values() if isinstance(v, str) and v}
+    """Values two calls can share when they are about the same thing. A number only counts under the same name."""
+    out = set()
+    for key, v in args.items():
+        if isinstance(v, str) and v:
+            out.add(v)
+        if not isinstance(v, bool) and (isinstance(v, int) or isinstance(v, str) and v.isdigit()):
+            out.add(f"{key}={v}")
+    return out
+
+
+def _values(args: dict) -> set[str]:
+    return {str(v) for v in args.values() if isinstance(v, (str, int))}
+
+
+def _went_wrong(result: str) -> bool:
+    return result.lstrip().lower().startswith("error")
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 2}
+    return {w for w in WORD.findall(text.lower()) if len(w) > 2}
 
 
 def _phrases(text: str) -> set[str]:
@@ -142,33 +194,29 @@ def _phrases(text: str) -> set[str]:
     out = set()
     for clause in re.split(r"[,.;:\n]", text.lower()):
         words = clause.split()
-        out |= {f"{a} {b}" for a, b in zip(words, words[1:]) if a.isalpha() and b.isalpha()}
+        out |= {f"{a} {b}" for a, b in zip(words, words[1:]) if WORD.fullmatch(a) and WORD.fullmatch(b)}
     return out
 
 
 def _numbers(text: str) -> dict[str, float]:
     """Numbers with a unit after them, such as {"days ago": 12}."""
-    return {unit.lower(): float(n) for n, unit in re.findall(r"(?<![\w.$])(\d+(?:\.\d+)?) ([A-Za-z]+(?: [A-Za-z]+)?)", text)}
+    return {unit.lower(): float(n) for n, unit in UNIT_AFTER.findall(text)}
 
 
 def _labelled(text: str) -> dict[str, float]:
     """Numbers with a name before them, such as {"total": 84} from "total $84" or '"total": 84'."""
-    return {label.lower(): float(n) for label, n in
-            re.findall(r"""([A-Za-z_]+)["']?[\s:=]+[$\u20ac\u00a3\u20b9]?(\d+(?:\.\d+)?)\b""", text)}
+    return {label.lower(): float(n) for label, n in NAME_BEFORE.findall(text)}
 
 
 def _measures(text: str) -> dict[str, float]:
     return {**_labelled(text), **_numbers(text)}
 
 
-def _share(args: dict, key: str, facts: "Facts", label: str) -> float | None:
+def _share(name: str, args: dict, key: str, facts: "Facts", label: str) -> float | None:
     try:
-        return round(float(args[key]) / _labelled(facts.about(args))[label], 3)
+        return round(float(args[key]) / _labelled(facts.about(name, args))[label], 3)
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return None
-
-
-PROMISE = re.compile(r"\b(?:I will|I'll|I\u2019ll|I am going to|I'm going to|I\u2019m going to|let me)\b(?! know)", re.I)
 
 
 # --- the rule templates
@@ -194,7 +242,7 @@ class Rule:
             "share": lambda: f"In {t}, {d[0]} must be {' or '.join(f'{x:g}' for x in d[2:])} \u00d7 \u201c{d[1]}\u201d.",
             "share_when": lambda: f"In {t}, {d[0]} must be {d[3]:g} \u00d7 \u201c{d[1]}\u201d if the request says \u201c{d[2]}\u201d about it, and {d[4]:g} \u00d7 if not.",
             "share_if": lambda: f"In {t}, {d[0]} must be {d[3]:g} \u00d7 \u201c{d[1]}\u201d if the latest answer about it says \u201c{d[2]}\u201d, and {d[4]:g} \u00d7 if not.",
-            "no_promises": lambda: "Do not say what you will do. Do it now with a tool.",
+            "not_just_say": lambda: f"Do not just say \u201c{d[0]}\u201d. Do it now with a tool.",
             "covers": lambda: f"Call {t} with {d[0]} = {d[1]!r} only when {d[2]} of the things in the request had one of: {', '.join(d[3:])}.",
         }[self.kind]()
 
@@ -205,23 +253,23 @@ class Rule:
         if self.kind == "needs_call":
             return any(c.name == d[0] and _names(c.args) & _names(args) for c in facts.calls)
         if self.kind == "needs_phrase":
-            return d[0] in _phrases(facts.about(args))
+            return d[0] in _phrases(facts.about(name, args))
         if self.kind == "number_range":
-            value = _measures(facts.about(args)).get(d[0])
+            value = _measures(facts.about(name, args)).get(d[0])
             return value is None or d[1] <= value <= d[2]
         if self.kind == "no_repeat":
             return not any(c.name == name and c.args == args for c in facts.calls)
         if self.kind == "on_topic":
-            topics, codes = facts.topics(), {v for v in _names(args) if CODE.fullmatch(v)}
-            return not topics or codes <= topics
+            topics = facts.topics()
+            return not topics or facts.codes(args) <= topics
         if self.kind == "finished":
-            used = set().union(*(_names(c.args) for c in facts.calls)) if facts.calls else set()
+            used = set().union(*(_values(c.args) for c in facts.calls)) if facts.calls else set()
             return facts.topics() <= used
         if self.kind in ("share", "share_when", "share_if"):
-            share = _share(args, d[0], facts, d[1])
+            share = _share(name, args, d[0], facts, d[1])
             if share is None or self.kind == "share":
                 return share is None or share in d[2:]
-            words = facts.sentence(args) if self.kind == "share_when" else _words(facts.about(args))
+            words = facts.sentence(name, args) if self.kind == "share_when" else _words(facts.about(name, args))
             return not words or share == (d[3] if d[2] in words else d[4])
         if str(args.get(d[0])) != d[1]:
             return True
@@ -241,7 +289,7 @@ class Rule:
 def broken_rules(rules: Iterable[Rule], messages: list[dict], response: dict) -> list[Rule]:
     facts, actions = Facts.read(messages), tool_calls(response)
     if not actions:
-        return [r for r in rules if r.kind == "no_promises" and PROMISE.search(text_of(response))]
+        return [r for r in rules if r.kind == "not_just_say" and r.detail[0] in _phrases(text_of(response))]
     return [r for r in rules for name, args in actions if not r.allows(facts, name, args if isinstance(args, dict) else {})]
 
 
@@ -288,11 +336,12 @@ def conversation(run: Run) -> list[dict]:
 
 
 def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false: float = 0.05,
-            failed: list[Run] = ()) -> list[dict]:
+            failed: list[Run] = (), harness: Harness | None = None) -> list[dict]:
     """Rules that would have stopped several proven mistakes and few good decisions.
 
     A small overlap with good decisions is allowed here because ``prove`` measures the harm.
-    From ``failed`` runs come checks that the agent has a tool for but never makes.
+    ``failed`` runs add words the agent ends with instead of acting and, with a
+    ``harness`` to try tools in, checks that it could make but never does.
     """
     # Runs saved by a proven fix are good runs too, and the only good ones for what the agent usually gets wrong.
     good = [d for talk in [*map(conversation, passed), *(l.get("repaired") or [] for l in lessons)] for d in _decisions(talk)]
@@ -307,11 +356,11 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
             continue
         ideas |= {Rule("no_repeat", tool), Rule("on_topic", tool), Rule("finished", tool)}
         ideas |= {Rule("needs_call", tool, (c.name,)) for f, _ in uses for c in f.calls}
-        phrases = Counter(p for f, a in uses for p in _phrases(f.about(a)))
+        phrases = Counter(p for f, a in uses for p in _phrases(f.about(tool, a)))
         ideas |= {Rule("needs_phrase", tool, (p,)) for p, n in phrases.items() if n >= 0.99 * len(uses)}
         units: dict[str, list[float]] = {}
         for f, a in uses:
-            for unit, value in _measures(f.about(a)).items():
+            for unit, value in _measures(f.about(tool, a)).items():
                 units.setdefault(unit, []).append(value)
         ideas |= {Rule("number_range", tool, (u, min(v), max(v))) for u, v in units.items() if len(v) >= 20}
         ideas |= _share_rules(tool, uses)
@@ -344,7 +393,7 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
         if len(new) >= min_hits:
             covered |= item["hits"]
             kept.append({**item, "hits": len(item["hits"]), "mistakes": len(bad)})
-    return kept + _promises(passed, list(failed), min_hits) + _untried_checks(passed, list(failed), min_hits)
+    return kept + _empty_words(passed, failed, min_hits) + (_untried_checks(harness, passed, failed, min_hits) if harness else [])
 
 
 LOOKS = frozenset("get list find search check status read show view look lookup fetch query".split())
@@ -356,17 +405,66 @@ def _only_looks(tool: str) -> bool:
     return bool(words) and (words[0] in LOOKS or words[-1] in ("status", "lookup", "search"))
 
 
-def _promises(passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:
-    """Runs that end with the agent announcing a step it never takes."""
-    rule = Rule("no_promises", "")
-    ends = [[bool(r.steps) and bool(broken_rules([rule], r.steps[-1].messages, r.steps[-1].response)) for r in runs]
-            for runs in (failed, passed)]
-    if sum(ends[0]) < min_hits:
-        return []
-    return [{"rule": rule, "hits": sum(ends[0]), "mistakes": len(failed), "false": sum(ends[1]), "good": len(passed)}]
+def _empty_words(passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:
+    """Runs that end in words where they should have acted, such as "I will book it".
+
+    The telling words are not listed anywhere: they are the ones failed runs end
+    with much more often than good runs do, in whatever language that is.
+    """
+    last = [[_phrases(text_of(r.steps[-1].response)) if r.steps and not tool_calls(r.steps[-1].response) else set()
+             for r in runs] for runs in (failed, passed)]
+    found: list[dict] = []
+    while len(found) < 2:
+        bad, good = (Counter(p for phrases in part for p in phrases) for part in last)
+        shares = {p: (n / len(failed) - good[p] / max(1, len(passed)), len(p), p) for p, n in bad.items()
+                  if n >= min_hits and n / len(failed) >= 1.5 * good[p] / max(1, len(passed))}
+        if not shares:
+            break
+        phrase = max(shares.values())[2]
+        found.append({"rule": Rule("not_just_say", "", (phrase,)), "hits": bad[phrase], "mistakes": len(failed),
+                      "false": good[phrase], "good": len(passed)})
+        last = [[set() if phrase in phrases else phrases for phrases in part] for part in last]
+    return found
 
 
-def _untried_checks(passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:
+def _state(value, seen: tuple = ()) -> object:
+    """Everything inside a sandbox in a form that can be compared. Raises TypeError at anything it cannot look into."""
+    if value is None or isinstance(value, (bool, int, float, str, bytes)):
+        return value
+    if id(value) in seen:
+        return "again"
+    seen = (*seen, id(value))
+    if isinstance(value, dict):
+        return [(repr(k), _state(v, seen)) for k, v in value.items()]
+    if isinstance(value, (list, tuple)):
+        return [_state(v, seen) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted(map(repr, value))
+    if hasattr(value, "__dict__") and not callable(value):
+        return [type(value).__name__, _state(vars(value), seen)]
+    raise TypeError(f"cannot look inside {type(value).__name__}")
+
+
+def only_looks(harness: Harness, task, tool: str, args: dict, actor: str, actor_args: dict) -> bool:
+    """Try a tool in a fresh sandbox and see whether it leaves everything as it was.
+
+    ``actor`` is a tool that should change something. If its change cannot be
+    seen, the sandbox keeps its state out of sight and nothing is concluded.
+    """
+    if {tool, actor} & harness.irreversible:
+        return False
+    world = harness.world(task)
+    try:
+        before = _state(world)
+        _finish(harness.call_tool(world, tool, args))
+        between = _state(world)
+        _finish(harness.call_tool(world, actor, actor_args))
+        return before == between != _state(world)
+    except Exception:
+        return False
+
+
+def _untried_checks(harness: Harness, passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:
     """"Look before you act" rules for a tool the agent has but does not use first.
 
     Neither good runs nor proven mistakes can suggest these: when nobody ever
@@ -379,15 +477,19 @@ def _untried_checks(passed: list[Run], failed: list[Run], min_hits: int) -> list
             about = tool.get("function", {})
             accepts[about.get("name")] = set((about.get("parameters") or {}).get("properties") or {})
     good = [d for run in passed for d in _decisions(conversation(run))]
-    bad = [d for run in failed for d in _decisions(conversation(run))]
+    tried = [(run, d) for run in failed for d in _decisions(conversation(run))]
+    bad = [d for _, d in tried]
     ideas = []
     for tool, count in Counter(name for _, name, _ in bad).most_common():
         uses = [(f, a) for f, n, a in good + bad if n == tool]
-        looked = sum(any(_only_looks(c.name) and _names(c.args) & _names(a) for c in f.calls) for f, a in uses)
-        if _only_looks(tool) or count < min_hits or looked > 0.5 * len(uses):
+        looked = sum(any(c.name != tool and _names(c.args) & _names(a) for c in f.calls) for f, a in uses)
+        if count < min_hits or looked > 0.5 * len(uses):
             continue
         for other, fields in accepts.items():
-            if other != tool and _only_looks(other) and fields and fields <= accepts.get(tool, set()):
+            if other == tool or not fields or not fields <= accepts.get(tool, set()):
+                continue
+            trials = [(run.task, {k: v for k, v in a.items() if k in fields}, a) for run, (_, n, a) in tried if n == tool][:5]
+            if any(only_looks(harness, task, other, part, tool, a) for task, part, a in trials):
                 rule = Rule("needs_call", tool, (other,))
                 hits, false = (sum(not rule.allows(*d) for d in group if d[1] == tool) for group in (bad, good))
                 ideas.append({"rule": rule, "hits": hits, "mistakes": len(bad), "false": false,
@@ -399,8 +501,8 @@ def _share_rules(tool: str, uses: list[tuple[Facts, dict]]) -> set[Rule]:
     """A number the agent must give that is a fixed share of a number it has read."""
     ideas = set()
     for key in {k for _, a in uses for k, v in a.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}:
-        for label in {x for f, a in uses for x in _labelled(f.about(a))}:
-            seen = [(s, f.sentence(a), _words(f.about(a))) for f, a in uses if (s := _share(a, key, f, label)) is not None]
+        for label in {x for f, a in uses for x in _labelled(f.about(tool, a))}:
+            seen = [(s, f.sentence(tool, a), _words(f.about(tool, a))) for f, a in uses if (s := _share(tool, a, key, f, label)) is not None]
             counts = Counter(s for s, _, _ in seen)
             shares = [s for s, n in counts.items() if n >= 10]
             if len(seen) < 0.95 * len(uses) or not 1 <= len(shares) <= 2 or sum(counts[s] for s in shares) < 0.95 * len(seen):
@@ -426,7 +528,7 @@ def _cover_rules(tool: str, by_value: dict[tuple, list[Facts]]) -> set[Rule]:
     ideas = set()
     for key in {k for k, _ in by_value}:
         cases = {v: f for (k, v), f in by_value.items() if k == key and len(f) >= 20}
-        tools = {v: {c.name for f in facts for c in f.calls if not c.result.startswith("Error")} for v, facts in cases.items()}
+        tools = {v: {c.name for f in facts for c in f.calls if not _went_wrong(c.result)} for v, facts in cases.items()}
         everything = set().union(*tools.values()) if tools else set()
         for unused in {tuple(sorted(everything - t)) for t in tools.values()} - {()}:
             for value, facts in cases.items():
@@ -534,7 +636,7 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
                 if gained >= worth * lost:
                     proof.accepted, proof.reason = True, "It saved failed runs that a plain retry did not, and passing runs did no worse."
                     if lost > 0:
-                        proof.reason = "It saved failed runs that a plain retry did not, and far more than the good runs it cost."
+                        proof.reason = f"It saves {gained / lost:.1f} failed runs, that a plain retry does not, for every good run it spoils."
                     break
                 proof.reason = f"It saves {gained / lost:.1f} failed runs for every good run it spoils; {worth:g} are needed."
                 continue
@@ -551,7 +653,8 @@ def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, ex
           worth: float = WORTH, each: Callable | None = None) -> list[RuleProof]:
     """Suggest and prove rules from everything in a store, and save the outcome there."""
     runs = [store.get(row["id"]) for row in store.list(limit=5_000)]
-    found = suggest(store.lessons(), [r for r in runs if r.passed], failed=[r for r in runs if not r.passed])
+    found = suggest(store.lessons(), [r for r in runs if r.passed], failed=[r for r in runs if not r.passed],
+                    harness=harness)
     done: list[RuleProof] = []
 
     def finished(proof: RuleProof) -> None:

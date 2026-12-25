@@ -150,7 +150,8 @@ def cmd_diagnose(args, model, store):
 def cmd_rules(args, model, store):
     everything = [store.get(r["id"]) for r in store.list(limit=10_000)]
     started = time.time()
-    found = suggest(store.lessons(), [r for r in everything if r.passed], failed=[r for r in everything if not r.passed])
+    found = suggest(store.lessons(), [r for r in everything if r.passed], failed=[r for r in everything if not r.passed],
+                    harness=harness)
     proofs = prove(harness, model, found, everything, workers=48)
     return {"seconds": time.time() - started, "proofs": [p.to_dict() for p in proofs]}
 

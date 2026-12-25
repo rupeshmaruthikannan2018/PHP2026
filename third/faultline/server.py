@@ -46,7 +46,8 @@ def run_view(store: Store, run_id: str) -> dict | None:
 def title(row: dict) -> str:
     task = row["task"]
     if isinstance(task, dict):
-        task = next((task[k] for k in ("ticket", "question", "prompt", "input", "title", "id") if k in task), json.dumps(task))
+        # The longest text in a task is nearly always the request itself.
+        task = max((v for v in task.values() if isinstance(v, str)), key=len, default=json.dumps(task, ensure_ascii=False))
     return str(task)[:160]
 
 

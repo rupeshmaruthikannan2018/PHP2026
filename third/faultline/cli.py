@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import importers, lessons as lessons_mod, rules as rules_mod
+from .check import check_setup, compare
 from .diagnose import EXPLAIN, Settings, diagnose, model_helper
 from .model import ModelError, OpenAIModel
 from .replay import CheckError, record
@@ -68,6 +69,40 @@ def load_tasks(args) -> list:
         return [json.loads(line) for line in Path(args.tasks).read_text(encoding="utf-8").splitlines() if line.strip()][:args.count]
     make = load_object(args.tasks)
     return [make(i) for i in range(args.start, args.start + args.count)]
+
+
+def cmd_check(args) -> int:
+    result = check_setup(load_object(args.harness), load_tasks(args), make_model(args))
+    for text in result.problems:
+        print(f"PROBLEM  {text}")
+    for text in result.notes:
+        print(f"note     {text}")
+    if result.ready:
+        print(f"Ready. {sum(r.passed for r in result.runs)} of {len(result.runs)} runs passed, and all of them can be repeated exactly.")
+        tokens = f" and {result.tokens_per_failure:,} written tokens" if result.tokens_per_failure else ""
+        print(f"Finding the cause of one failure will take roughly {result.calls_per_failure} model calls{tokens}.")
+    return 0 if result.ready else 1
+
+
+def cmd_compare(args) -> int:
+    if not (args.to_harness or args.to_model or args.to_url or args.to_rules or args.to_param or args.to_temperature is not None):
+        raise SystemExit("say what is new with --to-harness, --to-model, --to-url, --to-rules, --to-param or --to-temperature")
+    new = argparse.Namespace(**{**vars(args), "model": args.to_model or args.model, "url": args.to_url or args.url,
+                                "param": (args.param or []) + (args.to_param or []),
+                                "temperature": args.temperature if args.to_temperature is None else args.to_temperature})
+    before = load_object(args.harness), with_rules(make_model(args), args.rules)
+    after = load_object(args.to_harness or args.harness), with_rules(make_model(new), args.to_rules or args.rules)
+    tasks = load_tasks(args)
+    result = compare(before, after, tasks, args.workers, args.seed)
+    Store(args.db).add(*result.before, *result.after)
+    for name, runs in (("before", result.before), ("after", result.after)):
+        low, high = result.interval(runs)
+        print(f"{name:7}{sum(r.passed for r in runs)} of {len(runs)} passed (likely between {low:.0%} and {high:.0%})")
+    print(f"{len(result.better)} tasks newly pass, {len(result.worse)} newly fail, p = {result.p_value:.2g}")
+    for i in result.worse:
+        print(f"  newly fails: task {i + 1}, run {result.after[i].id}  {result.after[i].reason}")
+    print(result.verdict)
+    return 1 if len(result.worse) > len(result.better) and result.p_value <= 0.05 else 0
 
 
 def cmd_record(args) -> int:
@@ -240,10 +275,27 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--helper", help="stronger model asked for a better decision when the agent finds none")
         p.add_argument("--helper-url")
 
+    def add_tasks(p, count):
+        p.add_argument("--tasks", required=True, help="JSON Lines file, or module:function called with a number")
+        p.add_argument("--count", type=int, default=count)
+        p.add_argument("--start", type=int, default=0)
+
+    p = add("check", cmd_check, "see whether your agent can be replayed, and what a diagnosis will cost", model=True)
+    add_tasks(p, 5)
+
+    p = add("compare", cmd_compare, "run two versions of an agent on the same tasks and tell whether the change helped", model=True)
+    add_tasks(p, 50)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--rules", help="rules used by both versions, unless --to-rules is given")
+    p.add_argument("--to-harness", help="the new agent")
+    p.add_argument("--to-model")
+    p.add_argument("--to-url")
+    p.add_argument("--to-rules")
+    p.add_argument("--to-temperature", type=float)
+    p.add_argument("--to-param", action="append", metavar="NAME=VALUE")
+
     p = add("record", cmd_record, "run the agent on tasks and save every run", model=True)
-    p.add_argument("--tasks", required=True, help="JSON Lines file, or module:function called with a number")
-    p.add_argument("--count", type=int, default=20)
-    p.add_argument("--start", type=int, default=0)
+    add_tasks(p, 20)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--rules", help="run with these rules switched on (a file from `faultline rules --out`)")
 

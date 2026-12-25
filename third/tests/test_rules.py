@@ -1,6 +1,7 @@
 import json
 import random
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -8,8 +9,8 @@ import pytest
 from bench.expert import Expert
 from examples import room_desk
 from examples.shop_desk import harness, make_task
-from faultline import Guarded, Rule, Store, record
-from faultline.rules import _only_looks, Facts, broken_rules, conversation, learn, pattern_of, prove, sign_test, suggest
+from faultline import Guarded, Harness, Rule, Store, record
+from faultline.rules import only_looks, Facts, broken_rules, conversation, learn, pattern_of, prove, sign_test, suggest
 
 
 def call(name, **args):
@@ -256,27 +257,100 @@ def test_the_note_about_a_broken_rule_stays_out_of_the_run():
     assert guarded.blocked and "Before book_room" not in json.dumps([s.messages for s in run.steps])
 
 
-@pytest.mark.parametrize("name,looks", [("get_order", True), ("room_status", True), ("getOrder", True), ("statusCheck", True),
-                                        ("checkout", False), ("deleteList", False), ("cancel_order", False)])
-def test_only_harmless_tools_are_suggested_as_a_check(name, looks):
-    assert _only_looks(name) == looks
+class Shelf:
+    """Tool names here say nothing; only trying them tells which one is harmless."""
+    def __init__(self, task):
+        self.items = {"a1b2": 3}
+
+    def call(self, name, args):
+        if name == "xx":
+            return str(self.items[args["id"]])
+        if name == "get_and_drop":
+            return str(self.items.pop(args["id"]))
+        self.items[args["id"]] -= 1
+        return "ok"
 
 
-@pytest.mark.parametrize("text,promise", [("Violet is free. I will book it.", True), ("I'll check that now.", True), ("Let me look.", True),
-                                          ("Booked Violet at 9:00.", False), ("Let me know if you need more.", False), ("", False)])
-def test_a_promise_is_told_apart_from_a_report(text, promise):
-    assert bool(broken_rules([Rule("no_promises", "")], LISTED, {"role": "assistant", "content": text})) == promise
+def test_harmless_tools_are_found_by_trying_them_not_by_name():
+    shelf = Harness(Shelf, None, Shelf.call, None)
+    trial = {"id": "a1b2"}
+    assert only_looks(shelf, None, "xx", trial, "take", trial)
+    assert not only_looks(shelf, None, "get_and_drop", trial, "take", trial)
+    assert not only_looks(replace(shelf, irreversible=frozenset({"take"})), None, "xx", trial, "take", trial)
+
+    class Hidden(Shelf):  # state that cannot be compared: nothing may be concluded
+        def __init__(self, task):
+            super().__init__(task)
+            self.door = open
+    assert not only_looks(replace(shelf, world=Hidden), None, "xx", trial, "take", trial)
+
+    outside = {"n": 0}
+    blind = replace(shelf, world=lambda task: object.__new__(Shelf),
+                    call_tool=lambda *_: outside.update(n=outside["n"] + 1) or "ok")  # changes something out of sight
+    assert not only_looks(blind, None, "xx", trial, "take", trial)
+
+
+TAMIL = {"desk lamp": "\u0bae\u0bc7\u0b9a\u0bc8 \u0bb5\u0bbf\u0bb3\u0b95\u0bcd\u0b95\u0bc1", "opened": "\u0ba4\u0bbf\u0bb1\u0ba8\u0bcd\u0ba4\u0bc7\u0ba9\u0bcd", "unopened": "\u0baa\u0bc1\u0ba4\u0bbf\u0baf\u0ba4\u0bc1",
+         "days ago": "\u0ba8\u0bbe\u0b9f\u0bcd\u0b95\u0bb3\u0bcd \u0bae\u0bc1\u0ba9\u0bcd\u0baa\u0bc1", "total": "\u0bae\u0bca\u0ba4\u0bcd\u0ba4\u0bae\u0bcd", "delivered": "\u0bb5\u0ba8\u0bcd\u0ba4\u0ba4\u0bc1", "status": "\u0ba8\u0bbf\u0bb2\u0bc8"}
+
+
+def in_other_clothes(messages, tamil, numeric):
+    """The same conversation with plain numbers as order codes, or with its key words in Tamil."""
+    text = json.dumps(messages, ensure_ascii=False)
+    if numeric:
+        text = re.sub(r"A(\d{4})\b", r"\1", text)
+        text = re.sub(r'\\"order_id\\": \\"(\d{4})\\"', r'\\"order_id\\": \1', text)  # a number, not text
+    for word in sorted(TAMIL, key=len, reverse=True) if tamil else ():
+        text = re.sub(rf"\b{word}\b", TAMIL[word], text)
+    return json.loads(text)
+
+
+@pytest.mark.parametrize("tamil,numeric", [(False, False), (False, True), (True, False), (True, True)])
+def test_the_same_policy_is_found_in_any_language_and_with_any_codes(tamil, numeric):
+    runs, lessons = [], []
+    for task in map(make_task, range(300)):
+        run = record(harness, task, Expert(task))
+        for step in run.steps:
+            *step.messages, step.response = in_other_clothes([*step.messages, step.response], tamil, numeric)
+        runs.append(run)
+        for i, step in enumerate(run.steps):
+            made = step.response["tool_calls"][0]["function"]
+            args, prefix = json.loads(made["arguments"]), {"steps": [{"messages": s.messages} for s in run.steps]}
+            if made["name"] == "refund_order":
+                total = task["orders"][next(o for o in task["orders"] if str(args["order_id"]) in o)]["total"]
+                swapped = total if args["amount"] < total else total / 2
+                lessons.append({"step": i, "prefix": prefix, "bad": call("refund_order", **{**args, "amount": swapped})})
+            if made["name"] == "close_ticket" and args["outcome"] != "done":
+                lessons.append({"step": i, "prefix": prefix, "bad": call("close_ticket", outcome="done")})
+            if made["name"] == "get_order" and i:
+                idle = [o for o, order in task["orders"].items() if order["item"] not in task["ticket"]]
+                for other in idle[:1]:
+                    lessons.append({"step": i, "prefix": prefix,
+                                    "bad": call("get_order", order_id=int(other[1:]) if numeric else other)})
+    kinds = {r["rule"].kind: r["rule"] for r in suggest(lessons, runs)}
+    assert set(kinds["share_when"].detail[3:]) == {0.5, 1.0}, kinds
+    assert kinds["covers"].detail[:3] == ("outcome", "done", "all")
+    assert "on_topic" in kinds
+
+
+def test_empty_words_are_blocked_and_reports_are_not():
+    rule = Rule("not_just_say", "", ("will book",))
+    say = lambda text: broken_rules([rule], LISTED, {"role": "assistant", "content": text})
+    assert say("Violet is free. I will book it.") and not say("Booked Violet at 9:00.") and not say("")
+    assert not broken_rules([rule], LISTED, call("look", id="A100"))
 
 
 def test_an_agent_that_only_promises_is_made_to_act(tmp_path):
     class Promiser(Hurried):
         def __call__(self, messages, **options):
             acted = any(m["role"] == "tool" and m["content"].startswith("Booked") for m in messages)
-            if "Do it now" in messages[-1]["content"] or acted:
-                return super().__call__([m for m in messages if m is not messages[-1] or acted], **options)
+            if "Do it now" in messages[-1]["content"] or acted or options["seed"] // 1000 % 3 == 0:
+                return super().__call__([m for m in messages if "Do it now" not in m["content"]], **options)
             return {"role": "assistant", "content": "I will book the room for you."}
 
     store = Store(tmp_path / "rooms.db")
-    store.add(*(record(room_desk.harness, room_desk.make_task(i), Promiser(), seed=i) for i in range(60)))
+    tasks = [task for task in map(room_desk.make_task, range(150)) if task["want"]][:60]
+    store.add(*(record(room_desk.harness, task, Promiser(), seed=i) for i, task in enumerate(tasks)))
     proofs = {p.rule.kind: p for p in learn(room_desk.harness, Promiser(), store, explain=True)}
-    assert proofs["no_promises"].hits >= 30 and proofs["no_promises"].fixed_on > 0 == proofs["no_promises"].fixed_off
+    proof = proofs["not_just_say"]
+    assert proof.hits >= 30 and proof.accepted
