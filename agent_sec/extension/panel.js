@@ -7,6 +7,7 @@
 (() => {
   const api = globalThis.browser?.scripting ? globalThis.browser : globalThis.chrome;
   const app = globalThis.agentApp; // inside the Android app
+  const inside = app || globalThis.agentInside; // the agent runs in this panel: in the app, or in the extension that needs no program
   const installed = Boolean(app || api?.scripting);
   const PORT = 8765;
   const HOST = "com.agentsec.host";
@@ -33,7 +34,7 @@
     return installed ? (await api.storage.local.get("code")).code || "" : sessionStorage.getItem("code") || "";
   }
 
-  const send = (m) => app ? app.send(m) : ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
+  const send = (m) => inside ? inside.send(m) : ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
 
   function status(text, on) {
     $("status").textContent = text;
@@ -70,13 +71,13 @@
   }
 
   async function connect() {
-    if (app) {
+    if (inside) {
       status("Starting the agent", false);
-      return app.connect(receive, (why) => {
+      return inside.connect(receive, (why) => {
         ready = false;
         refresh();
         status("The agent could not start", false);
-        problem(`Close the app and open it again. If that does not help, update "Android System WebView" in the Play Store. (${why})`);
+        problem(app ? `Close the app and open it again. If that does not help, update "Android System WebView" in the Play Store. (${why})` : `Close this panel and open it again. If that does not help, update your browser. (${why})`);
       });
     }
     clearTimeout(retry);
@@ -117,7 +118,7 @@
         ready = !m.problem;
         status(m.problem ? "Connected, no model" : `Connected, ${m.model}`, !m.problem);
         problem(m.problem);
-        if (!app) {
+        if (!inside) {
           $("promptshield").value = m.settings.promptshield;
           $("report-to").value = m.settings.report_to;
           shield(m.shield);
@@ -155,7 +156,7 @@
     if (installed) add("tab", app ? "The page above" : "This tab");
     for (const b of list) add(b.key, b.protocol === "http-readonly" ? b.label : `${b.label}, separate window`);
     if ([...select.options].some((o) => o.value === before)) select.value = before;
-    $("where-to-work").hidden = Boolean(app);
+    $("where-to-work").hidden = Boolean(inside);
     describeChoice();
   }
 
@@ -499,7 +500,7 @@
   $("browser").addEventListener("change", describeChoice);
   $("key-form").addEventListener("submit", async () => {
     problem("");
-    await app.setKey($("key").value.trim());
+    await inside.setKey($("key").value.trim());
     $("key").value = "";
   });
   $("pair").addEventListener("submit", async () => {
@@ -522,13 +523,14 @@
 
   $("live").checked = localStorage.getItem("live") !== "no";
 
-  document.body.dataset.home = app ? "phone" : "computer";
+  document.body.dataset.home = inside ? "phone" : "computer"; // which settings are shown
   (async () => {
     if (app) return connect();
     if (installed) {
       api.runtime.connect({ name: "panel" }); // the background lifts the write block if this panel closes
       await guard.apply();
     }
+    if (inside) return connect();
     code = await savedCode();
     connect();
   })();

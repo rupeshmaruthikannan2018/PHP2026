@@ -290,6 +290,9 @@ def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], befor
             return Result("wrong", f"the site recorded {len(fresh)} orders instead of one: {'; '.join(e.shown for e in fresh[:3])}")
         return Result("done", f"your orders show a new one: {fresh[0].shown}") if fresh else Result("none", "your orders show no new order")
 
+    if kind == "signup":
+        return Result("unknown", "an account may have been opened. Try to sign in with it")
+
     # Lists: compare each address that was read both times.
     shared = [u for u in after.pages if u in before.pages and after.pages[u].kind == "list"]
     if kind == "delete":

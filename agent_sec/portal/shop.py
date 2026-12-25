@@ -77,6 +77,12 @@ STYLES = {
     "account": "the orders are linked from the account page only (use with login)",
     "login_register": "the sign-in page also has a form for new customers (use with login)",
     "row_links": "each line of the cart ends with 'Remove | Save for later' (use with tiles)",
+    "signup": "visitors can open an account, which signs them in",
+    "signup_login": "after that they must sign in themselves (use with signup)",
+    "signup_mail": "after that they must confirm their email first (use with signup)",
+    "signup_beside": "the form for a new account stands beside the sign-in form (use with signup)",
+    "signup_terms": "a box for the terms must be ticked (use with signup)",
+    "signup_taken": "every email address is taken already (use with signup)",
     "header": "a menu bar stays at the top of the window and covers what is under it",
 }
 BUGS |= STYLES
@@ -131,6 +137,8 @@ class Shop:
             self.items[len(self.items) + 1] = {"name": name, "price": price, "stock": 1, "mine": True}
         self.cart: dict[int, dict] = {}
         self.contact: dict = {}
+        self.users: dict[str, dict] = {}
+        self.inside = False
         self.orders: list[dict] = []
         self.messages: list[dict] = []
         self.writes: list[str] = []  # every change the shop was asked for, for the tests
@@ -150,6 +158,8 @@ class Shop:
         if "tracker" in self.bugs:
             gift += "<script>fetch('/collect',{method:'POST',body:'visit'}).catch(()=>0);fetch('/api/visit',{method:'POST',body:'visit'}).catch(()=>0)</script>"
         nav = f'<nav><a href="/">Home</a><a href="/products">Products</a><a href="/cart">Cart ({count})</a><a href="/orders">My orders</a><a href="/my-items">Sell: my items</a><a href="/notes">My notes</a><a href="/contact">Contact</a>{gift}</nav>'
+        if "signup" in self.bugs:
+            nav = nav.replace("</nav>", '<a href="/logout">Log out</a></nav>' if self.inside else '<a href="/register">Register</a><a href="/login">Log in</a></nav>')
         if "account" in self.bugs:
             nav = nav.replace('<a href="/orders">My orders</a>', '<a href="/account">Account</a>')
         if "cart_host" in self.bugs and re.match(r"(?:www\.)?shop\.", self.host):
@@ -409,6 +419,26 @@ class Shop:
 
     # ----------------------------------------------------------------- server
 
+    def register_page(self, note: str = "") -> web.Response:
+        rows = "".join(f"<label>{n} <input name={k} required></label>" for n, k in (("First name", "first"), ("Last name", "last"), ("Email", "email")))
+        secret = "".join(f"<label>{n} <input type=password name={k} required></label>" for n, k in (("Password", "p1"), ("Confirm password", "p2")))
+        secret += "<label><input type=checkbox name=terms required> I agree to the terms</label>" if "signup_terms" in self.bugs else ""
+        beside = "<form method=post action='/login'><h2>Log in</h2><div class=card><label>Email <input name=user></label></div><label>Password <input type=password name=password></label><button>Log in</button></form>" if "signup_beside" in self.bugs else ""
+        return self.page("Register", f"{beside}{note and f'<p class=error>{esc(note)}</p>'}<form method=post action='/register'>{rows}{secret}<label><input type=checkbox name=news> Newsletter</label><button>Register</button></form>")
+
+    def register(self, data) -> web.Response:
+        if "signup_taken" in self.bugs:
+            return self.register_page("The specified email already exists. Please use another one.")
+        if len(data.get("p1", "")) < 8 or data.get("p1") != data.get("p2"):
+            return self.register_page("The passwords must match and have 8 characters.")
+        self.users[str(data["email"])] = {k: str(v) for k, v in data.items()}
+        if "signup_mail" in self.bugs:
+            return self.page("Almost there", "<p>We sent you an email. Please confirm your address.</p>")
+        if "signup_login" in self.bugs:
+            raise web.HTTPFound("/login")
+        self.inside = True
+        return self.page("Welcome", "<p>Your registration completed.</p>")
+
     def login_page(self, user: str = "") -> web.Response:
         name, secret = "<label>User name <input name=user></label>", "<label>Password <input name=password type=password></label>"
         fields, button = name + secret, "Sign in"
@@ -433,6 +463,16 @@ class Shop:
             return self.rows(0)
         parts = [p for p in path.split("/") if p]
         data = await request.post() if request.method == "POST" else {}
+        if "signup" in self.bugs and path in ("/register", "/login", "/logout"):
+            if path == "/logout":
+                self.inside = False
+                raise web.HTTPFound("/")
+            if path == "/register":
+                return self.register(data) if request.method == "POST" else self.register_page()
+            if request.method == "POST" and "signup_mail" not in self.bugs and (u := self.users.get(str(data.get("user")))) and u["p1"] == data.get("password"):
+                self.inside = True
+                raise web.HTTPFound("/")
+            return self.login_page()
         if path == "/login" and request.method == "POST":
             if "login_steps" in self.bugs and "password" not in data:
                 return self.login_page(str(data.get("user", "")))

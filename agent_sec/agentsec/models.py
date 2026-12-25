@@ -130,7 +130,7 @@ class Decision(BaseModel):
 class Task(BaseModel):
     """One part of a request for a general website, such as "add two blue mugs to my cart"."""
 
-    kind: Literal["read", "cart_add", "cart_remove", "cart_update", "create", "edit", "tick", "delete", "order", "submit"]
+    kind: Literal["read", "cart_add", "cart_remove", "cart_update", "create", "edit", "tick", "delete", "order", "submit", "signup", "signin"]
     text: str  # the user's own words for this part
     phrase: str = ""  # the words that name the item
     whole: str = ""  # the phrase before "A and B" was split into two parts

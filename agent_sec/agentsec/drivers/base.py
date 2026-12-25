@@ -454,6 +454,14 @@ class BrowserDriver(Driver):
         await self.page.click(at["x"], at["y"])
         return at["step"]
 
+    async def fill_new_password(self, vault: Vault, handle: str) -> int:
+        """Puts the password of a new account into the page's sign-up form. Returns the number of boxes. Nothing is sent."""
+        here = await self._call({"cmd": "snapshot"})
+        if not any(e["input_type"] == "password" and e["state"] == "visible" for e in here["elements"]):
+            return 0
+        _, password = vault.reveal(handle, here["origin"])
+        return self._check(await self._call({"cmd": "new_password", "origin": here["origin"], "password": password}))["boxes"]
+
     async def reauthenticate(self, vault: Vault, handle: str) -> bool:
         here = await self._call({"cmd": "snapshot"})
         if not here["login_required"]:

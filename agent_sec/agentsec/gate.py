@@ -166,7 +166,7 @@ class PolicyGate:
             reasons.append("no control was identified")
         if action == "type" and element is not None:
             if element.input_type == "password":
-                reasons.append("the agent never types into password fields")
+                reasons.append("the agent never types into password fields. A new account's password is filled in by code, so go on with the other fields")
             elif element.role != "textbox":
                 reasons.append("only text fields can be typed into")
         if action == "select" and element is not None and step.parameters.value not in element.options:

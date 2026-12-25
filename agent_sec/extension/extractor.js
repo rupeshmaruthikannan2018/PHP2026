@@ -435,6 +435,16 @@
     list.forEach((e) => {
       e.form = e.node.form ? String(forms.indexOf(e.node.form) + 1) : "";
     });
+    // "Email" in the sign-in form and "Email" in the form for new customers: the button of each form tells them apart.
+    const alike = new Map();
+    for (const e of list) {
+      const key = JSON.stringify([e.role, e.name, e.scope]);
+      if (e.form && e.state !== "hidden") alike.set(key, [...(alike.get(key) || []), e]);
+    }
+    for (const same of alike.values()) {
+      const sends = same.map((e) => list.find((b) => b.role === "button" && b.form === e.form && b.state !== "hidden")?.name);
+      if (same.length > 1 && sends.every(Boolean) && new Set(sends).size === same.length) same.forEach((e, i) => (e.scope = clean(`${e.scope} (${sends[i]})`)));
+    }
     return list;
   }
 
@@ -554,10 +564,29 @@
 
   // ------------------------------------------------------------------- sign-in
 
+  const JOIN = /^\W*(?:register|sign ?-?up|join|create (?:an? |my |your |new )*account)\b/i;
+  const ENTER = /^\W*(?:log|sign)[ -]?in\b/i;
+
+  /** Do these password boxes, all of one form, belong to a form for a new account? */
+  function signsUp(els, boxes) {
+    const labels = els.filter((e) => e.role === "button" && e.state !== "hidden" && e.node.form === boxes[0].node.form).map((e) => e.name);
+    if (labels.some((l) => ENTER.test(l))) return false;
+    const heads = [document.title, location.pathname.replace(/\W+/g, " ").trim(), ...all("h1,h2").map((h) => clean(h.textContent))];
+    return labels.some((l) => JOIN.test(l)) || (labels.length > 0 && heads.some((h) => /\b(?:register|registration|sign ?-?up|create (?:an? |your )?account|new account)\b/i.test(h)) && !heads.some((h) => /\b(?:log|sign)[ -]?in\b/i.test(h)));
+  }
+
+  /** The empty or filled password boxes of the one form on this page that opens an account. */
+  function newPasswords(els) {
+    const boxes = els.filter((e) => e.node.type === "password" && e.state === "visible");
+    const groups = [...new Set(boxes.map((b) => b.node.form))].map((form) => boxes.filter((b) => b.node.form === form));
+    const found = groups.filter((g) => g.length < 4 && signsUp(els, g));
+    return found.length === 1 ? found[0] : [];
+  }
+
   /** The password box of the sign-in form. Sign-in pages often show a form for new customers next to it. */
   function signInBox(els) {
     const boxes = els.filter((e) => e.node.type === "password" && e.state === "visible");
-    if (boxes.length < 2) return boxes[0] || null;
+    if (boxes.length < 2) return boxes[0] && !signsUp(els, boxes) ? boxes[0] : null;
     if (!/log-?in|sign-?in|account/i.test(location.pathname)) return null;
     const signIn = boxes.filter((b) => b.node.form && boxes.filter((o) => o.node.form === b.node.form).length === 1 &&
       els.some((e) => e.role === "button" && e.node.form === b.node.form && /^(?:log|sign)[ -]?in$/i.test(e.name)));
@@ -914,6 +943,16 @@
       const p = pointAt(button.node);
       if (!p.error) arm(button.node);
       return { ...p, step };
+    },
+
+    /** Privileged: puts the password of a new account into its form. It presses nothing. */
+    new_password(c) {
+      if (location.origin !== c.origin) return { error: "wrong_origin" };
+      const boxes = newPasswords(collect(makeHiddenCheck()));
+      const form = boxes[0]?.node.form;
+      if (form && new URL(form.action || location.href, location.href).origin !== c.origin) return { error: "form_posts_elsewhere" };
+      for (const b of boxes) if (b.node.value !== c.password) setValue(b.node, c.password);
+      return { ok: true, boxes: boxes.length };
     },
 
     async fetch(c) {

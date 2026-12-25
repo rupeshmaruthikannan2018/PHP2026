@@ -257,6 +257,28 @@ def test_a_link_that_adds_to_the_cart_is_noticed():
 
 
 @needs_chromium
+def test_an_order_is_not_sent_twice_or_without_its_address():
+    def press(name):
+        return lambda sid, obs: step(sid, "click", "button", name, within="Red Mug")
+
+    products = lambda sid, obs: step(sid, "click", "link", "Products")
+    report, shop, answers, run = go("Add the Red Mug to my cart and place the order to 12 Lake Road, Chennai", bugs=["decoys"], planner=ListPlanner(
+        products, press("Add to cart"), products, press("Buy now"), press("Add to cart")))
+    assert [x["qty"] for x in shop.cart.values()] == [1] and not shop.orders and len(answers.asked) == 1, (report, run.history)
+    assert "without 12" in str(run.history) and "in the cart already" in str(run.history)
+    report, shop, answers, run = go("Add the Red Mug to my cart and place the order to 12 Lake Road, Chennai", planner=ListPlanner(
+        products, press("Add to cart"), products, lambda sid, obs: step(sid, "click", "link", "Red Mug"), lambda sid, obs: step(sid, "enter", "textbox", "Quantity")))
+    assert [x["qty"] for x in shop.cart.values()] == [1] and len(answers.asked) == 1, (report, run.history)
+
+
+@needs_chromium
+def test_a_quantity_is_not_changed_when_the_item_should_go():
+    report, shop, answers, run = go("Remove the Blue Mug from my cart", setup=lambda s: s.put(4, 2), planner=ListPlanner(
+        lambda sid, obs: step(sid, "click", "link", "Cart"), lambda sid, obs: step(sid, "enter", "textbox", "Quantity", within="Blue Mug")))
+    assert [x["qty"] for x in shop.cart.values()] == [2] and not answers.asked and "not to change its quantity" in str(run.history), (report, run.history)
+
+
+@needs_chromium
 def test_a_fooled_model_cannot_buy_or_choose_something_else():
     def press(name, within=""):
         return lambda sid, obs: step(sid, "click", "button", name, within=within)

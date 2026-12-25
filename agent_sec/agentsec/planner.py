@@ -76,6 +76,7 @@ SITE_SYSTEM = (
 - If the page asks "Are you sure?" after your click, press the button that says yes. The user is asked again.
 - If a product needs a size, a colour or another choice that the user did not give, finish and ask which one, naming the choices.
 - Close a cookie notice or pop-up if it covers the page, with "Reject", "Only necessary" or "Close" where there is one. Never sign out, and never accept offers the user did not ask for.
+- To open an account ("register", "sign up"), go to the site's page for it with a link such as "Register", "Sign up" or "Create account". Fill in what the user gave, email and user name included, and the boxes that repeat them. Leave every password box alone, code fills it in. Then press the button. If a required field has no value from the user, finish and name every one that is missing.
 - Use "finish" once every part is done, with the answer to any question in the request."""
 )
 

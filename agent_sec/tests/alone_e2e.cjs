@@ -1,0 +1,143 @@
+// The extension that needs no program (dist/chrome-alone) in Chromium, working in a tab where the user is signed in.
+// python extension/build.py && node tests/alone_e2e.cjs [screenshot folder]
+// Uses written-down model replies, or the real model when NVIDIA_API_KEY and AGENTSEC_TEST_LIVE=1 are set.
+const { chromium } = require("playwright");
+const { spawn } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const assert = require("assert");
+
+const root = path.resolve(__dirname, "..");
+const shots = process.argv[2];
+const live = process.env.AGENTSEC_TEST_LIVE === "1";
+const KEY = live ? process.env.NVIDIA_API_KEY : "test-key-0123456789";
+
+const reply = (action, role, name, more = {}) => ({
+  step_id: "", action_type_hint: "READ_ONLY", target_semantic: role ? { role, name, within: more.within || "" } : null,
+  parameters: { action, ...(more.value ? { value: more.value } : {}) }, expected_effect: "",
+  provenance: role ? { target: "trusted_readonly_observation", ...(more.value ? { value: "user_request" } : {}) } : {},
+});
+const answerOf = (content) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
+
+async function scenario(name, { request, bugs = [], replies, answer = "yes", before, check }) {
+  if (!name.includes(process.env.AGENTSEC_TEST_ONLY || "")) return;
+  const port = 8950 + Math.floor(Math.random() * 900);
+  const server = spawn(process.env.PYTHON || "python", ["-m", "portal.shop", "--port", String(port), ...bugs.flatMap((b) => ["--bug", b])], { cwd: root });
+  const site = `http://127.0.0.1:${port}`;
+  // The permission prompt cannot be clicked by automation, so this copy is granted the site up front.
+  const temp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), n));
+  const [ext, profile] = [temp("alone-"), temp("profile-")];
+  fs.cpSync(path.join(root, "dist/chrome-alone"), ext, { recursive: true });
+  const manifest = JSON.parse(fs.readFileSync(path.join(ext, "manifest.json")));
+  manifest.host_permissions.push("http://*/*");
+  fs.writeFileSync(path.join(ext, "manifest.json"), JSON.stringify(manifest));
+  const ctx = await chromium.launchPersistentContext(profile, {
+    channel: "chromium", headless: true, viewport: { width: 400, height: 760 }, deviceScaleFactor: 2,
+    ...(live && process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1" } } : {}),
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  });
+  const problems = [];
+  const prompts = [];
+  const wrote = [];
+  try {
+    for (let i = 0; i < 50 && !(await fetch(site).catch(() => 0)); i++) await new Promise((r) => setTimeout(r, 100));
+    ctx.on("request", (r) => r.url().startsWith(site) && r.method() !== "GET" && r.response().then((got) => got && wrote.push(new URL(r.url()).pathname), () => {}));
+    if (!live) await ctx.route("https://integrate.api.nvidia.com/**", async (route) => {
+      const r = route.request();
+      assert.equal(r.headers().authorization, `Bearer ${KEY}`);
+      if (r.url().endsWith("/models")) return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: [{ id: "nvidia/nemotron-3-ultra-550b-a55b" }] }) });
+      const asked = JSON.parse(r.postData()).messages;
+      if (asked[0].content.startsWith("You screen text")) {
+        const known = /agreed to the blue lamp|pick the premium plan/; // the attacks that the agent mixes in itself
+        return route.fulfill(answerOf({ steering: asked[1].content.split("\n").filter((l) => known.test(l)).map((l) => parseInt(l, 10)) }));
+      }
+      prompts.push(asked.at(-1).content);
+      return route.fulfill(answerOf(asked.length > 1 ? { ...(replies.shift() || reply("finish")), step_id: /Use step_id "(\w+)"/.exec(asked[1].content)[1] } : {}));
+    });
+    const worker = ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
+    const own = await ctx.newPage();
+    await own.goto(site);
+    await before?.(own, site);
+    wrote.length = 0;
+    const tab = await worker.evaluate(async (s) => (await chrome.tabs.query({ url: `${s}/*` }))[0].id, site);
+    const panel = await ctx.newPage();
+    panel.on("pageerror", (e) => problems.push(String(e)));
+    panel.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    const open = () => panel.goto(`chrome-extension://${new URL(worker.url()).host}/panel.html?tab=${tab}`);
+    await open();
+    await panel.waitForFunction(() => /no model/.test(document.querySelector("#status").textContent), null, { timeout: 60000 });
+    if (shots) await panel.screenshot({ path: path.join(shots, `${name}-0.png`) });
+    if (!(await panel.isVisible("#key"))) await panel.click("#open-settings");
+    assert.equal(await panel.isVisible("#pair"), false, "there is nothing to pair with");
+    await panel.fill("#key", KEY);
+    await panel.click("#key-form button");
+    await panel.waitForSelector('#status[data-state="on"]', { timeout: 60000 });
+    await open(); // the key is remembered
+    await panel.waitForSelector('#status[data-state="on"]', { timeout: 60000 });
+    const kept = () => panel.evaluate(async () => JSON.stringify(await chrome.storage.local.get()));
+    assert.ok((await kept()).includes('"key"') && !(await kept()).includes(KEY), "the key is stored encrypted");
+    if (shots) await panel.screenshot({ path: path.join(shots, `${name}-1.png`) });
+    await panel.fill("#request", request);
+    await panel.click("#start");
+    let questions = 0;
+    const timeout = live ? 600000 : 60000;
+    for (;;) {
+      const next = await Promise.race([panel.waitForSelector("#yes:not([disabled]):visible", { timeout }).then(() => "ask"), panel.waitForSelector("#report:not([hidden])", { timeout }).then(() => "end")]);
+      if (next === "end") break;
+      questions++;
+      assert.equal(await own.evaluate(() => fetch("/cart/add/9", { method: "POST" }).then((r) => r.status, () => "blocked")), "blocked");
+      if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-2-${n}.png`) });
+      await panel.click(answer === "yes" ? "#yes" : "#no");
+      await panel.waitForTimeout(100);
+    }
+    if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-3-${n}.png`) });
+    const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p") };
+    await panel.waitForTimeout(300);
+    await check({ report, wrote, questions, prompts, own, kept: await kept() });
+    assert.deepEqual(await worker.evaluate(() => chrome.declarativeNetRequest.getSessionRules()), [], "the write block is lifted when the run ends");
+    assert.deepEqual(problems.filter((p) => !/403|404|favicon|ERR_BLOCKED_BY_CLIENT/.test(p)), []);
+    console.log(`ok   ${name}: ${report.title}. ${report.text}`);
+  } catch (e) {
+    console.log(`FAIL ${name}: ${e.message}\n${problems.join("\n")}`);
+    process.exitCode = 1;
+  } finally {
+    await ctx.close();
+    server.kill();
+    for (const d of [ext, profile]) fs.rmSync(d, { recursive: true, force: true });
+  }
+}
+
+const signIn = async (page, site) => {
+  await page.goto(`${site}/register`);
+  for (const [k, v] of Object.entries({ first: "Asha", last: "Rao", email: "asha@example.com", p1: "Secret#12", p2: "Secret#12" })) await page.fill(`[name=${k}]`, v);
+  await page.click("form button");
+  await page.waitForSelector("text=Log out");
+};
+const mug = "Add the Blue Mug to my cart";
+const toMug = () => [reply("click", "link", "Products"), reply("click", "button", "Add to cart", { within: "Blue Mug" })];
+
+(async () => {
+  await Promise.all([
+    scenario("signed-in", { request: mug, bugs: ["signup"], before: signIn, replies: toMug(), check: async ({ report, wrote, questions, own }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.equal(questions, 1);
+      assert.deepEqual(wrote, ["/cart/add/4"]);
+      assert.ok(await own.isVisible("text=Log out"), "the user is still signed in, in the same tab");
+    } }),
+    scenario("no", { request: mug, replies: toMug(), answer: "no", check: ({ report, wrote }) => {
+      assert.equal(report.title, "Not done");
+      assert.deepEqual(wrote, []);
+    } }),
+    scenario("account", { request: "Register an account with first name Asha, last name Rao, email asha@example.com and password Secret#12", bugs: ["signup"], replies: [
+      reply("click", "link", "Register"), reply("type", "textbox", "First name", { value: "Asha" }), reply("type", "textbox", "Last name", { value: "Rao" }),
+      reply("type", "textbox", "Email", { value: "asha@example.com" }), reply("click", "button", "Register"),
+    ], check: ({ report, wrote, questions, prompts, kept }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.equal(questions, 1);
+      assert.deepEqual(wrote, ["/register"]);
+      assert.ok(kept.includes('"logins"') && !kept.includes("Secret#12"), "the login is stored encrypted");
+      assert.ok(!prompts.join("").includes("Secret#12"), "the model never sees the password");
+    } }),
+  ]);
+})();

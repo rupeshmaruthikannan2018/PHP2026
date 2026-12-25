@@ -29,6 +29,13 @@ def _value(m: re.Match) -> tuple[str, int, int]:
     return text, m.start(group), m.start(group) + len(text)
 
 
+SIGN_UP = re.compile(
+    r"(?:please |can you |could you )?(?:(?:create|open|make|set ?up|register|get)\b(?!.*\b(?:to|into|in) (?:my |the )?(?:cart|bag|basket)\b).{0,40}?\b(?:accounts?|profile)\b(?!.{0,12}\b(?:page|settings)\b)"
+    r"|sign (?:me )?up\b(?!.*\b(?:newsletter|updates|alerts)\b)|register(?: me| myself)?(?=\s*(?:$|[,.;:]|(?:on|at|to|in) (?:this|the|my)\b|here\b|(?:with|using|as)\b))"
+    r"|fill (?:in |out |up )?(?:the |this )?(?:registration|sign[ -]?up|register))", re.I)
+SIGN_IN = re.compile(r"(?:please |can you |could you )?(?:log ?in|sign ?in|log me in|sign me in|fill (?:in |out |up )?(?:the |this )?(?:log ?in|sign[ -]?in))\b", re.I)
+
+
 def take_login(request: str) -> tuple[str, tuple[str, str] | None]:
     """(request without the login, (user name, password) or None)."""
     user = next((m for m in _USER.finditer(request) if re.search(r"\d|@", _value(m)[0]) or m["link"].strip()), None)
@@ -38,6 +45,12 @@ def take_login(request: str) -> tuple[str, tuple[str, str] | None]:
     password, *_ = _value(secret)
     name = _value(user)[0] if user else ""
     clean = request
+    parts = [p.strip() for p in re.split(r"[.;\n]\s+|\bthen\b|\band\b", request)]
+    if next((bool(SIGN_UP.match(p)) for p in parts if SIGN_UP.match(p) or SIGN_IN.match(p)), False):
+        # A new account: its user name goes into the form like any other detail. Only the password is private.
+        a, b = _value(secret)[1:]
+        clean = clean[:a] + "[kept private]" + clean[b:]
+        return (clean.replace(password, "[kept private]") if len(password) >= 4 else clean), (name, password)
     # From the back, so that earlier positions stay right.
     cuts = [(*_value(secret)[1:], "[kept private]")] + ([(*_value(user)[1:], "[kept private]")] if user else [])
     for start, end, shown in sorted(cuts, reverse=True):

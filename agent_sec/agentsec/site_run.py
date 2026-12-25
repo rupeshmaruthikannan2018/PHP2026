@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import secrets
 from urllib.parse import urlsplit
 
 from . import site
@@ -42,6 +43,14 @@ def start(**kw) -> Run:
     return SiteRun(**kw) if general else Run(**kw)
 
 
+def make_password() -> str:
+    """16 characters with every kind that sites ask for."""
+    kinds = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "@#!"]
+    text = [secrets.choice(k) for k in kinds] + [secrets.choice("".join(kinds[:3])) for _ in range(12)]
+    secrets.SystemRandom().shuffle(text)
+    return "".join(text)
+
+
 class SiteRun(Run):
     gate: SiteGate
     before: State  # type: ignore[assignment]
@@ -54,6 +63,9 @@ class SiteRun(Run):
         self.places: dict[str, str] = {}
         self.looked: set[str] = set()
         self.accounts: list[str] = []  # pages that may lead to the orders, when no link does
+        self.new_login: str | None = None  # handle of the login that a new account gets
+        self.new_user = self._password = ""
+        self.made_password = self.stored = False
         self.locked: set[str] = set()
         self.empty: set[str] = set()
         self.unclear: list[Task] = []
@@ -111,9 +123,15 @@ class SiteRun(Run):
                 raise Stop(s.done, s.summary if s.done else _site_words(s.summary), s.settles) from None
 
         try:
-            return await super()._report(reworded())
+            report = await super()._report(reworded())
         finally:
             work.close()
+            self.vault.revoke(self.new_login)
+        opened = next((t for t in self.goal.tasks if t.kind == "signup"), None)
+        if opened and self.stored and not opened.done and self.no_change:
+            self.vault.forget(self.portal_url)  # no account, so no login
+            self.on_event({"type": "logins", "logins": self.vault.origins()})
+        return report
 
     # ------------------------------------------------------------- the records
 
@@ -255,13 +273,27 @@ class SiteRun(Run):
             return True
         return False
 
+    async def _page(self) -> tuple[Observation, Observation]:
+        raw, obs = await super()._observe()
+        if self._opening_account:  # a sign-in form beside the form for a new account has boxes with the same names
+            fields = [e for e in raw.elements if e.form and e.state == "visible"]
+            signs_in = {e.form for e in fields if e.role == "button" and re.match(r"\W*(?:log|sign)[ -]?in\b", e.name, re.I)}
+            asks = {f: sum(e.form == f and e.input_type == "password" for e in fields) for f in {e.form for e in fields}}
+            signs_in = {f for f in signs_in if asks[f] == 1 and any(n and other != f for other, n in asks.items())}
+            for e in obs.elements:
+                if e.form in signs_in:
+                    e.state = "hidden"
+        return raw, obs
+
     async def _observe(self) -> tuple[Observation, Observation]:
         if self.history and "observe -> ok" in self.history[-1]:
             await asyncio.sleep(1)  # the page may still be filling in
         await self._to_the_end()
-        raw, obs = await super()._observe()
+        raw, obs = await self._page()
+        if self.driver.can_act and self._opening_account and any(e.input_type == "password" and e.state == "visible" for e in raw.elements):
+            await self._new_password()
         if await self._let_load(bool(site.entries(obs))):
-            raw, obs = await super()._observe()
+            raw, obs = await self._page()
         self.gate.learn(obs)
         self._note_places(obs)
         self.trail = [u for u in self.trail if u != raw.url.split("#")[0]] + [raw.url.split("#")[0]]
@@ -336,11 +368,125 @@ class SiteRun(Run):
 
     # -------------------------------------------------------------------- start
 
+    @property
+    def _opening_account(self) -> bool:
+        return self.gate.task is not None and self.gate.task.kind == "signup"
+
+    def _signed_out(self, raw: Observation) -> bool:
+        return not self._opening_account and super()._signed_out(raw)  # a page with a sign-in form is where new accounts are opened
+
+    async def _inside_account(self) -> bool:
+        """Does the site itself, in the second tab, offer to sign out?"""
+        if self.view is None:
+            self.view = await self.driver.verifier_view()
+        try:
+            await self.view.goto(self.portal_url)
+            raw = await self.view.snapshot()
+        except site.DriverError:
+            return False
+        for e in raw.elements:
+            url = e.href.split("#")[0]
+            if e.href.startswith("http") and _ACCOUNT.match(e.name) and url not in self.accounts and self.driver.inside(url):
+                self.accounts.append(url)
+        return any(_NEVER.match(e.name.strip()) for e in raw.elements)
+
+    async def _begin(self) -> None:
+        kinds = [t.kind for t in self.goal.tasks]
+        if "signup" in kinds and await self._inside_account():
+            raise Stop(False, "You are signed in on this site already, so I did not open another account. Sign out first if you want a new one.")
+        if "signin" not in kinds:
+            return
+        if not await self._inside_account():
+            await self._log_in()
+        for t in self.goal.tasks:
+            if t.kind == "signin":
+                t.done = "you are signed in"
+        if all(t.done for t in self.goal.tasks):
+            raise Stop(True, "You are signed in. I checked that the site now offers to sign out.")
+
+    async def _log_in(self) -> None:
+        """Signs in because the user asked for it."""
+        assert self.view is not None
+        for url in [self.portal_url, *self.accounts][:5]:
+            try:
+                await self.view.goto(url)
+                if not (await self.view.snapshot()).login_required:
+                    continue
+            except site.DriverError:
+                continue
+            if not self._login_for(url):
+                raise Stop(False, 'I have no login for this site. Add it under Settings, Saved logins, or say it in the request, such as: Log in with email "…" and password "…". The password is kept away from the AI model.')
+            await self._sign_in_at(url)
+            if await self._inside_account():
+                return
+            raise Stop(False, "I sent your login, but I cannot see that the site signed you in. Please look at the page.")
+        raise Stop(False, "I found no sign-in page that I can read on this site. Open it yourself and try again.")
+
+    # -------------------------------------------------------------- new accounts
+
+    async def _new_password(self) -> None:
+        """The password comes from the request, or is made here. The model never sees it."""
+        if self.new_login is None:
+            saved = self.vault.lease(self.portal_url)
+            self.vault.revoke(saved)
+            if saved:
+                raise Stop(False, "A login for this site is saved already. Forget it under Settings, Saved logins, if you want a new account here.")
+            given = self.login[1] if self.login else ""
+            self.made_password = not given
+            self.gate.secret = "the one you gave" if given else "a new one that I made. It is saved under Settings, Saved logins"
+            self._password = given or make_password()
+            self.new_login = self.vault.lease(self.portal_url, ("", self._password))
+        try:
+            await self.driver.fill_new_password(self.vault, self.new_login)
+        except (site.DriverError, PermissionError):
+            pass  # the site will ask for it, and the run says so
+
+    def _keep_login(self, clean: Element, obs: Observation) -> None:
+        """Saved before the form is sent, so that a crash cannot lose the password of an account that exists."""
+        if self.new_login is None:
+            return
+        boxes = [e for e in obs.elements if e.role == "textbox" and e.state == "visible" and e.belongs_with(clean) and e.full and e.input_type != "password"]
+        for rx in (r"e-?mail", r"user ?-?(?:name|id)|log ?in", r"phone|mobile"):
+            if found := next((e.full for e in boxes if re.search(rx, e.name.lower())), ""):
+                self.new_user = found
+                break
+        if not self.new_user and self.login:
+            self.new_user = self.login[0]
+        if self.new_user:
+            self.vault.revoke(self.new_login)
+            self.new_login = self.vault.lease(self.portal_url, (self.new_user, self._password))
+            self.vault.store(self.portal_url, self.new_user, self._password)
+            self.stored = True
+            self.on_event({"type": "logins", "logins": self.vault.origins()})
+
+    async def _account_opened(self) -> Result:
+        """Proof is a site that lets the new account in: it offers to sign out, or it accepts the new login."""
+        if await self._inside_account():
+            return Result("done", "the account is open and you are signed in")
+        now = await self.driver.snapshot()
+        if self.new_login and await self.driver.fill_new_password(self.vault, self.new_login):
+            return Result("none", "the site still shows the form for a new account")
+        if self.stored:
+            self.creds, before = self.new_login, self.creds
+            for url in dict.fromkeys([*([now.url] if now.login_required else []), *self.accounts]):
+                try:
+                    await self.view.goto(url)  # type: ignore[union-attr]
+                    if not (await self.view.snapshot()).login_required:  # type: ignore[union-attr]
+                        continue
+                    await self._sign_in_at(url)
+                except (Stop, site.DriverError):
+                    break  # one try is enough
+                if await self._inside_account():
+                    return Result("done", "the account is open, and signing in with it works")
+                break
+            self.creds = before
+        return Result("unknown", "the site has not let the new account in yet. It may want you to confirm your email first")
+
     def _check_start(self) -> None:
         """Parts such as "add it to my cart" that never say what "it" is cannot be done, only asked about."""
         acts = False
         for t in list(self.goal.tasks):
-            named = words(t.phrase) or t.pick or everything(t) or t.kind in ("create", "submit", "edit") or (t.kind == "order" and not t.phrase)
+            named = words(t.phrase) or t.pick or everything(t) or t.kind in ("create", "submit", "edit", "signup", "signin") or (t.kind == "order" and not t.phrase)
             if t.kind != "read" and not named and not acts:
                 self.goal.tasks.remove(t)
                 self.unclear.append(t)
@@ -359,6 +505,8 @@ class SiteRun(Run):
             facts.append(f'part {n} of {len(self.goal.tasks)}, "{t.text}"' + (f", item: {t.phrase}" if t.phrase and t.whole else "") + f": {state}")
         if now is not None and now.pick and len(self.visited) > 1 and not self.gate.unread:
             facts.append("every page of the list that was found has been read, so the prices can be compared and the item can be chosen now")
+        if self._opening_account and self.new_login:
+            facts.append("the password boxes of the new account are filled in already")
         facts += [f'"{t.text}" does not say which item it means, so leave it. The user will be asked' for t in self.unclear]
         return facts
 
@@ -409,7 +557,7 @@ class SiteRun(Run):
             if not self.touched:
                 self.base = fresh
             now = await self.driver.snapshot()
-            if now.login_required or page_state(now, index_of(now, target)) != state:
+            if self._signed_out(now) or page_state(now, index_of(now, target)) != state:
                 self._log(step.step_id, "READ_ONLY", "page_changed", **base)
                 self.history.append(f"{step.step_id}: {_echo(step)} -> not sent, because the page changed or the session had ended. Look again; any form must be filled in again")
                 return
@@ -423,6 +571,8 @@ class SiteRun(Run):
         self.item = self.gate.item(clean, obs)
         self.price = self.gate.price(self.item, obs)
         self.values = _fields(obs, clean)
+        if task.kind == "signup":
+            self._keep_login(clean, obs)
         klass = action_class(clean.name)
         self.doing = "cart_add" if klass == "cart_add" or (klass == "edit" and task.kind in ("cart_add", "order")) else task.kind
         self.page_says = list(obs.text_blocks)
@@ -431,6 +581,9 @@ class SiteRun(Run):
     async def _verify(self) -> Result:
         task = self.gate.task
         assert task is not None
+        if self.doing == "signup":
+            await asyncio.sleep(1)
+            return await self._account_opened()
         wanted = task if self.doing != "cart_add" or task.kind in ("cart_add", "order") else task.model_copy(update={"quantity": 1})
         result = Result("none", "")
         for wait in (0, 1.5, 3):
@@ -487,7 +640,7 @@ class SiteRun(Run):
             if self.doing != task.kind and self.doing == "cart_add":
                 self.history.append(f"{said} -> done and checked: {result.evidence}. Now go on to place the order")
                 return
-            task.done, self.gate.added = result.evidence, 0
+            task.done, self.gate.added = result.evidence + (". Its login is saved under Settings, Saved logins, so I can sign in for you" if self.doing == "signup" and self.stored else ""), 0
             self.touched = False
             if self.gate.task is not None:
                 self.history.append(f"{said} -> done and checked: {result.evidence}. Go on with the next part")
@@ -496,7 +649,7 @@ class SiteRun(Run):
             else:
                 raise Stop(not self.unclear, self._done_so_far().strip() + (f" {self._ask_which()}" if self.unclear else ""))
             return
-        again = self.doing in ("create", "edit", "submit") and any(e.name == clean.name and e.submits == "post" and e.scope == clean.scope for e in self.seen[-1].elements)
+        again = self.doing in ("create", "edit", "submit", "signup") and any(e.name == clean.name and e.submits == "post" and e.scope == clean.scope for e in self.seen[-1].elements)
         if not (lost or problem) and again and any(v for _, v in self.values):  # the same details are not sent twice, corrected ones may be
             self.history.append(f"{said} -> the site did not accept the form, which is open again ({result.evidence}). Read what the page says is missing or wrong. Correct it with what the user gave and press again, or finish and say what is missing")
         elif lost or problem:

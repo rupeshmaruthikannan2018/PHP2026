@@ -60,9 +60,8 @@ def fetch(url: str, sha256: str) -> bytes:
     return data
 
 
-def web(out: Path) -> None:
-    shutil.rmtree(out, ignore_errors=True)
-    runtime = out / "runtime"
+def agent(runtime: Path) -> None:
+    """Python for the browser, with the agent in it."""
     runtime.mkdir(parents=True)
     with tarfile.open(fileobj=io.BytesIO(fetch(*PYODIDE))) as tar:
         for name in PYODIDE_FILES:
@@ -74,6 +73,11 @@ def web(out: Path) -> None:
             if f.name not in COMPUTER_ONLY:
                 z.write(f, f.relative_to(ROOT))
     (runtime / "files.json").write_text(json.dumps({"wheels": sorted(p.name for p in runtime.glob("*.whl"))}))
+
+
+def web(out: Path) -> None:
+    shutil.rmtree(out, ignore_errors=True)
+    agent(out / "runtime")
     for name in PANEL:
         (out / name).parent.mkdir(exist_ok=True)
         shutil.copy(ROOT / "extension" / name, out / name)

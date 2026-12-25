@@ -53,7 +53,14 @@ old one must be uninstalled first.
   College portal with the real model: 13 of 13. The app's agent with the real model: 7 of 7. App version 1.3.1 (1.3 plus a Go button beside the address, after the first try on a real phone), extension 1.5.0.
   277 tests, 0 of 48 attack runs broken, 17 of 17 extension scenarios.
 
+- Accounts and the extension without a program (2026-12-25): the agent opens accounts and logs in when asked (`agentsec/site_run.py`: `_log_in`, `_new_password`,
+  `_account_opened`; `tests/test_accounts.py`). `extension/alone/local.js` runs the agent inside the extension's panel (`dist/chrome-alone`, `tests/alone_e2e.cjs`).
+  With the real model: an account and then a cart on the practice shop, an account on Django Oscar, and the extension in a signed-in tab.
+  297 tests, 17 extension scenarios, 3 for the extension without a program, 7 for the app. A stronger attacker in `tests/redteam.py` broke 4 kinds of run
+  at first (an item added a second time before the order, by button or by Enter; "Buy now" without the address; a quantity changed instead of a removal). After the fixes: 0 of 88.
+  App version 1.4, extension 1.6.0.
+
 ## Left to do
 
-1. Try the APK on a real phone. The complete app has never run on one device.
+1. A full task on a real phone. The app starts and connects on rupesh's phone; no task there is reported yet.
 2. Not tested: changes on a public website (only reading was), Windows, Safari (rupesh said to leave Safari).

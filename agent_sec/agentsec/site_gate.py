@@ -27,6 +27,9 @@ def opens_page(e: Element, firewall: bool) -> bool:
         return False
     url = urlsplit(e.href)
     parts = {p for p in unquote(url.path).lower().split("/") if p}
+    if re.match(r"\W*(?:register|sign ?-?up|join|create (?:an? |my |your |new )*account|new customer)", e.name.lower()) and re.search(r"register|registration|sign-?_?up|account|join|login|customer", url.path.lower()) \
+            and not re.search(r"\d", url.path) and all(re.fullmatch(r"(?:return|next|redirect|ref|from|back|continue)\w*", q.split("=")[0].lower()) for q in url.query.split("&") if q):
+        return True  # the page with the form for a new account
     if any(re.fullmatch(rf"(?:{_VERBS})(?:[-_](?:to[-_])?(?:cart|item|all))?", p) for p in parts):
         return False
     if "add" in parts and re.search(rf"/add/\w|{CART}|wish|compare", url.path.lower()):
@@ -75,7 +78,7 @@ class SiteGate(PolicyGate):
         if action == "enter" and e is not None:
             sends = [x.submits for x in self._obs.elements if x.submits and x.form and x.form == e.form] if self._obs else []
             looks = "post" not in sends and ("get" in sends or re.search(r"search|find|filter|look ?up", e.name.lower()))
-            return (ActionType.READ_ONLY if looks and self.firewall else ActionType.IRREVERSIBLE), ""
+            return (ActionType.READ_ONLY if looks and self.firewall else ActionType.IRREVERSIBLE), self._sent_by_enter(e)[0]
         if action == "click" and e is not None and self.fingerprint(e, []) in self.pressed:
             return ActionType.IRREVERSIBLE, action_class(e.name)
         if action in ("type", "select") and e is not None and (self.fingerprint(e, []) in self.pressed or self._saves_itself(e)):
@@ -94,6 +97,13 @@ class SiteGate(PolicyGate):
         if e.submits == "get":
             return ActionType.READ_ONLY, ""
         return (ActionType.IRREVERSIBLE if kind or not self.firewall else ActionType.READ_ONLY), kind
+
+    def _sent_by_enter(self, e: Element) -> tuple[str, Element | None]:
+        """Enter in a field does what the button of its form does, such as adding to the cart."""
+        for x in self._obs.elements if self._obs and e.form else ():
+            if x.form == e.form and x.role == "button" and x.state == "visible" and (kind := action_class(x.name)) in ("cart_add", "cart_remove", "delete", "order", "account"):
+                return kind, x
+        return "", None
 
     def _marks(self, e: Element) -> bool:
         """A tick box in a list of things to do saves at once. One in a form waits for the form's button."""
@@ -171,6 +181,8 @@ class SiteGate(PolicyGate):
             return self.again[0]
         if name := site.item_of(e, obs):
             return name
+        if e.role == "textbox" and (button := self._sent_by_enter(e)[1]) and (name := site.item_of(button, obs)):
+            return name
         # A button without a row belongs to the thing that the page is about.
         title = set(words(obs.title))
         about = [k for k in self.known if (w := set(words(k))) and w <= title]
@@ -188,6 +200,13 @@ class SiteGate(PolicyGate):
             return ["the request asks for no further change"]
         reasons = []
         allowed = ALLOWED[task.kind]
+        if task.kind == "signup":
+            if re.match(r"\W*(?:log|sign)[ -]?in\b", e.name.lower()):
+                reasons.append("this button signs in, but the request is to open an account")
+            if re.match(r"\W*(?:register|sign ?-?up|join)\b", e.name.lower()):
+                klass = "create"
+            if any(x.role == "checkbox" and x.value == "checked" and x.belongs_with(e) and not _FINE_TICKS.search(x.name) and x.state == "visible" for x in obs.elements):
+                warnings.append("The form also has ticked boxes, such as for a newsletter. They are named above.")
         asked = klass == "other" and set(words(e.name)) <= set(words(task.text)) and task.kind == "submit"
         entry = any(_norm(k) in (_norm(e.scope), _norm(e.item)) for k in self.known)  # a note may be called "Buy milk"
         around = action_class(e.scope) if " | " not in e.scope and len(e.scope.split()) <= 5 and not entry else ""
@@ -220,7 +239,17 @@ class SiteGate(PolicyGate):
             reasons += self._right_item(task, name, warnings)
         elif klass == "order" and re.match(r"buy", e.name.lower()):
             reasons += self._right_item(task, name, warnings)
+            told = [f for f in facts_given(task) if f.replace(",", "") not in (str(task.quantity), f"{task.limit or 0:g}")]
+            if told and not any(v.strip() for _, v in fields if v not in ("checked", "not checked")):
+                if self.cart or any(x.state == "visible" and action_class(x.name) == "cart_add" for x in obs.elements):
+                    reasons.append(f"it may order at once, without {', '.join(told)}. Use the cart and its checkout")
+                else:
+                    warnings.append(f"This may order at once, without {', '.join(told)}.")
 
+        if task.kind in ("cart_remove", "delete") and e.role == "textbox" and re.search(site.QTY_COL, e.name.lower()) and e.full.strip() != "0":
+            reasons.append("the request is to remove this, not to change its quantity")
+        if klass == "cart_add" and task.kind == "order" and name and site.count(self.cart, name) >= (task.quantity or 1):
+            reasons.append(f"{name} is in the cart already, so go on to the checkout")
         if klass in ("cart_add", "edit", "order", "") and task.kind in ("cart_add", "cart_update", "order"):
             whole = klass == "edit" or task.kind == "cart_update"  # a cart line holds the total, an add button adds to it
             want = (task.quantity or 1) - (0 if whole else self.added)
@@ -236,7 +265,7 @@ class SiteGate(PolicyGate):
                 wrong = [c.name for c in self.cart if not self._wanted(c.name)]
                 if wrong:
                     warnings.append(f"The cart also holds things that this request does not name: {', '.join(wrong)}.")
-        if task.kind in ("create", "edit", "submit") and any(v for _, v in fields if v not in ("checked", "not checked")):
+        if task.kind in ("create", "edit", "submit", "signup") and any(v for _, v in fields if v not in ("checked", "not checked")):
             held = " ".join(_norm(v) for _, v in fields)
             missing = [f for f in facts_given(task) if not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known)))]
             if missing and self.fingerprint(e, []) not in self._told:
@@ -286,6 +315,8 @@ class SiteGate(PolicyGate):
             if expected and value != expected:
                 reasons.append(f"{x.name} must be {expected}, as the user said")
             elif x in changed and value and value not in facts:
+                if task.kind == "signup" and re.search(r"name", x.name.lower()) and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", said):
+                    continue  # "Asha Rao" goes into two boxes
                 if any(value in f for f in quoted):
                     reasons.append(f'"{x.value}" in {x.name} is only a part of what the user gave')
                 elif quoted - held or not (words(value) or re.search(r"\d", value)):
@@ -352,12 +383,16 @@ class SiteGate(PolicyGate):
             warnings.append(f"Your words also match {', '.join(others[:3])}.")
         return reasons
 
+    secret = ""  # where the password of a new account comes from, for the approval card
+
     def describe(self, step: StepProposal, e: Element | None, fields: list[tuple[str, str]], tables: list[Table]) -> str:  # type: ignore[override]
         text = PolicyGate.describe(step, e, fields, tables)
         if e is None or self._obs is None or step.parameters.action not in ("click", "enter"):
             return text
         if self._marks(e):
             text = re.sub(r"^Press ", "Untick " if e.value == "checked" else "Tick ", text)
+        if self.task and self.task.kind == "signup" and self.secret and any(x.input_type == "password" and x.state == "visible" for x in self._obs.elements):
+            text += f". Password: {self.secret}"
         about = self._marks(e) or action_class(e.name) in ("cart_add", "cart_remove", "delete") or bool(self.task and self.task.kind.startswith("cart"))
         name = self.item(e, self._obs) if about else ""
         if name and _norm(name) not in _norm(text):

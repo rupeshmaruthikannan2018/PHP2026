@@ -10,6 +10,7 @@ import re
 
 from . import domain
 from .models import Goal, Task
+from .request import SIGN_IN, SIGN_UP
 from .sanitizer import fold
 
 CART = r"(?:cart|bag|basket|trolley)"
@@ -18,6 +19,8 @@ _NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven e
 
 # What a part of a request asks for. The first match at its start wins.
 _ASKS = [
+    ("signup", SIGN_UP.pattern),
+    ("signin", SIGN_IN.pattern + r"(?! page)"),
     ("tick", r"(?:mark|set)\b.*\bas (?:not |un)?(?:completed?|done|finished|checked|incomplete|open)\b|(?:un)?tick\b(?! the box)|check off\b|uncheck\b|(?:complete|finish) (?:the |my )?(?:task|to-?do)\b"),
     ("cart_remove", rf"(?:remove|delete|take|clear|empty|drop)\b.*\b{CART}\b"),
     ("cart_update", rf"(?:change|update|set|increase|decrease|reduce|raise|make)\b.*\b(?:quantity|qty)\b"),
@@ -59,6 +62,8 @@ ALLOWED = {
     "delete": {"delete", "commit", ""},
     "order": {"order", "cart_add", "edit", "commit", ""},
     "submit": {"create", "commit", ""},
+    "signup": {"create", "commit", ""},
+    "signin": set(),
 }
 _STOP = set(
     "a an the my your our me i it its this that these those them one some any all every each of to in into on onto from for with and or at by as is are be please new item items product products"
@@ -94,7 +99,7 @@ def number(text: str) -> float:
 
 def _kind(clause: str) -> str:
     low = _FILLER.sub("", clause.lower().strip())
-    return next((kind for kind, rx in _ASKS if re.match(rx, low)), "")
+    return next((kind for kind, rx in _ASKS if re.match(rx, low, re.I)), "")
 
 
 def _split(request: str) -> list[tuple[str, str]]:

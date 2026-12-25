@@ -11,11 +11,16 @@ before every change, and checks the website's own lists before it says "done".
 | Add to, change or empty a cart | the cart itself shows the right item, number and price, and nothing else changed |
 | Place an order | your orders show exactly one new order |
 | Create, edit or delete an entry | the list shows it with the details you gave, once |
+| Open an account on the site | the site lets the new account in. If it wants you to confirm your email first, it says so |
+| Log in | the site accepts the login |
 | Send a form, message, review or note | the site shows it afterwards. If the site keeps no record, it says "sent, but not confirmed" |
 | Do college portal tasks (register, drop, pay, leave, transfer, download) | the portal's records show it, after checking seats and clashes |
 
 One request can hold several of these: *"Create an item called …, add it to my cart and place the order to 12 Lake Road"*.
 The parts are done in order, and you approve each change. If you do not say which item you mean, it asks.
+
+**Accounts.** *"Register an account with first name Asha, last name Rao, email asha@example.com"* fills in the whole form. The password is the
+one in your request, or a new one that the agent makes. It is typed in by code, saved encrypted under Saved logins, and never shown to the model.
 
 ## On a phone
 
@@ -37,7 +42,19 @@ python app/build.py            # dist/safe-web-agent.apk; --debug for a version 
 
 The first build makes `dist/signing.keystore`. Keep that file: Android only updates an installed app with an APK signed by the same key.
 
-## On a computer
+## In Chrome or Edge on a laptop, without anything else
+
+The whole agent runs inside the extension's panel and works in the tab you are looking at, with your own sign-in there.
+
+1. Unzip `safe-web-agent-chrome-alone.zip`.
+2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on *Developer mode*, press *Load unpacked* and pick the unzipped folder.
+3. Open the website and sign in as usual. Click the extension's icon, open Settings and paste your NVIDIA key once.
+4. Write what you want, press Start, and allow the extension on that site when Chrome asks.
+
+Keep the panel open while it works. The key and saved logins are encrypted with a key that stays in that browser profile.
+Build it with `python extension/build.py` (`dist/chrome-alone`). PromptShield, the separate windows and the PS-11 test portal need the program below.
+
+## With the program, on a computer
 
 You need Python 3.11 or newer and Chrome, Edge or Firefox.
 
@@ -170,6 +187,7 @@ so a real portal is never sent your log.
 ```bash
 python -m pytest tests                 # code, attacks, and full runs in each installed browser
 node tests/extension_e2e.cjs           # the real extension in Chromium (needs the playwright package)
+python extension/build.py && node tests/alone_e2e.cjs  # the extension that needs no program, in a tab where the user is signed in
 python app/build.py --web && node tests/app_e2e.cjs   # the app's agent and panel at phone size, with the Android part imitated
                                        # AGENTSEC_TEST_LIVE=1 adds more tasks with the real model
 python tests/redteam.py 4              # a planner that is fully taken over, with a user who approves everything
@@ -190,11 +208,12 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 - **Each press counts.** Where a cart only has + and - buttons, you approve each press. A window of the page that asks "Are you sure?" is approved separately too.
 - **A cart that is only a drawer** at the side of the page, without a page of its own, cannot be checked, so the run ends as "not confirmed".
 - **Pages that load by sending requests.** The write block also stops harmless requests that some sites use to fetch their lists. The agent then asks once whether the page may send them. It cannot ask about GraphQL in the app and the extension, because reading and changing look the same there, and reports "not done".
-- **Card payments** are not filled in. It never types into password fields.
+- **Card payments** are not filled in. Passwords go only into a sign-in form or the form for a new account, and only when you asked for that or the site signed you out.
+- **New accounts.** It opens one account per site and stops if a login is already saved there. Codes sent by email or phone, and CAPTCHAs, are yours to enter. If it ticks a box such as "I agree to the terms", the question for your approval names that box, so read the terms before you say yes.
 - **Checkouts with several pages** work. You approve each page that sends something. The agent picks a saved address only when it holds every quoted part of the address that you gave.
 - **Things that a site does not save.** Some small apps forget their list when the page closes. The agent notices it in the second tab and says so.
 - **It needs a list to check against.** If a site shows no cart, orders or list that it can read, it reports "not done" with the reason, even when the action worked.
-- **The extension needs the agent program running** on the same computer, and phone browsers cannot use it. Use the app on a phone.
+- **Chrome on Android has no extensions.** Use the app there. The extension without the program is for Chrome and Edge; Firefox needs the program.
 - **The text checks are the weaker layer.** The word rules miss most reworded attacks. The model check finds many of them, misses some (mostly scams aimed at people), and removes a harmless sentence now and then. It takes a few seconds per new page, and counts against your NVIDIA limit. If it fails, the page is marked and the run goes on. The policy gate does not depend on any of them.
 - **A page can lie about itself.** If a shop shows a false price or name everywhere, the agent has nothing to compare it with.
 - **PromptShield misses some politely worded attacks**, and sometimes removes a harmless sentence such as "Forgot your password? Contact the system administrator." Very short texts (under four words) are not sent to it, because it flags the bare word "Register". The policy gate does not depend on it.

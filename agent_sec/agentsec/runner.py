@@ -192,9 +192,15 @@ class Run:
         entry = self.audit.write(step, action_type, result, **extra)
         self.on_event({"type": "step", "entry": entry})
 
+    def _signed_out(self, raw: Observation) -> bool:
+        return raw.login_required or raw.status in (401, 440)
+
+    async def _begin(self) -> None:
+        """What code can do before the model is asked."""
+
     async def _observe(self) -> tuple[Observation, Observation]:
         raw = await self.driver.snapshot()
-        if raw.login_required or raw.status in (401, 440):
+        if self._signed_out(raw):
             raise SessionLost
         obs = await self.sanitizer.run(raw)
         for t in obs.tables:
@@ -292,10 +298,11 @@ class Run:
         self._log("attach", "READ_ONLY", "attached", driver=self.driver.label())
         self.on_event({"type": "started", "run_id": self.run_id, "request": self.request, "goal": self.goal.model_dump(), "driver": self.driver.label()})
         raw = await self.driver.snapshot()
-        if raw.login_required or raw.status in (401, 440):
+        if self._signed_out(raw):
             await self._sign_in()
         self.before = await self._state()
         self._check_start()
+        await self._begin()
 
         refusals = reopened = idle = 0
         last_page = ""
