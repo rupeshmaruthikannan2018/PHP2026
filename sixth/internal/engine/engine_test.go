@@ -50,6 +50,9 @@ func passed(o Out) bool { return o.Forward != nil && o.Reply == nil }
 func answer(t testing.TB, e *Engine, choice string) (asked *int) {
 	asked = new(int)
 	e.OnCard(func(c Card) {
+		if c.Kind == "alarm" {
+			return
+		}
 		*asked++
 		if err := e.Answer(c.ID, c.Digest, choice, false); err != nil {
 			t.Error(err)

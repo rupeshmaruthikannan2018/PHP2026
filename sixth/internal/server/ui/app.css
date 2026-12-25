@@ -40,6 +40,7 @@ main{max-width:1040px;margin:0 auto;padding:0 max(4vw,16px) 72px}
 .nums{display:flex;flex-wrap:wrap;gap:14px 44px;margin-top:28px}
 .nums b{display:block;font-size:32px;line-height:1.1;font-variant-numeric:tabular-nums}
 .nums span{color:#d3ebe6}
+.grave h3::after{content:" Serious";color:var(--red);font-size:14px}.item p+p{margin-top:2px}
 .calm.off{background:var(--stop)}.calm.off p,.calm.off .nums span{color:#ffe3dd}
 .calm button{background:transparent;border-color:#ffffff80;color:#fff}
 .calm button.main{background:var(--sun);border-color:var(--sun);color:var(--sunink)}

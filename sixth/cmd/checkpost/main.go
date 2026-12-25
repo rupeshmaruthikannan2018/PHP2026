@@ -35,6 +35,8 @@ const usage = `Checkpost watches what AI apps do through MCP servers and asks yo
   checkpost block ID    refuse a waiting call from the terminal
   checkpost add NAME URL   guard a remote MCP server
   checkpost practice    try attacks on made-up files, apart from your real settings
+  checkpost check       look for weak spots in how your servers are set up
+  checkpost report      save a page about the last days (--days 7, --out FILE)
   checkpost verify      check that the log was not changed
   checkpost serve       run the background process in this window
   checkpost stop        stop the background process
@@ -195,6 +197,41 @@ func main() {
 		fmt.Printf("Point your AI app at http://127.0.0.1:%d/mcp/%s\n", in.Port, args[0])
 	case "status", "block":
 		answer(cmd, args)
+	case "check":
+		in, err := find()
+		if err != nil {
+			die(err)
+		}
+		var fs []install.Finding
+		if err := server.Call(in, "GET", "/api/check", nil, &fs); err != nil {
+			die(err)
+		}
+		for _, f := range fs {
+			mark := "      "
+			if f.Grave {
+				mark = "GRAVE "
+			}
+			fmt.Printf("%s%s / %s\n      %s\n      %s\n", mark, f.Client, f.Server, f.Text, f.Fix)
+		}
+		if len(fs) == 0 {
+			fmt.Println("No weak spots found.")
+		}
+	case "report":
+		days := fs.Int("days", 7, "how many days")
+		file := fs.String("out", "checkpost-report.html", "where to save it")
+		_ = fs.Parse(args)
+		var weak []install.Finding
+		if in, ok := server.Find(home()); ok {
+			_ = server.Call(in, "GET", "/api/check", nil, &weak)
+		}
+		var b bytes.Buffer
+		if err := server.Report(&b, filepath.Join(home(), "log"), *days, weak); err != nil {
+			die(err)
+		}
+		if err := os.WriteFile(*file, b.Bytes(), 0o600); err != nil {
+			die(err)
+		}
+		fmt.Println("Saved", *file)
 	case "verify":
 		n, last, err := audit.Verify(filepath.Join(home(), "log"))
 		if err != nil {

@@ -186,7 +186,7 @@ func (s *Shipped) undisguised(text string, cut float64) (float64, []Span) {
 	for i := range spans {
 		spans[i] = c.back(spans[i])
 	}
-	return top, whole(text, spans)
+	return top, spare(text, whole(text, spans), cut)
 }
 
 func (s *Shipped) look(text string, cut float64) (float64, []Span) {
@@ -307,6 +307,10 @@ func scan(text string, shift int, cut float64) (float64, []Span) {
 		}
 		for to > from && ms[to-1].P < .5 {
 			to--
+		}
+		if from == to { // nothing in it is likely by itself
+			from, best = -1, 0
+			return
 		}
 		if a, b := ms[from].Start, ms[max(from, to-1)].End; best >= cut && b > a && sentence(text[a:b]) {
 			out = append(out, Span{shift + a, shift + b, best})

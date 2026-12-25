@@ -85,6 +85,7 @@ type taint struct {
 	server string
 	tool   string
 	quote  string
+	trap   bool // a trap key went off
 }
 
 type agent struct {
@@ -97,6 +98,8 @@ type agent struct {
 	seen   time.Time
 	read   bool // it has read text from a server
 	facts  facts
+	pace   pace
+	seenNo seenNumbers
 }
 
 type saved struct {
@@ -412,6 +415,9 @@ func (e *Engine) hide(s, server, tool, resource string) (string, []secrets.Item)
 	if !e.Config().HideSecrets {
 		return s, nil
 	}
+	if e.Config().HidePersonal {
+		return e.vault.HideHits(s, append(secrets.Find(s), secrets.Personal(s)...), server, tool, resource)
+	}
 	return e.vault.Hide(s, server, tool, resource)
 }
 
@@ -425,6 +431,7 @@ func (e *Engine) SetConfig(c Config) error {
 	}
 	e.mu.Lock()
 	e.cfg = c
+	e.publish(Note{"config", c}) // an open dashboard sends all settings back when one changes
 	e.mu.Unlock()
 	return e.saveConfig()
 }

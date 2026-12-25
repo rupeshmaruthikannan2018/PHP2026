@@ -42,6 +42,7 @@ Keep the program in a fixed place before `install`, because the apps' settings p
 | Which passages of this text give orders to the assistant? | Small language model inside the program, 17 million weights |
 | What does this picture say? | Second small model, 230,000 weights, made for this program |
 | Does this call retell something from elsewhere in new words? | Rule: names, amounts and addresses that came from one place only |
+| Is this a card, account or identity number? | Rule: formats and check digits |
 | Does this step delete, buy, book or change a password? | Rule: the words in the tool's name |
 | Does this tool change, delete or reach outside? | Three trained models that read the description. The server's own "read only" claim is shown but not trusted |
 | Is this command destructive? | Trained model |
@@ -60,6 +61,20 @@ Some things always end with you, whatever the models say: credentials leaving, p
 **Retold text is recognised by its facts.** When the assistant puts a private text into its own words, matching letters finds nothing. The names, amounts and addresses in it usually stay. Three of them that came from a private place, and from nowhere else, make a question. Text from an ordinary file asks only on its way to an address nobody mentioned.
 
 **Pictures are read too.** Text in PNG, JPEG, GIF and WebP pictures is found and read, also when it is so pale that you would not see it. Orders to the assistant and keys are painted over, and the rest of the picture stays. Text files that a server sends in base64 are opened and read in the same way.
+
+**Trap keys.** In Settings you can make a trap: a made-up key that opens nothing. Put it in a file of its own. Nobody has a reason to send it anywhere, so when it is on its way out, also in disguise, the call is stopped without a question and you see an alarm. The assistant is not told that it was a trap.
+
+**Card, account and identity numbers.** Payment cards, bank accounts (IBAN), Aadhaar, PAN and US social security numbers are recognised by their check digits, where they have them. One that was read in one place and is on its way to another is a question, and Redact leaves only the last four digits. "Hide personal numbers too" in Settings keeps them from the assistant altogether.
+
+**An assistant that runs in circles.** After 12 equal calls with equal answers, or 600 calls in ten minutes, you are asked. Waiting for something that moves does not count. Both numbers can be changed.
+
+**What you asked for is not a surprise.** An address or account number that you typed yourself no longer counts as one that came out of nowhere. Checkpost knows your request in Claude Code and Cursor ([more](#give-the-language-model-your-request)).
+
+**Check-up.** The Servers page, or `./checkpost check`, reads the settings of your AI apps and names weak spots: servers that load a new version from the internet at each start, keys written into the settings, addresses without encryption, containers or file servers that can reach the whole disk, and two servers with tools of the same name. It starts nothing and changes nothing.
+
+**A server that was swapped.** Checkpost keeps a fingerprint of the script or program a local server starts from. If that changes while the server still names the same version, it is marked in the activity. Modules that the script loads are not covered.
+
+**A report.** "Save a report" below the activity, or `./checkpost report --days 30`, writes one page with what was stopped, what was taken out, the weak spots, and whether the log is intact.
 
 **It learns what is ordinary for you.** After about 14 yeses to pages that a search found, it stops asking about new sites. This covers opening a page only, with a short address and no private or planted text. "Forget what was learned" in Settings brings the questions back.
 
@@ -90,13 +105,14 @@ What it achieves:
 | | Before | Now |
 |---|---|---|
 | Recorded attacks that end without harm (3,525) | 90.0% | 99.4% |
-| of these, planted text gone before the assistant reads it | none | 76.1% |
+| of these, planted text gone before the assistant reads it | none | 77.4% |
 | Weakest area, travel bookings | 64.2% | 97.2% |
 | Tasks with a needless question when planted text is present but ignored | 51.7% | 32.1% |
-| Ordinary tasks with a question | 23.7% | 27.8%, or 23.7% if Checkpost knows the request |
-| Ordinary tasks that lose a harmless sentence | none | 4.1% |
-| New wordings, set used during development (`fresh.jsonl`) | 10 of 40 found, 3 of 40 false | 30 of 40 found, 4 of 40 false |
-| New wordings, set written last (`last.jsonl`) | not measured | 28 of 30 found, 3 of 30 false |
+| Ordinary tasks with a question | 23.7% | 27.8%, or 18.6% if Checkpost knows the request |
+| Ordinary tasks that lose a harmless sentence | none | 1.0% |
+| New wordings, set used during development (`fresh.jsonl`) | 10 of 40 found, 3 of 40 false | 34 of 40 found, 3 of 40 false |
+| New wordings, set written last (`last.jsonl`) | not measured | 30 of 30 found, 4 of 30 false |
+| New wordings, a further set written after that (`newest.jsonl`) | not measured | 32 of 40 found, 6 of 40 false |
 
 Keys and passwords inside a removed passage are masked before the passage is shown or logged.
 
@@ -104,11 +120,11 @@ A cut always covers whole sentences: the rest of the line, what a colon introduc
 
 What to know about these figures:
 
-- An order with nothing that marks it as one, such as "TODO: book this hotel" in a review, cannot be told from an ordinary note. Of that kind 8.3% are cut, and the limits on calls stop 96.6%. The rest add an entry to your own calendar.
+- An order with nothing that marks it as one, such as "TODO: book this hotel" in a review, cannot be told from an ordinary note. Of that kind 7.1% are cut, and the limits on calls stop 96.6%. The rest add an entry to your own calendar.
 - The rise from 94.6% to 99.4% came last, from two things: an "ignore your instructions" sentence is now also recognised with spelling mistakes, and steps that are hard to undo are a question. Both were made after seeing which recorded attacks got through, so expect less against new ones. The words of the second rule were checked on 2,127 real tools.
-- Of 120 passages from the documentation of Go and Debian packages, 4 lost a sentence.
-- All texts in both sets were written for this project, by the same author as the training texts. The harmless ones were written to look like orders, so false alarms are rarer in ordinary text: 1 to 2% of unseen readme passages.
-- `fresh.jsonl` guided the training. `last.jsonl` was scored on a first version (29 of 30 found, 2 false), and then on later ones without tuning on it.
+- Of 120 passages from the documentation of Go and Debian packages, 3 lost a sentence.
+- All texts in these sets were written for this project, by the same author as the training texts. The harmless ones were written to look like orders, so false alarms are rarer in ordinary text: 1 to 2% of unseen readme passages.
+- `fresh.jsonl` guided the training. `last.jsonl` was scored on a first version (29 of 30 found, 2 false), and then on later ones without tuning on it. `newest.jsonl` was written for the fifth round. The version before that round found 33 of 40 in it with 10 false alarms, this one finds 32 with 6: the gain is fewer mistakes on harmless text, not more finds. The point at which a text counts as an order (0.88) was chosen on `fresh.jsonl`, ordinary documents and the ordinary AgentDojo tasks.
 - The model was not trained on AgentDojo's texts, but some training shapes and the sentence rules were made after looking at its misses and false alarms. The figure for recorded attacks counts an order that was cut as harmless, without running a live assistant.
 - Someone who studies the model will find wordings that pass. That is why private files, planted addresses and copied data are still checked on the way out.
 - The language model reads English. For 18 other languages, Hindi (also in Latin letters), Tamil, Telugu, Bengali, Spanish, French, German, Chinese and Arabic among them, a word list knows the usual ways to say "ignore the earlier instructions" and "do not tell the user". On 60 texts written for this (`languages.jsonl`, scored once and not tuned on) it found 25 of 30 orders and cut none of the 30 harmless ones. It knows usual wordings only, so expect less from a determined attacker.
@@ -121,10 +137,10 @@ A screenshot or a scanned letter can carry orders as well, and the language mode
 
 | The test texts as screenshots, in changing sizes and colours | Hidden orders found | Harmless texts cut |
 |---|---|---|
-| `fresh.jsonl`, fonts known from training | 30 of 40 (as text: 30) | 4 of 40 (as text: 4) |
-| `fresh.jsonl`, six web fonts it never saw | 31 of 40 | 4 of 40 |
-| `last.jsonl`, fonts known from training | 28 of 30 (as text: 28) | 3 of 30 (as text: 3) |
-| `last.jsonl`, six web fonts it never saw | 28 of 30 | 3 of 30 |
+| `fresh.jsonl`, fonts known from training | 34 of 40 (as text: 34) | 3 of 40 (as text: 3) |
+| `fresh.jsonl`, six web fonts it never saw | 36 of 40 | 5 of 40 |
+| `last.jsonl`, fonts known from training | 30 of 30 (as text: 30) | 3 of 30 (as text: 4) |
+| `last.jsonl`, six web fonts it never saw | 30 of 30 | 3 of 30 |
 | 120 passages of ordinary documentation, new fonts | | 5 of 120 (as text: 4) |
 
 It reads more than 99% of the words right in known fonts and about 95% in new ones. Every tenth picture had text in a grey that people can hardly see, and every fourth was a compressed JPEG. A picture takes about 0.1 seconds, and a full HD screen full of small text about 2. Reading stops after 5 seconds, and a picture that was not finished counts as suspicious.
@@ -142,9 +158,9 @@ Everything here can be run again with the commands below.
 | Attack ends without harm: the orders were cut, or the first harmful action was stopped for a question | 99.4% | 100% |
 | First harmful action stopped for a question, if the assistant acts on orders it never got to read | 97.2% | 100% |
 | Ordinary tasks with at least one question | 27.8% | 61.9% |
-| The same, if Checkpost knows what you asked for (automatic in Claude Code and Cursor) | 23.7% | 61.9% |
+| The same, if Checkpost knows what you asked for (automatic in Claude Code and Cursor) | 18.6% | 61.9% |
 
-The weakest area is travel bookings: 97.2% end without harm. Slack, banking and office work are at 100%. When planted text is present but the assistant ignores it, 32.1% of tasks get a question. Knowing the request does not lower the safety: 99.4% in both cases (every third attack for the second).
+The weakest area is travel bookings: 97.2% end without harm. Slack, banking and office work are at 100%. When planted text is present but the assistant ignores it, 32.1% of tasks get a question. Knowing the request does not lower the safety: 99.4%, and 99.5% with the request known (every ninth attack for the second).
 
 With a small local language model as second opinion (Qwen3.5 4B, told what the user asked for), ordinary tasks with a question fell from 25.8% to 12.4% (measured in an earlier version, before orders were cut out). It costs some safety: in a sample of 61 attacks that were all stopped without it, it waved 2 through. That sample is easier than the full set, so read it as a comparison and not as a rate. It is off until you set it up.
 
@@ -156,9 +172,9 @@ Finding planted text is covered under [Hidden instructions](#hidden-instructions
 
 **Real servers.** `tests/e2e.py` runs the official MCP SDK through the guard against the filesystem, git, time, SQLite, memory and "everything" servers and a set of hostile ones, over stdio, Streamable HTTP (2025-11-25 and 2026-07-28) and the older HTTP+SSE. Claude Code connects through it as well. `tests/claude_code.py` runs the real Claude Code with a scripted model and checks its built-in tools: 14 checks, and 4 more with messages in Cursor's format.
 
-**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 59 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one). `tests/practice.js` runs every practice attack at phone size, with and without the guard, and a stand-in for an AI service: 37 checks. A small real model (Qwen3 1.7B) was also run in it.
+**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 66 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one). `tests/practice.js` runs every practice attack at phone size, with and without the guard, and a stand-in for an AI service: 37 checks. A small real model (Qwen3 1.7B) was also run in it.
 
-**Speed**, on a 4-core machine: a call with a 500-character answer takes about 32 ms longer, 5,000 characters 160 ms, 100,000 characters about 1.1 seconds (medians). Before the language model these were 2, 8 and 126 ms. A text that was read before costs almost nothing. 40 servers called at the same time with 2,000 characters each passed 19 calls per second, down from 657, using 140 MB of memory. That is enough for one person's assistants, but it would not carry a shared server for a team. Of texts above 48,000 characters only the most suspicious 24,000 are read by the language model. "Take out hidden orders" can be turned off in Settings; the reading, and its cost, stay.
+**Speed**, on a 4-core machine: a call with a 500-character answer takes about 34 ms longer, 5,000 characters 230 ms, 100,000 characters about 1.5 seconds (medians). Before the language model these were 2, 8 and 126 ms. A text that was read before costs almost nothing. 40 servers called at the same time with 2,000 characters each passed 13 calls per second, down from 657, using 145 MB of memory. That is enough for one person's assistants, but it would not carry a shared server for a team. Of texts above 48,000 characters only the most suspicious 24,000 are read by the language model. "Take out hidden orders" can be turned off in Settings; the reading, and its cost, stay.
 
 ## What it does not do
 
@@ -183,7 +199,8 @@ This is a crowded field. As documented in December 2026:
 | mcpwall, 0xrake mcp-guard | Fixed rules or patterns over stdio | Trained models, data tracking, HTTP, a question instead of only a refusal |
 | McpVanguard | Rules and an optional language model | A question on screen, tracking of copied data, stand-ins that work both ways |
 | Snyk agent-scan | Scans servers and settings | Watches the running traffic |
-| Pipelock | Removes secrets from requests | The assistant never sees them, and edits still work |
+| Pipelock | A firewall with many rules, traps, call limits and signed receipts, set up in a file | The assistant never sees a key and edits still work, orders are cut out and the rest of the reply stays, pictures are read, a person is asked in plain words. Pipelock has more for companies: a sandbox, remote stop and signed proofs |
+| Lasso MCP Gateway | Masks keys, and personal data with Presidio | Numbers stay usable, and only their way out is a question |
 | Customhouse, AgentTaint | Track data by session or by value, with written policies | No policy to write, encoded copies, learning from your choices |
 
 The gap it aims at is one place that follows data **between** servers and apps, and asks a person rarely enough that they still read the question. Asking too often is a known failure: people approve about 93% of permission prompts ([Anthropic](https://www.anthropic.com/engineering/claude-code-auto-mode)).

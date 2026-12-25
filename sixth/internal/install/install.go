@@ -62,6 +62,7 @@ type entry struct {
 	SURL    string            `json:"serverUrl"`
 	HURL    string            `json:"httpUrl"`
 	Headers map[string]string `json:"headers"`
+	Env     map[string]string `json:"env"`
 }
 
 func wrapped(e entry) bool {

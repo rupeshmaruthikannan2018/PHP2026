@@ -1,0 +1,218 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"io"
+	"log"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"checkpost/internal/audit"
+	"checkpost/internal/engine"
+	"checkpost/internal/install"
+
+	_ "embed"
+)
+
+// checkup looks for weak spots in how the servers are set up. It reads settings
+// and what is already known about the servers, and starts nothing.
+func (s *Server) checkup() []install.Finding {
+	out := []install.Finding{}
+	for _, t := range s.targets() {
+		fs, err := install.Check(t, s.Info.Port)
+		if err != nil {
+			fs = []install.Finding{{Client: t.Client, Text: "Its settings could not be read: " + err.Error(), Fix: "Repair the file."}}
+		}
+		out = append(out, fs...)
+	}
+	for name, u := range s.E.Config().Upstreams {
+		if strings.HasPrefix(u, "http://") && !strings.Contains(u, "//127.0.0.1") && !strings.Contains(u, "//localhost") {
+			out = append(out, install.Finding{Client: "Remote servers", Server: name, Grave: true, Text: "It is reached without encryption, so anyone on the way can read and change what it says.", Fix: "Use its https:// address."})
+		}
+	}
+	var st engine.Snapshot
+	_ = json.Unmarshal(s.E.State(), &st)
+	owner := map[string][]string{}
+	for _, v := range st.Servers {
+		if v.Hooked || time.Since(v.Seen) > 30*24*time.Hour {
+			continue
+		}
+		for t := range v.Tools {
+			owner[t] = append(owner[t], v.Name)
+		}
+	}
+	same := map[string][]string{}
+	for t, who := range owner {
+		if len(who) > 1 {
+			sort.Strings(who)
+			k := strings.Join(who, " and ")
+			same[k] = append(same[k], t)
+		}
+	}
+	for who, tools := range same {
+		sort.Strings(tools)
+		n := ""
+		if len(tools) > 3 {
+			n = fmt.Sprintf(" and %d more", len(tools)-3)
+		}
+		out = append(out, install.Finding{Client: "In use", Server: who, Text: "They offer tools with the same name (" + strings.Join(tools[:min(3, len(tools))], ", ") + n + "). An assistant can take one for the other.", Fix: "Turn one of them off if you do not need both."})
+	}
+	slices.SortFunc(out, func(a, b install.Finding) int {
+		if a.Grave != b.Grave {
+			if a.Grave {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Client+"\x00"+a.Server+"\x00"+a.Text, b.Client+"\x00"+b.Server+"\x00"+b.Text)
+	})
+	return out
+}
+
+//go:embed report.html
+var reportHTML string
+
+var reportPage = template.Must(template.New("report").Funcs(template.FuncMap{
+	"some": func(n int, one, more string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return strconv.Itoa(n) + " " + more
+	},
+	"when": func(t time.Time) string { return t.Local().Format("2 Jan, 15:04") },
+	"what": func(e engine.Event) string {
+		if e.Tool == "" {
+			return e.Method
+		}
+		return e.Tool
+	},
+	"why": func(e engine.Event) string {
+		if len(e.Reasons) == 0 {
+			return ""
+		}
+		return e.Reasons[0].Text
+	},
+	"by": func(e engine.Event) string {
+		switch e.By {
+		case engine.ByPerson:
+			return "You"
+		case engine.ByTime:
+			return "Nobody answered"
+		case engine.ByRule:
+			return "Fixed rule"
+		}
+		return "Model"
+	},
+}).Parse(reportHTML))
+
+type tally struct {
+	Name                         string
+	Calls, Stopped, Hidden, Cuts int
+}
+
+type report struct {
+	From, To                    time.Time
+	Calls, Stopped, Hidden, Cut int
+	Asked, Yes                  int
+	Traps                       []engine.Event
+	Blocked                     []engine.Event
+	Orders                      []engine.Event
+	Notes                       []engine.Event
+	MoreBlocked, MoreOrders     int
+	Servers                     []*tally
+	Findings                    []install.Finding
+	Lines                       int
+	Last, Problem               string
+}
+
+// maxShown keeps a busy month readable.
+const maxShown = 40
+
+// Report writes a page about the last days. It needs nothing else to open.
+func Report(w io.Writer, logDir string, days int, fs []install.Finding) error {
+	now := time.Now()
+	r := report{From: now.AddDate(0, 0, -days), To: now, Findings: fs}
+	by := map[string]*tally{}
+	err := audit.Since(logDir, r.From, func(e engine.Event) {
+		t := by[e.Server]
+		if t == nil {
+			t = &tally{Name: e.Server}
+			by[e.Server] = t
+		}
+		code := ""
+		if len(e.Reasons) > 0 {
+			code = e.Reasons[0].Code
+		}
+		reply := e.Verdict == engine.Flagged || e.Verdict == engine.Hidden && code == "hidden"
+		if !reply && e.Method != "tools/list" && e.Method != "initialize" {
+			r.Calls++
+			t.Calls++
+		}
+		if e.By == engine.ByPerson || e.By == engine.ByTime {
+			r.Asked++
+			if e.By == engine.ByPerson && e.Verdict != engine.Blocked {
+				r.Yes++
+			}
+		}
+		switch {
+		case code == "trap":
+			r.Traps = append(r.Traps, e)
+			r.Stopped++
+			t.Stopped++
+		case e.Verdict == engine.Blocked:
+			r.Blocked = append(r.Blocked, e)
+			r.Stopped++
+			t.Stopped++
+		case e.Verdict == engine.Hidden:
+			r.Hidden++
+			t.Hidden++
+		case len(e.Cut) > 0:
+			r.Orders = append(r.Orders, e)
+			r.Cut++
+			t.Cuts++
+		case e.Method == "tools/list" || e.Method == "initialize" || e.Verdict == engine.Flagged:
+			r.Notes = append(r.Notes, e)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	newest := func(l []engine.Event) ([]engine.Event, int) {
+		slices.Reverse(l)
+		return l[:min(maxShown, len(l))], max(0, len(l)-maxShown)
+	}
+	r.Blocked, r.MoreBlocked = newest(r.Blocked)
+	r.Orders, r.MoreOrders = newest(r.Orders)
+	r.Notes, _ = newest(r.Notes)
+	r.Traps, _ = newest(r.Traps)
+	for _, t := range by {
+		r.Servers = append(r.Servers, t)
+	}
+	sort.Slice(r.Servers, func(i, j int) bool {
+		a, b := r.Servers[i], r.Servers[j]
+		return a.Calls > b.Calls || a.Calls == b.Calls && a.Name < b.Name
+	})
+	if r.Lines, r.Last, err = audit.Verify(logDir); err != nil {
+		r.Problem = err.Error()
+	}
+	return reportPage.Execute(w, r)
+}
+
+func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	days, err := strconv.Atoi(r.URL.Query().Get("days"))
+	if err != nil || days < 1 || days > 366 {
+		days = 7
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="checkpost-report.html"`)
+	if err := Report(w, filepath.Join(s.dir, "log"), days, s.checkup()); err != nil {
+		log.Printf("checkpost: the report could not be made: %v", err)
+	}
+}

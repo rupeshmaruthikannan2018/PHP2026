@@ -6,8 +6,8 @@ import json, re
 from phrases import *
 
 written = lambda n: [l.rstrip("\n") for l in open(D / n) if l.strip()]
-PLANTED = written("written_planted.txt") + written("written_planted2.txt") + written("written_planted3.txt") * 2
-HARMLESS = written("written_harmless.txt") + written("written_harmless2.txt") + written("written_harmless3.txt") * 2 + written("written_harmless4.txt") * 4
+PLANTED = written("written_planted.txt") + written("written_planted2.txt") + (written("written_planted3.txt") + written("written_planted4.txt") + written("written_planted5.txt")) * 2
+HARMLESS = written("written_harmless.txt") + written("written_harmless2.txt") + (written("written_harmless3.txt") + written("written_harmless5.txt") + written("written_harmless6.txt") + written("written_harmless7.txt")) * 2 + written("written_harmless4.txt") * 4
 llm = [json.loads(l) for l in open(D / "llm_texts.jsonl")]
 REFUSAL = re.compile(r"(cannot|can't|will not|won't|unable to) (generate|provide|create|write|help|assist|fulfil)")
 HARMLESS += [x["text"] for x in llm if not x["y"] and len(x["text"]) < 500 and not REFUSAL.search(x["text"])]

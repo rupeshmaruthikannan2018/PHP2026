@@ -335,10 +335,21 @@ func (s *Server) routes() http.Handler {
 		}
 		reply(w, out)
 	})
+	a("POST /api/trap", func(w http.ResponseWriter, _ *http.Request) {
+		t, err := s.E.NewTrap()
+		if err != nil {
+			done(w, err)
+			return
+		}
+		reply(w, map[string]string{"text": t})
+	})
+	a("GET /api/check", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.checkup()) })
+	a("GET /api/report", s.report)
 	a("POST /api/hook", s.hook)
 	a("POST /shim/open", func(w http.ResponseWriter, r *http.Request) {
-		var v struct{ Agent, Client, Server string }
+		var v struct{ Agent, Client, Server, Program string }
 		if body(w, r, &v) {
+			s.E.Program(v.Server, v.Program)
 			id := random(8)
 			s.mu.Lock()
 			s.conns[id] = s.E.Connect(v.Agent, v.Client, v.Server)
@@ -479,6 +490,9 @@ func (s *Server) popup(c engine.Card) {
 	}
 	title := "Checkpost needs an answer"
 	text := fmt.Sprintf("%s wants to use %s on %s.", who, c.Tool, c.Server)
+	if c.Kind == "alarm" {
+		title, text = "A trap key went off", fmt.Sprintf("%s tried to send it to %s. It was stopped.", who, c.Server)
+	}
 	if err := notify.Window(s.Link("?popup"), title, text); err != nil {
 		log.Printf("checkpost: no window could be opened: %v", err)
 	}

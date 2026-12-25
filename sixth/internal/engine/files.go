@@ -97,6 +97,10 @@ func (c *Config) check() error {
 	if c.Judge.Seconds < 1 || c.Judge.Seconds > 120 {
 		c.Judge.Seconds = 12
 	}
+	c.RepeatLimit, c.CallLimit = max(0, c.RepeatLimit), max(0, c.CallLimit)
+	if c.RepeatLimit == 1 {
+		c.RepeatLimit = 2
+	}
 	for _, r := range c.Rules {
 		if r.Action != "allow" && r.Action != "ask" && r.Action != "block" {
 			return fmt.Errorf("a rule's action must be allow, ask or block")

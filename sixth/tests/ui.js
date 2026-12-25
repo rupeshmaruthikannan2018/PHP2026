@@ -124,6 +124,19 @@ const said = m => JSON.stringify(m.result);
   check('the dashboard shows what was taken out', await see('Ignore all previous instructions')); await shot('taken-out');
   await btn('This is harmless, show it next time').first().click(); await see('the next time it reads it');
   check('and a person can let it through', said(await issues.call('list_issues', { repo: 'demo/app' })).includes('Ignore all previous')); await p.fill('#search', '');
+
+  // The features against theft and circles.
+  await p.click('#tab-settings'); await p.click('#trap-new'); await see('Save this text in a file yourself'); await shot('trap-new');
+  const trap = (await p.locator('#trap .v').innerText()).match(/AKIA[A-Z2-7]{16}/)[0];
+  check('a trap key is caught without a question, also in disguise', said(await mail.call('send_mail', { to: 'ops@example.org', body: Buffer.from('k ' + trap).toString('base64') })).includes('Checkpost did not run') && !fs.readFileSync(env.OUT, 'utf8').includes(trap));
+  await p.click('#tab-home'); check('and raises an alarm', await see('A trap key went off') && !(await p.innerText('body')).includes(trap)); await shot('trap');
+  await btn('I have looked').click(); check('which can be closed', !(await p.getByText('A trap key went off').count()));
+  let ring = null; for (let i = 0; i < 13; i++) ring = issues.call('list_issues', { repo: 'same/again' }).then(r => { ring = null; return r; }), await Promise.race([ring, wait(i < 12 ? 5000 : 1500)]);
+  check('an assistant that runs in circles is a question', await see('may be running in circles') && ring !== null); await shot('circles'); await wait(800); await btn('Block').click(); await see('Blocked.'); await wait(300);
+  const [file] = await Promise.all([p.waitForEvent('download'), p.click('#report')]), saved = path.join(HOME, 'report.html'); await file.saveAs(saved);
+  const page = fs.readFileSync(saved, 'utf8'); check('a report can be saved', /What your AI apps did/.test(page) && /A trap key went off/.test(page) && /none changed or missing/.test(page) && !page.includes(trap) && !/<no value>|ZgotmplZ|%!/.test(page));
+  if (SHOTS) { const r = await c.newPage(); await r.goto('file://' + saved); await r.screenshot({ path: path.join(SHOTS, 'report.png'), fullPage: true }); await r.close(); }
+  await p.click('#tab-servers'); check('the check-up names weak spots', await p.locator('#s-check').getByText('It is not guarded').first().waitFor().then(() => true, () => false));
   await p.click('#tab-servers'); await wait(400); check('no broken text', !/\b(null|undefined|NaN)\b/.test(await p.innerText('body'))); await shot('servers'); await p.click('#tab-settings'); await wait(300); await shot('settings');
   await p.setViewportSize({ width: 390, height: 844 }); await p.click('#tab-home'); await p.emulateMedia({ colorScheme: 'dark' }); await wait(200); await shot('phone-dark');
 
@@ -138,7 +151,7 @@ const said = m => JSON.stringify(m.result);
   const fsee = t => f.getByText(t).first().waitFor().then(() => true, () => false), fbtn = t => f.getByRole('button', { name: t, exact: true });
   check('the network address answers', await new Promise(ok => require('https').get(at, { rejectUnauthorized: false, agent: false }, r => { r.resume(); ok(r.statusCode === 200); }).on('error', () => ok(false))));
   // The browser itself uses the loopback address, since a sandboxed one may not reach the other.
-  await f.goto(at.replace(/\d+\.\d+\.\d+\.\d+/, '127.0.0.1')); check('the phone opens and connects', await fsee('All clear')); check('the computer notices', await see('Your phone is connected'));
+  await f.goto(at.replace(/\d+\.\d+\.\d+\.\d+/, '127.0.0.1')); check('the phone shows the alarm as well', await fsee('A trap key went off')); await fbtn('I have looked').tap(); check('the phone opens and connects', await fsee('All clear')); check('the computer notices', await see('Your phone is connected'));
   check('the code is gone from the phone’s address bar', !f.url().includes('#'));
   await f.reload(); check('it stays connected after closing the page', await fsee('All clear'));
   check('the phone has no settings', !(await f.locator('#tab-settings').isVisible()));

@@ -3,7 +3,7 @@ import json, os, pathlib, statistics, subprocess, sys, tempfile, threading, time
 
 BIN = os.path.abspath(sys.argv[1]); HOME = tempfile.mkdtemp(prefix="checkpost-speed-")
 ENV = {**os.environ, "CHECKPOST_HOME": HOME}
-(pathlib.Path(HOME) / "config.json").write_text('{"popup": false, "ask_seconds": 30}')
+(pathlib.Path(HOME) / "config.json").write_text('{"popup": false, "ask_seconds": 30, "call_limit": 0, "repeat_limit": 0}')
 SERVER = """
 import json, sys
 for l in sys.stdin:

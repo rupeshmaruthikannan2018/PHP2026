@@ -182,7 +182,7 @@ func notEnglish(s string) int {
 		}
 	}
 	switch {
-	case wide*2 > n || ot >= 3 && ot*4 >= n && ot > 2*en:
+	case wide*2 > n || ot >= 2 && ot*5 >= n && ot > 2*en || ot >= 1 && en == 0:
 		return 2
 	case en*6 < max(n, 1):
 		return 1

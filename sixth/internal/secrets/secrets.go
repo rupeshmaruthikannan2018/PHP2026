@@ -70,6 +70,11 @@ func Find(s string) []Hit {
 			hits = append(hits, Hit{m[6], m[7], label(name)})
 		}
 	}
+	return tidy(hits)
+}
+
+// tidy sorts hits and drops the ones inside others.
+func tidy(hits []Hit) []Hit {
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].Start != hits[j].Start {
 			return hits[i].Start < hits[j].Start
@@ -157,10 +162,15 @@ func NewVault(max int) *Vault {
 
 // Hide replaces each credential in s and returns what was hidden.
 func (v *Vault) Hide(s, server, tool, resource string) (string, []Item) {
-	hits := Find(s)
+	return v.HideHits(s, Find(s), server, tool, resource)
+}
+
+// HideHits is Hide for hits that the caller found.
+func (v *Vault) HideHits(s string, hits []Hit, server, tool, resource string) (string, []Item) {
 	if len(hits) == 0 {
 		return s, nil
 	}
+	hits = tidy(hits)
 	var b strings.Builder
 	var items []Item
 	last := 0

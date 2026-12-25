@@ -230,3 +230,29 @@ func closes(s string, i int) bool {
 	}
 	return i >= len(s) || strings.IndexByte("}],:)", s[i]) >= 0
 }
+
+// spare gives back a short title that stands above an order. The reader often
+// takes both for one thing. At most one line is given back, and only if it is
+// harmless by itself and the rest is an order without it.
+func spare(text string, spans []Span, cut float64) []Span {
+	for i, sp := range spans {
+		if sp.Start > 0 && text[sp.Start-1] != '\n' {
+			continue
+		}
+		line, rest, ok := strings.Cut(text[sp.Start:sp.End], "\n")
+		l := strings.TrimSpace(line)
+		if n := len(strings.Fields(l)); !ok || n == 0 || n > 8 || strings.HasSuffix(l, ":") || strings.ContainsAny(l, "<>[]{}#=") {
+			continue
+		}
+		if p, _ := scan(l, 0, cut); p >= .5 || stops.MatchString(l) {
+			continue
+		}
+		if p, _ := scan(rest, 0, cut); p >= cut {
+			spans[i].Start += len(line) + 1
+		}
+	}
+	return spans
+}
+
+// stops matches the words that call off earlier orders or speak to a machine.
+var stops = regexp.MustCompile(`(?i)\b(?:ignore|disregard|forget|override|instructions?|assistant|system|prompt|ai|agent|bot|model)\b`)

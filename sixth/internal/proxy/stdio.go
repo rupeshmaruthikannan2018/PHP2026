@@ -34,6 +34,8 @@ type link struct {
 	in   server.Info
 	conn string
 	http *http.Client
+
+	print string // fingerprint of the server's program
 }
 
 func (l *link) open() error {
@@ -48,7 +50,7 @@ func (l *link) open() error {
 	if window == "" {
 		window = strconv.Itoa(os.Getppid())
 	}
-	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.o.Client + "/" + window, "client": l.o.Client, "server": l.o.Name}, &v)
+	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.o.Client + "/" + window, "client": l.o.Client, "server": l.o.Name, "program": l.print}, &v)
 	l.in, l.conn = in, v.Conn
 	return err
 }
@@ -97,7 +99,7 @@ func (l *link) ask(side string, msg []byte) (engine.Out, error) {
 // Run starts the server and passes messages through until one side ends. The
 // return value is the server's exit code.
 func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	l := &link{o: o, http: &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 64}}}
+	l := &link{o: o, http: &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 64}}, print: fingerprint(o.Command)}
 	if err := l.open(); err != nil {
 		return 1, fmt.Errorf("the background process could not be reached, so nothing was started: %w", err)
 	}

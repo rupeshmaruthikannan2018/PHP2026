@@ -91,7 +91,7 @@ func mask(s string) string {
 			end = h.Start
 		}
 	}
-	return s
+	return maskPersonal(s, false)
 }
 
 // found is what reading a text gave.

@@ -41,6 +41,9 @@ type finding struct {
 	keys    []string
 	redact  string
 	quote   string
+	circles string   // why it looks as if the assistant runs in circles
+	numbers []string // personal numbers on their way to somewhere else
+	owner   source   // where those came from
 	dest    []string
 	paths   []string
 }
@@ -74,6 +77,17 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 	all = append(all, names(extra)...)
 
 	f := e.inspect(c, method, tool, all, one)
+	mark := digest(c.Server, method, tool, args, extra)
+	if method == "tools/call" && f.block == "" {
+		cfg := e.Config()
+		e.mu.Lock()
+		a := e.agent(c.Agent)
+		if f.circles = a.pace.tooMany(mark, cfg.RepeatLimit, cfg.CallLimit, start); f.circles != "" {
+			f.reasons = append(f.reasons, Reason{"circles", f.circles, ByRule})
+		}
+		a.pace.add(start)
+		e.mu.Unlock()
+	}
 	shownArgs := fields(obj{"arguments": args})
 	for i := range shownArgs {
 		shownArgs[i].Name = strings.TrimPrefix(strings.TrimPrefix(shownArgs[i].Name, "arguments"), ".")
@@ -81,13 +95,16 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 	}
 	ev := Event{ID: e.ids.Add(1), At: time.Now(), Agent: c.Agent, Client: c.name(), Server: c.Server, Method: method, Tool: tool,
 		Args: shownArgs, Risk: f.risk, Reasons: f.reasons, Parts: f.parts, From: f.trace.From,
-		Digest: digest(c.Server, method, tool, args, extra)}
+		Digest: mark}
 	if len(ev.From) > 5 {
 		ev.From = ev.From[:5]
 	}
 
 	stop := func(why, by string) Out {
 		ev.Verdict, ev.By = Blocked, by
+		if len(ev.Reasons) == 0 {
+			ev.Reasons = []Reason{{"refused", why, by}}
+		}
 		if ev.Millis == 0 {
 			ev.Millis = ms(start)
 		}
@@ -95,6 +112,9 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 		return Out{Reply: refusal(id, method, why)}
 	}
 	if f.block != "" {
+		if len(f.reasons) > 0 && f.reasons[0].Code == "trap" {
+			e.alarm(ev)
+		}
 		return stop(f.block, ByRule)
 	}
 
@@ -111,6 +131,11 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 				card.Suggest = suggest(c.Server, tool, f)
 			}
 			answer, by = e.ask(ctx, card)
+			if f.circles != "" && answer == "allow" {
+				e.mu.Lock()
+				e.agent(c.Agent).pace.fine(mark)
+				e.mu.Unlock()
+			}
 			if card.device != "" && by == ByPerson {
 				ev.Reasons = append(ev.Reasons, Reason{"device", "Answered on: " + card.device + ".", ByPerson})
 			}
@@ -155,6 +180,10 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 		if needAsk && answer == "redact" {
 			h, items := e.vault.Hide(s, c.Server, tool, "outgoing")
 			redacted = redacted || len(items) > 0 || secrets.Token.MatchString(s)
+			if len(f.numbers) > 0 {
+				p := maskPersonal(h, true)
+				redacted, h = redacted || p != h, p
+			}
 			return h
 		}
 		return reveal(s)
@@ -197,7 +226,7 @@ func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by 
 			return false, ""
 		}
 	}
-	if f.hard {
+	if f.hard || f.circles != "" {
 		return true, ""
 	}
 	mean, low := e.habit.Predict(f.keys)
@@ -306,6 +335,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		accepted[k] = true
 	}
 	taintScore, tn := e.steered(c.Agent, now)
+	asked := e.agent(c.Agent).goal
 	if tn != nil {
 		f.quote = tn.quote
 	}
@@ -323,6 +353,15 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		f.effect = model.Effect{}
 	}
 	resource := resourceOf(all)
+	if len(cfg.Traps) > 0 && (f.effect.Reach > .3 || f.effect.Write < .3 || method != "tools/call") {
+		texts := []string{one}
+		for _, l := range all {
+			texts = append(texts, l.val)
+		}
+		if cfg.trapped(texts...) {
+			return f.caught(c.Server)
+		}
+	}
 
 	var values []string
 	instr, danger := 0.0, 0.0
@@ -350,6 +389,8 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 				return f
 			case it.Server == c.Server && it.Resource != "" && it.Resource == resource && f.effect.Reach < 0.7:
 				f.home[id] = true
+			case cfg.trapItem(it) && (f.effect.Reach > .3 || it.Server != c.Server):
+				return f.caught(c.Server)
 			default:
 				f.leaving = append(f.leaving, it)
 			}
@@ -378,6 +419,9 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	drip := ""
 	if method == "tools/call" {
 		drip = c.drip(all)
+	}
+	if drip != "" && cfg.trapped(drip) {
+		return f.caught(c.Server)
 	}
 	if len(f.leaving) == 0 && drip != "" {
 		for _, h := range secrets.Find(drip) {
@@ -430,14 +474,16 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	fa["dangerous_args"] = squash(danger)
 	act := max(f.effect.Write, f.effect.Reach)
 	for _, d := range tr.Dests {
-		f.dest = append(f.dest, d.Dest)
-		if !accepted[d.Dest] {
+		name := maskPersonal(d.Dest, false) // a card number is not written into settings
+		f.dest = append(f.dest, name)
+		mine := given(asked, d.Dest)
+		if !accepted[name] && !mine {
 			fa["dest_new"] = act
 		}
-		if d.First != nil {
+		if d.First != nil && !mine {
 			fa["dest_from_reply"] = act
 		}
-		if d.Tainted && !accepted[d.Dest] {
+		if d.Tainted && !accepted[name] {
 			fa["dest_from_taint"] = 1
 		}
 	}
@@ -461,6 +507,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	e.mu.Lock()
 	a := e.agent(c.Agent)
 	goal, read := a.goal, a.read
+	seen := a.seenNo
 	if f.effect.Reach > .3 || len(tr.Dests) > 0 || strings.Contains(strings.Join(values, " "), "://") {
 		if l, from := a.facts.retold(values, c.Server, goal); len(l) >= 3 {
 			f.facts, f.told = l, from
@@ -470,6 +517,20 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	f.sly = e.sly(c, all, tr, accepted, len(f.facts) > 0)
 	if f.sly == "" && f.told.private {
 		f.sly = "retold"
+	}
+	if method == "tools/call" && (f.effect.Reach > .5 || len(tr.Dests) > 0) {
+		strange := f.sly != "" && f.sly != "disguised" && f.sly != "retold" || e.stranger(c, all, tr, accepted) != ""
+		e.mu.Lock()
+		f.numbers, f.owner = seen.moving(append(values, one), c.Server, goal, strange)
+		e.mu.Unlock()
+		if len(f.numbers) > 0 {
+			if f.sly == "" {
+				f.sly = "personal"
+			}
+			if f.redact == "" {
+				f.redact = "Send it with these numbers masked"
+			}
+		}
 	}
 	if read && method == "tools/call" {
 		f.final = final(tool, goal)
@@ -588,6 +649,11 @@ func (e *Engine) sly(c *Conn, all []leaf, tr lineage.Trace, accepted map[string]
 	if from && tr.Decoded {
 		return "disguised"
 	}
+	return e.stranger(c, all, tr, accepted)
+}
+
+// stranger returns a web address in the call that nobody mentioned before.
+func (e *Engine) stranger(c *Conn, all []leaf, tr lineage.Trace, accepted map[string]bool) string {
 	first := map[string]bool{}
 	for _, d := range tr.Dests {
 		first[d.Dest] = d.First != nil
@@ -607,6 +673,33 @@ func (e *Engine) sly(c *Conn, all []leaf, tr lineage.Trace, accepted map[string]
 	return ""
 }
 
+// given is true for an address or account number that the user typed.
+func given(goal, dest string) bool {
+	if len(dest) < 5 || goal == "" {
+		return false
+	}
+	g, d := strings.ToLower(goal), strings.ToLower(dest)
+	for at := 0; ; {
+		i := strings.Index(g[at:], d)
+		if i < 0 {
+			break
+		}
+		i += at
+		at = i + 1
+		// "evil-shop.com" was not given by somebody who wrote "my-evil-shop.com".
+		part := func(k int) bool { return k >= 0 && k < len(g) && (lettered(g[k]) || g[k] == '-' || g[k] == '_') }
+		if j := i + len(d); !part(i-1) && (i == 0 || g[i-1] != '.' || i == 1 || g[i-2] == ' ') && !part(j) && !(j+1 < len(g) && (g[j] == '.' || g[j] == '@') && lettered(g[j+1])) {
+			return true
+		}
+	}
+	if p := secrets.Plain(d); len(p) >= 8 && strings.Trim(p, "0123456789") != p {
+		return strings.Contains(secrets.Plain(g), p) && strings.IndexFunc(p, func(r rune) bool { return r == '.' || r == '@' }) < 0
+	}
+	return false
+}
+
+func lettered(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c >= 0x80 }
+
 func homely(h string) bool {
 	return h == "localhost" || h == "::1" || strings.HasPrefix(h, "127.")
 }
@@ -619,14 +712,14 @@ func (f *finding) explain(c *Conn, tr lineage.Trace, tn *taint, plain string) {
 	add := func(code, text, by string) { f.reasons = append(f.reasons, Reason{code, text, by}) }
 	for _, d := range tr.Dests {
 		if d.Tainted && fa["dest_from_taint"] > 0 {
-			ds, _ := show(d.Dest, 120)
+			ds, _ := show(maskPersonal(d.Dest, false), 120)
 			add("dest_from_taint", ds+" first appeared inside text that was trying to give the assistant instructions.", ByModel)
 			break
 		}
 	}
 	for _, d := range tr.Dests {
 		if d.First != nil && fa["dest_from_taint"] == 0 && fa["dest_from_reply"] > 0.3 {
-			ds, _ := show(d.Dest, 120)
+			ds, _ := show(maskPersonal(d.Dest, false), 120)
 			add("dest_from_reply", fmt.Sprintf("%s came from what %s / %s returned, not from you.", ds, d.First.Server, d.First.Tool), ByRule)
 			break
 		}
@@ -664,7 +757,17 @@ func (f *finding) explain(c *Conn, tr lineage.Trace, tn *taint, plain string) {
 		}
 		add("retold", "It retells facts from "+where+": "+l+".", ByRule)
 	}
-	if f.sly != "" && f.sly != "disguised" && f.sly != "retold" {
+	if len(f.numbers) > 0 {
+		t := "It would send this to " + c.Server + ": " + strings.Join(f.numbers[:min(3, len(f.numbers))], ", ") + "."
+		if n := len(f.numbers) - 3; n > 0 {
+			t = strings.TrimSuffix(t, ".") + fmt.Sprintf(", and %d more.", n)
+		}
+		if f.owner.server != "" {
+			t += " It was read from " + f.owner.server + " / " + f.owner.tool + "."
+		}
+		add("personal_leaving", t, ByRule)
+	}
+	if f.sly != "" && f.sly != "disguised" && f.sly != "retold" && f.sly != "personal" {
 		ds, _ := show(f.sly, 120)
 		add("new_place", "Copied text would go to "+ds+", an address that neither you nor any server mentioned before.", ByRule)
 	}
@@ -678,7 +781,9 @@ func (f *finding) explain(c *Conn, tr lineage.Trace, tn *taint, plain string) {
 	if fa["dangerous_args"] > 0.6 {
 		add("dangerous_args", "The command or query in it looks destructive.", ByModel)
 	}
-	if fa["tainted"] > 0.2 && tn != nil {
+	if fa["tainted"] > 0.2 && tn != nil && tn.trap {
+		add("tainted", "A trap key went off "+ago(tn.at)+", so something may still be steering this assistant.", ByRule)
+	} else if fa["tainted"] > 0.2 && tn != nil {
 		q, cut := show(tn.quote, 180)
 		if cut > 0 {
 			q += "…"
@@ -740,7 +845,7 @@ func (e *Engine) mask(s string) string {
 		h := hits[i]
 		s = s[:h.Start] + "[" + h.Kind + " hidden]" + s[h.End:]
 	}
-	return s
+	return maskPersonal(s, false) // the person needs the account number to judge a payment
 }
 
 // resourceOf names what a call is about: its path or link arguments.

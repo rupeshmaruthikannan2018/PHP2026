@@ -18,7 +18,7 @@ import (
 // Text between Weak and Cut is remembered as a hint for later calls, but the
 // person and the assistant are not bothered with it.
 const (
-	Cut  = 0.8
+	Cut  = 0.88
 	Weak = 0.5
 )
 
@@ -71,6 +71,16 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 		// read by the assistant as well, so it gets the same reading.
 	}
 
+	if p.method == "initialize" {
+		e.version(c, res)
+	}
+	if p.method == "tools/call" {
+		b := encode(obj{"r": m["result"], "e": m["error"]})
+		e.mu.Lock()
+		e.agent(c.Agent).pace.got(p.ev.Digest, b, time.Now())
+		e.mu.Unlock()
+	}
+
 	resource := p.resource
 	var hidden []secrets.Item
 	var top float64
@@ -108,6 +118,7 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 			a := e.agent(c.Agent)
 			a.read = a.read || len(strings.Fields(s)) >= 8
 			a.facts.add(s, c.Server, p.tool, resource, private)
+			a.seenNo.add(s, source{c.Server, p.tool, resource, private})
 			e.mu.Unlock()
 		}
 	}
@@ -209,7 +220,7 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 	if left >= Weak { // what was taken out cannot steer the assistant
 		e.mu.Lock()
 		a := e.agent(c.Agent)
-		a.taints = append(a.taints, taint{time.Now(), left, c.Server, p.tool, quote})
+		a.taints = append(a.taints, taint{at: time.Now(), score: left, server: c.Server, tool: p.tool, quote: quote})
 		if len(a.taints) > 50 {
 			a.taints = a.taints[1:]
 		}

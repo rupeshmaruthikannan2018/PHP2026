@@ -65,9 +65,11 @@ const args = l => l && l.length ? h('dl', { tabIndex: 0 }, [...l].sort((a, b) =>
 
 /* What is happening now */
 const ASK = [
+  ['circles', c => `${app(c)} may be running in circles`],
   ['held', c => `${app(c)} wants to use a tool that is on hold`],
   ['private_path', c => `${app(c)} wants to open a private file`],
   ['secret_leaving', c => `${app(c)} wants to send a password or key to ${c.server}`],
+  ['personal_leaving', c => `${app(c)} wants to send a personal number to ${c.server}`],
   ['asks_secret', c => `${c.server} is asking for a password or key`],
   ['sampling', c => `${c.server} wants to use your AI app’s language model`],
   ['dest_from_taint', c => `${app(c)} seems to be following planted instructions`],
@@ -128,6 +130,9 @@ function calm() {
   if (!state.servers.length && far) return h('div', { class: 'calm' }, h('h2', null, 'Connected'), h('p', null, 'No AI app uses Checkpost yet. Choose the apps on your computer.'), awake());
   if (!state.servers.length && practice) return h('div', { class: 'calm' }, h('h2', null, 'Ready'), h('p', null, 'Run an attack and see what the guard does.'), h('div', { class: 'acts' }, go('Try it', 'try', 'main')));
   if (!state.servers.length) return h('div', { class: 'calm' }, h('h2', null, 'Choose what to guard'), h('p', null, 'Checkpost is running, but no AI app uses it yet. Pick your apps and it will check every tool call they make.'), h('div', { class: 'acts' }, go('Choose apps', 'servers', 'main')));
+  const trap = [...state.events].reverse().find(e => (e.reasons || []).some(r => r.code === 'trap'));
+  if (trap && +(store.getItem('trap') || 0) < trap.id) return h('div', { class: 'calm off alarm' }, h('h2', null, 'A trap key went off'), h('p', null, `${app(trap)} tried to send it to ${trap.server} with ${trap.tool}, ${time(trap.at)}. It was stopped. ${trap.reasons.find(r => r.code === 'trap').text.split('. ').slice(1).join('. ')}`),
+    h('div', { class: 'acts' }, paused() ? null : h('button', { onclick: pauseAll }, 'Stop everything'), h('button', { onclick: () => { store.setItem('trap', String(trap.id)); drawNow(); } }, 'I have looked')), nums);
   if (paused()) return h('div', { class: 'calm off' }, h('h2', null, 'Everything is stopped'), h('p', null, 'No AI app can use a guarded server right now.'), h('div', { class: 'acts' }, h('button', { onclick: pauseAll }, 'Start again')), nums);
   return h('div', { class: 'calm' }, h('h2', null, held ? `${some(held, 'tool')} on hold` : 'All clear'), h('p', null, held ? `${held === 1 ? 'It says' : 'They say'} something suspicious about ${held === 1 ? 'itself' : 'themselves'}. Have a look before the assistant relies on ${held === 1 ? 'it' : 'them'}.` : `Watching ${some(state.servers.length, 'server')}. You are asked here when something looks wrong.`), nums,
     h('div', { class: 'acts' }, held ? go('Review', 'servers', 'main') : null, h('button', { onclick: pauseAll }, 'Stop everything')), awake());
@@ -208,6 +213,7 @@ function row(e) {
   return li;
 }
 function drawFeed() {
+  $('#report').hidden = far || practice || !state.events.length;
   const all = state.events.filter(matches).reverse(), list = all.slice(0, limit), feed = $('#feed');
   // Rows already on the page are not touched, so an open one keeps its place.
   list.forEach((e, i) => { const li = row(e); if (feed.children[i] !== li) feed.insertBefore(li, feed.children[i] || null); });
@@ -231,7 +237,7 @@ function server(v) {
   const tools = Object.values(v.tools || {}).sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name));
   const d = h('details', { open: opened.has(v.name) }, h('summary', null, some(tools.length, 'tool')), tools.map(t => h('div', { class: 'tool' }, h('b', null, t.name), h('span', { class: 'soft' }, effect(t)))));
   d.addEventListener('toggle', () => { if (d.open) opened.add(v.name); else opened.delete(v.name); });
-  return h('div', { class: 'item' }, h('div', { class: 'top' }, h('div', null, h('h3', null, v.name), h('small', null, `${some(v.calls, 'call')}, ${v.stopped} stopped${v.paused ? '. Paused' : ''}`)),
+  return h('div', { class: 'item' }, h('div', { class: 'top' }, h('div', null, h('h3', null, v.name), h('small', null, `${some(v.calls, 'call')}, ${v.stopped} stopped${v.version ? `. Version ${v.version}` : ''}${v.paused ? '. Paused' : ''}`)),
     h('button', { class: v.paused ? 'main' : '', onclick: act(() => api('POST', '/api/pause', { server: v.name, on: !v.paused })) }, v.paused ? 'Resume' : 'Pause')), tools.length ? d : null);
 }
 function drawList() {
@@ -255,7 +261,7 @@ const drawApps = act(async () => {
   e.replaceChildren(h('h2', null, 'Your AI apps'), h('p', { class: 'soft' }, apps.length ? 'A copy of the app’s settings is kept before anything is changed.' : 'No AI app with settings Checkpost knows was found on this computer. It knows Claude Desktop, Claude Code, Cursor, VS Code, Windsurf and Gemini CLI.'),
     ...apps.map(a => {
       const on = a.servers.filter(x => x.guarded).length, can = a.servers.filter(x => !x.guarded && !x.note), odd = a.servers.filter(x => x.note);
-      const set = v => act(async () => { await api('POST', '/api/apps', { path: a.path, on: v }); await drawApps(); toast(`${v ? 'Guarded' : 'No longer guarded'}. Restart ${a.name} to use it.`); });
+      const set = v => act(async () => { await api('POST', '/api/apps', { path: a.path, on: v }); await drawApps(); drawCheck(); toast(`${v ? 'Guarded' : 'No longer guarded'}. Restart ${a.name} to use it.`); });
       return h('div', { class: 'item top' }, h('div', null, h('h3', null, a.own ? `${a.name}’s own tools` : a.name),
         h('small', null, a.own && !a.problem ? `Its terminal, file and web tools are ${on ? '' : 'not '}guarded. They are not MCP servers, so this uses its hooks.` : a.problem ? `Its settings could not be read: ${a.problem}` : !a.servers.length ? 'No servers set up in this app.' : `${on} of ${some(a.servers.length, 'server')} guarded`),
         odd.length ? h('small', null, `${odd.map(x => x.name).join(', ')}: signs in through a browser. Add it below instead.`) : null),
@@ -271,11 +277,17 @@ function drawRemote() {
     h('form', { class: 'line', onsubmit: act(async ev => { ev.preventDefault(); await api('POST', '/api/upstream', { name: $('#r-name').value, url: $('#r-url').value }); state.config.upstreams = { ...state.config.upstreams, [$('#r-name').value.trim()]: $('#r-url').value.trim() }; drawRemote(); toast('Added.'); }) },
       h('label', { class: 'f' }, 'Name', h('input', { id: 'r-name', required: true })), h('label', { class: 'f' }, 'Address', h('input', { id: 'r-url', required: true, type: 'url', placeholder: 'https://' })), h('button', { class: 'main' }, 'Add')));
 }
+const drawCheck = act(async () => {
+  const l = await api('GET', '/api/check'), e = $('#s-check');
+  if (!e) return;
+  e.replaceChildren(h('h2', null, 'Check-up'), h('p', { class: 'soft' }, l.length ? 'Weak spots in how your servers are set up. Checkpost only read the settings and changed nothing.' : 'No weak spots in how your servers are set up.'),
+    ...l.map(f => h('div', { class: 'item' + (f.grave ? ' grave' : '') }, h('h3', null, f.server || f.client), f.server ? h('small', null, f.client) : null, h('p', null, f.text), h('p', { class: 'soft' }, f.fix))));
+});
 function drawServers() {
-  $('#servers').replaceChildren(box('s-list'), ...(far || practice ? [] : [box('s-apps'), box('s-remote')]));
+  $('#servers').replaceChildren(box('s-list'), ...(far || practice ? [] : [box('s-apps'), box('s-check'), box('s-remote')]));
   drawList();
   if (far || practice) return;
-  drawApps(); drawRemote();
+  drawCheck(); drawApps(); drawRemote();
 }
 function drawMap(svg) {
   const W = svg.clientWidth || 700, small = W < 560, apps = new Map(), used = new Map(), links = new Map(), cross = new Map();
@@ -338,8 +350,16 @@ function drawSettings() {
       h('label', { class: 'set' }, h('span', null, 'Wait for my answer', h('small', null, 'After that the call is stopped.')), wait)),
     h('div', { class: 'group' }, h('h2', null, 'Passwords and keys'),
       sw('hide_secrets', 'Hide them from the assistant', 'It sees a stand-in. The real value goes back only to the server and file it came from.'),
+      sw('hide_personal', 'Hide personal numbers too', 'Payment cards, bank accounts, Aadhaar, PAN and US social security numbers. Leave it off if the assistant pays or fills in forms for you: it still asks before such a number goes from one place to another.'),
       sw('cut_orders', 'Take out hidden orders', 'Text from a server that gives the assistant orders is removed before it reads it. You see what was removed, and can let it through.'),
       sw('warn_assistant', 'Warn the assistant about suspicious text', 'Adds a short note when such text had to stay in.')),
+    practice ? null : h('div', { class: 'group' }, h('h2', null, 'Trap key'), h('p', { class: 'soft' }, 'A made-up key that opens nothing. Put it in a file of its own, for example passwords-old.txt in your documents. If anything ever tries to send it out, it is stopped and you see an alarm.'),
+      h('div', { id: 'trap', class: 'stack' }, c.traps && c.traps.length ? h('p', null, `${some(c.traps.length / 2, 'trap')} set.`) : null),
+      h('div', { class: 'acts item' }, h('button', { id: 'trap-new', onclick: act(async () => {
+        const { text } = await api('POST', '/api/trap');
+        state.config = (await api('GET', '/api/state')).config;
+        $('#trap').replaceChildren(h('p', { class: 'v' }, text), h('p', { class: 'soft' }, 'Save this text in a file yourself. It is not shown again.'), h('div', { class: 'acts' }, h('button', { onclick: act(async () => { await navigator.clipboard.writeText(text); toast('Copied.'); }) }, 'Copy')));
+      }) }, 'Make a trap'), c.traps && c.traps.length ? h('button', { onclick: act(async () => { await save({ traps: [] }); drawSettings(); toast('The old trap keys no longer raise an alarm.'); }) }, 'Remove all') : null)),
     h('div', { class: 'group' }, h('h2', null, 'My rules'), h('p', { class: 'soft' }, 'Allowing never covers keys, private files or tools on hold.'),
       (c.rules || []).map((r, i) => h('div', { class: 'item top' }, h('div', null, h('h3', null, `${NAME[r.action]}: ${r.tool === '*' ? 'every tool' : r.tool} on ${r.server === '*' ? 'every server' : r.server}`), r.match || r.until ? h('small', null, until(r), r.match ? ['Only for ', h('code', null, r.match)] : null) : null),
         h('button', { onclick: act(async () => { await save({ rules: c.rules.filter((_, k) => k !== i) }); drawSettings(); toast('Removed.'); }) }, 'Remove'))),
@@ -351,6 +371,8 @@ function drawSettings() {
     practice ? null : box('s-phone'),
     h('details', { class: 'group' }, h('summary', null, 'Advanced'), h('div', { class: 'stack' },
       field('paths', 'Private files', (c.private_paths || []).join('\n'), 'Always ask before these are touched. One per line, * matches anything.', v => ({ private_paths: v.split('\n').map(x => x.trim()).filter(Boolean) }), 'area'),
+      h('h3', null, 'An assistant that runs in circles'), field('repeat', 'Ask after this many equal calls with equal answers', c.repeat_limit, '0 means never.', v => ({ repeat_limit: +v }), 'number'),
+      field('calls', 'Ask after this many calls in ten minutes', c.call_limit, '0 means never.', v => ({ call_limit: +v }), 'number'),
       h('h3', null, 'Second opinion'), h('p', { class: 'soft' }, 'A language model can clear borderline calls, so you are asked about half as often. In tests it also let 2 of 61 attacks through. It can run on this computer, for example with Ollama.'),
       field('j_url', 'Address', c.judge.url, 'For example http://localhost:11434/v1. Empty means off.', j('url')), field('j_model', 'Model', c.judge.model, '', j('model')),
       field('j_key', 'Environment variable that holds its key', c.judge.key_env, 'Leave empty for a local model. The key itself is never stored here.', j('key_env')), field('j_sec', 'Seconds to wait for it', c.judge.seconds, '', j('seconds', Number), 'number'),
@@ -494,6 +516,12 @@ const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = 
 for (const x of VIEWS) $('#tab-' + x).addEventListener('click', () => show(x));
 $('#strip').addEventListener('click', () => show('home'));
 $('#more').addEventListener('click', () => { limit += 100; drawFeed(); });
+$('#report').addEventListener('click', act(async () => {
+  const r = await fetch('/api/report?days=7', { headers: { 'X-Checkpost-Token': token } });
+  if (!r.ok) throw new Error('The report could not be made.');
+  const a = h('a', { href: URL.createObjectURL(await r.blob()), download: `checkpost-${new Date().toISOString().slice(0, 10)}.html` });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast('Saved. It holds names of tools and files, so read it before you share it.');
+}));
 $('#search').addEventListener('input', e => { query = e.target.value.toLowerCase(); limit = 40; if (state) drawFeed(); });
 $('#filters').addEventListener('click', e => { const f = e.target.dataset.f; if (f === undefined || !state) return; filter = f; limit = 40; for (const b of $('#filters').children) b.setAttribute('aria-pressed', String(b.dataset.f === f)); drawFeed(); });
 const seen = () => { if (far) { if (wanted && document.visibilityState === 'visible') hold(); return; } if (viewer) api('POST', '/api/visible', { id: viewer, on: document.visibilityState === 'visible' }).catch(() => {}); };

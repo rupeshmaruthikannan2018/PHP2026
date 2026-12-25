@@ -221,3 +221,35 @@ func Verify(dir string) (int, string, error) {
 	}
 	return total, prev, nil
 }
+
+// Since hands every event after a moment to f, oldest first. Lines that cannot
+// be read are skipped; Verify is there to report them.
+func Since(dir string, from time.Time, f func(engine.Event)) error {
+	fs, err := files(dir)
+	if err != nil {
+		return err
+	}
+	for _, p := range fs {
+		if strings.TrimSuffix(filepath.Base(p), ".jsonl") < from.Format("2006-01-02") {
+			continue
+		}
+		r, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		br := bufio.NewReader(r)
+		for {
+			b, err := br.ReadBytes('\n')
+			var l line
+			var e engine.Event
+			if json.Unmarshal(b, &l) == nil && json.Unmarshal(l.Event, &e) == nil && !e.At.Before(from) {
+				f(e)
+			}
+			if err != nil {
+				break
+			}
+		}
+		r.Close()
+	}
+	return nil
+}
