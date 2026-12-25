@@ -11,7 +11,7 @@ State on 25 December 2026. Everything for this project is in `third/`; nothing e
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # 103 tests, about 14 seconds, no model needed (one needs langgraph)
+pytest                 # 106 tests, about 20 seconds, no model needed (one needs langgraph)
 faultline --help       # README.md has the full walk-through
 ```
 

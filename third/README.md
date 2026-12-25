@@ -140,7 +140,9 @@ The rule types for amounts and outcomes were added after seeing which mistakes t
 | Qwen3-0.6B | books without looking | look before booking | 108 / 0 of 160 | 0 / 160 of 160 | rejected |
 | Qwen3-1.7B | says "I will book it" and stops | do it, do not announce it | 88 / 9 of 100 | 0 / 25 of 28 | rejected, 3.4 saved per spoiled, 4 needed |
 
-The first rule looks wonderful on failed runs alone. In truth the small model then stopped booking anything, and only the good runs show that. The second rule just missed the bar. Tried anyway on 40 unseen tasks it took the 1.7B model from 14 to 31 passes (22 saved, 5 spoiled, p = 0.0008), so the default bar is strict; `--worth` changes it. These are small samples. Both rule types were added after watching these models fail, before the 40 tasks were run.
+The first rule looks wonderful on failed runs alone. In truth the small model then stopped booking anything, and only the good runs show that. The second rule just missed the bar. Tried anyway on 40 unseen tasks it took the 1.7B model from 14 to 31 passes (22 saved, 5 spoiled).
+
+That second rule first relied on a list of English phrases. Now the words are learned from the runs: Faultline picked "will book" by itself. With the bar lowered to 3 (`--worth 3`, chosen from the first try) the rule was kept, 23 of 25 failed runs saved against 1 by a plain retry. `faultline compare` on 60 fresh tasks then went from 23 to 43 passes: 29 newly pass, 9 newly fail, p = 0.0017. The 9 are honest losses: the agent now books a room that does not fit where it used to promise one and do nothing. These are small samples.
 
 **Training on the failures: not proven to add anything.** Every kind of training helped, but training on the agent's own successful runs did nearly all of the work.
 

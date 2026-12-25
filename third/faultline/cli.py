@@ -93,8 +93,7 @@ def cmd_compare(args) -> int:
     before = load_object(args.harness), with_rules(make_model(args), args.rules)
     after = load_object(args.to_harness or args.harness), with_rules(make_model(new), args.to_rules or args.rules)
     tasks = load_tasks(args)
-    result = compare(before, after, tasks, args.workers, args.seed)
-    Store(args.db).add(*result.before, *result.after)
+    result = compare(before, after, tasks, args.workers, args.seed, Store(args.db).add)
     for name, runs in (("before", result.before), ("after", result.after)):
         low, high = result.interval(runs)
         print(f"{name:7}{sum(r.passed for r in runs)} of {len(runs)} passed (likely between {low:.0%} and {high:.0%})")

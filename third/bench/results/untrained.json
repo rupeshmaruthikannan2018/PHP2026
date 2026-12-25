@@ -138,6 +138,42 @@
    1,
    0,
    0
-  ]
+  ],
+  "learned_words": {
+   "proofs": [
+    {
+     "rule": {
+      "kind": "not_just_say",
+      "tool": "",
+      "detail": [
+       "will book"
+      ],
+      "text": "Do not just say \u201cwill book\u201d. Do it now with a tool."
+     },
+     "hits": 27,
+     "failures": 25,
+     "fixed_on": 23,
+     "fixed_off": 1,
+     "passing": 7,
+     "kept_on": 0,
+     "kept_off": 6,
+     "stops_failed": 27,
+     "stops_passed": 7,
+     "unseen": 0,
+     "p_value": 2.384185791015625e-07,
+     "accepted": true,
+     "reason": "It saved failed runs that a plain retry did not, and far more than the good runs it cost."
+    }
+   ],
+   "worth": 3,
+   "compare": {
+    "tasks": 60,
+    "before": 23,
+    "after": 43,
+    "newly_pass": 29,
+    "newly_fail": 9,
+    "p_two_sided": 0.0017
+   }
+  }
  }
 }

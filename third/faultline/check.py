@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import Callable
 
 from .replay import BlockedTool, CheckError, Harness, ReplayDrift, record, replay
 from .rules import _state, sign_test
@@ -116,9 +117,20 @@ class Comparison:
         return wilson(sum(r.passed for r in runs), len(runs))
 
 
-def compare(before: tuple[Harness, object], after: tuple[Harness, object], tasks: list, workers: int = 8, seed: int = 0) -> Comparison:
-    """Run two versions of an agent on the same tasks with the same seeds. Each version is (harness, model)."""
+def compare(before: tuple[Harness, object], after: tuple[Harness, object], tasks: list, workers: int = 8, seed: int = 0,
+            each: Callable[[Run], None] | None = None) -> Comparison:
+    """Run two versions of an agent on the same tasks with the same seeds. Each version is (harness, model).
+
+    ``each`` is called with every run as soon as it is finished, for example to save it.
+    """
+    def one(job) -> Run:
+        (harness, model), task, number = job
+        run = record(harness, task, model, seed=number)
+        if each:
+            each(run)
+        return run
+
     with ThreadPoolExecutor(workers) as pool:
         jobs = [(version, task, seed + n) for version in (before, after) for n, task in enumerate(tasks)]
-        runs = list(pool.map(lambda j: record(j[0][0], j[1], j[0][1], seed=j[2]), jobs))
+        runs = list(pool.map(one, jobs))
     return Comparison(runs[:len(tasks)], runs[len(tasks):])

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from faultline import check_setup, compare
+from faultline import Store, check_setup, compare
 from faultline.cli import main
 from tests.toy import TOOL, Walker, World, agent, harness
 
@@ -67,6 +67,7 @@ def test_from_the_command_line(tmp_path, capsys, monkeypatch):
     assert main(["check", *common, "--model", "versions:good"]) == 0
     assert main(["compare", *common, "--model", "versions:good", "--to-model", "versions:poor"]) == 1
     assert main(["compare", *common, "--model", "versions:poor", "--to-model", "versions:good"]) == 0
+    assert len(Store(tmp_path / "x.db").list(limit=999)) == 160
     text = capsys.readouterr().out
     assert "Ready." in text and "The new version is worse." in text and "The new version is better." in text
     with pytest.raises(SystemExit, match="say what is new"):
