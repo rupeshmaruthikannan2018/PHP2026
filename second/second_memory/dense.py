@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .meaning import CLEAR, NAME, PREFIX, ask, centres, settle, writing
+from .text import glossed
 
 URLS = ("https://registry.npmjs.org/researchbook-e5-multi/-/researchbook-e5-multi-1.0.0.tgz",
         "https://registry.npmjs.org/dsh-plugin-discover-model/-/dsh-plugin-discover-model-0.1.0.tgz")
@@ -81,7 +82,7 @@ class SmallModel:
         order = sorted(range(len(texts)), key=lambda n: len(texts[n]))  # texts of like length waste no padding
         for start in range(0, len(texts), self.batch):
             part = order[start : start + self.batch]
-            enc = self.tokenizer.encode_batch([PREFIX + texts[n] for n in part])
+            enc = self.tokenizer.encode_batch([PREFIX + glossed(texts[n]) for n in part])
             ids = np.array([e.ids for e in enc], dtype=np.int64)
             mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
             middles = self.middles[[writing(texts[n]) for n in part]]

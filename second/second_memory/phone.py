@@ -18,6 +18,7 @@ from .ledger import load_key
 from .meaning import CLEAR, NAME, PREFIX, ask, centres, settle, writing
 from .memory import Memory
 from .server import Access, Api
+from .text import glossed
 
 OWNER = Access("me", "owner")
 
@@ -87,7 +88,7 @@ class PhoneModel:
     def _work_out(self, texts: list[str]) -> list[bytes]:
         import numpy as np
 
-        ids = [self.words.encode(PREFIX + t) for t in texts]
+        ids = [self.words.encode(PREFIX + glossed(t)) for t in texts]
         out = [b""] * len(texts)
         order = sorted(range(len(texts)), key=lambda n: len(ids[n]))
         for start in range(0, len(order), self.batch):

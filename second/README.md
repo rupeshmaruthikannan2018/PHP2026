@@ -225,7 +225,8 @@ once and 2 asked without need: "five thousand" against 5000, and "3 March" again
 
 **Forgetting in plain words.** BEMULA, a published set of forget requests, counted by whether the marked facts are
 gone from the store. Rules were written on one half of the dialogues; these numbers are from the other half. It was scored
-more than once as the rules grew, but never used to change them.
+more than once as the rules grew. Its sentences were never read to change them, but one change (telling a list of things from a whole
+kind) was made after counting how often the kind was recognised there.
 
 | Request | Requests | Everything asked for is gone | Other facts kept |
 |---|---|---|---|
@@ -234,10 +235,10 @@ more than once as the rules grew, but never used to change them.
 | Everything from one month | 10 | 10 | 100% |
 | Replace an old preference | 12 | 10 | 100% |
 | A whole kind, such as "all my health information", word lists only | 13 | 3 | 93% |
-| The same with the language model | 13 | 6 | 84% |
+| The same with the language model | 13 | 7 | 85% |
 
-**A whole kind is still the weak spot.** With the model 74% of these facts were gone, and in 9 of the 13 requests everything asked
-for was on one of the two lists (6 before this round). The list of unsure ones is long there, 154 sentences on average, the likeliest first. These are hard cases: up to 3,800 sentences of chat, with the fact often a half-sentence inside a question about
+**A whole kind is still the weak spot.** With the model 78% of these facts were gone, and in 9 of the 13 requests everything asked
+for was on one of the two lists. The list of unsure ones is long there, 166 sentences on average, the likeliest first. These are hard cases: up to 3,800 sentences of chat, with the fact often a half-sentence inside a question about
 something else. A model for English only, used before, also met 5 of 13 and kept 92% of the other facts. The other rows are the same with and without the model. A larger
 live model (Qwen3 4B) did not do better in a short trial: it picked too few sentences or nearly all of them.
 These are not BEMULA scores: that benchmark also judges the answers of a full assistant, and leaves the choice to the
@@ -245,14 +246,26 @@ system alone, while here the owner sees the list first. It also asks for conclus
 never written down (7 requests in this half); a memory store cannot do that, so they are left out. In a chat, 53 of 64 held-out
 requests were recognised as forget requests, and 3 of 8,948 ordinary messages were taken for one.
 
+**Forgetting a whole kind, asked more often.** BEMULA has only 13 such requests in the half kept for reporting. So each of its 25 dialogues
+was also asked once for every kind of information the owner had told (`--kinds`, 220 requests worded by us, facts marked by BEMULA):
+
+| | before | now |
+|---|---|---|
+| Everything asked for is ticked | 68% | 75% |
+| Everything asked for is on one of the two lists | 85% | 90% |
+| Other facts ticked by mistake | 24% | 17% |
+
+What changed: a long sentence is judged part by part, because "I mentor two juniors, so keep it short" is about work only in its first half. The
+dialogues are long (thousands of sentences), and 225 unsure sentences are listed on average, the likeliest first.
+
 **Forgetting in other languages.** 22 forget requests and 22 other sentences in eleven languages, and 17 requests to three made-up people
 whose notes are in English, Tamil or Hindi. Before this round a request in another language was not understood at all.
 
 | | first run | now |
 |---|---|---|
 | A forget request is recognised | 19/22 | 22/22 |
-| Another sentence is taken for one ("she forgot my birthday") | 4/22 | 4/22 |
-| Exactly the right notes are ticked | 11/17 | 14/17 |
+| Another sentence is taken for one ("she forgot my birthday") | 4/22 | 3/22 |
+| Exactly the right notes are ticked | 11/17 | 13/17 |
 | The right notes are on the list, ticked or not | 16/17 | 17/17 |
 
 Between the two runs, a try in the app showed that a Tamil request preferred any Tamil note to the right English one. The repair was
@@ -276,27 +289,30 @@ written after the code was changed and scored on the first run, on the version b
 | A forget request offers exactly the right notes | 8/12 | 11/12 | 9/12 |
 
 The author wrote both the notes and the code. Two misses were fixed afterwards, so later runs of `bench/everyday.py` score higher.
-With the model for many languages the four rows are now 15/15, 22/24, 9/9 and 11/12.
+With the model for many languages the four rows are now 15/15, 23/24, 9/9 and 12/12.
 
-**Playing a tester, round after round.** Twelve rounds (numbered 2 to 13 in `bench/tester.json`) of made-up people who write short notes in
+**Playing a tester, round after round.** Sixteen rounds (numbered 2 to 17 in `bench/tester.json`) of made-up people who write short notes in
 English, Tamil, Hindi or a mix, change their mind, ask and forget. In most rounds one person writes only talk that must not become a fact ("moved
-to plan b"). Each round was written before the code was changed for it, and what failed was fixed before the next. Only a first run is a fair score:
+to plan b"). Each round was written before the code was changed for it, and what failed was fixed before the next. Only a first run is a fair
+score. The first runs of the newest rounds (all of them are in `bench/results/tester.json`):
 
-| | round 2, first run | round 10, first run | round 12, first run | **round 13, first run** | all rounds, after fixing |
-|---|---|---|---|---|---|
-| The current fact is right | 13/16 | 8/11 | 7/9 | **11/12** | 164/166 |
-| A fact on Home is not wrong | 14/16 | 11/14 | 9/9 | **15/16** | 208/209 |
-| The right note comes first and counts as an answer | 12/14 | 16/25 | 15/22 | **22/26** | 199/227 |
-| The right note is among the first three shown | - | - | 20/22 | **25/26** | 222/227 |
-| Says so when nothing fits | 2/5 | 12/13 | 7/8 | **10/10** | 101/103 |
-| Nothing wrong is ticked to forget | 9/9 | 13/13 | 5/10 | **10/10** | 118/120 |
-| All of it is on the list to forget | 9/9 | 13/13 | 10/10 | **10/10** | 119/120 |
-| A question or note is not taken for a forget request | - | 103/104 | 83/83 | **86/88** | 1008/1021 |
+| | round 13 | round 14 | round 15 | round 16 | **round 17** | all rounds, after fixing |
+|---|---|---|---|---|---|---|
+| The current fact is right | 11/12 | 11/15 | 13/16 | 11/17 | **9/13** | 226/227 |
+| A fact on Home is not wrong | 15/16 | 14/17 | 15/17 | 11/12 | **13/14** | 289/289 |
+| The right note comes first and counts as an answer | 22/26 | 23/34 | 27/34 | 30/38 | **31/39** | 338/372 |
+| The right note is among the first three shown | 25/26 | 34/34 | 32/34 | 37/38 | **38/39** | 368/372 |
+| Says so when nothing fits | 10/10 | 13/15 | 14/18 | 17/18 | **17/18** | 166/172 |
+| Nothing wrong is ticked to forget | 10/10 | 11/12 | 12/13 | 11/13 | **12/13** | 165/171 |
+| All of it is on the list to forget | 10/10 | 12/12 | 12/13 | 12/13 | **13/13** | 170/171 |
+| A question or note is not taken for a forget request | 86/88 | 122/123 | 119/120 | 125/128 | **128/128** | 1509/1520 |
 
-Later rounds were made harder: round 10 asks in one language about notes in another, and round 12 asks to forget a whole kind of information.
-Playing in the phone app found what the scripts did not: 44 of 146 plain questions once opened the list to erase, and "forget all my health information"
-skipped notes without "I" or "my". The author wrote the notes and the code, so expect other people's notes to do worse. Weakest: a question in
-one language about a note in another. The right note is then usually shown, but under "Nothing fits well".
+From round 14 on, more of the notes are in Tamil and Hindi and nearly half of the questions about them are in English, which is harder than round 13.
+Read the first-run columns as what to expect: **about 7 of 10 facts and 8 of 10 questions on a first try**, and the right note nearly always among
+the first three. Every round still finds new wordings, so the last column says only that known faults stay fixed. The author wrote the notes and
+the code; expect other people's notes to do worse.
+
+A small list of everyday words (`second_memory/everyday.txt`, one idea on each line) lets "how much is my rent" find "kiraya". Anyone can add lines.
 
 **Changes over time.** Small sets written by the author, so a check of behaviour and not a score.
 
@@ -458,6 +474,6 @@ python bench/actions.py
 python bench/scale.py --pool
 python bench/locomo.py path/to/locomo10.json   # from github.com/snap-research/locomo, CC BY-NC 4.0, not included
 python bench/planted.py path/to/locomo10.json
-python bench/forgetting.py path/to/bemula/data/full   # from github.com/Nboxff/bemula-benchmark, not included
+python bench/forgetting.py path/to/bemula/data/full   # add --kinds for every kind of information; from github.com/Nboxff/bemula-benchmark, not included
 python bench/outdated.py                       # needs SECOND_LLM_URL and SECOND_LLM_MODEL
 ```

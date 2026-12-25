@@ -22,6 +22,7 @@ from . import text as tx
 from .extract import Fact, attribute_name, check_proposal, extract
 from .ledger import Event, Ledger, canonical, load_key
 from .locked import OPERATIONAL, connect
+from .meaning import writing
 from .screen import Flag, screen
 from .timeparse import find_range, iso, to_epoch
 from .trust import Origin, Policy
@@ -806,9 +807,11 @@ class Memory:
         about = not asked  # "what is my mother's name" is not answered by the name of a sister
         for item, _, _ in hits:
             said = f"{item.text} {item.speaker} {item.entity} {item.attribute}"
-            found |= tx.content_tokens(said)
+            found |= tx.meaning_tokens(said)
             if item is hits[0][0] and asked & {tx.relative(w) for w in tx.words(said)}:
                 about = related = True
+                if _language(query) != _language(hits[0][0].text):
+                    found |= {tx.stem(w) for w in tx.words(query) if tx.is_relative(w)}  # "manaivi" is the wife asked for
         # "Passport number" is not answered by a phone number.
         which = _WHICH_NUMBER.search(tx.normalise(query).lower())
         if which and tx.stem(which[1]) not in found | tx.STOP and similarity < 0.6:
@@ -821,12 +824,23 @@ class Memory:
             about = False
         if asked and wanted & (SLOT_WORDS["name"] | {tx.stem("name")}) and similarity < 0.6:
             about = related = False  # a note about the husband that does not give his name; a known name is found by its slot
+        # "He quit his job" does not say what the owner's job is.
+        plainly_other = hits and _OF_THEM.match(hits[0][0].text) and _OWNER.search(plain) and not asked
+        if plainly_other:
+            about = False
+        # Likeness is weaker between a question and a note in different languages, so a lower one is enough.
+        across = False
+        clear, near = self._clear + _STANDS_OUT, self._clear - _RELATED * related
+        if hits and _language(query) != _language(hits[0][0].text) and not which:
+            clear, near = clear - _ACROSS, near - _ACROSS
+            across = True
         coverage = len(wanted & found) / len(wanted) if wanted else (1.0 if hits else 0.0)
         strong = any("slot" in routes[i.id] for i, _, _ in hits) or about and (
-            similarity >= self._clear - _RELATED * related or similarity + ahead >= self._clear + _STANDS_OUT)
+            similarity >= near or similarity + ahead >= clear)
         return Recall(query, [Hit(i, s, labels, sorted(routes[i.id])) for i, s, labels in hits], withheld, conflicts,
                       # Half the words is a weak sign: "my dog's name" shares one of two with "my sister's name".
-                      bool(hits) and (strong or about and coverage > 0.5 or self.mind is None and coverage == 0.5),
+                      bool(hits) and (strong or about and coverage > 0.5 or
+                                     coverage == 0.5 and (self.mind is None or about and across)),
                       coverage, (time.perf_counter() - start) * 1000, bad)
 
     def _search(self, space: str, query: str, k: int, now: float, as_of: float | None,
@@ -849,11 +863,12 @@ class Memory:
             # Quoting each term keeps FTS5 query syntax typed by a user or attacker harmless.
             match = " OR ".join('"' + t.replace('"', '""') + '"' for t in tx.with_forms(terms[:64]))
             # "Where does my brother live" also looks for "தம்பி", with any ending.
-            match += "".join(f' OR "{w}"' + ("" if w.isascii() else "*") for t in terms[:64] for w in tx.same_relatives(t))
+            match += "".join(f' OR "{w}"' + ("" if w.isascii() else "*")
+                             for t in terms[:64] for w in (*tx.same_relatives(t), *tx.same_meaning(t)))
             lists["words"] = [r[0] for r in self.db.execute(
                 f"SELECT i.id FROM fts CROSS JOIN items i ON i.seq=fts.rowid WHERE fts MATCH ? AND {alive} "
                 "ORDER BY bm25(fts), i.seq DESC LIMIT ?", [match, *args, depth])]
-            stems = {tx.stem(t) for t in terms}
+            stems = {tx.stem(w) for t in terms for w in (t, *tx.same_meaning(t))}
             kin = {tx.stem(tx.relative(t)) for t in terms}
             asked_slots = []
             plain = tx.normalise(query).lower()
@@ -919,7 +934,7 @@ class Memory:
             "SELECT v.id, p.body, v.v FROM vectors v JOIN payload p ON p.id=v.id JOIN items i ON i.id=v.id WHERE i.space=?",
             (space,))}
         new = list(dict.fromkeys(s for n, s in sentences if (n, s) not in stored))
-        made = dict(zip(new, self.mind.embedder.embed(new) if new else [], strict=True))
+        made = dict(zip(new, self.mind.read(new), strict=True))
         return [stored.get((n, s)) or made[s] for n, s in sentences]
 
     def _similar(self, space: str, query: str, alive: str, args: list[Any], depth: int
@@ -1431,8 +1446,15 @@ _OWNER = re.compile(r"\b(?:i|i'm|im|me|my|mine|we|our|us|user|owner|நான்
 _OF_ANOTHER = re.compile(r"\b(?:my|our) [a-z]+(?:'s|s'|(?<!s)s) [a-z]")  # "my sister's name", also typed as "my sisters name"
 _WHICH_NUMBER = re.compile(r"(\S{3,}) (?:number|no|num|code|pin|password|id|எண்|நம்பர்|नंबर|नम्बर)(?!\w)")
 # Across languages the right note is rarely very close, but it stands out from the others. Chosen on the tester rounds up to 9.
+def _language(text: str) -> str:
+    """Enough to tell that two texts are not in the same language."""
+    return "typed" if tx.romanised(text) else "english" if text.isascii() else str(writing(text))
+
+
+_ACROSS = 0.08
+_OF_THEM = re.compile(r"(?:he|she|they|his|her|their)\b", re.I)
 _RELATED = 0.12  # the same relative is named, so a weaker likeness is enough
-_STANDS_OUT, _SAME_THING = 0.06, 0.8
+_STANDS_OUT, _SAME_THING = 0.04, 0.8
 SLOT_WORDS = {
     "age": {tx.stem("old")},
     "name": {"பெயர்", "नाम", "naam", "peru"},

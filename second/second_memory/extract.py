@@ -53,7 +53,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str, bool]] = [
         (rf"\bI {_ADV}work as (?:an? )?{_VALUE}", "job", False),
         (rf"\bI(?:'m| am) {_ADV}allergic to {_VALUE}", "allergy", True),
         (rf"\bI(?:'m| am) {_ADV}(?P<value>(?:a )?(?:vegan|vegetarian|pescatarian)\b)", "diet", False),
-        (rf"\bI (?:drive|own) an? {_VALUE}", "owns", True),
+        (rf"\bI own an? {_VALUE}", "owns", True),
     ]
 ]
 _NAME = r"(?:[A-Z][\w-]+(?: [A-Z][\w-]+){0,2})"
@@ -122,6 +122,9 @@ def _tidy(value: str, attribute: str) -> str:
         value = _CUT.sub("", value)
     if attribute in ("employer", "home"):
         value = re.sub(r"\s+as (?:an?|the) .*$", "", value, flags=re.I | re.S)
+    if attribute == "home" and (town := shorthand.TOWN.search(value)):  # "a flat in Indore"
+        value = town[1]
+    value = re.sub(r"^(?:called|named) (?=[A-Z])", "", value)
     value = value.strip().rstrip(".!,;:").strip("\"' ")
     return re.sub(r"^(?:a|an|the|to|on|at|in) (?=\S)", "", value)  # with a capital it is part of the value, as in "A negative"
 
@@ -154,9 +157,12 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
             short = shorthand.find(sentence, known, attribute_name, judge)
             for who, what, value, over in short:
                 add(who, what, value, sentence, False, ends=over)
-            if short:
+            rest = shorthand.after_name(sentence) if short else ""
+            for who, what, value, over in shorthand.find(rest, known, attribute_name, judge) if rest else ():
+                add(who, what, value, sentence, False, ends=over)
+            if short and not rest:
                 continue
-            said, sentence = sentence, shorthand.plain(sentence)
+            said, sentence = sentence, shorthand.plain(rest or sentence)
         for pattern, attribute in _ENDS:
             if m := pattern.search(sentence):
                 add(speaker, attribute, m["value"], said, attribute == "allergy", ends=True)

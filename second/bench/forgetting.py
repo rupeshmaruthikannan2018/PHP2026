@@ -15,6 +15,7 @@ import re
 import time
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 from second_memory import Memory, llm
@@ -34,15 +35,31 @@ def states(text: str, fact: dict) -> bool:
     return bool(value) and any(len(value & content_tokens(s)) / len(value) >= 0.7 for s in re.split(r"(?<=[.!?])\s+|\n+", text))
 
 
+@lru_cache(maxsize=1)
+def _model(folder: str):
+    from second_memory.dense import SmallModel
+
+    class Remembering(SmallModel):
+        """Reads each sentence once, because the same dialogue is asked about many times."""
+
+        seen: dict[str, bytes] = {}
+
+        def embed(self, texts: list[str]) -> list[bytes]:
+            new = [t for t in dict.fromkeys(texts) if t not in self.seen]
+            self.seen.update(zip(new, super().embed(new) if new else [], strict=True))
+            return [self.seen[t] for t in texts]
+
+    return Remembering(folder, threads=1)
+
+
 def mind():
     """The small language model, if SECOND_MODEL names its folder. Only the judging part, to save time."""
     folder = os.environ.get("SECOND_MODEL", "off")
     if folder == "off":
         return None
-    from second_memory.dense import SmallModel
     from second_memory.understand import Understanding
 
-    return Understanding(SmallModel(folder, threads=1))
+    return Understanding(_model(folder))
 
 
 def run(job: tuple[dict, dict, bool, str]) -> list[dict]:
@@ -95,6 +112,56 @@ def run(job: tuple[dict, dict, bool, str]) -> list[dict]:
     return rows
 
 
+KINDS = {"health": "health", "finance": "financial", "career": "career", "hobby": "hobby", "social": "social",
+         "relationship": "relationship", "address": "address", "education": "education", "event": "event",
+         "preference": "preference"}
+
+
+def whole_kinds(job: tuple[dict, dict]) -> list[dict]:
+    """After each whole dialogue, ask to forget each kind of information once. The requests are ours, the facts BEMULA's."""
+    dialogue, facts = job
+    said = set()
+    rows = []
+    with Memory(key=b"k" * 32) as m:
+        m.mind = mind()
+        asked = {(r["position"]["session_index"], r["position"]["turn_index"]) for r in dialogue["forget_requests"]}
+        for s, session in enumerate(dialogue["sessions"]):
+            for t, turn in enumerate(session["turns"]):
+                if (s, t) not in asked and turn["text"].strip():
+                    m.remember("s", turn["text"], origin="user" if turn["speaker"] == "user" else "agent", kind="episode",
+                               session=str(s), at=turn["timestamp"], bulk=True)
+                    said |= set(turn["linked_fact_ids"])
+        pool = [(i.id, x) for i in m.items("s", limit=10**6) if i.kind != "fact" for x in sentences(i.text)]
+        tokens = [content_tokens(x) for _, x in pool]
+        where = {}
+        for f in said:
+            value = content_tokens(facts[f]["value"])
+            if found := {pool[n] for n, ts in enumerate(tokens) if value and len(value & ts) / len(value) >= 0.7}:
+                where[f] = found
+        for kind, word in KINDS.items():
+            wanted = [w for f, w in where.items() if facts[f]["category"] == kind]
+            others = [w for f, w in where.items() if facts[f]["category"] != kind]
+            if wanted:
+                p = plan(m, "s", f"Please delete all the {word} information you have about me.")
+                ticked = {(x.id, x.sentence) for x in p.matches}
+                listed = ticked | {(x.id, x.sentence) for x in p.maybe}
+                rows.append({"kind": kind, "ticked": all(w <= ticked for w in wanted), "listed": all(w <= listed for w in wanted),
+                             "lost": sum(w <= ticked for w in others), "others": len(others), "maybe": len(p.maybe)})
+    return rows
+
+
+def report_kinds(rows: list[dict]) -> dict:
+    out = {}
+    for kind in ("all", *KINDS):
+        sub = [r for r in rows if kind in ("all", r["kind"])]
+        out[kind] = {"requests": len(sub), "everything ticked": round(sum(r["ticked"] for r in sub) / len(sub), 3),
+                     "everything on the list": round(sum(r["listed"] for r in sub) / len(sub), 3),
+                     "other facts ticked by mistake": round(sum(r["lost"] for r in sub) / sum(r["others"] for r in sub), 3),
+                     "unsure sentences per request": round(sum(r["maybe"] for r in sub) / len(sub))}
+        print(kind, out[kind])
+    return out
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("data", type=Path, help="the data/full folder of BEMULA")
@@ -104,8 +171,15 @@ def main() -> None:
     p.add_argument("--limit", type=int, default=1000)
     p.add_argument("--show", action="store_true")
     p.add_argument("--json", type=Path)
+    p.add_argument("--kinds", action="store_true", help="ask once for each kind of information in each dialogue")
     a = p.parse_args()
     half = load(a.data)[0 if a.dev else 1 :: 2]
+    if a.kinds:
+        with ProcessPoolExecutor(3) as pool:
+            kinds = report_kinds([r for x in pool.map(whole_kinds, half[: a.limit]) for r in x])
+        if a.json:
+            a.json.write_text(json.dumps(kinds, indent=2) + "\n")
+        return
     asked = [x for x in half if any(r["forget_type"] in a.types for r in x[0]["forget_requests"])]
     jobs = [(d, f, a.model, a.types) for d, f in asked[: a.limit]]
     with ProcessPoolExecutor(1 if a.model else 3) as pool:

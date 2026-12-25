@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from functools import lru_cache
+from pathlib import Path
 
 STOP = frozenset(
     """a an the and or but if then of to in on at for from by with about into over after before
@@ -93,6 +94,58 @@ def content_tokens(text: str) -> set[str]:
     return {stem(w) for w in words(text) if w not in STOP and w not in NEGATIONS}
 
 
+@lru_cache(maxsize=1)
+def _everyday() -> dict[str, tuple[str, ...]]:
+    """For each word in everyday.txt, the words for the same idea in the other languages."""
+    same: dict[str, tuple[str, ...]] = {}
+    for line in (Path(__file__).parent / "everyday.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        line_words = normalise(line).lower().split()
+        first = next((n for n, w in enumerate(line_words) if not w.isascii()), len(line_words))
+        english, others = tuple(line_words[:first]), tuple(line_words[first:])
+        same |= {w: others for w in english if w not in same}  # "wage" is not looked up for "salary": both are English
+        same |= {w: (*english, *(o for o in others if o != w)) for w in others if w not in same}
+    return same
+
+
+@lru_cache(maxsize=20_000)
+def same_meaning(word: str) -> tuple[str, ...]:
+    """The words for the same everyday idea in the other languages: "kiraya" for "rent"."""
+    known = _everyday()
+    if word in known or word.isascii():
+        return known.get(word, ())
+    # Tamil and Hindi join endings to the word.
+    longest = max((k for k in known if not k.isascii() and len(k) > 3 and word.startswith(k.removesuffix("ம்").rstrip("்ா"))),
+                  key=len, default="")
+    return known.get(longest, ())
+
+
+def meaning_tokens(text: str) -> set[str]:
+    """The telling words of a text, and what they are in the other languages."""
+    return content_tokens(text) | {stem(o) for w in words(text) for o in same_meaning(w)}
+
+
+def glossed(text: str) -> str:
+    """Tamil or Hindi in English letters, with the known words in English: "maathirai kaalai la" is "tablet morning la".
+
+    The language model has read little text of that kind, and understands the mix far better.
+    """
+    if not romanised(text):
+        return text
+    others = [(w, same_meaning(w.lower())) for w in re.findall(r"\w+|\W+", text)]
+    return "".join(o[0] if o and o[0].isascii() else w for w, o in others)
+
+
+def romanised(text: str) -> bool:
+    """Tamil or Hindi typed in English letters, as far as the small words of English can tell."""
+    return text.isascii() and not _SMALL_ENGLISH.search(text)
+
+
+_SMALL_ENGLISH = re.compile(r"\b(?:the|my|i|i'm|we|is|are|a|an|to|at|in|of|and|was|for|with|on|have|had|she|he|it|do)\b",
+                            re.I)
+
+
 def containment(a: set[str], b: set[str]) -> float:
     return len(a & b) / min(len(a), len(b)) if a and b else 0.0
 
@@ -152,6 +205,18 @@ def sentences(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+_PART = re.compile(  # where one sentence says two things: "I live in Pune now, so ...", "... since I work nights"
+    r"[,;:()\u2014\u2013] *(?:(?:and|but|so|since|because|as|while|which|then|also|though)\b,? )*"
+    r"| (?=(?:and|but|so|since|because|while|given that|especially with|now that) (?:I|my|we|our|I['\u2019]m)\b)", re.I)
+_OWN = re.compile(r"\b(?:I|me|my|we|us|our|I['\u2019]\w+)\b", re.I)
+
+
+def own_parts(sentence: str) -> list[str]:
+    """The parts of a sentence in which someone speaks of themselves, or the sentence itself if no part does."""
+    parts = [p.strip() for p in _PART.split(sentence)]
+    return list(dict.fromkeys(p for p in parts if len(p.split()) >= 3 and _OWN.search(p))) or [sentence]
+
+
 def estimate_tokens(text: str) -> int:
     return max(1, (len(text) + 3) // 4)
 
@@ -159,8 +224,9 @@ def estimate_tokens(text: str) -> int:
 _RELATIVES = {word: names[0] for names in (
     ("mother", "mom", "mum", "mummy", "amma", "maa", "அம்மா", "माँ", "मां"),
     ("father", "dad", "daddy", "appa", "papa", "அப்பா", "पापा", "पिता"),
-    ("wife", "manaivi", "மனைவி", "पत्नी", "biwi", "patni"), ("husband", "purushan", "கணவர்", "पति", "pati"),
-    ("daughter", "magal", "மகள்", "बेटी", "beti"), ("son", "magan", "மகன்", "बेटा", "beta"),
+    ("wife", "manaivi", "pondatti", "மனைவி", "பொண்டாட்டி", "बीवी", "पत्नी", "biwi", "patni"),
+    ("husband", "purushan", "கணவர்", "पति", "pati"),
+    ("daughter", "magal", "ponnu", "மகள்", "பொண்ணு", "बेटी", "beti"), ("son", "magan", "paiyan", "மகன்", "பையன்", "बेटा", "beta"),
     ("sister", "sis", "akka", "thangachi", "அக்கா", "தங்கை", "बहन", "behen"),
     ("brother", "anna", "thambi", "அண்ணன்", "தம்பி", "भाई", "bhai"),
     ("friend", "nanban", "thozhi", "நண்பன்", "நண்பர்", "தோழி", "dost", "saheli", "दोस्त", "सहेली"),

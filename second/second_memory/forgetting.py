@@ -11,12 +11,13 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from typing import Any
 
 from .extract import attribute_name
 from .memory import SLOT_WORDS, Item, Memory
 from .shorthand import asks_or_tells
-from .text import content_tokens, is_relative, normalise, relative, sentences, stem, words
+from .text import content_tokens, is_relative, meaning_tokens, normalise, own_parts, relative, sentences, stem, words
 from .timeparse import MONTHS
 from .understand import Understanding
 
@@ -55,6 +56,7 @@ _FRAME = frozenset(stem(w) for w in """
     moved move days very story ago current currently by sure one more got realize uncomfortable comfortable make sure
     im theyre theyr data days might well never leave behind absolutely
     stretch rough patch period note friend app misuse misused
+    mera meri mere mujhe hamara baat baare mein saari saara sabhi poora poori ennoda enoda enaku ennaku pathi ella ellam
     say said mention mentioned talk talked isn aren wasn doesn don ll ve re""".split())
 _GROUPS: dict[str, str] = {
     "health": r"health|medical|medicine|medication|doctor|clinic|hospital|allerg\w+|asthma|diabet\w+|physio\w*|therap\w+|surgery|"
@@ -189,30 +191,45 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             out.maybe = [Match(i.id, s, "may be about it too", i.text) for i, s in pool
                          if (i.id, normalise(s)) not in named and word and word <= content_tokens(s)][:MAX_MAYBE]
             return out
-    group = _group(request)
+    group = _group(request, memory.mind)
     topic = _any_topic(request) if memory.mind else None
     foreign = memory.mind is not None and _foreign(request)
     maybe: list[tuple[Item, str]] = []
-    if memory.mind and not group and not months:
+    things = _things(request)
+    unclear, named_here = False, list[tuple[Item, str]]()
+    if memory.mind and not group and not months and len(things) < 3:
         whole = memory.mind.judge("whole", request)
         # In English a request for a whole kind has few words of its own. One with many names particular things.
-        if whole.yes and (foreign or not topic and whole.score >= 0.75 and len(content_tokens(request) - _FRAME) <= 4):
-            group = _nearest_area(memory.mind, request, 0.15 if foreign else 0.1)
+        own = len(content_tokens(request) - _FRAME)
+        if whole.yes and (foreign or whole.score >= (0.8 if topic else 0.7) and own <= 5):
+            group, close = _nearest_area(memory.mind, request)
+            if foreign and close < 0.15:
+                group = None
+            named_here = _rare_words(request, pool) if foreign else []
+            # It may be another kind or a few things that are meant. Then nothing is ticked on this ground alone.
+            unclear = close < 0.15 or bool(named_here) or not foreign and (own > 4 or not _ALL.search(request))
     if memory.mind and group:
         out.scope = f"about {group}"
-        said = _statements(pool)
-        found = memory.mind.area_of(group, _seen(memory, space, said)) if said else []
-        sure = [p for p, _ in found]
-        # The word list of a common area finds what the small model misses, and the model finds what no list names.
-        known = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I)
+        said = _statements(pool, asking=True)
+        found = memory.mind.area_of(group, [s for _, s in said], _seen(memory, space, said)) if said else []
         # A short note is about one thing, so it is ticked only when no other area fits better. A chat sentence can be about two.
-        near = [x for x, (p, best) in zip(said, found, strict=True)
-                if known.search(x[1]) or p >= _SURE and (best or x[0].kind != "note")]
-        near += _echoes(near, pool, known)
-        order = sorted((n for n, p in enumerate(sure) if p >= _UNSURE), key=lambda n: -sure[n])
-        ticked = {(i.id, s) for i, s in near}
-        maybe = [said[n] for n in order if (said[n][0].id, said[n][1]) not in ticked]
-        maybe += _repeats(near, pool, {(i.id, s) for i, s in [*near, *maybe]})
+        sure = [n for n, (p, best, _) in enumerate(found) if p >= _SURE and (best or said[n][0].kind != "note")]
+        near = [said[n] for n in sure]
+        again, perhaps = _retold([found[n][2] for n in sure], pool, {(i.id, s) for i, s in near})
+        near += again
+        if unclear:
+            perhaps = near + perhaps
+            near = named_here or _closest(pool, _topics(request), share, wide=False)
+            sure = []
+        order = sorted((n for n, (p, _, _) in enumerate(found) if p >= _UNSURE), key=lambda n: -found[n][0])
+        # What the assistant may be repeating and what the owner may have meant take turns on the list.
+        mixed = [x for pair in zip_longest((said[n] for n in order if n not in set(sure)), perhaps) for x in pair if x]
+        maybe = list({(i.id, s): (i, s) for i, s in mixed}.values())
+        if group == "family":  # a mother or a husband who is named belongs to the family, whatever the sentence says of them
+            maybe += [x for x in said if any(is_relative(w) for w in words(x[1])) and x not in near and x not in maybe]
+        if foreign:
+            clear, less = _in_meaning(memory, space, pool, request)
+            maybe = list({(i.id, s): (i, s) for i, s in [*clear, *less, *maybe]}.values())
     elif memory.mind and topic and not foreign:
         out.scope = f"about {topic}"
         word = content_tokens(topic)
@@ -238,6 +255,15 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             # No sentence has these words, or the request is in another language: go by meaning.
             out.scope = "means something close to it"
             near, maybe = _in_meaning(memory, space, pool, request)
+            if foreign and (named_here := _rare_words(request, pool)):  # a word that is really there says more than likeness
+                near, maybe = named_here, near + maybe
+        elif memory.mind and things:
+            # "My planner, my herb garden and my chess club": what the words missed is offered by meaning, one thing at a time.
+            for thing in things:
+                clear, less = _in_meaning(memory, space, _statements(pool, asking=True), f"Forget {thing}.")
+                maybe += clear + less
+            again, perhaps = _retold([part for _, s in near for part in own_parts(s)], pool, {(i.id, s) for i, s in near})
+            maybe += again + perhaps
         elif memory.mind and near:
             # Words cannot match across languages, so what is written in another script is offered by meaning.
             clear, less = _in_meaning(memory, space, [x for x in pool if _OTHER_SCRIPT.search(x[1])], request)
@@ -249,19 +275,36 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
     return out
 
 
+_ALL = re.compile(r"\b(?:all|any\w*|every\w*|nothing|none|no|whole|entire|whatever|completely|single thing|the lot)\b", re.I)
 MAX_MAYBE = 40
 MAX_MAYBE_KIND = 300  # a whole kind can hide in many half-sentences; the likeliest come first
 _FILLING = frozenset(stem(w) for w in "ive id youve youd saved every each left".split())  # says nothing beside a month
-_SURE, _UNSURE = 0.07, 0.01  # shares from ``in_area``, chosen on the even BEMULA dialogues
+_SURE, _UNSURE = 0.13, 0.02  # shares from ``area_of``, chosen on the even BEMULA dialogues
 _ENGLISH = re.compile(r"\b(?:the|my|that|about|i|i'm|you|your|please|and|of|to|have|it|what|any|all|forget|erase|delete)\b")
 _OTHER_SCRIPT = re.compile(r"[^\W\d_a-zA-Z\u00c0-\u024f]")
 
 
-def _nearest_area(mind: Understanding, request: str, least: float) -> str | None:
+def _things(request: str) -> list[str]:
+    """The things of the owner in a request that lists several: "my planner, my herb garden and my chess club"."""
+    found = re.findall(r"\bmy (?!name\b)[^,.;:!?\u2014\u2013]{3,60}?(?=,| and my\b|[.;:!?\u2014\u2013]|$)",
+                       normalise(request), re.I)
+    return found if len(found) >= 3 or len(found) == 2 and re.search(r"\band my\b", request, re.I) else []
+
+
+def _rare_words(request: str, pool: list[tuple[Item, str]]) -> list[tuple[Item, str]]:
+    """The few sentences with a longer word of the request, as "kadan" in "en kadan pathi marandhudu"."""
+    wanted = {t for t in content_tokens(request) if len(t) >= 4} - _FRAME
+    having = [(x, wanted & meaning_tokens(x[1])) for x in pool]
+    seen = Counter(t for _, ts in having for t in ts)
+    few = {t for t, n in seen.items() if n <= max(3, len(pool) // 20)}
+    return [x for x, ts in having if ts & few]
+
+
+def _nearest_area(mind: Understanding, request: str) -> tuple[str | None, float]:
     names = list(_AREAS)
     close = mind.answers_to(request, mind.vectors([_AREAS[n] for n in names]))
     best = max(range(len(names)), key=lambda n: close[n])
-    return names[best] if close[best] >= least else None
+    return names[best], close[best]
 
 
 def _seen(memory: Memory, space: str, pool: list[tuple[Item, str]]) -> Any:
@@ -278,7 +321,7 @@ def _in_meaning(memory: Memory, space: str, pool: list[tuple[Item, str]], reques
         return [], []
     close = memory.mind.answers_to(request, _seen(memory, space, pool))
     best = max(close)
-    order = sorted((n for n in range(len(pool)) if close[n] >= max(0.08, 0.4 * best)), key=lambda n: -close[n])
+    order = sorted((n for n in range(len(pool)) if close[n] >= max(0.06, 0.4 * best)), key=lambda n: -close[n])
     # A wrong tick is worse than one more tap, so only a clear match is ticked for the owner.
     clear = [n for n in order if best >= 0.25 and close[n] >= best - 0.04]
     return [pool[n] for n in clear], [pool[n] for n in order if n not in clear][:6]
@@ -323,20 +366,31 @@ _NAMES = {
     "work": r"career|work|job|professional|employment",
     "hobbies": r"hobb(?:y|ies)|leisure|interests", "social life": r"social", "family": r"relationships?|family",
     "address": r"address|location|housing|living", "education": r"education\w*|school|academic|stud(?:y|ies)",
-    "travel and events": r"events?|travel", "preferences": r"preferences?|tastes?",
+    "travel and events": r"events?|travels?|trips?", "preferences": r"preferences?|tastes?|likes(?: and dislikes)?",
 }
 
 
-def _group(request: str) -> str | None:
+def _group(request: str, mind: Understanding | None = None) -> str | None:
     """The kind of information, when the request names a whole kind and not one thing."""
+    named = _groups(request)
+    if len(named) < 2 or not mind:
+        return named[0] if named else None
+    # "My job knows too much, so delete my health details" names two. The one closest in meaning is asked for.
+    close = dict(zip(_AREAS, mind.answers_to(request, mind.vectors(list(_AREAS.values()))), strict=True))
+    return max(named, key=lambda n: close[n])
+
+
+def _groups(request: str) -> list[str]:
+    found = []
     for group, name in _NAMES.items():
         for pattern in (rf"\b(?:{name})(?:[- ]related)?(?: personal| private)? {_KIND}\b",
                         rf"\b(?:all|any|every\w*|entire|{_KIND})\b[^.;!?]{{0,40}}\b(?:about|of) my (?:{name})\b(?! \w+ing)",
                         rf"\b(?:side|part) of my (?:{name})\b"):
             if re.search(pattern, request, re.I) and re.search(
                     rf"\b(?:all|any|every\w*|entire|category|none|no|don'?t want|private|the {name}|my {name})\b", request, re.I):
-                return group
-    return None
+                found.append(group)
+                break
+    return found
 
 
 # How a sentence about each area sounds, to compare other sentences with.
@@ -363,11 +417,11 @@ def _any_topic(request: str) -> str | None:
     return None
 
 
-def _statements(pool: list[tuple[Item, str]]) -> list[tuple[Item, str]]:
+def _statements(pool: list[tuple[Item, str]], asking: bool = False) -> list[tuple[Item, str]]:
     """What the owner said about themselves, not every sentence that contains a word."""
     return [(i, s) for i, s in pool if i.origin == "user"
             and (i.kind == "note" or _OTHER_SCRIPT.search(s) or re.search(r"\b(?:I|my|we|our)\b|^\w{1,40} ?\w{0,40}'s ", s, re.I))
-            and (not s.rstrip().endswith("?") or _TOLD_FIRST.search(s))]
+            and (asking or not s.rstrip().endswith("?") or _TOLD_FIRST.search(s))]
 
 
 # "I live in Pune now, so could you..." asks something, but it also says something.
@@ -391,22 +445,37 @@ def _echoes(chosen: list[tuple[Item, str]], pool: list[tuple[Item, str]], patter
     return out
 
 
-def _repeats(chosen: list[tuple[Item, str]], pool: list[tuple[Item, str]], taken: set[tuple[str, str]]) -> list[tuple[Item, str]]:
-    """What others wrote with several of the same words, such as a letter the assistant drafted from what the owner said."""
-    said = [{t[:5] for t in content_tokens(s)} for _, s in chosen]
+def _retold(told: list[str], pool: list[tuple[Item, str]], taken: set[tuple[str, str]]
+            ) -> tuple[list[tuple[Item, str]], list[tuple[Item, str]]]:
+    """Sentences by others that repeat what the owner told: those with most of it, and those with its rare words."""
+    tokens = [content_tokens(s) for _, s in pool]
+    seen = Counter(t for ts in tokens for t in ts)
+    rare = {t: math.log(1 + len(pool) / n) for t, n in seen.items()}
+    facts = [f for f in (content_tokens(t) for t in dict.fromkeys(told)) if f]
     where: dict[str, list[int]] = {}
-    for n, tokens in enumerate(said):
-        for t in tokens:
+    for n, fact in enumerate(facts):
+        for t in fact:
             where.setdefault(t, []).append(n)
-    found = []
-    for item, sentence in pool:
-        if item.origin == "user" or (item.id, sentence) in taken:
+    full = [sum(rare.get(t, 0.0) for t in fact) or 1.0 for fact in facts]
+    clear, less = [], []
+    for (item, sentence), ts in zip(pool, tokens, strict=True):
+        if (item.id, sentence) in taken:
             continue
-        shared = Counter(n for t in {t[:5] for t in content_tokens(sentence)} for n in where.get(t, ()))
-        most = max(shared.values(), default=0)
-        if most >= 3:
-            found.append((most, item, sentence))
-    return [(i, s) for _, i, s in sorted(found, key=lambda x: -x[0])]
+        shared: Counter[int] = Counter()
+        weight: dict[int, float] = {}
+        for t in ts:
+            for n in where.get(t, ()):
+                shared[n] += 1
+                weight[n] = weight.get(n, 0.0) + rare[t]
+        part, n = max(((w / full[n], n) for n, w in weight.items()), default=(0.0, 0))
+        if part >= _RETOLD and shared[n] >= 2:
+            clear.append((item, sentence))
+        elif part >= _RETOLD / 2:
+            less.append((part, item, sentence))
+    return clear, [(i, s) for _, i, s in sorted(less, key=lambda x: -x[0])]
+
+
+_RETOLD = 0.5  # how much of a statement, counted by how rare its words are, another sentence must repeat
 
 
 def _closest(pool: list[tuple[Item, str]], topics: list[set[str]], share: float,
@@ -417,7 +486,7 @@ def _closest(pool: list[tuple[Item, str]], topics: list[set[str]], share: float,
     """
     if not topics or not pool:
         return []
-    tokens = [content_tokens(s) for _, s in pool]
+    tokens = [meaning_tokens(s) for _, s in pool]  # "loan" also stands for "kadan"
     seen = Counter(t for ts in tokens for t in ts)
 
     def weight(word: str) -> float:

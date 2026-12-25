@@ -268,7 +268,7 @@ async function ask() {
   else {
     const cited = said ? r.hits.filter((h) => said.cited.includes(h.id)) : [];
     const hits = cited.length ? cited : r.hits;
-    box.append(el("h2", cited.length ? "Based on" : r.answerable ? "What I found" : "Nothing fits well. The closest are:"));
+    box.append(el("h2", cited.length ? "Based on" : r.answerable ? "What I found" : "Not sure about this. The closest notes are:"));
     const all = hits.map((h) => memory(h, h.labels, ask));
     box.append(...all.slice(0, 3));
     if (all.length > 3) {
