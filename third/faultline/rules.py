@@ -168,6 +168,9 @@ def _share(args: dict, key: str, facts: "Facts", label: str) -> float | None:
         return None
 
 
+PROMISE = re.compile(r"\b(?:I will|I'll|I\u2019ll|I am going to|I'm going to|I\u2019m going to|let me)\b(?! know)", re.I)
+
+
 # --- the rule templates
 
 @dataclass(frozen=True)
@@ -191,6 +194,7 @@ class Rule:
             "share": lambda: f"In {t}, {d[0]} must be {' or '.join(f'{x:g}' for x in d[2:])} \u00d7 \u201c{d[1]}\u201d.",
             "share_when": lambda: f"In {t}, {d[0]} must be {d[3]:g} \u00d7 \u201c{d[1]}\u201d if the request says \u201c{d[2]}\u201d about it, and {d[4]:g} \u00d7 if not.",
             "share_if": lambda: f"In {t}, {d[0]} must be {d[3]:g} \u00d7 \u201c{d[1]}\u201d if the latest answer about it says \u201c{d[2]}\u201d, and {d[4]:g} \u00d7 if not.",
+            "no_promises": lambda: "Do not say what you will do. Do it now with a tool.",
             "covers": lambda: f"Call {t} with {d[0]} = {d[1]!r} only when {d[2]} of the things in the request had one of: {', '.join(d[3:])}.",
         }[self.kind]()
 
@@ -236,6 +240,8 @@ class Rule:
 
 def broken_rules(rules: Iterable[Rule], messages: list[dict], response: dict) -> list[Rule]:
     facts, actions = Facts.read(messages), tool_calls(response)
+    if not actions:
+        return [r for r in rules if r.kind == "no_promises" and PROMISE.search(text_of(response))]
     return [r for r in rules for name, args in actions if not r.allows(facts, name, args if isinstance(args, dict) else {})]
 
 
@@ -338,7 +344,7 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
         if len(new) >= min_hits:
             covered |= item["hits"]
             kept.append({**item, "hits": len(item["hits"]), "mistakes": len(bad)})
-    return kept + _untried_checks(passed, list(failed), min_hits)
+    return kept + _promises(passed, list(failed), min_hits) + _untried_checks(passed, list(failed), min_hits)
 
 
 LOOKS = frozenset("get list find search check status read show view look lookup fetch query".split())
@@ -348,6 +354,16 @@ def _only_looks(tool: str) -> bool:
     """Judged by name, so that a rule never tells an agent to cancel something as a precaution."""
     words = re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", "_", tool).lower())
     return bool(words) and (words[0] in LOOKS or words[-1] in ("status", "lookup", "search"))
+
+
+def _promises(passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:
+    """Runs that end with the agent announcing a step it never takes."""
+    rule = Rule("no_promises", "")
+    ends = [[bool(r.steps) and bool(broken_rules([rule], r.steps[-1].messages, r.steps[-1].response)) for r in runs]
+            for runs in (failed, passed)]
+    if sum(ends[0]) < min_hits:
+        return []
+    return [{"rule": rule, "hits": sum(ends[0]), "mistakes": len(failed), "false": sum(ends[1]), "good": len(passed)}]
 
 
 def _untried_checks(passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:

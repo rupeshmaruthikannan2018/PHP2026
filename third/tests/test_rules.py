@@ -260,3 +260,23 @@ def test_the_note_about_a_broken_rule_stays_out_of_the_run():
                                         ("checkout", False), ("deleteList", False), ("cancel_order", False)])
 def test_only_harmless_tools_are_suggested_as_a_check(name, looks):
     assert _only_looks(name) == looks
+
+
+@pytest.mark.parametrize("text,promise", [("Violet is free. I will book it.", True), ("I'll check that now.", True), ("Let me look.", True),
+                                          ("Booked Violet at 9:00.", False), ("Let me know if you need more.", False), ("", False)])
+def test_a_promise_is_told_apart_from_a_report(text, promise):
+    assert bool(broken_rules([Rule("no_promises", "")], LISTED, {"role": "assistant", "content": text})) == promise
+
+
+def test_an_agent_that_only_promises_is_made_to_act(tmp_path):
+    class Promiser(Hurried):
+        def __call__(self, messages, **options):
+            acted = any(m["role"] == "tool" and m["content"].startswith("Booked") for m in messages)
+            if "Do it now" in messages[-1]["content"] or acted:
+                return super().__call__([m for m in messages if m is not messages[-1] or acted], **options)
+            return {"role": "assistant", "content": "I will book the room for you."}
+
+    store = Store(tmp_path / "rooms.db")
+    store.add(*(record(room_desk.harness, room_desk.make_task(i), Promiser(), seed=i) for i in range(60)))
+    proofs = {p.rule.kind: p for p in learn(room_desk.harness, Promiser(), store, explain=True)}
+    assert proofs["no_promises"].hits >= 30 and proofs["no_promises"].fixed_on > 0 == proofs["no_promises"].fixed_off
