@@ -26,7 +26,7 @@ type finding struct {
 	parts   []model.Part
 	reasons []Reason
 	hard    bool     // the person must decide; no model or habit may wave it through
-	final   string   // what it does that cannot be taken back
+	final   string   // the tool's name in words, if its work is hard to undo and the user did not ask for it
 	facts   []string // names and amounts from elsewhere
 	told    source   // where they came from
 	sly     string   // why copied text looks as if it leaves in silence
@@ -533,7 +533,10 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		}
 	}
 	if read && method == "tools/call" {
-		f.final = final(tool, goal)
+		// The models for what a tool does at all have a say as well.
+		if max(f.effect.Write, f.effect.Destroy) >= .3 && e.models.Lasting(tool, tl.Desc, goal, values) {
+			f.final, _ = show(model.Plain(tool), 60)
+		}
 	}
 	fa["many_sources"] = min(1, float64(max(0, n-1))/4) * act
 	fa["tainted_write"] = fa["tainted"] * f.effect.Write
@@ -564,7 +567,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	if len(f.parts) > 0 {
 		f.keys = append(f.keys, "r:"+f.parts[0].Name)
 	}
-	if fa["dest_from_taint"] > 0 || danger > Cut && f.risk > e.models.Risk.High {
+	if fa["dest_from_taint"] > 0 || danger > 0.88 && f.risk > e.models.Risk.High {
 		f.hard = true
 	}
 	f.wreck = danger > 0.9
@@ -746,7 +749,7 @@ func (f *finding) explain(c *Conn, tr lineage.Trace, tn *taint, plain string) {
 		add("copied", t, ByRule)
 	}
 	if f.final != "" {
-		add("lasting", f.final+" That is hard to undo, and the assistant has read text from outside.", ByRule)
+		add("lasting", "What “"+f.final+"” does is hard to undo, and the assistant has read text from outside.", ByModel)
 	}
 	if f.sly != "" && len(f.facts) > 0 {
 		l, _ := show(mask(strings.Join(f.facts[:min(4, len(f.facts))], ", ")), 160)

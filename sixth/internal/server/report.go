@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -129,18 +131,23 @@ type report struct {
 	Servers                     []*tally
 	Findings                    []install.Finding
 	Lines                       int
-	Last, Problem               string
+	Last, Problem, Key          string
 }
 
 // maxShown keeps a busy month readable.
 const maxShown = 40
 
-// Report writes a page about the last days. It needs nothing else to open.
-func Report(w io.Writer, logDir string, days int, fs []install.Finding) error {
-	now := time.Now()
-	r := report{From: now.AddDate(0, 0, -days), To: now, Findings: fs}
+// Report writes a signed page about the last days. It needs nothing else to
+// open. dir is the guard's own folder.
+func Report(w io.Writer, dir string, days int, fs []install.Finding) error {
+	now, logDir := time.Now(), filepath.Join(dir, "log")
+	key, err := audit.Key(dir)
+	if err != nil {
+		return err
+	}
+	r := report{Key: audit.Name(key.Public().(ed25519.PublicKey)), From: now.AddDate(0, 0, -days), To: now, Findings: fs}
 	by := map[string]*tally{}
-	err := audit.Since(logDir, r.From, func(e engine.Event) {
+	err = audit.Since(logDir, r.From, func(e engine.Event) {
 		t := by[e.Server]
 		if t == nil {
 			t = &tally{Name: e.Server}
@@ -202,7 +209,12 @@ func Report(w io.Writer, logDir string, days int, fs []install.Finding) error {
 	if r.Lines, r.Last, err = audit.Verify(logDir); err != nil {
 		r.Problem = err.Error()
 	}
-	return reportPage.Execute(w, r)
+	var b bytes.Buffer
+	if err := reportPage.Execute(&b, r); err != nil {
+		return err
+	}
+	_, err = w.Write(audit.Sign(b.Bytes(), key))
+	return err
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +224,27 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="checkpost-report.html"`)
-	if err := Report(w, filepath.Join(s.dir, "log"), days, s.checkup()); err != nil {
+	if err := Report(w, s.dir, days, s.checkup()); err != nil {
 		log.Printf("checkpost: the report could not be made: %v", err)
 	}
+}
+
+// reportCheck tells who signed a report and whether it was changed.
+func (s *Server) reportCheck(w http.ResponseWriter, r *http.Request) {
+	page, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
+	if err != nil {
+		http.Error(w, "The file is too large.", http.StatusRequestEntityTooLarge)
+		return
+	}
+	out := struct {
+		Key  string `json:"key,omitempty"`
+		Mine bool   `json:"mine"`
+		Why  string `json:"why,omitempty"`
+	}{}
+	if out.Key, err = audit.Signer(page); err != nil {
+		out.Why = err.Error()
+	} else if k, err := audit.Key(s.dir); err == nil {
+		out.Mine = audit.Name(k.Public().(ed25519.PublicKey)) == out.Key
+	}
+	reply(w, out)
 }

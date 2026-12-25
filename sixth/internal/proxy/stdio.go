@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"checkpost/internal/engine"
+	"checkpost/internal/fence"
 	"checkpost/internal/server"
 )
 
@@ -35,7 +36,8 @@ type link struct {
 	conn string
 	http *http.Client
 
-	print string // fingerprint of the server's program
+	print string       // fingerprint of the server's program
+	fence fence.Policy // what it must be kept away from
 }
 
 func (l *link) open() error {
@@ -43,7 +45,10 @@ func (l *link) open() error {
 	if err != nil {
 		return err
 	}
-	var v struct{ Conn string }
+	var v struct {
+		Conn  string
+		Fence fence.Policy
+	}
 	// Servers started by the same app share its process id, so what one server
 	// returned can be held against a call to another.
 	window := os.Getenv("CHECKPOST_SESSION") // set where one app holds several separate conversations
@@ -51,7 +56,7 @@ func (l *link) open() error {
 		window = strconv.Itoa(os.Getppid())
 	}
 	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.o.Client + "/" + window, "client": l.o.Client, "server": l.o.Name, "program": l.print}, &v)
-	l.in, l.conn = in, v.Conn
+	l.in, l.conn, l.fence = in, v.Conn, v.Fence
 	return err
 }
 
@@ -104,6 +109,18 @@ func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 		return 1, fmt.Errorf("the background process could not be reached, so nothing was started: %w", err)
 	}
 	cmd := exec.Command(o.Command[0], o.Command[1:]...)
+	if l.fence.On() {
+		self, err := os.Executable()
+		if err != nil {
+			return 1, err
+		}
+		in, env, err := fence.Wrap(self, l.fence, o.Command)
+		if err != nil {
+			return 1, fmt.Errorf("%s was not started: %w", o.Name, err)
+		}
+		cmd = exec.Command(in[0], in[1:]...)
+		cmd.Env = append(os.Environ(), env)
+	}
 	cmd.Stderr = stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {

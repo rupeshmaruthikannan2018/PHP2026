@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"time"
 
 	"checkpost/internal/install"
 )
@@ -31,7 +32,13 @@ func (s *Server) targets() []install.Target {
 	if err != nil {
 		return nil
 	}
-	return install.Targets(h, "")
+	l := install.Targets(h, "")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if time.Since(s.looked) > 20*time.Second { // one page asks several times
+		s.found, s.looked = install.Found(h, l), time.Now()
+	}
+	return append(l, s.found...)
 }
 
 // apps lists what could be guarded, without changing anything.

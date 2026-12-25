@@ -238,7 +238,19 @@ function server(v) {
   const d = h('details', { open: opened.has(v.name) }, h('summary', null, some(tools.length, 'tool')), tools.map(t => h('div', { class: 'tool' }, h('b', null, t.name), h('span', { class: 'soft' }, effect(t)))));
   d.addEventListener('toggle', () => { if (d.open) opened.add(v.name); else opened.delete(v.name); });
   return h('div', { class: 'item' }, h('div', { class: 'top' }, h('div', null, h('h3', null, v.name), h('small', null, `${some(v.calls, 'call')}, ${v.stopped} stopped${v.version ? `. Version ${v.version}` : ''}${v.paused ? '. Paused' : ''}`)),
-    h('button', { class: v.paused ? 'main' : '', onclick: act(() => api('POST', '/api/pause', { server: v.name, on: !v.paused })) }, v.paused ? 'Resume' : 'Pause')), tools.length ? d : null);
+    h('button', { class: v.paused ? 'main' : '', onclick: act(() => api('POST', '/api/pause', { server: v.name, on: !v.paused })) }, v.paused ? 'Resume' : 'Pause')), tools.length ? d : null, fenceOf(v));
+}
+function fenceOf(v) { // the operating system can keep a local server's program away from things
+  if (far || practice || v.hooked || !v.local) return null;
+  const now = v.fence || {}, was = v.fenced || {};
+  const set = more => act(async e => { try { await api('POST', '/api/fence', { server: v.name, files: !!now.files, net: !!now.net, ...more(e.target.checked) }); } catch (x) { e.target.checked = !e.target.checked; throw x; } });
+  const key = v.name + ' fence', d = h('details', { open: opened.has(key) }, h('summary', null, now.files || now.net ? 'Fenced in' : 'Fence it in'),
+    h('p', { class: 'soft' }, 'Checkpost reads what a server says. A fence also limits what its program does on your computer.'),
+    h('label', { class: 'set' }, h('span', null, 'Keep it away from private files', h('small', null, 'Keys, passwords and browser data stay closed. It can write only to files and folders named in its settings, and to temporary ones.')), h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: !!now.files, onchange: set(on => ({ files: on })) })),
+    h('label', { class: 'set' }, h('span', null, 'No internet', h('small', null, 'For servers that work on your own files. One that is started with npx or uvx needs the internet to load.')), h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: !!now.net, onchange: set(on => ({ net: on })) })),
+    !!now.files !== !!was.files || !!now.net !== !!was.net ? h('p', { class: 'note' }, 'This counts once the AI app starts the server again.') : null);
+  d.addEventListener('toggle', () => { if (d.open) opened.add(key); else opened.delete(key); });
+  return d;
 }
 function drawList() {
   const e = $('#s-list');
@@ -380,7 +392,13 @@ function drawSettings() {
       sw('log_arguments', 'Keep call details in the log', 'Passwords and keys are always left out.'),
       h('div', { class: 'stack' }, field('days', 'Days to keep it', c.log_days, 'Takes effect at the next start.', v => ({ log_days: +v }), 'number'),
         h('div', { class: 'acts' }, h('button', { onclick: act(async () => { const v = await api('GET', '/api/verify'); toast(v.ok ? `${some(v.lines, 'line')}, all intact.` : v.problem); }) }, 'Check that nobody changed the log'),
-          h('button', { onclick: act(async () => { await api('POST', '/api/forget'); state.learned = 0; drawSettings(); toast('Forgotten.'); }) }, 'Forget what was learned')))));
+          practice ? null : h('button', { onclick: () => $('#proof').click() }, 'Check a saved report'), practice ? null : h('input', { type: 'file', id: 'proof', accept: '.html,text/html', hidden: true, 'aria-label': 'Saved report', onchange: act(async e => {
+            const f = e.target.files[0]; if (!f) return; e.target.value = '';
+            const r = await fetch('/api/report/check', { method: 'POST', headers: { 'X-Checkpost-Token': token }, body: f });
+            if (!r.ok) throw new Error(await r.text());
+            const v = await r.json(); $('#proof-says').textContent = v.why ? `Do not trust ${f.name}: ${v.why}.` : v.mine ? `${f.name} was saved here and nobody changed it.` : `Nobody changed ${f.name} since it was signed with the key ${v.key}. Ask its sender whether that is the key at the end of their own reports.`;
+          }) }),
+          h('button', { onclick: act(async () => { await api('POST', '/api/forget'); state.learned = 0; drawSettings(); toast('Forgotten.'); }) }, 'Forget what was learned')), h('p', { id: 'proof-says', role: 'status' }))));
   if (!practice) drawPhone();
 }
 function code(m) {

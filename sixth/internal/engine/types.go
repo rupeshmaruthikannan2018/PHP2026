@@ -8,6 +8,8 @@ import (
 
 	"checkpost/internal/lineage"
 	"checkpost/internal/model"
+
+	"checkpost/internal/fence"
 )
 
 // Verdicts recorded for a message.
@@ -167,6 +169,9 @@ type Server struct {
 	Accepted map[string]bool  `json:"accepted"`         // destinations the person accepted
 	Version  string           `json:"version,omitempty"`
 	Program  string           `json:"program,omitempty"` // fingerprint of the file it runs from
+	Local    bool             `json:"local,omitempty"`   // started as a program on this computer
+	Fence    fence.Policy     `json:"fence"`             // what its program is kept away from
+	Fenced   fence.Policy     `json:"fenced"`            // the same, as it was when it last started
 	swapped  bool             // the file is another one since the last start
 }
 

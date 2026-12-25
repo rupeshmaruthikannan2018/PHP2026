@@ -1,6 +1,12 @@
 package engine
 
-import "time"
+import (
+	"errors"
+	"os"
+	"time"
+
+	"checkpost/internal/fence"
+)
 
 // Program tells the engine which file a local server runs from. Descriptions
 // are compared at every start already, but a program can be replaced and still
@@ -38,4 +44,39 @@ func (e *Engine) version(c *Conn, res obj) {
 	}
 	ev.ID = e.ids.Add(1)
 	e.record(ev)
+}
+
+// Fence sets what the program of a local server is kept away from. It counts
+// from the next start.
+func (e *Engine) Fence(server string, p fence.Policy) error {
+	if p.On() && !fence.Can(p) {
+		return errors.New("this computer cannot do that: it needs Linux 6.2 or newer, or macOS")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.servers[server]
+	if s == nil {
+		return errors.New("no such server")
+	}
+	s.Fence = fence.Policy{Files: p.Files, Net: p.Net}
+	e.publish(Note{"server", s})
+	e.dirty = true
+	return nil
+}
+
+// Fenced returns the rules for a server that starts now.
+func (e *Engine) Fenced(server string) fence.Policy {
+	e.mu.Lock()
+	s := e.server(server)
+	p := s.Fence
+	s.Fenced, s.Local = p, true
+	pats, dir := e.cfg.PrivatePaths, e.dir
+	e.mu.Unlock()
+	if p.Files {
+		if home, err := os.UserHomeDir(); err == nil {
+			p.Hidden = fence.Hidden(home, func(path string) bool { _, ok := privatePath(pats, path); return ok })
+		}
+		p.Hidden = append(p.Hidden, dir)
+	}
+	return p
 }

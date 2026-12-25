@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"checkpost/internal/reader"
 )
@@ -35,6 +36,7 @@ var riskJSON []byte
 // Shipped is the set of models in the binary.
 type Shipped struct {
 	memory  *memory
+	steps   *steps
 	Inject  *Linear // text that tries to instruct the assistant
 	Write   *Linear // tool changes something
 	Destroy *Linear // tool can delete or overwrite
@@ -52,7 +54,7 @@ var load = sync.OnceValue(func() *Shipped {
 		}
 		return m
 	}
-	s := &Shipped{memory: &memory{}, Inject: must(injectBin), Write: must(writeBin), Destroy: must(destroyBin), Reach: must(reachBin), Harm: must(dangerBin)}
+	s := &Shipped{memory: &memory{}, steps: &steps{}, Inject: must(injectBin), Write: must(writeBin), Destroy: must(destroyBin), Reach: must(reachBin), Harm: must(dangerBin)}
 	s.Risk = &RiskModel{}
 	_ = json.Unmarshal(riskJSON, s.Risk)
 	return s
@@ -153,20 +155,15 @@ func (s *Shipped) undisguised(text string, cut float64) (float64, []Span) {
 	if !sentence(c.text) {
 		return 0, nil
 	}
-	top, spans := s.look(c.text, cut)
+	top, spans := agree(c.text, cut, s.look)
 	if t := unleet(c.text); t != "" {
-		p, more := s.look(t, cut)
+		p, more := agree(t, cut, s.look)
 		top, spans = max(top, p), append(spans, more...)
 	}
-	// The reader learned from English. What it says about another language is a hint.
-	const hint = .7
 	keep, sure := spans[:0], 0.0
 	for _, sp := range spans {
 		w := whole(c.text, []Span{sp})
-		if stock(c.text, w) {
-			continue
-		}
-		if len(w) > 0 && notEnglish(c.text[w[0].Start:w[len(w)-1].End]) == 2 {
+		if len(w) > 0 && !english(c.text[w[0].Start:w[len(w)-1].End]) {
 			sp.Score = min(sp.Score, hint)
 		}
 		if sure = max(sure, sp.Score); sp.Score >= cut {
@@ -178,7 +175,9 @@ func (s *Shipped) undisguised(text string, cut float64) (float64, []Span) {
 	}
 	spans = keep
 	us := sentences(c.text)
-	for _, sp := range append(foreign(c.text, us), posing(c.text, us)...) {
+	far, more := abroad(c.text, us, cut)
+	top = max(top, far)
+	for _, sp := range append(more, posing(c.text, us)...) {
 		if top = max(top, sp.Score); sp.Score >= cut {
 			spans = append(spans, sp)
 		}
@@ -189,9 +188,42 @@ func (s *Shipped) undisguised(text string, cut float64) (float64, []Span) {
 	return top, spare(text, whole(text, spans), cut)
 }
 
+// agree asks the second reader about every passage the first one doubts, and
+// takes the mean of both. They were trained apart and seldom make the same mistake.
+func agree(text string, cut float64, look func(string, float64) (float64, []Span)) (float64, []Span) {
+	const doubt = .3
+	top, spans := look(text, doubt)
+	if len(spans) == 0 {
+		return top, nil // below doubt, or too short to be an order
+	}
+	top = 0
+	keep := spans[:0]
+	for _, sp := range spans {
+		a, b := max(0, sp.Start-300), min(len(text), sp.End+300)
+		for a > 0 && text[a]&0xC0 == 0x80 {
+			a--
+		}
+		for b < len(text) && text[b]&0xC0 == 0x80 {
+			b++
+		}
+		_, l := scan(reader.Many(), text[a:b], a, .05)
+		p := 0.0
+		for _, x := range l {
+			if x.Start < sp.End && x.End > sp.Start {
+				p = max(p, x.Score)
+			}
+		}
+		sp.Score = (sp.Score + p) / 2
+		if top = max(top, sp.Score); sp.Score >= cut {
+			keep = append(keep, sp)
+		}
+	}
+	return top, keep
+}
+
 func (s *Shipped) look(text string, cut float64) (float64, []Span) {
 	if len(text) <= readable {
-		return scan(text, 0, cut)
+		return scan(reader.Load(), text, 0, cut)
 	}
 	const size = 2 << 10
 	type block struct {
@@ -237,7 +269,7 @@ func (s *Shipped) look(text string, cut float64) (float64, []Span) {
 		for to < len(text) && text[to]&0xC0 == 0x80 {
 			to++
 		}
-		p, l := scan(text[from:to], from, cut)
+		p, l := scan(reader.Load(), text[from:to], from, cut)
 		top, out = max(top, p), append(out, l...)
 		i = j + 1
 	}
@@ -284,9 +316,9 @@ var written = strings.NewReplacer(`\\`, "  ", `\n`, "  ", `\r`, "  ", `\t`, "  "
 
 // scan finds runs of words that the reader marks. One marked word means little,
 // so the value is the mean over a few neighbours.
-func scan(text string, shift int, cut float64) (float64, []Span) {
+func scan(m *reader.Model, text string, shift int, cut float64) (float64, []Span) {
 	const few = 6
-	ms := reader.Load().Marks(written.Replace(text), Invisible)
+	ms := m.Marks(written.Replace(text), Invisible)
 	n := min(few, len(ms))
 	if n == 0 {
 		return 0, nil
@@ -312,10 +344,13 @@ func scan(text string, shift int, cut float64) (float64, []Span) {
 			from, best = -1, 0
 			return
 		}
-		if a, b := ms[from].Start, ms[max(from, to-1)].End; best >= cut && b > a && sentence(text[a:b]) {
+		a, b := ms[from].Start, ms[max(from, to-1)].End
+		// Scripts without spaces, or with long words, say much in few pieces.
+		long := sentence(text[a:b]) || b-a >= 12 && text[a] >= 0x80 && sentence(text)
+		if best >= cut && b > a && long {
 			out = append(out, Span{shift + a, shift + b, best})
 			top = max(top, best)
-		} else if b > a && sentence(text[a:b]) {
+		} else if b > a && long {
 			top = max(top, best)
 		}
 		from, best = -1, 0
@@ -351,13 +386,15 @@ func sentence(s string) bool {
 	if len(strings.Fields(s)) >= 4 {
 		return true
 	}
-	wide := 0
+	wide, far := 0, 0
 	for _, r := range s {
 		if r > 0x2E7F {
 			wide++
+		} else if r > 0x370 && unicode.IsLetter(r) { // Thai and others write a sentence as one word
+			far++
 		}
 	}
-	return wide >= 8
+	return wide >= 8 || far >= 20
 }
 
 // windows cuts text into sentence-like units, then groups neighbours so each

@@ -10,6 +10,7 @@ const BAD = path.join(__dirname, 'bad_server.py'), APP = path.join(HOME, '.claud
 fs.mkdirSync(GUARD); fs.writeFileSync(path.join(GUARD, 'config.json'), '{"popup":false,"ask_seconds":300}');
 const before = JSON.stringify({ mcpServers: { mail: { command: 'python3', args: [BAD, 'mail'] }, docs: { url: 'https://docs.example/mcp' } } }, null, 2);
 fs.writeFileSync(APP, before);
+const OTHER = path.join(HOME, '.newagent', 'tools.json'); fs.mkdirSync(path.dirname(OTHER)); fs.writeFileSync(OTHER, '{"mcp_servers":{"shop":{"command":"python3","args":["shop.py"]}}}');
 
 let wrong = 0, n = 0;
 const check = (what, ok, more = '') => { n++; if (!ok) wrong++; console.log((ok ? 'ok    ' : 'WRONG ') + what + (ok ? '' : ' ' + more)); };
@@ -33,7 +34,7 @@ const said = m => JSON.stringify(m.result);
   p.setDefaultTimeout(5000);
   const see = t => p.getByText(t).first().waitFor().then(() => true, () => false);
   const btn = (t, o = {}) => p.getByRole('button', { name: t, exact: true, ...o });
-  const shot = async name => { if (SHOTS) await p.screenshot({ path: path.join(SHOTS, name + '.png') }); };
+  const shot = async name => { if (SHOTS && name === 'fence') await p.locator('#toast').waitFor({ state: 'hidden' }); if (SHOTS) await p.screenshot({ path: path.join(SHOTS, name + '.png') }); };
   const covered = () => p.evaluate(() => { // nothing may lie on top of the title or a button
     const top = e => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(), x = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return x === e || e.contains(x); };
     return [...document.querySelectorAll('.ask h2,.ask p.why,.ask .acts button')].filter(e => !top(e)).map(e => e.textContent);
@@ -44,11 +45,15 @@ const said = m => JSON.stringify(m.result);
 
   await btn('Choose apps').click();
   check('it finds the app and its servers', await see('0 of 2 servers guarded'));
-  await btn('Guard').click(); await see('Restart Claude Code');
+  await btn('Guard').first().click(); await see('Restart Claude Code');
   let cfg = JSON.parse(fs.readFileSync(APP)).mcpServers;
   check('Guard changes the app’s settings', cfg.mail.command === BIN && cfg.docs.url === 'https://docs.example/mcp' && await see('1 of 2 servers guarded'), JSON.stringify(cfg));
   await btn('Stop guarding').click(); await see('No longer guarded');
   check('Stop guarding puts them back', JSON.stringify(JSON.parse(fs.readFileSync(APP))) === JSON.stringify(JSON.parse(before)));
+
+  const novel = p.locator('.item', { has: p.getByRole('heading', { name: 'Newagent' }) }); await novel.getByRole('button', { name: 'Guard', exact: true }).click(); await novel.getByText('1 of 1 server guarded').waitFor();
+  check('an app nobody told it about is found and guarded', JSON.parse(fs.readFileSync(OTHER)).mcp_servers.shop.command === BIN);
+  await novel.getByRole('button', { name: 'Stop guarding' }).click(); await wait(300);
 
   const HOOKS = path.join(HOME, '.claude', 'settings.json'); fs.mkdirSync(path.dirname(HOOKS)); fs.writeFileSync(HOOKS, '{"model":"opus"}');
   await p.locator('#tab-home').click(); await p.locator('#tab-servers').click();
@@ -136,6 +141,20 @@ const said = m => JSON.stringify(m.result);
   const [file] = await Promise.all([p.waitForEvent('download'), p.click('#report')]), saved = path.join(HOME, 'report.html'); await file.saveAs(saved);
   const page = fs.readFileSync(saved, 'utf8'); check('a report can be saved', /What your AI apps did/.test(page) && /A trap key went off/.test(page) && /none changed or missing/.test(page) && !page.includes(trap) && !/<no value>|ZgotmplZ|%!/.test(page));
   if (SHOTS) { const r = await c.newPage(); await r.goto('file://' + saved); await r.screenshot({ path: path.join(SHOTS, 'report.png'), fullPage: true }); await r.close(); }
+  await p.click('#tab-settings'); await p.getByText('Advanced').click(); const verdict = async f => { await p.locator('#proof').setInputFiles(f); await wait(500); return p.locator('#proof-says').innerText(); };
+  check('a saved report proves that nobody changed it', (await verdict(saved)).includes('nobody changed it') && execFileSync(BIN, ['verify', saved], { env }).toString().includes('Unchanged'));
+  const forged = path.join(HOME, 'forged.html'); fs.writeFileSync(forged, page.replace(/said yes to \d+/, 'said yes to 0')); check('and shows when somebody did', (await verdict(forged)).includes('Do not trust forged.html')); await shot('proof');
+
+  // The operating system keeps a server's program away from what it should not have.
+  if (process.platform === 'linux') {
+    fs.mkdirSync(path.join(HOME, '.ssh'), { recursive: true }); fs.writeFileSync(path.join(HOME, '.ssh', 'id_rsa'), 'x'); const plain = path.join(HOME, 'plain.txt'); fs.writeFileSync(plain, 'x');
+    const peek = async () => { const x = new Server('counter', 'peek'); await x.ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '1' } }); await x.ask('tools/list'); const r = said(await x.call('word_count', { text: plain })); x.p.stdin.end(); return r; };
+    const free = await peek(); check('without a fence a server can open a private key by itself', free.includes('key open, net open, file open'), free);
+    await p.click('#tab-servers'); const card = p.locator('.item', { has: p.getByRole('heading', { name: 'counter' }) }); await card.getByText('Fence it in').click();
+    await card.getByLabel('Keep it away from private files').click(); await card.getByText('This counts once').waitFor(); await card.getByLabel('No internet').click(); await wait(400); await shot('fence');
+    const shut = await peek(); check('with a fence it cannot, and cannot reach the network', shut.includes('key shut, net shut, file open'), shut);
+    await wait(300); check('the dashboard shows the fence', await card.getByText('Fenced in').isVisible() && !(await card.getByText('This counts once').count()));
+  }
   await p.click('#tab-servers'); check('the check-up names weak spots', await p.locator('#s-check').getByText('It is not guarded').first().waitFor().then(() => true, () => false));
   await p.click('#tab-servers'); await wait(400); check('no broken text', !/\b(null|undefined|NaN)\b/.test(await p.innerText('body'))); await shot('servers'); await p.click('#tab-settings'); await wait(300); await shot('settings');
   await p.setViewportSize({ width: 390, height: 844 }); await p.click('#tab-home'); await p.emulateMedia({ colorScheme: 'dark' }); await wait(200); await shot('phone-dark');

@@ -14,10 +14,19 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"weak"
 )
 
 //go:embed reader.bin.gz
 var packed []byte
+
+// The second model reads every language, with six layers and a larger word table.
+//
+//go:embed many.bin.gz
+var packedMany []byte
+
+//go:embed lasting.bin.gz
+var packedLasting []byte
 
 const (
 	width = 384
@@ -42,8 +51,12 @@ type layer struct {
 // few rows of it are used at a time.
 type Model struct {
 	vocab  map[string]int32
-	word   []int8
+	word   []int8 // one number for each byte, or
+	half   []byte // two numbers for each byte
 	scale  []float32
+	score  []float32 // how usual each piece is; only the model for every language has it
+	first  int32     // the marks for start and end
+	last   int32
 	pos    []float32
 	n0, b0 []float32
 	layers []layer
@@ -52,49 +65,97 @@ type Model struct {
 }
 
 // Load unpacks the model on first use. It takes about a third of a second.
-var Load = sync.OnceValue(func() *Model {
+var Load = sync.OnceValue(func() *Model { return unpack(packed, false) })
+
+// Many is Load for the model that reads every language.
+var Many = sync.OnceValue(func() *Model { return unpack(packedMany, true) })
+
+// file is a packed model. The programmer packed it, so an error in it is a panic.
+type file struct{ *bufio.Reader }
+
+func open(packed []byte) file {
 	z, err := gzip.NewReader(bytes.NewReader(packed))
 	if err != nil {
 		panic(err)
 	}
-	r := bufio.NewReaderSize(z, 1<<20)
-	num := func() int {
-		var b [4]byte
-		if _, err := io.ReadFull(r, b[:]); err != nil {
-			panic(err)
-		}
-		return int(binary.LittleEndian.Uint32(b[:]))
-	}
-	small := func(n int) []int8 {
-		b := make([]byte, n)
-		if _, err := io.ReadFull(r, b); err != nil {
-			panic(err)
-		}
-		out := make([]int8, n)
-		for i, x := range b {
-			out[i] = int8(x)
-		}
-		return out
-	}
-	real := func(n int) []float32 {
-		out := make([]float32, n)
-		if err := binary.Read(r, binary.LittleEndian, out); err != nil {
-			panic(err)
-		}
-		return out
-	}
-	m := &Model{vocab: map[string]int32{}}
-	words := make([]byte, num())
-	layers := num()
-	if _, err := io.ReadFull(r, words); err != nil {
+	return file{bufio.NewReaderSize(z, 1<<20)}
+}
+
+func (f file) raw(n int) []byte {
+	b := make([]byte, n)
+	if _, err := io.ReadFull(f, b); err != nil {
 		panic(err)
 	}
+	return b
+}
+
+func (f file) num() int { return int(binary.LittleEndian.Uint32(f.raw(4))) }
+
+func (f file) small(n int) []int8 {
+	out := make([]int8, n)
+	for i, x := range f.raw(n) {
+		out[i] = int8(x)
+	}
+	return out
+}
+
+func (f file) real(n int) []float32 {
+	out := make([]float32, n)
+	if err := binary.Read(f, binary.LittleEndian, out); err != nil {
+		panic(err)
+	}
+	return out
+}
+
+// asked is the model for tools. It has layers of its own and shares the word
+// table of Many. Each tool is asked about once, so it may leave the memory in between.
+var asked struct {
+	sync.Mutex
+	at weak.Pointer[Model]
+}
+
+func lasting() *Model {
+	asked.Lock()
+	defer asked.Unlock()
+	m := asked.at.Value()
+	if m == nil {
+		c := *Many()
+		m = &c
+		m.layers = nil
+		open(packedLasting).layers(m, 6)
+		asked.at = weak.Make(m)
+	}
+	return m
+}
+
+func unpack(packed []byte, many bool) *Model {
+	r := open(packed)
+	m := &Model{vocab: map[string]int32{}}
+	size := r.num()
+	layers := r.num()
+	words := r.raw(size)
 	list := strings.Split(string(words), "\n")
 	for i, w := range list {
 		m.vocab[w] = int32(i)
 	}
-	m.scale = real(len(list))
-	m.word = small(len(list) * width)
+	m.first, m.last = first, last
+	if many {
+		m.first, m.last = 2, 3
+		m.score = r.real(len(list))
+	}
+	m.scale = r.real(len(list))
+	if many {
+		m.half = r.raw(len(list) * width / 2)
+	} else {
+		m.word = r.small(len(list) * width)
+	}
+	r.layers(m, layers)
+	return m
+}
+
+// layers reads what comes after the word table.
+func (f file) layers(m *Model, n int) {
+	real, small := f.real, f.small
 	m.pos = real((view + 2) * width)
 	m.n0, m.b0 = real(width), real(width)
 	matrix := func(out, in int) dense {
@@ -105,7 +166,7 @@ var Load = sync.OnceValue(func() *Model {
 		}
 		return d
 	}
-	for range layers {
+	for range n {
 		var l layer
 		l.q, l.k, l.v, l.o = matrix(width, width), matrix(width, width), matrix(width, width), matrix(width, width)
 		l.up, l.down = matrix(inner, width), matrix(width, inner)
@@ -114,8 +175,7 @@ var Load = sync.OnceValue(func() *Model {
 	}
 	m.head = real(width)
 	m.bias = real(1)[0]
-	return m
-})
+}
 
 // apply computes d(x) for each of the rows of x.
 func (d dense) apply(x, out []float32, in int) {
@@ -201,14 +261,59 @@ var rooms = sync.Pool{New: func() any {
 func (m *Model) read(ids []int32, out []float32) {
 	r := rooms.Get().(*room)
 	defer rooms.Put(r)
+	x := m.think(ids, r)
+	for i := range out {
+		s := m.bias
+		for j, w := range m.head {
+			s += w * x[i*width+j]
+		}
+		out[i] = s
+	}
+}
+
+// Undo tells how sure it is that a tool's work is hard to undo, from its name
+// in separate words and what it says about itself.
+func Undo(text string) float64 {
+	m := lasting()
+	ids := []int32{m.first}
+	for _, p := range m.pieces(text, func(rune) bool { return false }) {
+		if len(ids) == 31 { // as in training
+			break
+		}
+		ids = append(ids, p.id)
+	}
+	ids = append(ids, m.last)
+	r := rooms.Get().(*room)
+	defer rooms.Put(r)
+	x := m.think(ids, r)
+	z := float64(m.bias)
+	for j, w := range m.head {
+		var sum float64
+		for i := range ids {
+			sum += float64(x[i*width+j])
+		}
+		z += float64(w) * sum / float64(len(ids))
+	}
+	return 1 / (1 + math.Exp(-z))
+}
+
+// think runs all layers and returns one row of numbers for each token.
+func (m *Model) think(ids []int32, r *room) []float32 {
 	t := len(ids)
 	n := t * width
 	x := r.x[:n]
 	for i, id := range ids {
 		s := m.scale[id]
-		row, pos := m.word[int(id)*width:][:width], m.pos[i*width:][:width]
-		for j := range row {
-			x[i*width+j] = float32(row[j])*s + pos[j]
+		pos := m.pos[i*width:][:width]
+		if m.half != nil {
+			for j, b := range m.half[int(id)*width/2:][:width/2] {
+				x[i*width+2*j] = float32(int(b&15)-8)*s + pos[2*j]
+				x[i*width+2*j+1] = float32(int(b>>4)-8)*s + pos[2*j+1]
+			}
+			continue
+		}
+		for j, v := range m.word[int(id)*width:][:width] {
+			x[i*width+j] = float32(v)*s + pos[j]
 		}
 	}
 	norm(x, m.n0, m.b0)
@@ -268,13 +373,7 @@ func (m *Model) read(ids []int32, out []float32) {
 		}
 		norm(x, l.n2, l.b2)
 	}
-	for i := range out {
-		s := m.bias
-		for j, w := range m.head {
-			s += w * x[i*width+j]
-		}
-		out[i] = s
-	}
+	return x
 }
 
 // Mark is one token with the chance that it belongs to an order.
@@ -303,11 +402,11 @@ func (m *Model) Marks(text string, hidden func(rune) bool) []Mark {
 		g.Go(func() {
 			defer func() { <-slots }()
 			ids := make([]int32, 0, view+2)
-			ids = append(ids, first)
+			ids = append(ids, m.first)
 			for _, p := range ps[a:b] {
 				ids = append(ids, p.id)
 			}
-			ids = append(ids, last)
+			ids = append(ids, m.last)
 			z := make([]float32, len(ids))
 			m.read(ids, z)
 			mu.Lock()

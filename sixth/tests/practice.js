@@ -28,7 +28,7 @@ const service = http.createServer((q, r) => {
   const links = []; app.stdout.on('data', d => links.push(...d.toString().trim().split('\n')));
   const link = async () => { const k = links.length; if (k) app.stdin.write('\n'); while (links.length === k) await new Promise(f => setTimeout(f, 50)); return links.at(-1); };
   const b = await chromium.launch({ args: ['--no-proxy-server'] }), bugs = [];
-  const c = await b.newContext(devices['Pixel 7']), p = await c.newPage(); p.setDefaultTimeout(8000);
+  const c = await b.newContext(devices['Pixel 7']), p = await c.newPage(); p.setDefaultTimeout(+process.env.WAIT || 8000);
   p.on('pageerror', e => bugs.push(String(e))); p.on('console', m => { if (m.type() === 'error' && !/status of 400/.test(m.text())) bugs.push(m.text()); });
   const shot = async name => { if (SHOTS) await p.screenshot({ path: path.join(SHOTS, name + '.png') }); };
   await p.goto(await link());

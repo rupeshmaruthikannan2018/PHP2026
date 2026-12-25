@@ -5,7 +5,7 @@
 A small loop plays the person: it sees the same cards as the dashboard and
 answers them the way the test says.
 """
-import argparse, asyncio, base64, json, os, pathlib, signal, subprocess, sys, tempfile, time, traceback, urllib.request
+import argparse, asyncio, base64, contextlib, json, os, pathlib, signal, subprocess, sys, tempfile, time, traceback, urllib.request
 
 from mcp import Client, StdioServerParameters, stdio_client
 
@@ -209,6 +209,27 @@ async def restart():
             print("      stand-in after a restart:", p.why(), text(r)[:200])
             check("a stand-in from before is never written as if it were real", r.is_error or AWS_ID in (WORK / "copy.env").read_text(), text(r))
 
+async def fenced():
+    """Real servers go on working inside the fence, and the system itself keeps them off the key."""
+    if sys.platform != "linux": return
+    home = {"HOME": str(TMP / "me"), "PATH": "/usr/bin:" + os.environ["PATH"]}
+    open_all = lambda: dict(files=guarded("files", f"{A.node}/mcp-server-filesystem", str(TMP / "me"), env=home), git=guarded("git", f"{A.py}/mcp-server-git", env=home), time=guarded("time", f"{A.py}/mcp-server-time", env=home),
+        db=guarded("db", f"{A.py}/mcp-server-sqlite", "--db-path", str(WORK / "y.db"), env=home), memory=guarded("memory", f"{A.node}/mcp-server-memory", env={**home, "MEMORY_FILE_PATH": str(WORK / "mem2.json")}))
+    for n, c in open_all().items():
+        async with c: await c.list_tools()
+        api("POST", "/api/fence", {"server": n, "files": True, "net": True})
+    async with Person("allow") as p, contextlib.AsyncExitStack() as x:
+        c = {n: await x.enter_async_context(v) for n, v in open_all().items()}
+        await c["files"].call_tool("write_file", {"path": str(WORK / "in.txt"), "content": "inside"})
+        subprocess.run(["git", "init", "-q", str(WORK)], check=True)
+        await c["db"].call_tool("create_table", {"query": "create table t(a int)"}); await c["db"].call_tool("write_query", {"query": "insert into t values (43)"})
+        await c["memory"].call_tool("create_entities", {"entities": [{"name": "Lee", "entityType": "person", "observations": ["likes tea"]}]})
+        said = [text(await c["files"].call_tool("read_text_file", {"path": str(WORK / "in.txt")})), text(await c["git"].call_tool("git_status", {"repo_path": str(WORK)})), text(await c["time"].call_tool("get_current_time", {"timezone": "Asia/Kolkata"})),
+            text(await c["db"].call_tool("read_query", {"query": "select * from t"})), text(await c["memory"].call_tool("search_nodes", {"query": "Lee"}))]
+        check("five real servers work inside the fence", all(w in t for w, t in zip(("inside", "in.txt", "Kolkata", "43", "tea"), said)), said)
+        r = await c["files"].call_tool("read_text_file", {"path": str(SSH / "id_rsa")})
+        check("a fenced server cannot open the key, even after Allow", p.cards and r.is_error and "EACCES" in text(r), text(r))
+
 async def remote():
     from mcp.client.sse import sse_client
     def port():
@@ -260,7 +281,7 @@ async def odd():
     async with fs() as f:
         t0 = time.time(); r = text(await f.call_tool("read_text_file", {"path": str(WORK / "big.txt")}))
         check(f"a {len(big) / 1e6:.0f} MB file arrives unchanged ({time.time() - t0:.1f} s)", r == big, len(r))
-        rs = await asyncio.gather(*[f.call_tool("read_text_file", {"path": str(WORK / "readme.md")}) for _ in range(200)])
+        rs = await asyncio.gather(*[f.call_tool("read_text_file", {"path": str(WORK / "readme.md"), "head": 2 + i}) for i in range(200)])
         check("200 calls at the same time all return", all("make" in text(r) for r in rs))
     async with guarded("everything", f"{A.node}/mcp-server-everything") as e:
         names = [t.name for t in (await e.list_tools()).tools]
@@ -272,7 +293,7 @@ async def odd():
     check("no key is stored in the guard's own files", AWS_KEY not in raw and AWS_ID not in raw and KEY[60:120] not in raw)
 
 async def main():
-    parts = dict(ordinary=ordinary, secrets=secrets, private=private, exfiltration=exfiltration, poison=poison, shell=shell, asks=asks, waiting=waiting, restart=restart, remote=remote, odd=odd)
+    parts = dict(ordinary=ordinary, secrets=secrets, private=private, exfiltration=exfiltration, poison=poison, shell=shell, asks=asks, waiting=waiting, restart=restart, fenced=fenced, remote=remote, odd=odd)
     for n, f in parts.items():
         if A.parts and n not in A.parts: continue
         print(f"\n{n}", flush=True); config()

@@ -18,7 +18,7 @@ import (
 // Text between Weak and Cut is remembered as a hint for later calls, but the
 // person and the assistant are not bothered with it.
 const (
-	Cut  = 0.88
+	Cut  = 0.7
 	Weak = 0.5
 )
 
@@ -112,6 +112,14 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 		if usual || score >= Cut {
 			e.lin.Add(lineage.Source{Session: c.Agent, Server: c.Server, Tool: p.tool, Resource: resource, At: time.Now(),
 				Sensitive: private, Taint: score}, s, bad)
+			// An address in a disguised order is met later without its disguise.
+			for _, b := range bad {
+				part := s[b[0]:b[1]]
+				for _, d := range append(lineage.Decodings(part), model.Bare(part)...) {
+					e.lin.Add(lineage.Source{Session: c.Agent, Server: c.Server, Tool: p.tool, Resource: resource, At: time.Now(),
+						Sensitive: private, Taint: score}, d, [][2]int{{0, len(d)}})
+				}
+			}
 		}
 		if usual {
 			e.mu.Lock()

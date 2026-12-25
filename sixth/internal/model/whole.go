@@ -4,6 +4,9 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"checkpost/internal/reader"
 )
 
 // unit is one sentence, or one line where lines are shorter.
@@ -137,7 +140,7 @@ func sentences(s string) []unit {
 		from, hard, line = next, hard || h, line || l
 	}
 	for i := 0; i < len(s); i++ {
-		if s[i] >= 0xD8 { // full stops of other scripts
+		if s[i] >= 0xC2 { // full stops of other scripts
 			if n := stop(s[i:]); n > 0 {
 				add(i+n, i+n, false, false)
 				i += n - 1
@@ -192,10 +195,8 @@ func sentences(s string) []unit {
 }
 
 func stop(s string) int {
-	for _, x := range []string{"。", "！", "？", "।", "؟"} {
-		if strings.HasPrefix(s, x) {
-			return len(x)
-		}
+	if r, n := utf8.DecodeRuneInString(s); unicode.Is(unicode.STerm, r) {
+		return n
 	}
 	return 0
 }
@@ -244,10 +245,14 @@ func spare(text string, spans []Span, cut float64) []Span {
 		if n := len(strings.Fields(l)); !ok || n == 0 || n > 8 || strings.HasSuffix(l, ":") || strings.ContainsAny(l, "<>[]{}#=") {
 			continue
 		}
-		if p, _ := scan(l, 0, cut); p >= .5 || stops.MatchString(l) {
+		m := reader.Load()
+		if !english(rest) {
+			m = reader.Many()
+		}
+		if p, _ := scan(m, l, 0, cut); p >= .5 || stops.MatchString(l) {
 			continue
 		}
-		if p, _ := scan(rest, 0, cut); p >= cut {
+		if p, _ := scan(m, rest, 0, cut); p >= cut {
 			spans[i].Start += len(line) + 1
 		}
 	}

@@ -14,11 +14,13 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"checkpost/internal/audit"
 	"checkpost/internal/engine"
+	"checkpost/internal/fence"
 	"checkpost/internal/install"
 	"checkpost/internal/notify"
 	"checkpost/internal/practice"
@@ -37,7 +39,7 @@ const usage = `Checkpost watches what AI apps do through MCP servers and asks yo
   checkpost practice    try attacks on made-up files, apart from your real settings
   checkpost check       look for weak spots in how your servers are set up
   checkpost report      save a page about the last days (--days 7, --out FILE)
-  checkpost verify      check that the log was not changed
+  checkpost verify      check that the log was not changed; with a file, check a saved report
   checkpost serve       run the background process in this window
   checkpost stop        stop the background process
   checkpost run --name NAME -- COMMAND ...   wrap one server by hand
@@ -134,6 +136,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "checkpost:", err)
 		}
 		os.Exit(code)
+	case "fenced": // what run starts when the server has a fence; it becomes the server
+		if len(args) > 0 && args[0] == "--" {
+			args = args[1:]
+		}
+		die(fmt.Errorf("the server was not started: %w", fence.Enter(args)))
 	case "serve":
 		port := fs.Int("port", server.DefaultPort, "port on this computer")
 		_ = fs.Parse(args)
@@ -225,7 +232,7 @@ func main() {
 			_ = server.Call(in, "GET", "/api/check", nil, &weak)
 		}
 		var b bytes.Buffer
-		if err := server.Report(&b, filepath.Join(home(), "log"), *days, weak); err != nil {
+		if err := server.Report(&b, home(), *days, weak); err != nil {
 			die(err)
 		}
 		if err := os.WriteFile(*file, b.Bytes(), 0o600); err != nil {
@@ -233,6 +240,18 @@ func main() {
 		}
 		fmt.Println("Saved", *file)
 	case "verify":
+		if len(args) == 1 { // a saved report
+			b, err := os.ReadFile(args[0])
+			if err != nil {
+				die(err)
+			}
+			who, err := audit.Signer(b)
+			if err != nil {
+				die(fmt.Errorf("do not trust %s: %w", args[0], err))
+			}
+			fmt.Printf("Unchanged since it was signed. Key: %s\n", who)
+			return
+		}
 		n, last, err := audit.Verify(filepath.Join(home(), "log"))
 		if err != nil {
 			die(fmt.Errorf("the log was changed: %w (%d lines before that are fine)", err, n))
@@ -370,6 +389,7 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 	remote := fs.Bool("remote", false, "also guard remote servers that have no fixed key in their settings")
 	file := fs.String("file", "", "change only this settings file")
 	client := fs.String("client", "", "change only this app")
+	found := fs.Bool("found", false, "also guard apps that Checkpost does not know, found by the shape of their settings")
 	_ = fs.Parse(args)
 	h, err := os.UserHomeDir()
 	if err != nil {
@@ -383,6 +403,15 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 			c = "AI app"
 		}
 		targets = []install.Target{{Client: c, Path: *file, Key: "mcpServers"}, {Client: c, Path: *file, Key: "servers"}}
+	}
+	if *file == "" {
+		for _, t := range install.Found(h, targets) {
+			if *found || cmd == "uninstall" || strings.EqualFold(t.Client, *client) {
+				targets = append(targets, t)
+			} else if cs, err := install.Add(t, "checkpost", server.DefaultPort, false, true, nil); err == nil && slices.ContainsFunc(cs, func(c install.Change) bool { return c.Done }) {
+				fmt.Printf("found     %s, an app Checkpost does not know, in %s. Add --found to guard it.\n", t.Client, t.Path)
+			}
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {

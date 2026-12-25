@@ -140,6 +140,7 @@ func decoded(m string) rune {
 func fold(r rune) rune {
 	const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	switch {
+	case strings.ContainsRune("！，：；？（）", r): // ordinary marks in Chinese and Japanese
 	case r >= 0xFF01 && r <= 0xFF5E:
 		return r - 0xFEE0
 	case r == 0x3000 || r == 0xA0 || r >= 0x2000 && r <= 0x200A:
@@ -239,4 +240,31 @@ func unleet(s string) string {
 		return ""
 	}
 	return out
+}
+
+var single = regexp.MustCompile(`(?:\S {1,3}){7,}\S(?:\s|$)`)
+
+// Bare gives a text without its disguise, if it has one, in the ways that keep
+// the addresses in it whole.
+func Bare(s string) (out []string) {
+	c := plain(s).text
+	if c != s {
+		out = append(out, c)
+	}
+	if t := unleet(c); t != "" {
+		b := []byte(t)
+		for i := range b {
+			if c[i] == '@' {
+				b[i] = '@'
+			}
+		}
+		out = append(out, string(b))
+	}
+	if t := single.ReplaceAllStringFunc(s, func(m string) string {
+		m = strings.ReplaceAll(m, "   ", "\x00")
+		return strings.ReplaceAll(strings.ReplaceAll(m, " ", ""), "\x00", " ") + " "
+	}); t != s {
+		out = append(out, t)
+	}
+	return
 }

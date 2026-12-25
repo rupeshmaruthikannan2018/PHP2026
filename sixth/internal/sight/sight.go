@@ -158,10 +158,38 @@ next:
 		}
 		out = append(out, l)
 	}
+	out = g.mend(out, shift, until)
 	slices.SortFunc(out, func(a, b Line) int {
 		return cmp.Or(a.Box.Min.Y-b.Box.Min.Y, a.Box.Min.X-b.Box.Min.X)
 	})
 	return out
+}
+
+// mend reads two pieces of a line again as one, if a hole between them has
+// letters that were not found the first time.
+func (g gray) mend(ls []Line, shift image.Point, until time.Time) []Line {
+	for i := 0; i < len(ls); i++ {
+		for j := 0; j < len(ls) && time.Now().Before(until); j++ {
+			a, b := ls[i].Box, ls[j].Box
+			if gap := b.Min.X - a.Max.X; i == j || gap < a.Dy()/2 || !beside(a, b, 6) {
+				continue
+			}
+			both := a.Union(b)
+			r := both.Sub(shift)
+			pic, w := g.cut(box{r.Min.X, r.Min.Y, r.Max.X, r.Max.Y})
+			if pic == nil {
+				continue
+			}
+			t, sure := load().line(pic, w)
+			if sure > .85 && len(t) > len(ls[i].Text)+len(ls[j].Text)+3 {
+				ls[i] = Line{t, both, sure}
+				ls = slices.Delete(ls, j, j+1)
+				i = -1 // the longer line may go on
+				break
+			}
+		}
+	}
+	return ls
 }
 
 // Text joins lines into one text and tells where each of them stands in it.
@@ -171,22 +199,32 @@ func Text(ls []Line) (string, [][2]int) {
 	var b strings.Builder
 	at := make([][2]int, len(ls))
 	used := make([]bool, len(ls))
+	// A line that came in pieces is read from its left end, even when a piece
+	// further right stands a little higher.
+	start := func(k int) int {
+		for again := k >= 0; again; {
+			again = false
+			for j := range ls {
+				if !used[j] && follows(ls[j].Box, ls[k].Box) {
+					k, again = j, true
+					break
+				}
+			}
+		}
+		return k
+	}
 	for i := range ls {
 		if used[i] {
 			continue
 		}
-		for k := i; k >= 0; {
+		for k := start(i); k >= 0; {
 			used[k] = true
 			at[k][0] = b.Len()
 			b.WriteString(ls[k].Text)
 			at[k][1] = b.Len()
 			cur, next, sep := ls[k].Box, -1, "\n"
 			for j := range ls {
-				n := ls[j].Box
-				if used[j] || n.Dy() > 2*cur.Dy() || cur.Dy() > 2*n.Dy() {
-					continue
-				}
-				if h := min(n.Max.Y, cur.Max.Y) - max(n.Min.Y, cur.Min.Y); 2*h > min(n.Dy(), cur.Dy()) && n.Min.X >= cur.Max.X-2 && n.Min.X-cur.Max.X < 2*cur.Dy() {
+				if n := ls[j].Box; !used[j] && follows(cur, n) {
 					next, sep = j, " " // further right on the same line
 					break
 				}
@@ -208,10 +246,19 @@ func Text(ls []Line) (string, [][2]int) {
 			} else {
 				b.WriteString(sep)
 			}
-			k = next
+			k = start(next)
 		}
 	}
 	return b.String(), at
+}
+
+// follows is true if n goes on where cur ends, on the same line.
+func follows(cur, n image.Rectangle) bool { return beside(cur, n, 2) }
+
+// beside allows a gap of so many line heights.
+func beside(cur, n image.Rectangle, gap int) bool {
+	h := min(n.Max.Y, cur.Max.Y) - max(n.Min.Y, cur.Min.Y)
+	return n.Dy() <= 2*cur.Dy() && cur.Dy() <= 2*n.Dy() && 2*h > min(n.Dy(), cur.Dy()) && n.Min.X >= cur.Max.X-2 && n.Min.X-cur.Max.X < gap*cur.Dy()
 }
 
 // Cover paints over parts of a picture.

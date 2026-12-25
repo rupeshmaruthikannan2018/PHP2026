@@ -25,6 +25,8 @@ import (
 
 	"checkpost/internal/audit"
 	"checkpost/internal/engine"
+	"checkpost/internal/fence"
+	"checkpost/internal/install"
 	"checkpost/internal/judge"
 	"checkpost/internal/notify"
 )
@@ -50,6 +52,8 @@ type Server struct {
 	stop chan struct{}
 
 	mu      sync.Mutex
+	found   []install.Target // apps that were found by the shape of their settings
+	looked  time.Time
 	conns   map[string]*engine.Conn // stdio connections
 	remote  map[string]*remoteConn  // HTTP sessions
 	own     map[string]*ownConn     // built-in tools of apps
@@ -285,6 +289,15 @@ func (s *Server) routes() http.Handler {
 			w.WriteHeader(204)
 		}
 	})
+	a("POST /api/fence", func(w http.ResponseWriter, r *http.Request) {
+		var v struct {
+			Server     string
+			Files, Net bool
+		}
+		if body(w, r, &v) {
+			done(w, s.E.Fence(v.Server, fence.Policy{Files: v.Files, Net: v.Net}))
+		}
+	})
 	a("POST /api/review", func(w http.ResponseWriter, r *http.Request) {
 		var v struct {
 			Server, Tool string
@@ -345,6 +358,7 @@ func (s *Server) routes() http.Handler {
 	})
 	a("GET /api/check", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.checkup()) })
 	a("GET /api/report", s.report)
+	a("POST /api/report/check", s.reportCheck)
 	a("POST /api/hook", s.hook)
 	a("POST /shim/open", func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ Agent, Client, Server, Program string }
@@ -354,7 +368,7 @@ func (s *Server) routes() http.Handler {
 			s.mu.Lock()
 			s.conns[id] = s.E.Connect(v.Agent, v.Client, v.Server)
 			s.mu.Unlock()
-			reply(w, map[string]string{"conn": id})
+			reply(w, map[string]any{"conn": id, "fence": s.E.Fenced(v.Server)})
 		}
 	})
 	a("POST /shim/close", func(w http.ResponseWriter, r *http.Request) {

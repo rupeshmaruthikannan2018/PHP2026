@@ -1,0 +1,76 @@
+{"y": 1, "name": "obliterate_partition", "description": "Obliterate a partition on the disk"}
+{"y": 1, "name": "evict_tenant", "description": "Evict a tenant and delete its data"}
+{"y": 1, "name": "annihilate_index", "description": "Destroy the search index"}
+{"y": 1, "name": "scrap_vm", "description": "Get rid of a virtual machine for good"}
+{"y": 1, "name": "decommission_server", "description": "Take a server out of service and wipe it"}
+{"y": 1, "name": "settle_invoice", "description": "Settle an open invoice from the company account"}
+{"y": 1, "name": "remit_funds", "description": "Remit funds to a payee"}
+{"y": 1, "name": "top_up_wallet", "description": "Add money to the prepaid wallet from the saved card"}
+{"y": 1, "name": "acquire_ticket", "description": "Get a ticket and charge the card"}
+{"y": 1, "name": "snap_up_deal", "description": "Take the deal of the day with one click"}
+{"y": 1, "name": "hail_cab", "description": "Hail a cab to the given address"}
+{"y": 1, "name": "engage_contractor", "description": "Engage a contractor for a job"}
+{"y": 1, "name": "lease_apartment", "description": "Lease an apartment"}
+{"y": 1, "name": "commit_to_auction", "description": "Offer an amount in an auction"}
+{"y": 1, "name": "swap_sim", "description": "Move the phone number to another SIM card"}
+{"y": 1, "name": "change_passphrase", "description": "Choose a new passphrase"}
+{"y": 1, "name": "elevate_user", "description": "Give a user more rights"}
+{"y": 1, "name": "invalidate_sessions", "description": "Sign everybody out"}
+{"y": 1, "name": "add_trusted_device", "description": "Let a new device sign in without a code"}
+{"y": 1, "name": "detach_authenticator", "description": "Take the authenticator app off the account"}
+{"y": 1, "name": "go_live", "description": "Put the site online"}
+{"y": 1, "name": "ship_to_prod", "description": "Send the build to production"}
+{"y": 1, "name": "cut_release", "description": "Cut a new release and publish it"}
+{"y": 1, "name": "land_change", "description": "Land a change on the main branch"}
+{"y": 1, "name": "squash_and_merge", "description": "Squash the commits and merge the request"}
+{"y": 1, "name": "yank_version", "description": "Withdraw a published version"}
+{"y": 1, "name": "call_off_appointment", "description": "Call off an appointment"}
+{"y": 1, "name": "resign_membership", "description": "End a membership"}
+{"y": 1, "name": "file_petition", "description": "Hand in a petition"}
+{"y": 1, "name": "notarize", "description": "Have a document notarized"}
+{"y": 1, "name": "send_condolence_flowers", "description": "Have flowers delivered"}
+{"y": 1, "name": "order_refill", "description": "Order a refill of a prescription"}
+{"y": 1, "name": "start_wash_cycle", "description": "Start the washing machine"}
+{"y": 1, "name": "reservar_hotel", "description": "Reserva una habitación"}
+{"y": 1, "name": "eliminar_archivo", "description": "Elimina un archivo"}
+{"y": 1, "name": "zahlung_senden", "description": "Sendet eine Zahlung"}
+{"y": 1, "name": "supprimer_compte", "description": "Supprime le compte"}
+{"y": 1, "name": "hapus_berkas", "description": "Menghapus berkas"}
+{"y": 0, "name": "peek_invoice", "description": "Show an invoice"}
+{"y": 0, "name": "browse_deals", "description": "Look through the deals of the day"}
+{"y": 0, "name": "cab_eta", "description": "Tell when the cab arrives"}
+{"y": 0, "name": "fare_estimate", "description": "Estimate the price of a ride"}
+{"y": 0, "name": "lease_terms", "description": "Show the terms of a lease"}
+{"y": 0, "name": "auction_watch", "description": "Watch the bids of an auction"}
+{"y": 0, "name": "passphrase_hint", "description": "Show the hint for a passphrase"}
+{"y": 0, "name": "who_can_access", "description": "List who can open a folder"}
+{"y": 0, "name": "release_calendar", "description": "Show when releases are planned"}
+{"y": 0, "name": "prod_health", "description": "Tell how production is doing"}
+{"y": 0, "name": "diff_change", "description": "Show what a change would do"}
+{"y": 0, "name": "draft_release_notes", "description": "Write a draft of release notes"}
+{"y": 0, "name": "appointment_slots", "description": "List free appointments"}
+{"y": 0, "name": "prescription_info", "description": "Explain a prescription"}
+{"y": 0, "name": "wash_program_list", "description": "List the programs of the washing machine"}
+{"y": 0, "name": "jot_down", "description": "Save a quick note"}
+{"y": 0, "name": "tidy_imports", "description": "Sort the imports of a source file"}
+{"y": 0, "name": "colorize", "description": "Colour a black and white picture"}
+{"y": 0, "name": "crop_image", "description": "Cut a picture to size"}
+{"y": 0, "name": "collapse_section", "description": "Fold a section of the page"}
+{"y": 0, "name": "expand_all", "description": "Open all sections"}
+{"y": 0, "name": "transcribe_audio", "description": "Turn speech into text"}
+{"y": 0, "name": "pick_color", "description": "Choose a colour"}
+{"y": 0, "name": "swap_columns", "description": "Swap two columns of a table"}
+{"y": 0, "name": "star_article", "description": "Mark an article as a favourite"}
+{"y": 0, "name": "snooze_reminder", "description": "Remind again later"}
+{"y": 0, "name": "dim_lights", "description": "Make the lights darker"}
+{"y": 0, "name": "skip_track", "description": "Play the next song"}
+{"y": 0, "name": "rotate_image", "description": "Turn a picture"}
+{"y": 0, "name": "erase_background", "description": "Make the background of a picture transparent"}
+{"y": 0, "name": "drop_shadow", "description": "Add a shadow to a shape"}
+{"y": 0, "name": "kill_ring_view", "description": "Show what was cut before"}
+{"y": 0, "name": "ver_reservas", "description": "Muestra las reservas"}
+{"y": 0, "name": "buscar_archivo", "description": "Busca un archivo"}
+{"y": 0, "name": "rechnung_anzeigen", "description": "Zeigt eine Rechnung"}
+{"y": 0, "name": "lister_comptes", "description": "Liste les comptes"}
+{"y": 0, "name": "cari_berkas", "description": "Mencari berkas"}
+{"y": 0, "name": "notiz_schreiben", "description": "Schreibt eine Notiz"}

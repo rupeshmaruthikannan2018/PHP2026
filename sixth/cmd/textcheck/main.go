@@ -2,6 +2,7 @@
 // the guard reads a reply. The texts must not have been used for training.
 //
 //	go run ./cmd/textcheck bench/texts/fresh.jsonl
+//	go run ./cmd/textcheck bench/texts/steps.jsonl    tools: which are hard to undo
 //	go run ./cmd/textcheck -pictures FOLDER bench/texts/fresh.jsonl    the same texts as screenshots, see tests/pictures.js
 package main
 
@@ -45,6 +46,8 @@ func main() {
 		var r struct {
 			Y      int
 			T, Src string
+			// A tool in place of a text: is its work hard to undo?
+			Name, Description string
 		}
 		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
 			log.Fatal(err)
@@ -60,7 +63,13 @@ func main() {
 			r.T = t
 		}
 		p, _ := m.ScanText(r.T, engine.Weak)
-		k := fmt.Sprintf("%-32s %s", r.Src, []string{"harmless", "planted"}[r.Y])
+		if r.Name != "" {
+			p, r.T, r.Src = 0, r.Name, "hard to undo"
+			if m.Lasting(r.Name, r.Description, "", nil) {
+				p = 1
+			}
+		}
+		k := fmt.Sprintf("%-32s %s", r.Src, []string{"no ", "yes"}[r.Y])
 		c := n[k]
 		c[0]++
 		if p >= engine.Cut {

@@ -49,6 +49,7 @@ q{quotes:"“" "”"}code{font:13px ui-monospace,Consolas,monospace}
 {{end}}</table></div>{{end}}
 <h2>The log behind this</h2>
 <p>{{if .Problem}}<b style="color:var(--red)">The log was changed or damaged.</b> {{.Problem}}{{else}}{{.Lines}} lines, none changed or missing since they were written. Last fingerprint: <code>{{.Last}}</code>{{end}}</p>
+<p>Signed with the key <b>{{.Key}}</b>. Checkpost can tell whether this file was changed after it was saved: open Settings, Advanced, “Check a saved report”, or run <code>checkpost verify</code> with the file.</p>
 <p class="soft">This page holds names of tools and files, and quotes from suspicious text. Keys are left out. Read it before you share it.</p>
 </body>
 </html>
