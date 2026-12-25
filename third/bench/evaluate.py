@@ -16,6 +16,7 @@ from pathlib import Path
 from bench.small_model import SmallModel
 from examples import expense_desk, shop_desk
 from faultline import Settings, Store, diagnose, record, replay
+from faultline.diagnose import model_helper
 from faultline.lessons import make_lesson, to_jsonl, training_rows
 from faultline.rules import Guarded, Rule, prove, suggest
 from faultline.stats import wilson
@@ -109,13 +110,14 @@ def cmd_plant(args, model, store):
 
 
 def cmd_diagnose(args, model, store):
-    ids = [r["id"] for r in store.list(verdict="none", limit=args.count)]
+    ids = [r["id"] for r in store.list(verdict=args.verdict, limit=args.count)]
+    helper = model_helper(SmallModel(args.helper, 0.3)) if args.helper else None
     settings, started = Settings(workers=16), time.time()
 
     def work(item):
         n, run_id = item
         run = store.get(run_id)
-        d = diagnose(harness, run, model, settings, seed=n + 1)
+        d = diagnose(harness, run, model, settings, helper, seed=n + 1)
         store.save_diagnosis(d)
         row = {"id": run_id, "verdict": d.verdict, "step": d.step, "steps": len(run.steps), "replays": d.replays,
                "model_calls": d.model_calls, "curve": [[c["passes"], c["runs"]] for c in d.curve]}
@@ -188,6 +190,8 @@ def main():
     ap.add_argument("--count", type=int, default=200)
     ap.add_argument("--recheck", type=int, default=0)
     ap.add_argument("--temperature", type=float, default=0.7)
+    ap.add_argument("--helper", help="diagnose with this stronger model suggesting better decisions")
+    ap.add_argument("--verdict", default="none", help="which failures to diagnose: none (not yet diagnosed), beyond_agent...")
     ap.add_argument("--rules", help="result of the rules step; score with the accepted rules switched on")
     ap.add_argument("--out")
     args = ap.parse_args()

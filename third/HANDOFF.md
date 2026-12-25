@@ -11,7 +11,7 @@ State on 25 December 2026. Everything for this project is in `third/`; nothing e
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # 56 tests, about 10 seconds, no model needed (one needs langgraph)
+pytest                 # 81 tests, about 12 seconds, no model needed (one needs langgraph)
 faultline --help       # README.md has the full walk-through
 ```
 
@@ -21,9 +21,9 @@ Everything asked for is built and measured. The results, including the ones that
 
 ## Could come next
 
-1. A rule template that relates numbers (refund = half of the total) would reach the most common mistake.
+1. Agents that call the model from parallel threads cannot be replayed yet.
 2. Try it on a large hosted model and on an agent someone really uses.
-3. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a helper model for the 95 failures the agent never recovers from, are the likely ways to change that.
+3. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a much stronger helper model, may change that. The trained agent as helper solved only 2 of 40 failures the agent never recovers from.
 4. Make long runs cheaper. Clear cases already stop early; the search over steps is now the larger part.
 
 ## Repeat the measurements
@@ -52,6 +52,10 @@ python -m bench.evaluate score --model work/repaired_model --db work/x.db --coun
 python -m bench.evaluate score --model work/repaired_model --db work/x.db --count 400 --start 10000
 python -m bench.evaluate rules --model work/v1 --out bench/results/rules.json
 python -m bench.evaluate score --model work/v1 --db work/x.db --count 400 --rules bench/results/rules.json
+# second agent: the same steps with --desk expense and its own examples
+python -m bench.expert 0 720 expense > work/ea.jsonl
+# failures the agent never recovers from, with a stronger model suggesting decisions
+python -m bench.evaluate diagnose --model work/v1 --verdict beyond_agent --helper work/repaired_model --count 40
 python -m bench.scale bench/results/scale.json
 ```
 

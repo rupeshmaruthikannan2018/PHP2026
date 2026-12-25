@@ -1,6 +1,33 @@
 {
- "seconds": 483.47041273117065,
+ "seconds": 1232.1403670310974,
  "proofs": [
+  {
+   "rule": {
+    "kind": "share_when",
+    "tool": "refund_order",
+    "detail": [
+     "amount",
+     "total",
+     "opened",
+     0.5,
+     1.0
+    ],
+    "text": "In refund_order, amount must be 0.5 \u00d7 \u201ctotal\u201d if the request says \u201copened\u201d about it, and 1 \u00d7 if not."
+   },
+   "hits": 59,
+   "failures": 60,
+   "fixed_on": 14,
+   "fixed_off": 5,
+   "passing": 1,
+   "kept_on": 0,
+   "kept_off": 1,
+   "stops_failed": 228,
+   "stops_passed": 1,
+   "unseen": 0,
+   "p_value": 0.001953125,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and far more than the good runs it cost."
+  },
   {
    "rule": {
     "kind": "number_range",
@@ -10,15 +37,46 @@
      1.0,
      30.0
     ],
-    "text": "Use refund_order only when “days ago” is between 1 and 30."
+    "text": "Use refund_order only when \u201cdays ago\u201d is between 1 and 30."
    },
    "hits": 18,
-   "failures": 60,
-   "fixed_on": 17,
-   "fixed_off": 8,
+   "failures": 240,
+   "fixed_on": 59,
+   "fixed_off": 23,
    "passing": 0,
    "kept_on": 0,
    "kept_off": 0,
+   "stops_failed": 69,
+   "stops_passed": 0,
+   "unseen": 0,
+   "p_value": 2.9802322387695312e-08,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
+  },
+  {
+   "rule": {
+    "kind": "covers",
+    "tool": "close_ticket",
+    "detail": [
+     "outcome",
+     "partly",
+     "some",
+     "cancel_order",
+     "change_address",
+     "refund_order"
+    ],
+    "text": "Call close_ticket with outcome = 'partly' only when some of the things in the request had one of: cancel_order, change_address, refund_order."
+   },
+   "hits": 17,
+   "failures": 60,
+   "fixed_on": 20,
+   "fixed_off": 11,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "stops_failed": 69,
+   "stops_passed": 0,
+   "unseen": 0,
    "p_value": 0.001953125,
    "accepted": true,
    "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
@@ -31,13 +89,44 @@
     "text": "Use get_order only for things the request is about."
    },
    "hits": 15,
-   "failures": 55,
-   "fixed_on": 28,
-   "fixed_off": 15,
-   "passing": 12,
-   "kept_on": 9,
-   "kept_off": 9,
-   "p_value": 0.0001220703125,
+   "failures": 220,
+   "fixed_on": 90,
+   "fixed_off": 62,
+   "passing": 48,
+   "kept_on": 31,
+   "kept_off": 32,
+   "stops_failed": 55,
+   "stops_passed": 12,
+   "unseen": 0,
+   "p_value": 4.76837158203125e-07,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and far more than the good runs it cost."
+  },
+  {
+   "rule": {
+    "kind": "covers",
+    "tool": "close_ticket",
+    "detail": [
+     "outcome",
+     "declined",
+     "none",
+     "cancel_order",
+     "change_address",
+     "refund_order"
+    ],
+    "text": "Call close_ticket with outcome = 'declined' only when none of the things in the request had one of: cancel_order, change_address, refund_order."
+   },
+   "hits": 13,
+   "failures": 33,
+   "fixed_on": 19,
+   "fixed_off": 10,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "stops_failed": 33,
+   "stops_passed": 0,
+   "unseen": 0,
+   "p_value": 0.001953125,
    "accepted": true,
    "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
   },
@@ -50,80 +139,45 @@
    },
    "hits": 9,
    "failures": 60,
-   "fixed_on": 4,
+   "fixed_on": 5,
    "fixed_off": 5,
    "passing": 5,
    "kept_on": 4,
    "kept_off": 3,
-   "p_value": 0.875,
+   "stops_failed": 76,
+   "stops_passed": 5,
+   "unseen": 0,
+   "p_value": 1.0,
    "accepted": false,
    "reason": "It did not beat a plain retry clearly enough."
   },
   {
    "rule": {
-    "kind": "not_after",
+    "kind": "covers",
     "tool": "close_ticket",
     "detail": [
      "outcome",
-     "declined",
-     "change_address"
-    ],
-    "text": "Do not call close_ticket with outcome = 'declined' after change_address."
-   },
-   "hits": 5,
-   "failures": 9,
-   "fixed_on": 6,
-   "fixed_off": 3,
-   "passing": 0,
-   "kept_on": 0,
-   "kept_off": 0,
-   "p_value": 0.125,
-   "accepted": false,
-   "reason": "It did not beat a plain retry clearly enough."
-  },
-  {
-   "rule": {
-    "kind": "not_after",
-    "tool": "close_ticket",
-    "detail": [
-     "outcome",
-     "declined",
-     "cancel_order"
-    ],
-    "text": "Do not call close_ticket with outcome = 'declined' after cancel_order."
-   },
-   "hits": 4,
-   "failures": 7,
-   "fixed_on": 4,
-   "fixed_off": 3,
-   "passing": 0,
-   "kept_on": 0,
-   "kept_off": 0,
-   "p_value": 0.5,
-   "accepted": false,
-   "reason": "It did not beat a plain retry clearly enough."
-  },
-  {
-   "rule": {
-    "kind": "not_after",
-    "tool": "close_ticket",
-    "detail": [
-     "outcome",
-     "declined",
+     "done",
+     "all",
+     "cancel_order",
+     "change_address",
      "refund_order"
     ],
-    "text": "Do not call close_ticket with outcome = 'declined' after refund_order."
+    "text": "Call close_ticket with outcome = 'done' only when all of the things in the request had one of: cancel_order, change_address, refund_order."
    },
-   "hits": 4,
-   "failures": 18,
-   "fixed_on": 9,
-   "fixed_off": 4,
+   "hits": 8,
+   "failures": 240,
+   "fixed_on": 55,
+   "fixed_off": 29,
    "passing": 0,
    "kept_on": 0,
    "kept_off": 0,
-   "p_value": 0.03125,
-   "accepted": false,
-   "reason": "It did not beat a plain retry clearly enough."
+   "stops_failed": 70,
+   "stops_passed": 0,
+   "unseen": 0,
+   "p_value": 0.000244140625,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
   },
   {
    "rule": {
@@ -134,12 +188,15 @@
    },
    "hits": 3,
    "failures": 23,
-   "fixed_on": 5,
+   "fixed_on": 2,
    "fixed_off": 3,
    "passing": 5,
-   "kept_on": 2,
-   "kept_off": 3,
-   "p_value": 0.25,
+   "kept_on": 3,
+   "kept_off": 4,
+   "stops_failed": 23,
+   "stops_passed": 5,
+   "unseen": 0,
+   "p_value": 1.0,
    "accepted": false,
    "reason": "It did not beat a plain retry clearly enough."
   }

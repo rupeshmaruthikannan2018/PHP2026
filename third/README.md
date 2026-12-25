@@ -76,7 +76,7 @@ from faultline import Guarded, Rule
 model = Guarded(model, [Rule.from_dict(r) for r in json.load(open("rules.json"))])
 ```
 
-A blocked decision is asked for again, up to 6 times. Then it goes through, so rules reduce mistakes but are not a security barrier.
+A blocked decision is asked for again, up to 6 times. Then it goes through, so rules reduce mistakes but are not a security barrier. Asking again only helps if the model can answer differently, so keep the temperature above 0.
 
 `faultline import` reads OpenAI-style conversations and OpenTelemetry GenAI spans. Imported runs can be read and browsed. `faultline guess` lets a model read one and name a step, clearly marked as a guess. Proving a cause needs a harness that can repeat the run.
 
@@ -87,7 +87,7 @@ A blocked decision is asked for again, up to 6 times. Then it goes through, so r
 3. **Search.** The agent is restarted 8 times from several steps. The success rate falls at the damaging decision. Long runs are narrowed down in rounds.
 4. **Find a better decision.** Restarts that succeeded contain one. If the agent never finds one, an optional stronger model (`--helper`) or you, in the browser, can suggest one.
 5. **Prove it.** 6 to 36 fresh replays with the decision replaced, and as many with it kept. The difference must be at least 20 points and pass a one-sided Fisher exact test at 5%, shared across all suspects and looks at the data. Clear cases stop after 6.
-6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 12 fixed templates by contrasting proven mistakes with good decisions, with no model involved. Each one is then replayed on the runs where it would have stepped in, with it on and off, once each and then three more times if that is promising but not enough. It is kept only if it saves failed runs that a plain retry does not, and the pass rate of good runs drops by no more than 5 points.
+6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 12 fixed templates by contrasting proven mistakes with good decisions, with no model involved. Each one is then replayed on the runs where it would have stepped in, with it on and off, once each and then three more times if that is promising but not enough. It is kept only if it saves failed runs that a plain retry does not (one-sided sign test at 5%, shared across all rules and looks), and at least four of them for every good run it spoils.
 7. **Learn.** A proven cause becomes a test (put the agent back in that spot and count) and a training example: the whole repaired run, or a chosen/rejected pair.
 
 It can also answer "no single decision can be proven", "the agent cannot do this task yet", "the check is unstable" or "this run cannot be repeated".
@@ -107,14 +107,21 @@ Tested on SmolLM2-135M, a small language model taught the example shop desk from
 
 **Real failures: about half get a proven cause.** Of 300 failures, 156 got a proven cause, 49 had no single provable step, and in 95 the agent did not recover from any point. The first 80 were re-checked with 64 fresh replays per claim. Faultline made 40 claims and all 40 held up. The single-retry method made 25 and 24 held up, so its claims are mostly sound too, but it finds fewer.
 
-**Rules learned from the failures: yes.** The 156 proven causes suggested 7 rules. Replays kept 2 and rejected 5. They were then tried on 800 tickets the agent and the rules had never seen, with the same random seeds on both sides.
+A stronger helper model did little for the failures without any recovery. Of 40 tried again with the trained agent as helper, 2 were solved by its suggestions, 6 by the agent itself with new luck, and 32 stayed unsolved.
 
-| Agent | Without rules | With the 2 rules | Paired test |
+**Rules learned from the failures: yes, a large gain without any training.** The 156 proven causes suggested 8 rules. Replays kept 6 and rejected 2. They were then tried on tickets that neither the agent nor the rules had seen, with the same random seeds on both sides.
+
+| Agent | Without rules | With rules | Saved / spoiled |
 |---|---|---|---|
-| Starting agent, no training | 329 of 800 | 368 of 800 | p < 0.0001 |
-| After training on repaired runs | 498 of 800 | 520 of 800 | p = 0.0001 |
+| Shop desk, no extra training | 309 of 800 | **511 of 800** | 207 / 5 |
+| Shop desk, after training on repaired runs | 258 of 400 | 287 of 400 | 29 / 0 |
+| Expense desk, no extra training | 100 of 400 | **179 of 400** | 82 / 3 |
 
-One of the two is the shop's real 30-day refund limit, worked out from behaviour alone. The gain is modest: the most common mistake, a wrong refund amount, does not fit any template.
+Among the kept rules are the shop's real 30-day refund limit and its half refund for opened items, worked out from behaviour alone. The price is extra model calls: 2,267 answers were blocked and asked for again over the 800 tickets, nearly 3 per ticket.
+
+The rule types for amounts and outcomes were added after seeing which mistakes the shop desk made most, so the shop numbers flatter the tool. The expense desk is the fairer test. It has different rules and its tools answer in JSON. Reading JSON and one rule type were added with it in mind, but that rule type was not needed, and no rule type was changed after seeing its runs. There, 57 of 120 failures got a proven cause. They suggested two rules, the desk's real 60-day limit and staying on the claims that were asked about, and both were kept.
+
+![Failure patterns and proven rules](docs/rules.png)
 
 **Training on the failures: not proven to add anything.** Every kind of training helped, but training on the agent's own successful runs did nearly all of the work.
 
@@ -157,7 +164,7 @@ The first idea for this project was that nobody finds root causes automatically.
 | [VEPA](https://arxiv.org/html/2610.12813v1) | no | no | no | formal rules proposed by a model | scored on past decisions, not by re-running the agent | paper |
 | **Faultline** | yes | yes | yes | readable rules, no model needed | yes, each rule on its own, against a plain retry | yes |
 
-What looks new is the chain, not the links: **proven causes only → readable rules → each rule proven again by re-running the agent on failed and passing runs**. We found no tool that describes all of it, but this was a search of public pages, not a proof that none exists. The second proof matters: in this test 5 of 7 sensible-looking rules did not help, and [other work](https://pith.science/paper/2607.13083) shows self-improving agents inventing rules for failures that never happened.
+What looks new is the chain, not the links: **proven causes only → readable rules → each rule proven again by re-running the agent on failed and passing runs**. We found no tool that describes all of it, but this was a search of public pages, not a proof that none exists. The second proof matters: in this test 2 of 8 sensible-looking rules did not help, and [other work](https://pith.science/paper/2607.13083) shows self-improving agents inventing rules for failures that never happened.
 
 What others have and Faultline does not: hosted monitoring of live traffic, alerts, pull requests against your code, many more framework plugins, team accounts.
 
@@ -165,7 +172,7 @@ What others have and Faultline does not: hosted monitoring of live traffic, aler
 
 - The agent must be repeatable in a sandbox and success must be checkable by code.
 - Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above, before the early stop was added.
-- Accuracy was measured on one example agent with one small model, taught by the same project. The command line was also run end to end on three tickets with an unmodified Qwen3-0.6B server, only to check that the parts connect. Large hosted models have not been tried.
+- Everything was measured on two example agents with one small model, taught by the same project. The command line was also run end to end on three tickets with an unmodified Qwen3-0.6B server, only to check that the parts connect. Large hosted models have not been tried.
 - Rules can only say what the 12 templates can say.
 - An agent that makes model calls in parallel threads usually cannot be repeated in the same order. Faultline then says the run is not replayable.
 - When the agent fails from every starting point, there is nothing to compare; a helper model or a person has to suggest the better decision.
@@ -173,6 +180,6 @@ What others have and Faultline does not: hosted monitoring of live traffic, aler
 ## Folders
 
 - `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`
-- `examples/shop_desk.py` an example agent with checkable tickets
+- `examples/` two example agents with checkable tasks: `shop_desk.py` and `expense_desk.py`
 - `bench/` the scripts and raw results behind the numbers above
 - `tests/` run with `pytest`
