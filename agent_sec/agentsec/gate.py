@@ -183,7 +183,7 @@ class PolicyGate:
         reasons += self._provenance(step, obs, tables, strict=irreversible)
 
         digest = self.action_hash(step, kind, element, page_state)
-        fields = _fields(obs, element) if element is not None else []
+        fields = _fields(obs, element, whole=True) if element is not None else []
         if irreversible and element is not None:
             reasons += self._bind_to_goal(klass, element, fields, tables, warnings)
             if self.fingerprint(element, fields) in self._done:
@@ -280,11 +280,11 @@ class PolicyGate:
         return canonical_hash([e.role, _norm(e.name), codes or _norm(e.scope), sorted(fields)])
 
     def mark_done(self, e: Element, obs: Observation) -> None:
-        self._done.add(self.fingerprint(e, _fields(obs, e)))
+        self._done.add(self.fingerprint(e, _fields(obs, e, whole=True)))
 
     def release(self, e: Element, obs: Observation) -> None:
         """Only after recovery has proved that the action did not take effect."""
-        self._done.discard(self.fingerprint(e, _fields(obs, e)))
+        self._done.discard(self.fingerprint(e, _fields(obs, e, whole=True)))
 
     # ----------------------------------------------------------------- tokens
 
@@ -329,5 +329,6 @@ def _labelled(scope: str, tables: list[Table]) -> str:
     return scope
 
 
-def _fields(obs: Observation, e: Element) -> list[tuple[str, str]]:
-    return [(x.name, x.value) for x in obs.elements if x.belongs_with(e) and x.state != "hidden" and x.value is not None and (x.role != "button" or x.value == "checked")]
+def _fields(obs: Observation, e: Element, whole: bool = False) -> list[tuple[str, str]]:
+    """`whole` gives emails and phone numbers as they are. That is for checks and for the user's approval card only."""
+    return [(x.name, x.full if whole else x.value) for x in obs.elements if x.belongs_with(e) and x.state != "hidden" and x.value is not None and (x.role != "button" or x.value == "checked")]

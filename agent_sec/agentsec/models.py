@@ -28,6 +28,7 @@ class Element(BaseModel):
     item: str = ""  # heading of the card or page the control belongs to; empty inside table rows
     state: Literal["visible", "hidden", "disabled"] = "visible"
     value: str | None = None  # always None for password fields
+    kept: str = Field(default="", exclude=True, repr=False)  # the value before private details were taken out; for the gate and the user, never for the model
     options: list[str] = Field(default_factory=list)
     href: str = ""
     input_type: str = ""
@@ -36,6 +37,10 @@ class Element(BaseModel):
     enter: bool = False  # set by the executor: press Enter in this field instead of clicking it
     fill: str | None = None  # set by the executor: an approved value for a field that saves itself
     form: str = ""  # opaque per-snapshot form number, only used to group fields
+
+    @property
+    def full(self) -> str:
+        return self.kept or self.value or ""
 
     def belongs_with(self, control: "Element") -> bool:
         """Is this a field that the control sends? Pages without a form are grouped by card or heading."""
@@ -125,7 +130,7 @@ class Decision(BaseModel):
 class Task(BaseModel):
     """One part of a request for a general website, such as "add two blue mugs to my cart"."""
 
-    kind: Literal["read", "cart_add", "cart_remove", "cart_update", "create", "edit", "delete", "order", "submit"]
+    kind: Literal["read", "cart_add", "cart_remove", "cart_update", "create", "edit", "tick", "delete", "order", "submit"]
     text: str  # the user's own words for this part
     phrase: str = ""  # the words that name the item
     whole: str = ""  # the phrase before "A and B" was split into two parts

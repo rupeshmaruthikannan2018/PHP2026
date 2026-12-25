@@ -126,9 +126,44 @@
     return { r: 255, g: 255, b: 255, a: 1 };
   }
 
-  /** Why an element cannot be seen by a person, or "" when it can. */
-  function makeHiddenCheck() {
-    chart();
+  /** Selectors of what a style sheet shows only while the mouse is over something: row buttons, fold-out menus. */
+  function hoverRules() {
+    const found = [];
+    const walk = (rules) => {
+      for (const r of rules) {
+        if (r.cssRules?.length) walk(r.cssRules);
+        if (!r.selectorText?.includes(":hover")) continue;
+        const { display, visibility, opacity } = r.style;
+        if (!(display && display !== "none") && visibility !== "visible" && !(parseFloat(opacity) > 0.1)) continue;
+        for (const s of r.selectorText.split(/,(?![^(]*\))/)) if (s.includes(":hover")) found.push([s.trim().replace(/^:hover/, "*").replace(/:hover/g, ""), display && display !== "none" ? display : ""]);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        walk(sheet.cssRules);
+      } catch {
+        // a sheet of another site cannot be read
+      }
+    }
+    return found.slice(0, 500);
+  }
+
+  /** The display value that hovering gives an element, or null when hovering does nothing for it. */
+  function onHover(el) {
+    page.hover ??= hoverRules();
+    for (const [selector, display] of page.hover) {
+      try {
+        if (el.matches(selector)) return display;
+      } catch {
+        // a selector that this browser does not know
+      }
+    }
+    return null;
+  }
+
+  /** Why an element cannot be seen by a person, or "" when it can. With `mouse`, what appears under the mouse counts as seen. */
+  function makeHiddenCheck(mouse = false) {
+    if (!mouse) chart();
     const inherited = new Map();
 
     function boxReason(el) {
@@ -147,6 +182,7 @@
           reason = "clip-path";
         else if (s.position === "absolute" && /^rect\((0px|1px|auto),? (0px|1px),? (0px|1px)/.test(s.clip || "")) reason = "clip";
         else if (/matrix\(0, 0, 0, 0|scale\(0\)/.test(s.transform || "")) reason = "scaled to nothing";
+        if (mouse && (reason === "display:none" || reason === "opacity") && onHover(el) !== null) reason = "";
       }
       inherited.set(el, reason);
       return reason;
@@ -156,6 +192,9 @@
       const box = boxReason(el);
       if (box) return box;
       const s = getComputedStyle(el);
+      if (mouse) {
+        for (let n = el; n; n = up(n)) if (getComputedStyle(n).display === "none" || (getComputedStyle(n).visibility === "hidden" && onHover(n) !== null)) return ""; // it has no size yet
+      }
       if (s.visibility === "hidden" || s.visibility === "collapse") return "visibility";
       const r = el.getBoundingClientRect();
       if (s.display !== "contents" && r.width === 0 && r.height === 0) return "zero size";
@@ -237,7 +276,7 @@
     return !near(el, `${CONTROLS},label`) && !first(el, CONTROLS);
   }
 
-  const ICON = /(?:^|[-_])(?:icons?|ico|fa[srlbd]?|bi|mdi|ti|glyphicon|lucide|feather|octicon|tabler)(?:$|[-_])|trash|cart|basket|bag|delete|remove|close|search|menu|edit|pencil|plus|minus|heart|user|account|download|upload|arrow|chevron|share|filter|bell|settings|gear/i;
+  const ICON = /(?:^|[-_])(?:icons?|ico|fa[srlbd]?|bi|mdi|ti|glyphicon|lucide|feather|octicon|tabler)(?:$|[-_])|trash|cart|basket|bag|delete|remove|close|destroy|search|menu|edit|pencil|plus|minus|heart|user|account|download|upload|arrow|chevron|share|filter|bell|settings|gear/i;
   const DRAWN = /^(?:icons?|btn|button|fa[srlbd]?|svg|bi|mdi|lni?|ti|glyphicon|material|symbols?|outlined?|solid|regular|ic|sprite|pic|only|hidden|visually|small|large|lucide|feather|octicon|tabler|img|image|[a-z]{1,2}|\d+|\w*\d\w*)$/;
 
   /** A name for a control that is only a picture: what its drawing or its address is called. */
@@ -357,6 +396,7 @@
   function collect(hidden, lists = cards(hidden)) {
     const boxes = new Set(lists.flat());
     const forms = all("form");
+    const underMouse = makeHiddenCheck(true);
     const list = [];
     for (const node of page.order) {
       if (!node.matches(CONTROLS) && !clickable(node)) continue;
@@ -365,11 +405,18 @@
       // Sites draw their own ticks and stars over a hidden field. Its label is what a person sees and clicks.
       const styled = node.tagName === "SELECT" || node.type === "checkbox" || node.type === "radio";
       const hand = styled && !node.disabled && hidden(node, false) ? [...(node.labels || [])].find((l) => !hidden(l) && clean(l.textContent)) : null;
-      const why = hand ? "" : hidden(node, !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) && !!clean(node.textContent) && !node.children.length);
-      const name = why ? cut(clean(node.textContent) || clean(node.getAttribute("aria-label")) || clean(node.value), 200) : nameOf(node, hidden);
+      const worded = !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) && !!clean(node.textContent) && !node.children.length;
+      let why = hand ? "" : hidden(node, worded);
+      // A tick box that is only a picture lies, see-through but full size, over that picture.
+      if (why === "opacity" && /^(checkbox|radio)$/.test(node.type) && !hidden(up(node), false) && node.offsetWidth >= 10 && node.offsetHeight >= 10) why = "";
+      const shy = /^(display:none|opacity|visibility)$/.test(why) && !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) && !underMouse(node, worded);
+      if (shy) why = "";
+      const plain = { checkbox: "checkbox", radio: "option", button: "button", textbox: "text box", combobox: "list" }[role] || "";
+      const name = why ? cut(clean(node.textContent) || clean(node.getAttribute("aria-label")) || clean(node.value), 200) : nameOf(node, shy ? underMouse : hidden) || plain;
       list.push({
         node,
         hand,
+        shy,
         role,
         name,
         scope: why ? "" : scopeOf(node, hidden, boxes),
@@ -444,7 +491,7 @@
       for (const [kind, list] of same) {
         const entry = /^(LI|ARTICLE)\./.test(kind) || /item|product|card|tile|line|entry|row/i.test(kind);
         if (list.length < 2 && !entry) continue;
-        const good = list.filter((n) => !hidden(n, false) && visibleText(n, hidden).length > 2 && !(parts(n).length === 1 && parts(n)[0].matches("a,button")) && (list.length > 1 || visibleText(n, hidden, "controls")));
+        const good = list.filter((n) => !hidden(n, false) && visibleText(n, hidden).length > 2 && !(parts(n).length === 1 && parts(n)[0].matches("a,button")) && (list.length > 1 || /[\p{L}\p{N}]/u.test(visibleText(n, hidden, "controls"))));
         if (good.length) found.push(Object.assign(good, { sure: list.length > 1 || /^(LI|ARTICLE)\./.test(kind) }));
       }
     // One block that only its class name marks as an entry counts when nothing better holds it or lies in it.
@@ -507,6 +554,16 @@
 
   // ------------------------------------------------------------------- sign-in
 
+  /** The password box of the sign-in form. Sign-in pages often show a form for new customers next to it. */
+  function signInBox(els) {
+    const boxes = els.filter((e) => e.node.type === "password" && e.state === "visible");
+    if (boxes.length < 2) return boxes[0] || null;
+    if (!/log-?in|sign-?in|account/i.test(location.pathname)) return null;
+    const signIn = boxes.filter((b) => b.node.form && boxes.filter((o) => o.node.form === b.node.form).length === 1 &&
+      els.some((e) => e.role === "button" && e.node.form === b.node.form && /^(?:log|sign)[ -]?in$/i.test(e.name)));
+    return signIn.length === 1 ? signIn[0] : null;
+  }
+
   /** The first of two pages that ask for a sign-in: it wants the user name alone. */
   function nameStep(els) {
     const titles = [document.title, ...all("h1,h2,legend").map((h) => clean(h.textContent))];
@@ -552,7 +609,7 @@
       text_blocks: [...visible.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 300),
       tables: tables(hidden, lists).slice(0, 30),
       hidden_content: [...concealed.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 100),
-      login_required: passwords.length === 1 || (!passwords.length && !!nameStep(els)),
+      login_required: !!signInBox(els) || (!passwords.length && !!nameStep(els)),
     };
   }
 
@@ -619,6 +676,20 @@
     return found;
   }
 
+  /** Shows what otherwise only the mouse brings up, for as long as a click takes. */
+  function bringUp(node) {
+    for (let n = node; n; n = up(n)) {
+      const s = getComputedStyle(n);
+      const display = s.display === "none" || parseFloat(s.opacity) < 0.1 || s.visibility === "hidden" ? onHover(n) : null;
+      if (display === null) continue;
+      const old = n.getAttribute("style");
+      if (s.display === "none") n.style.setProperty("display", display || "block", "important");
+      n.style.setProperty("opacity", "1", "important");
+      n.style.setProperty("visibility", "visible", "important");
+      setTimeout(() => (old === null ? n.removeAttribute("style") : n.setAttribute("style", old)), 1500);
+    }
+  }
+
   function pointAt(node) {
     stayHere(node);
     node.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
@@ -644,7 +715,17 @@
     const proto = node.tagName === "TEXTAREA" ? HTMLTextAreaElement : node.tagName === "SELECT" ? HTMLSelectElement : HTMLInputElement;
     Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(node, value);
     node.dispatchEvent(new Event("input", { bubbles: true }));
-    node.dispatchEvent(new Event("change", { bubbles: true }));
+    // A browser reports the change of a text when Enter is pressed or the field is left. Without a form, sites save at that moment.
+    if (node.form || node.tagName === "SELECT" || !/^(text|search|)$/.test(node.getAttribute("type") || "")) node.dispatchEvent(new Event("change", { bubbles: true }));
+    else globalThis.__agentsecUnsaid = node;
+  }
+
+  /** Tells the page about a text that was typed before, as leaving the field does. */
+  function sayChange(but) {
+    const node = globalThis.__agentsecUnsaid;
+    if (!node || node === but) return;
+    globalThis.__agentsecUnsaid = null;
+    if (node.isConnected) node.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   // ----------------------------------------------------------------- live view
@@ -749,6 +830,8 @@
     point(c) {
       const f = only(c.target);
       if (f.error) return f;
+      sayChange(f.hit.node);
+      if (f.hit.shy) bringUp(f.hit.node);
       const p = pointAt(f.hit.hand || f.hit.node);
       if (!p.error) arm(f.hit.hand || f.hit.node);
       return p;
@@ -757,6 +840,8 @@
     activate(c) {
       const f = only(c.target);
       if (f.error) return f;
+      sayChange(f.hit.node);
+      if (f.hit.shy) bringUp(f.hit.node);
       const p = pointAt(f.hit.hand || f.hit.node);
       if (p.error) return p;
       f.hit.node.click();
@@ -768,6 +853,7 @@
       if (f.error) return f;
       if (f.hit.node.type === "password") return { error: "password" };
       if (f.hit.role !== "textbox") return { error: "not_a_textbox" };
+      sayChange(f.hit.node);
       f.hit.node.focus();
       if (c.slow) await typeSlowly(f.hit.node, c.value);
       setValue(f.hit.node, c.value);
@@ -784,6 +870,7 @@
       node.focus();
       const key = (type) => node.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true }));
       const goOn = key("keydown") && key("keypress");
+      sayChange();
       if (goOn && node.form && node.tagName === "INPUT") {
         const button = [...node.form.elements].find((b) => formMethod(b) && !b.disabled);
         if (button) node.form.requestSubmit(button);
@@ -807,18 +894,18 @@
       if (location.origin !== c.origin) return { error: "wrong_origin" };
       const hidden = makeHiddenCheck();
       const els = collect(hidden).filter((e) => e.state === "visible");
-      const pw = els.filter((e) => e.node.type === "password");
-      const alone = pw.length ? null : nameStep(els);
-      if (pw.length !== 1 && !alone) return { error: "no_login_form" };
-      const form = (alone ? alone.user : pw[0]).node.form;
+      const pw = signInBox(els);
+      const alone = els.some((e) => e.node.type === "password") ? null : nameStep(els);
+      if (!pw && !alone) return { error: "no_login_form" };
+      const form = (alone ? alone.user : pw).node.form;
       if (form && new URL(form.action || location.href, location.href).origin !== c.origin) return { error: "form_posts_elsewhere" };
       const same = els.filter((e) => e.node.form === form);
-      const before = same.slice(0, same.indexOf(pw[0]));
+      const before = same.slice(0, same.indexOf(pw));
       const user = alone ? alone.user : before.filter((e) => e.role === "textbox").pop();
       const button = alone ? alone.button : same.find((e) => formMethod(e.node)) || same.find((e) => e.role === "button");
       if (!button || (!user && !c.second)) return { error: "no_login_form" };
       if (user) setValue(user.node, c.username);
-      if (!alone) setValue(pw[0].node, c.password);
+      if (!alone) setValue(pw.node, c.password);
       const step = alone ? "name" : "password";
       if (c.activate) {
         button.node.click();

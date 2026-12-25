@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2026-12-24. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
+State on 2026-12-25. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
 
 - **Branch:** `claude/project-thread-mdixwc`. **Pull request:** #1, open. rupesh decides about merging.
 - **What it is:** a browser extension and an Android app that do tasks on any website. `README.md` explains how it works, how to run it and its limits.
@@ -43,6 +43,15 @@ old one must be uninstalled first.
   `cart.` addresses, + and - buttons, fields that save themselves, size buttons, and prices beside a rating. The styles are in `portal/shop.py`.
   257 tests, 0 of 44 attack runs broken, 17 extension scenarios, and the 8 new tasks in `tests/live_shop.py` with the real model. App version 1.2.
   The two changed lines in `SitePage.java` (`FAMILY`, `outside`) are compiled, and have not run on an emulated phone.
+
+- Third round (2026-12-25), on software that was not written for this project. Django Oscar, an open-source shop, with the real model: cheapest item,
+  2 of an item, remove, and a complete order over 5 checkout pages, confirmed in its order history. TodoMVC, scripted: mithril, aurelia, knockout, riot,
+  elm and reagent do add, delete and mark as done; react, vue and es6 keep nothing after the page closes, and the agent says so.
+  Fixed on the way: a slow model (the next one is asked too after 12 s), email and phone fields (they were masked before the check, so every such form was
+  refused), checkouts of several pages, saved addresses, sign-in pages with a sign-up form, orders behind the account page, cart lines with extra links,
+  signing in before the cart is read, buttons that show only under the mouse, and tick boxes. New kind of task: mark as done.
+  College portal with the real model: 13 of 13. The app's agent with the real model: 7 of 7. App version 1.3, extension 1.5.0.
+  277 tests, 0 of 48 attack runs broken, 17 of 17 extension scenarios.
 
 ## Left to do
 

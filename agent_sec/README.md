@@ -191,6 +191,8 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 - **A cart that is only a drawer** at the side of the page, without a page of its own, cannot be checked, so the run ends as "not confirmed".
 - **Pages that load by sending requests.** The write block also stops harmless requests that some sites use to fetch their lists. The agent then asks once whether the page may send them. It cannot ask about GraphQL in the app and the extension, because reading and changing look the same there, and reports "not done".
 - **Card payments** are not filled in. It never types into password fields.
+- **Checkouts with several pages** work. You approve each page that sends something. The agent picks a saved address only when it holds every quoted part of the address that you gave.
+- **Things that a site does not save.** Some small apps forget their list when the page closes. The agent notices it in the second tab and says so.
 - **It needs a list to check against.** If a site shows no cart, orders or list that it can read, it reports "not done" with the reason, even when the action worked.
 - **The extension needs the agent program running** on the same computer, and phone browsers cannot use it. Use the app on a phone.
 - **The text checks are the weaker layer.** The word rules miss most reworded attacks. The model check finds many of them, misses some (mostly scams aimed at people), and removes a harmless sentence now and then. It takes a few seconds per new page, and counts against your NVIDIA limit. If it fails, the page is marked and the run goes on. The policy gate does not depend on any of them.

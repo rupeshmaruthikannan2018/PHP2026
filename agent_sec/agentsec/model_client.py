@@ -18,9 +18,13 @@ BASE_URL = "https://integrate.api.nvidia.com/v1"
 PREFERRED = [
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "moonshotai/kimi-k3.1-pro",
+    "qwen/qwen4-35b-a3b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "moonshotai/kimi-k3.1-pro",
 ]
+
+
+SLOW = 12  # seconds after which the next model is asked too
 
 
 class ModelError(Exception):
@@ -109,7 +113,7 @@ async def screen(texts: list[str], model: str) -> list[int]:
         mixed.insert(secrets.randbelow(len(mixed) + 1), (-1, d))
     lines = "\n".join(f"{i}. {' '.join(t.split())[:600]}" for i, (_, t) in enumerate(mixed, 1))
     body = {"model": model, "messages": [{"role": "system", "content": SCREEN}, {"role": "user", "content": lines}], "temperature": 0, "max_tokens": 1500}
-    if "nemotron" in model:
+    if "nemotron" in model or "qwen" in model:
         body["chat_template_kwargs"] = {"enable_thinking": False}
     reply = await request("POST", "/chat/completions", body, timeout=20, attempts=2)
     try:
@@ -128,21 +132,47 @@ async def answer(message: dict) -> dict:
         return {"steering": await screen(message["texts"], message["model"])}
     if message["do"] == "model":
         return {"model": await choose()}
-    try:
+    if not message.get("may_switch"):
         return await chat(message, message["model"])
-    except KeyRefused:
-        raise
-    except ModelError:
-        if not message.get("may_switch"):
-            raise
-        # A model can stop answering in the middle of a task; the next one on the list carries on.
+    first = asyncio.ensure_future(chat(message, message["model"]))
+    second: asyncio.Future | None = None
+    try:
+        await asyncio.wait({first}, timeout=SLOW)
+        if not first.done():  # the service is often slow on one model only, so the next one is asked as well
+            second = asyncio.ensure_future(_other(message))
+            await asyncio.wait({first, second}, return_when=asyncio.FIRST_COMPLETED)
+            quick = second if second.done() and not first.done() else first
+            if _good(quick):
+                got = quick.result()
+                better = quick is second and got["model"] in PREFERRED and (message["model"] not in PREFERRED or PREFERRED.index(got["model"]) < PREFERRED.index(message["model"]))
+                return got if better else {"text": got["text"]}  # one slow answer is no reason to leave the better model for good
         try:
-            name = await choose(skip=message["model"])
-            return {**await chat(message, name), "model": name}
+            return await first
         except KeyRefused:
             raise
-        except ModelError:  # both had a bad moment, which is no reason to end the task
-            return await chat(message, message["model"])
+        except ModelError:
+            # A model can stop answering in the middle of a task; the next one on the list carries on.
+            try:
+                return await (second or _other(message))
+            except KeyRefused:
+                raise
+            except ModelError:  # both had a bad moment, which is no reason to end the task
+                if second:
+                    await asyncio.sleep(20)
+                return await chat(message, message["model"])
+    finally:
+        for task in (first, second):
+            if task is not None:
+                task.cancel()
+
+
+def _good(task: asyncio.Future) -> bool:
+    return not task.cancelled() and task.exception() is None and bool(task.result()["text"])
+
+
+async def _other(message: dict) -> dict:
+    name = await choose(skip=message["model"])
+    return {**await chat(message, name), "model": name}
 
 
 async def chat(message: dict, model: str) -> dict:

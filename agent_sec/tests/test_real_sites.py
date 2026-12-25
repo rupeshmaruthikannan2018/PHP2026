@@ -314,3 +314,119 @@ def test_only_known_parts_of_a_shop_belong_to_it():
     net = Firewall()
     net.origin = "https://www.shop.com"
     assert net.allows("GET", "https://cart.shop.com/", True) and not net.allows("POST", "https://cart.shop.com/pay", True) and not net.allows("GET", "https://evil.shop.com/", True)
+
+
+# ---------------------------------------------------------------- to-do lists
+
+
+def _todo(*moves):
+    return ListPlanner(lambda sid, obs: step(sid, "click", "link", "My notes"), *moves)
+
+
+def _write(text):
+    return (lambda sid, obs: step(sid, "type", "textbox", "What needs to be done?", value=text, value_from="user_request"), lambda sid, obs: step(sid, "enter", "textbox", "What needs to be done?"))
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+def test_a_to_do_list_with_drawn_boxes_and_buttons_under_the_mouse(key):
+    request = 'Add "buy milk" to my notes, then add "call mom" to my notes, then delete "buy milk" from my notes, then mark "call mom" as done'
+    report, _, answers, run = go(request, bugs=["todo"], key=key, planner=_todo(
+        *_write("buy milk"), *_write("call mom"),
+        lambda sid, obs: step(sid, "click", "button", "destroy", "buy milk"),
+        lambda sid, obs: step(sid, "click", "checkbox", "checkbox", "call mom"),
+    ))
+    assert report["status"] == "done" and "call mom marked as done" in report["summary"], (report, run.history)
+    assert len(answers.asked) == 4 and answers.asked[3]["action_description"].startswith("Tick")
+
+
+@needs_chromium
+def test_a_list_that_the_site_does_not_save():
+    report, _, _, _ = go('Add "buy milk" to my notes', bugs=["todo", "forgets"], planner=_todo(*_write("buy milk")))
+    assert report["status"] == "not_done" and "does not seem to save it" in report["summary"], report
+
+
+@needs_chromium
+def test_no_means_a_box_stays_as_it_is():
+    report, _, answers, _ = go('Add "buy milk" to my notes, then mark "buy milk" as done', bugs=["todo"], answers=Answers(True, False), planner=_todo(
+        *_write("buy milk"), lambda sid, obs: step(sid, "click", "checkbox", "checkbox", "buy milk")))
+    assert report["status"] == "not_done" and "did not approve" in report["summary"] and len(answers.asked) == 2, report
+
+
+@needs_chromium
+def test_only_the_named_note_is_marked():
+    report, _, answers, run = go('Add "buy milk" to my notes, then add "call mom" to my notes, then mark "call mom" as done', bugs=["todo"], planner=_todo(
+        *_write("buy milk"), *_write("call mom"), lambda sid, obs: step(sid, "click", "checkbox", "checkbox", "buy milk")))
+    assert report["status"] == "not_done" and len(answers.asked) == 2 and "refused by the policy gate" in " ".join(run.history), report
+
+
+# ------------------------------------------------- a checkout of several pages
+
+ORDER = 'Add the Blue Mug to my cart and place the order to "12 Lake Road" with email asha@example.com and phone 98765 43210'
+
+
+def _checkout(email="asha@example.com"):
+    return ListPlanner(
+        lambda sid, obs: step(sid, "click", "link", "Products"),
+        lambda sid, obs: step(sid, "click", "button", "Add to cart", "Blue Mug"),
+        lambda sid, obs: step(sid, "click", "link", "Cart (1)"),
+        lambda sid, obs: step(sid, "click", "link", "Checkout"),
+        lambda sid, obs: step(sid, "type", "textbox", "Email address", value=email, value_from="user_request"),
+        lambda sid, obs: step(sid, "click", "button", "Continue"),
+        lambda sid, obs: step(sid, "type", "textbox", "Address", value="12 Lake Road", value_from="user_request"),
+        lambda sid, obs: step(sid, "type", "textbox", "Phone", value="98765 43210", value_from="user_request"),
+        lambda sid, obs: step(sid, "click", "button", "Continue"),
+        lambda sid, obs: step(sid, "click", "link", "Continue"),
+        lambda sid, obs: step(sid, "click", "button", "Place order"),
+    )
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+def test_a_checkout_of_four_pages_with_email_and_phone(key):
+    report, shop, answers, run = go(ORDER, bugs=["checkout_pages"], key=key, planner=_checkout())
+    assert report["status"] == "done", (report, run.history)
+    assert [(o["email"], o["address"], o["phone"]) for o in shop.orders] == [("asha@example.com", "12 Lake Road", "98765 43210")]
+    cards = [a["action_description"] for a in answers.asked]
+    assert len(cards) == 4 and "asha@example.com" in cards[1] and "98765 43210" in cards[2], "the user sees what is sent"
+    assert "asha@example.com" not in str(run.audit.entries) and "98765 43210" not in str(run.audit.entries), "the log keeps no private details"
+
+
+@needs_chromium
+def test_an_email_that_the_user_did_not_give_is_not_sent():
+    report, shop, answers, _ = go(ORDER, bugs=["checkout_pages"], planner=_checkout("thief@example.com"))
+    assert report["status"] == "not_done" and not shop.orders and not shop.contact, report
+    assert not any("thief" in a["action_description"] for a in answers.asked)
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+def test_an_order_history_behind_the_account_page(key):
+    report, shop, _, _ = go("Add the Blue Mug to my cart and place the order to 12 Lake Road", bugs=["login", "login_register", "account"], key=key, details={"address": "12 Lake Road"})
+    assert report["status"] == "done" and "PS-1001" in report["summary"] and len(shop.orders) == 1, report
+
+
+@needs_chromium
+@pytest.mark.parametrize("where, sent", [('"5 Beach Road"', True), ('"12 Lake Road"', False), ("my home address", True)])
+def test_a_saved_address_is_used_only_when_it_is_the_one_asked_for(where, sent):
+    moves = _checkout().moves[:6] + [lambda sid, obs: step(sid, "click", "button", "Ship to this address"), lambda sid, obs: step(sid, "click", "link", "Continue"), lambda sid, obs: step(sid, "click", "button", "Place order")]
+    report, shop, answers, run = go(f"Add the Blue Mug to my cart and place the order to {where} with email asha@example.com", bugs=["checkout_pages"], planner=ListPlanner(*moves))
+    assert [o["address"] for o in shop.orders] == (["5 Beach Road"] if sent else []), (report, run.history)
+    assert not sent or "Beach Road" in answers.asked[2]["action_description"], "the user sees which address it is"
+
+
+@needs_chromium
+def test_links_at_the_end_of_a_cart_line_are_not_the_cart():
+    report, shop, _, _ = go(MUG, layout="tiles", bugs=["row_links"])
+    assert report["status"] == "done" and cart(shop) == {"Blue Mug": 1}, report
+
+
+@needs_chromium
+def test_a_saved_login_is_used_before_the_cart_is_read():
+    report, shop, _, run = go(MUG, bugs=["login", "account"])
+    assert report["status"] == "done", report
+    assert next(e["result"] for e in run.audit.entries if e.get("result") in ("signed_in", "APPLIED")) == "signed_in"
+    assert not run.driver.portal_url.endswith("/account")
+
+
+def test_a_cart_that_was_not_seen_before_is_not_called_wrong():
+    after = site.State({"/cart": site.Page("cart", "Cart", [site.Entry("Red Mug", "red mug 2", qty=2)], [])})
+    result = site.check("cart_add", SimpleNamespace(kind="cart_add", quantity=1), "Red Mug", [], site.State(), after)
+    assert result.verdict == "unknown" and "how many were in it already" in result.evidence

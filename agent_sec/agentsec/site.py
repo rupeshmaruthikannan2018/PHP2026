@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from .drivers.base import Driver, DriverError
 from .models import Element, Observation, Table, Task
 from .sanitizer import REDACTED, Sanitizer, fold
-from .tasks import CART, action_class, everything, number, stem
+from .tasks import CART, action_class, everything, number, stem, ticked
 
 NAME_COL = r"\b(?:name|title|product|item|entry|description|task|subject|note|article)s?\b"
 PRICE_COL = r"\b(?:price|cost|mrp|rate|amount)\b"
@@ -52,6 +52,7 @@ class Entry:
     price: float | None = None
     stock: int | None = None
     shown: str = ""  # for people: without the labels of buttons
+    tick: str = ""  # state of its checkbox
     held: bool = False  # has a quantity or a remove button, as the lines of a cart do
     cells: dict[str, str] = field(default_factory=dict)
 
@@ -81,6 +82,7 @@ def entries(obs: Observation) -> list[Entry]:
     fields = [e for e in obs.elements if e.state != "hidden" and e.value is not None and re.search(QTY_COL, e.name.lower())]
     pressed = {e.name for e in obs.elements if e.role in ("link", "button")}
     closed = [e for e in obs.elements if e.state == "disabled" and action_class(e.name) in ("cart_add", "order")]
+    boxes = [e for e in obs.elements if e.state != "hidden" and e.role == "checkbox" and e.value]
     removers = [e for e in obs.elements if e.state != "hidden" and action_class(e.name) in ("delete", "cart_remove")]
     for t in obs.tables:
         if _IDEAS.search(t.title):
@@ -100,7 +102,7 @@ def entries(obs: Observation) -> list[Entry]:
             left = re.search(r"\d+", stock) or (held and re.search(r"\d+", held[0]))
             gone = re.search(r"\b(?:out of stock|sold out|unavailable)\b", text.lower()) or any(norm(name) in norm(f"{e.item} {e.scope}") for e in closed)
             out.append(Entry(
-                name=name, text=norm(text), shown=" | ".join(c for c in row if c and (c == name or not action_class(c))) if t.headers[-1:] != ["details"] else row[-1], qty=int(amount) if amount.strip().isdigit() else None,
+                name=name, text=norm(text), tick=next((e.value or "" for e in boxes if norm(name) in norm(f"{e.item} {e.scope} {e.name}")), ""), shown=" | ".join(c for c in row if c and (c == name or not action_class(c))) if t.headers[-1:] != ["details"] else row[-1], qty=int(amount) if amount.strip().isdigit() else None,
                 held=amount.strip().isdigit() or mine,
                 price=money(text) if not re.search(r"\d", price) else money(price) or number(re.search(r"\d[\d,]*(?:\.\d+)?", price)[0]),  # type: ignore[index]
                 stock=0 if gone else int(left[0]) if left else None, cells={h.lower(): c for h, c in zip(t.headers, row)},
@@ -256,6 +258,8 @@ def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], befor
                 return Result("wrong", f"{item} is in the cart at {charged:g}, but its page said {price:g}")
             if delta < want:
                 return Result("partial", f"the cart has {now} of {item}, and {want} were asked for")
+            if delta > want and not before.has("cart"):
+                return Result("unknown", f"the cart shows {now} of {item}. I had not seen the cart before this, so I cannot tell how many were in it already")
             if delta > want:
                 return Result("wrong", f"the site put {delta} of {item} in the cart instead of {want}")
             return Result("done", f"the cart shows {now} of {item}" + (f" at {charged:g}" if charged is not None else ""))
@@ -303,6 +307,16 @@ def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], befor
             if gone > 0:
                 return Result("done", f"{item} is no longer in the list" if gone == had else f"one of {had} entries named {item} is gone")
         return Result("none", f"{item} is still in the list") if seen else Result("unknown", f"I found no list that shows {item}")
+
+    if kind == "tick":
+        found = [(b, a) for u in shared for b in before.pages[u].entries for a in after.pages[u].entries if a.name == b.name and a.tick and b.tick]
+        if other := [a.name for b, a in found if a.tick != b.tick and not same(a.name, item)]:
+            return Result("wrong", f"the site also changed {', '.join(dict.fromkeys(other))}")
+        mine = [a for _, a in found if same(a.name, item)]
+        if not mine:
+            return Result("unknown", f"I found no list that shows {item} with a tick box")
+        shown = "marked as done" if mine[0].tick == "checked" else "not marked as done"
+        return Result("done" if mine[0].tick == ticked(task) else "none", f"the list shows {item} {shown}")
 
     if not any(v for _, v in values):
         return Result("none", "that only opened another page")

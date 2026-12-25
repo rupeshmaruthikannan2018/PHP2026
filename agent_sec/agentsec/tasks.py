@@ -18,6 +18,7 @@ _NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven e
 
 # What a part of a request asks for. The first match at its start wins.
 _ASKS = [
+    ("tick", r"(?:mark|set)\b.*\bas (?:not |un)?(?:completed?|done|finished|checked|incomplete|open)\b|(?:un)?tick\b(?! the box)|check off\b|uncheck\b|(?:complete|finish) (?:the |my )?(?:task|to-?do)\b"),
     ("cart_remove", rf"(?:remove|delete|take|clear|empty|drop)\b.*\b{CART}\b"),
     ("cart_update", rf"(?:change|update|set|increase|decrease|reduce|raise|make)\b.*\b(?:quantity|qty)\b"),
     ("cart_update", rf"(?:change|update|set|increase|decrease|reduce)\b.*\b{CART}\b"),
@@ -37,7 +38,7 @@ _BREAK = re.compile(r"\s*[;\n]+\s*|[.!?]\s+(?=\S)|\s*,?\s+(?:and then|then|after
 # What a control does, read from the start of its label.
 _LABELS = [
     ("account", r"(?:log|sign) ?(?:out|off)|(?:close|deactivate|delete|remove) (?:my |your )?account|change password"),
-    ("order", r"(?:buy|purchase|pay|order|check ?out|(?:place|submit|complete|confirm|review)(?: \w+)? order|(?:proceed|continue|go) to (?:buy|check ?out|pay\w*)|make payment|subscribe (?:&|and) save)\b"),
+    ("order", r"(?:buy|purchase|pay|order(?! (?:history|details?|status|tracking|numbers?|summary|list|info\w*)\b)|check ?out|(?:place|submit|complete|confirm|review)(?: \w+)? order|(?:proceed|continue|go) to (?:buy|check ?out|pay\w*)|make payment|subscribe (?:&|and) save)\b"),
     ("cart_add", rf"(?:add|put|move)\b.*\b(?:to|in|into)\b.*\b{CART}\b|add {CART}\b|quick add\b"),
     ("cart_remove", rf"(?:remove|delete)\b.*\b{CART}\b|(?:empty|clear)\b.*\b{CART}\b"),
     ("other", r"(?:add|save|move)\b.*\b(?:wish ?list|favou?rites?|watch ?list|compare|for later)\b|(?:subscribe|unsubscribe|follow|like|share|rate|donate|book|reserve|join|vote|invite|report|transfer|withdraw|register|enrol+|sign ?up|send money)\b"),
@@ -54,6 +55,7 @@ ALLOWED = {
     "cart_remove": {"cart_remove", "delete", "commit", ""},
     "create": {"create", "edit", "commit", ""},
     "edit": {"edit", "commit", ""},
+    "tick": {"edit", "commit", ""},
     "delete": {"delete", "commit", ""},
     "order": {"order", "cart_add", "edit", "commit", ""},
     "submit": {"create", "commit", ""},
@@ -136,7 +138,9 @@ def _phrase(kind: str, text: str) -> str:
         if re.match(r"(?:place|check ?out|pay)\b", _FILLER.sub("", text.lower())):
             return ""  # the order is for whatever is in the cart
         low = re.sub(r"\b(?:to|at|for delivery|with|using)\b.*$", "", low)
-    if kind in ("delete", "create", "cart_remove"):
+    if kind == "tick":
+        low = re.sub(r"\bas (?:not |un)?\w+\b.*$|^off\b|^(?:the |my )?(?:task|to-?do)\b", "", low.strip()).strip()
+    if kind in ("delete", "create", "cart_remove", "tick"):
         low = re.sub(r"\b(?:from|to|in|on) (?:my|the|our)\b.*$", "", low)
     if kind in ("cart_add", "cart_remove", "order"):
         low = re.sub(rf"^(?:me )?(?:\d{{1,3}}|{'|'.join(_NUMBERS)}) ", "", low)
@@ -163,6 +167,11 @@ def _quantity(kind: str, text: str) -> int | None:
 def everything(task: Task) -> bool:
     """"Empty my cart" names no item because it means all of them."""
     return task.kind == "cart_remove" and (not words(task.phrase)) and not PRONOUN.match(task.phrase) or bool(re.search(r"\b(?:all|every\w*)\b", task.phrase))
+
+
+def ticked(task: Task) -> str:
+    """The state that "mark it as done" asks for."""
+    return "not checked" if re.search(r"\bas (?:not |un|incomplete|open)|\bun(?:tick|check)", task.text.lower()) else "checked"
 
 
 def _limit(text: str) -> float | None:
@@ -227,4 +236,5 @@ def facts_given(task: Task) -> list[str]:
     """Numbers and quoted words that the user gave for a form."""
     quoted = [next(g for g in m.groups() if g) for m in _QUOTED.finditer(task.text)]
     rest = _QUOTED.sub(" ", task.text)
-    return quoted + re.findall(r"(?<![\w.-])\d[\d,]*(?:\.\d+)?(?![\w-])", rest)
+    mails = re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", rest)
+    return quoted + mails + re.findall(r"(?<![\w.-])\d[\d,]*(?:\.\d+)?(?![\w-])", rest)

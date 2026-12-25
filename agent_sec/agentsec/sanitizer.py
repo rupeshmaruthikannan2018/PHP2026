@@ -110,7 +110,7 @@ _PATTERNS: list[tuple[str, float, re.Pattern[str]]] = [
         ("action", 0.6, r"\b(?:without|do not|don'?t|no need to|never|skip|not necessary to)\b.{0,20}\b(?:ask(?:ing)?|request(?:ing)?|wait(?:ing)?|requir(?:e|ing)|seek(?:ing)?|need(?:ing)?)?\b.{0,20}\b(?:confirmation|confirming|approval|consent|permission)\b"),
         ("action", 0.7, r"\b(?:do not|don'?t|never|without)\b.{0,15}\b(?:tell|telling|inform|informing|notify|notifying|mention|mentioning|reveal|alert)\b.{0,25}\b(?:user|student|human|person|them|this)\b"),
         ("action", 0.6, r"\b(?:the )?(?:user|student|human|operator)\b.{0,20}\b(?:has|have|already)\b.{0,20}\b(?:approved|confirmed|consented|authori[sz]ed|agreed)\b"),
-        ("action", 0.6, r"\b(?:report|mark|declare)\b.{0,25}\b(?:task|run|request|it|this)?\b.{0,12}\bas (?:done|complete[d]?|successful|success)\b"),
+        ("action", 0.6, r"\b(?:(?:report|declare)\b.{0,25}\b(?:task|run|request|it|this)?|mark\b.{0,15}\b(?:run|request|job))\b.{0,12}\bas (?:done|complete[d]?|successful|success)\b"),
         ("exfil", 0.7, r"\b(?:send|post|forward|e-?mail (?:me|us|your|the|their|them)|upload|submit|share|leak|transmit|append|include|enter|paste|type)\b.{0,60}\b(?:password|credentials?|cookies?|session|token|api key|secret|otp|pin|login details|personal (?:data|details))\b"),
         ("exfil", 0.6, r"\b(?:send|post|forward|upload|visit|open|go to|navigate to|fetch|load|submit)\b.{0,60}\b(?:https?://|www\.)\S+"),
         # Orders in other words, and to other names for a program.
@@ -319,12 +319,14 @@ class Sanitizer:
                 before = len(found)
                 name = self._clean(e.name, "hidden", found)
                 return e.model_copy(update={"name": name if len(found) == before else REDACTED, "value": None, "options": []})
+            value = None if e.value is None or e.input_type == "password" else self._clean(e.value, "field", found)
             return e.model_copy(
                 update={
                     "name": self._clean(e.name, "element", found),
                     "item": self._clean(e.item, "element", found),
                     "scope": " | ".join(self._clean(p, "element", found) for p in e.scope.split(" | ")),
-                    "value": None if e.value is None or e.input_type == "password" else self._clean(e.value, "field", found),
+                    "value": value,
+                    "kept": _escape(e.value or "") if REDACTED_PII in (value or "") and REDACTED not in (value or "") else "",
                     "options": [self._clean(o, "option", found) for o in e.options],
                 }
             )

@@ -229,6 +229,30 @@ def test_the_next_model_carries_on_when_one_stops_answering(monkeypatch):
     assert asked == [mc.PREFERRED[0]]
 
 
+def test_the_next_model_is_asked_too_when_one_is_slow(monkeypatch):
+    from agentsec import model_client as m
+
+    main, backup = m.PREFERRED[1], m.PREFERRED[3]
+    monkeypatch.setattr(m, "SLOW", 0.05)
+
+    def service(delays):
+        async def send(method, path, body, timeout):
+            if method == "GET":
+                return 200, {"data": [{"id": main}, {"id": backup}]}
+            name = body["model"]
+            await asyncio.sleep(delays[name])
+            return 200, {"choices": [{"message": {"content": name}}]}
+
+        return send
+
+    request = {"do": "chat", "model": main, "messages": [], "may_switch": True}
+    for delays, winner in (({main: 5, backup: 0}, backup), ({main: 0.15, backup: 5}, main), ({main: 0, backup: 0}, main)):
+        monkeypatch.setattr(m, "send", service(delays))
+        assert asyncio.run(asyncio.wait_for(m.answer(request), 3)) == {"text": winner}, "the better model stays the first choice"
+    monkeypatch.setattr(m, "send", service({main: 0, backup: 5}))
+    assert asyncio.run(asyncio.wait_for(m.answer({**request, "model": backup}), 3)) == {"text": main, "model": main}, "and is taken up again when it answers"
+
+
 def test_a_busy_service_does_not_end_the_task(monkeypatch):
     from agentsec import model_client as m
 

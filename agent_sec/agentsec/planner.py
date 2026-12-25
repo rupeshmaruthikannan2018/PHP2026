@@ -68,6 +68,7 @@ SITE_SYSTEM = (
 - If a search finds nothing, try one word in its singular form, or open the list of all products.
 - A combobox without options draws its own list. Click it, then click the menuitem you want.
 - If a field has no button beside it, use the action "enter" on that textbox to press Enter in it, after typing the text.
+- To mark something in a list as done, click its checkbox. A button that is only named "button" has no words on it; within says where it is.
 - PARTS OF THE REQUEST are done in order. Work only on the part marked NOW. Each part is checked by code after your click, and HISTORY tells you when it is done.
 - Before you press a button that adds something to a cart, set the quantity field if there is one and the user wants a number other than the one shown. Leave ticked extras such as insurance or gift wrap unticked: click the checkbox to clear it.
 - To choose the cheapest or to list everything, open every page of the list first ("Next page", "Load more"). Lists that grow while scrolling have been read already.

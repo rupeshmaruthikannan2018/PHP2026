@@ -9,10 +9,11 @@ from . import site
 from .drivers.base import asks_for_more
 from .gate import PolicyGate, _fields, _norm
 from .models import ActionType, Decision, Element, Observation, StepProposal, Table, Task
-from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given, stem, words
+from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given, stem, ticked, words
 
 _ACTS = {"order", "cart_add", "cart_remove", "delete", "other", "account"}
 _VERBS = r"remove|delete|destroy|buy|cancel|logout|signout|unsubscribe|subscribe|vote|like|follow|empty|clear"
+_SAVED_ADDRESS = re.compile(r"\b(?:ship|deliver|send)\b.*\b(?:here|address)\b|\b(?:use|select|choose)\b.*\baddress\b", re.I)
 _ORDER_PAGE = re.compile(rf"check ?out|order|address|deliver|shipping|billing|payment|{CART}|buy", re.I)
 _STEPS = re.compile(r"\W*(?:[-+−–]|increase|decrease|increment|decrement|plus|minus|(?:add|remove) one|one (?:more|less))(?:\W|$)")  # changes a quantity by one
 _MAIL = r"\b(?:contact|message|feedback|newsletter|subscribe|support|enquiry|inquiry|comment)s?\b"
@@ -79,6 +80,8 @@ class SiteGate(PolicyGate):
             return ActionType.IRREVERSIBLE, action_class(e.name)
         if action in ("type", "select") and e is not None and (self.fingerprint(e, []) in self.pressed or self._saves_itself(e)):
             return ActionType.IRREVERSIBLE, ""
+        if action == "click" and e is not None and self._marks(e):
+            return ActionType.IRREVERSIBLE, ""
         if action != "click" or e is None or e.attachment or e.role in ("checkbox", "radio", "tab") or (e.role == "combobox" and not e.submits):
             return ActionType.READ_ONLY, ""
         kind = action_class(e.name)
@@ -91,6 +94,12 @@ class SiteGate(PolicyGate):
         if e.submits == "get":
             return ActionType.READ_ONLY, ""
         return (ActionType.IRREVERSIBLE if kind or not self.firewall else ActionType.READ_ONLY), kind
+
+    def _marks(self, e: Element) -> bool:
+        """A tick box in a list of things to do saves at once. One in a form waits for the form's button."""
+        if e.role != "checkbox" or self.task is None or self.task.kind != "tick" or self._obs is None:
+            return False
+        return not any(x.submits == "post" and x.belongs_with(e) for x in self._obs.elements)
 
     def _saves_itself(self, e: Element) -> bool:
         """Without a write block, a field of the cart that has no button of its own must be taken for one that saves at once."""
@@ -115,7 +124,7 @@ class SiteGate(PolicyGate):
         self._obs, self.last = obs, element
         for e in obs.elements:
             if e.value is not None and e.state != "hidden":
-                self._first.setdefault(self._field_key(e), e.value)
+                self._first.setdefault(self._field_key(e), e.full)
         if self.classify(step.parameters.action, element)[1] == "account":
             return Decision(allowed=False, action_class="account", reasons=["this would sign you out or change your account"], description=step.parameters.action)
         decision = super().validate(step, obs, element, tables, page_state)
@@ -180,11 +189,16 @@ class SiteGate(PolicyGate):
         reasons = []
         allowed = ALLOWED[task.kind]
         asked = klass == "other" and set(words(e.name)) <= set(words(task.text)) and task.kind == "submit"
-        around = action_class(e.scope) if " | " not in e.scope and len(e.scope.split()) <= 5 else ""
+        entry = any(_norm(k) in (_norm(e.scope), _norm(e.item)) for k in self.known)  # a note may be called "Buy milk"
+        around = action_class(e.scope) if " | " not in e.scope and len(e.scope.split()) <= 5 and not entry else ""
         if klass not in allowed and not asked:
             reasons.append(f'"{e.name}" does something else than the request asks for now ("{task.text}")')
         elif klass in ("", "commit") and around in _ACTS - allowed:
             reasons.append(f'this belongs to "{e.scope}", which is outside the request')
+        if self._marks(e):
+            if e.value == ticked(task):
+                reasons.append("it is marked that way already")
+            return reasons + self._right_item(task, self.item(e, obs), warnings)
         if klass == "":
             warnings.append("The button does not say what it does.")
 
@@ -194,8 +208,15 @@ class SiteGate(PolicyGate):
         on_cart = site.place(f"{obs.title}") == "cart" or klass == "cart_add"
         # A link that only opens a page gets here when the model marks it as a change. It needs a yes, not an item.
         # Enter in a box that holds exactly what the user dictated adds that text. It is not about an item on the page.
-        own_line = task.kind == "create" and e.role == "textbox" and not re.search(site.QTY_COL, e.name.lower()) and _norm(e.value or "").replace(",", "") in {_norm(f).replace(",", "") for f in facts_given(task)}
-        if (klass in ("cart_add", "cart_remove", "delete") or (task.kind == "cart_update") or (klass == "edit" and on_cart) or (klass == "" and name and not own_line and not opens_page(e, self.firewall))) and not everything(task):
+        own_line = task.kind == "create" and e.role == "textbox" and not re.search(site.QTY_COL, e.name.lower()) and _norm(e.full).replace(",", "") in {_norm(f).replace(",", "") for f in facts_given(task)}
+        saved = task.kind == "order" and klass == "" and _SAVED_ADDRESS.search(e.name) and _ORDER_PAGE.search(f"{obs.title} {urlsplit(obs.url).path}")
+        if saved:  # a card of the address book, not an item
+            given = [_norm(f) for f in facts_given(task) if re.search(r"[^\W\d_]", f) and "@" not in f]
+            if given and not all(f in _norm(e.scope) for f in given):
+                reasons.append("this saved address is not the one the user gave, so fill in the form for a new address")
+            else:
+                warnings.append("This uses an address that the site has saved. Check that it is the right one.")
+        elif (klass in ("cart_add", "cart_remove", "delete") or (task.kind == "cart_update") or (klass == "edit" and on_cart) or (klass == "" and name and not own_line and not opens_page(e, self.firewall))) and not everything(task):
             reasons += self._right_item(task, name, warnings)
         elif klass == "order" and re.match(r"buy", e.name.lower()):
             reasons += self._right_item(task, name, warnings)
@@ -236,7 +257,7 @@ class SiteGate(PolicyGate):
         assert self._obs is not None
         boxes = [x for x in self._obs.elements if x.role == "textbox" and x.state != "hidden" and x.input_type != "password" and (x is e or x.belongs_with(e))]
         boxes = [x for x in boxes if not re.search(rf"{site.QTY_COL}|search|coupon|promo", x.name.lower())]
-        changed = [x for x in boxes if (x.value or "") != self._first.get(self._field_key(x), "")]
+        changed = [x for x in boxes if x.full != self._first.get(self._field_key(x), "")]
         if task.kind in ("cart_add", "cart_update", "cart_remove", "delete"):
             if changed or (boxes and klass not in ("cart_add", "cart_remove", "delete")):
                 return ["this form stores text, which the request does not ask for"]
@@ -247,17 +268,17 @@ class SiteGate(PolicyGate):
         if task.kind == "order":
             if boxes and klass != "order" and not _ORDER_PAGE.search(f"{self._obs.title} {urlsplit(self._obs.url).path} {e.scope}"):
                 return ["this form is not part of an order"]
-            return [f'"{x.value}" in {x.name} is not from the part of the request about the order' for x in changed if x.value and not (_norm(x.value).replace(",", "") in said and (words(x.value) or re.search(r"\d", x.value)))]
+            return [f'"{x.value}" in {x.name} is not from the part of the request about the order' for x in changed if x.full and not (_norm(x.full).replace(",", "") in said and (words(x.full) or re.search(r"\d", x.full)))]
 
-        if boxes and not any((x.value or "").strip() for x in boxes):
+        if boxes and not any(x.full.strip() for x in boxes):
             return ["the form is still empty"]
         facts = {_norm(f).replace(",", "") for f in facts_given(task)}
         quoted = {f for f in facts if not re.fullmatch(r"[\d.]+", f)}
         reasons = []
-        held = {_norm(x.value or "").replace(",", "") for x in boxes}
+        held = {_norm(x.full).replace(",", "") for x in boxes}
         named = [x for x in boxes if set(words(x.name) or re.findall(r"\w+", x.name.lower())) <= set(re.findall(r"\w+", said))]
         for x in boxes:
-            value = _norm(x.value or "").replace(",", "")
+            value = _norm(x.full).replace(",", "")
             label = re.escape(_norm(x.name))
             want = re.search(rf"\b{label}\b(?: (?:to|of|is|as|at|for))?\W*(?:rs\.?|inr|₹|\$|€|£)?\s*(\d+(?:\.\d+)?)\b", said)
             called = re.search(r"\b(?:called|named|titled)\W*[\"'“]([^\"”]+)", task.text) if _NAME_FIELD.search(x.name.lower()) else None
@@ -335,7 +356,9 @@ class SiteGate(PolicyGate):
         text = PolicyGate.describe(step, e, fields, tables)
         if e is None or self._obs is None or step.parameters.action not in ("click", "enter"):
             return text
-        about = action_class(e.name) in ("cart_add", "cart_remove", "delete") or bool(self.task and self.task.kind.startswith("cart"))
+        if self._marks(e):
+            text = re.sub(r"^Press ", "Untick " if e.value == "checked" else "Tick ", text)
+        about = self._marks(e) or action_class(e.name) in ("cart_add", "cart_remove", "delete") or bool(self.task and self.task.kind.startswith("cart"))
         name = self.item(e, self._obs) if about else ""
         if name and _norm(name) not in _norm(text):
             text += f" for {name}"

@@ -22,6 +22,7 @@ from .vault import origin_of, twins
 from .verifier import _NEVER, SessionLost
 
 VERDICTS = {"done": Verdict.APPLIED, "partial": Verdict.APPLIED, "none": Verdict.NOT_APPLIED, "wrong": Verdict.INDETERMINATE, "unknown": Verdict.INDETERMINATE}
+_ACCOUNT = re.compile(r"(?:my |your )?(?:account|profile)\b|(?:log|sign)[ -]?in\b", re.I)
 _COMPLAINT = re.compile(r"\b(?:required|error|invalid|must|missing|please|cannot|not (?:valid|allowed)|oops|failed|wrong)\b", re.I)
 _CHOOSE = re.compile(r"\b(?:select|choose|pick)\b|\brequired\b|\bmissing\b", re.I)
 _FACT = re.compile(r"\d+(?:[.,:]\d+)*(?:[kmb](?![a-z]))?")
@@ -51,6 +52,8 @@ class SiteRun(Run):
         self.before = State()  # the records as last read
         self.base = State()  # the records when the current part of the request began
         self.places: dict[str, str] = {}
+        self.looked: set[str] = set()
+        self.accounts: list[str] = []  # pages that may lead to the orders, when no link does
         self.locked: set[str] = set()
         self.empty: set[str] = set()
         self.unclear: list[Task] = []
@@ -116,7 +119,7 @@ class SiteRun(Run):
 
     @property
     def _uses_lists(self) -> bool:
-        return any(t.kind in ("create", "edit", "delete", "submit") for t in self.goal.tasks)
+        return any(t.kind in ("create", "edit", "tick", "delete", "submit") for t in self.goal.tasks)
 
     def _note_places(self, obs: Observation) -> None:
         """Remember where this site keeps its cart, orders and lists."""
@@ -129,13 +132,19 @@ class SiteRun(Run):
             if len(old) >= 4:
                 del self.places[old[0]]
             self.places[here] = "list"
-        for e in obs.elements:
+        for e in sorted(obs.elements, key=lambda e: e.state == "hidden"):  # a folded menu may hold the only link to the cart
             label = re.sub(r"[\d()\[\]]+", " ", e.name).strip()
             url = e.href.split("#")[0]
-            if not e.href.startswith("http") or e.state != "visible" or e.attachment or len(label.split()) > 4 or _NEVER.search(label):
+            if not e.href.startswith("http") or e.state == "disabled" or e.attachment or len(label.split()) > 4:
+                continue
+            if _ACCOUNT.match(label) and url not in self.accounts and len(self.accounts) < 4 and self.driver.inside(url):
+                self.accounts.append(url)
+            if _NEVER.search(label):
                 continue
             kind = site.place(label)
             if not kind or url in self.places or not self.driver.inside(url) or not opens_page(e.model_copy(update={"role": "link"}), self.driver.firewall) or action_class(label) in ("create", "edit"):
+                continue
+            if e.state == "hidden" and kind != "cart" and kind != "orders":
                 continue
             if kind == "list" and not (lists and (nouns & {stem(w) for w in re.findall(r"[a-z]{4,}", label.lower())} or re.search(r"\b(?:my|your|manage|dashboard)\b", label.lower()))):
                 continue
@@ -153,19 +162,49 @@ class SiteRun(Run):
             raw = await self.driver.snapshot()
             if not raw.login_required:
                 self._note_places(await self.sanitizer.run(raw))
+        await self._find_orders()
         while True:
             state = await site.read_state(self.view, self.sanitizer, self._readable(), self.empty, patient)
             if not state.locked:
                 return state
-            home = self._at_home(state.locked[0])
-            if home and self.creds is None:
-                self.creds = self.vault.lease(state.locked[0], self.login)
-            other = None if home else self.vault.lease(state.locked[0])
-            self.vault.revoke(other)
-            if (self.creds if home else other) is None:
+            if not self._login_for(state.locked[0]):
                 self.locked |= set(state.locked)  # readable only after a sign-in, and no login is saved
                 return state
             await self._sign_in_at(state.locked[0])
+
+    def _login_for(self, url: str) -> bool:
+        home = self._at_home(url)
+        if home and self.creds is None:
+            self.creds = self.vault.lease(url, self.login)
+        other = None if home else self.vault.lease(url)
+        self.vault.revoke(other)
+        return (self.creds if home else other) is not None
+
+    async def _find_orders(self) -> None:
+        """Many shops link the order history only from the account page, and that page only after the sign-in.
+        The way there also signs in where a login is saved, so that a cart is the user's own and not a visitor's."""
+        kinds = {t.kind for t in self.goal.tasks}
+        if "order" not in kinds and not (any(k.startswith("cart") for k in kinds) and self.accounts and self._login_for(self.accounts[0])):
+            return
+        for url in self.accounts:  # grows while it is read
+            if "orders" in self.places.values():
+                return
+            if url in self.looked or not opens_page(Element(role="link", name="Account", href=url), self.driver.firewall):
+                continue
+            self.looked.add(url)
+            try:
+                await self.view.goto(url)
+                raw = await self.view.snapshot()
+                if raw.login_required:
+                    if not self._login_for(url):
+                        continue
+                    await self._sign_in_at(url)
+                    await self.view.goto(url)
+                    raw = await self.view.snapshot()
+            except site.DriverError:
+                continue
+            if not raw.login_required and raw.status < 400:
+                self._note_places(await self.sanitizer.run(raw))
 
     def _at_home(self, url: str) -> bool:
         return twins(origin_of(self.portal_url), origin_of(url))
@@ -361,9 +400,8 @@ class SiteRun(Run):
     async def _irreversible(self, step: StepProposal, decision: Decision, target: Element, clean: Element, obs: Observation, state: str, base: dict) -> None:
         if self.driver.can_act:
             if self.gate.task and self.gate.task.kind in ("create", "submit"):  # what is sent often shows up where the form was opened from
-                for url in self.trail[-3:]:
-                    if url != obs.url.split("#")[0]:
-                        self.places.setdefault(url, "list")
+                for url in self.trail[-3:]:  # or on this page, whose list may still be empty
+                    self.places.setdefault(url, "list")
             fresh = await self._state()
             if what := site.changed(self.before, fresh):
                 raise Stop(False, self._uncertain(f"Your {what} on this site changed although you had not approved anything, so I stopped. Please check."))
@@ -376,7 +414,7 @@ class SiteRun(Run):
                 self.history.append(f"{step.step_id}: {_echo(step)} -> not sent, because the page changed or the session had ended. Look again; any form must be filled in again")
                 return
             self.gate.cart = fresh.of("cart")
-            decision.description = self.gate.describe(step, clean, _fields(obs, clean), obs.tables)
+            decision.description = self.gate.describe(step, clean, _fields(obs, clean, whole=True), obs.tables)
         await super()._irreversible(step, decision, target, clean, obs, state, base)
 
     def _note_target(self, clean: Element, obs: Observation) -> None:
@@ -420,6 +458,18 @@ class SiteRun(Run):
             description=decision.description, verified=result.evidence, reasons=[problem] * bool(problem) + [f'the site asked "{q}", which your approval answered' for q in self.driver.asked()], recovered=lost, **base,
         )
         said = f'{sid}: {_echo(step)}'
+        if clean.role == "link" and result.verdict in ("none", "unknown") and opens_page(clean, self.driver.firewall):  # asked about only because the model took it for a change
+            self.open, self.no_change, self.sent = False, "", any(t.done for t in self.goal.tasks)
+            self.gate.release(clean, obs)
+            self.history.append(f"{said} -> ok, that opened a page")
+            return
+        if result.verdict == "unknown" and self.doing == "order" and self._more_steps(clean):
+            self.open = False
+            self.history.append(f"{said} -> sent. The checkout goes on: fill in this page with what the user gave, then press its button")
+            return
+        if self.doing == "create" and result.verdict in ("none", "unknown") and not problem and (kept := self._only_here(obs)):
+            self.open = False
+            raise Stop(False, f'The open page shows "{kept}", but a second look at the site does not. This site does not seem to save it, so it may be gone when you close the page.{self._done_so_far()}')
         if result.verdict == "wrong":
             raise Stop(False, f"The site did not do what you approved: {result.evidence}. I stopped so that you can check it.{self._done_so_far()}")
         if result.verdict == "unknown":
@@ -433,7 +483,7 @@ class SiteRun(Run):
             return
         self.gate.again = None
         if result.verdict == "done":
-            self.gate.acted.append(self.item if self.doing.startswith("cart") or self.doing == "delete" else self._new_name())
+            self.gate.acted.append(self.item if self.doing.startswith("cart") or self.doing in ("delete", "tick") else self._new_name())
             if self.doing != task.kind and self.doing == "cart_add":
                 self.history.append(f"{said} -> done and checked: {result.evidence}. Now go on to place the order")
                 return
@@ -460,6 +510,23 @@ class SiteRun(Run):
             self.gate.stuck.add((clean.role, clean.name, self.item))
             self.gate.again = (self.item, self.seen[-1].url.split("#")[0], {(e.role, e.name, e.scope) for e in obs.elements if e.state == "visible"})
             self.history.append(f"{said} -> sent, but the site's lists show no change yet ({result.evidence}). Do not repeat it. If this page asks for a further step, do that, otherwise finish")
+
+    def _more_steps(self, pressed: Element) -> bool:
+        """Does the page that answered ask for the next part of a checkout? After the last button it says thank you instead."""
+        now = self.seen[-1]
+        said = f"{now.title} {' '.join(now.text_blocks[:12])}".lower()
+        if action_class(pressed.name) == "order" and not re.match(r"\W*(?:proceed|continue|go|check)", pressed.name.lower()) or re.search(r"thank(?:s| you)|order (?:number|no\b|is placed|confirmed|received)|\bplaced\b", said):
+            return False
+        onward = re.compile(r"\W*(?:continue|next|proceed|review|preview)\b(?! shopping| browsing)", re.I)
+        return any(e.state == "visible" and (onward.match(e.name) or e.role == "button" and action_class(e.name) in ("order", "commit", "edit")) for e in now.elements if e.role in ("button", "link"))
+
+    def _only_here(self, before: Observation) -> str:
+        """What the user wanted to create, when the open page shows it as a new entry."""
+        held = [e.text for e in site.entries(before)]
+        for v in sorted((v for _, v in self.values if len(v) > 2), key=len, reverse=True):
+            if any(site.norm(v) in e.text and e.text not in held for e in site.entries(self.seen[-1])):
+                return v
+        return ""
 
     def _new_name(self) -> str:
         named = next((v for n, v in self.values if re.search(site.NAME_COL, n.lower()) and v), "")
