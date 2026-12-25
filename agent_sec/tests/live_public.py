@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agentsec.drivers.negotiate import create  # noqa: E402
 from agentsec.planner import NvidiaPlanner  # noqa: E402
-from agentsec.site_run import start  # noqa: E402
+from agentsec.site_run import prepare  # noqa: E402
 from agentsec.vault import Vault  # noqa: E402
 from tests.helpers import Answers, browser  # noqa: E402
 
