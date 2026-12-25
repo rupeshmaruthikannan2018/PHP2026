@@ -10,6 +10,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Base64;
 import android.util.SparseArray;
 import android.view.KeyEvent;
@@ -74,6 +76,9 @@ public final class MainActivity extends Activity {
     private SitePage site;
     private WebView panel;
     private FrameLayout pages;
+    private static final String LOCAL = "(localhost|\\d+\\.\\d+\\.\\d+\\.\\d+)(:\\d+)?(/.*)?";
+    private Button reload;
+    private boolean typed; // an address was typed and is not open yet
     private EditText address;
     private Button toggle;
     private String size = "half";
@@ -145,12 +150,29 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        bar.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        bar.addView(button("\u21bb", "Load the page again", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (!busy()) site.reload();
+        address.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override public void afterTextChanged(Editable s) {
+                typed(address.hasFocus() && !s.toString().trim().isEmpty());
             }
-        }));
+        });
+        // Tapping the panel after typing an address means "open it" too. A search waits for Go.
+        address.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                if (!has && typed && !guard.on && isAddress(address.getText().toString().trim())) go(address.getText().toString());
+            }
+        });
+        bar.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        reload = button("\u21bb", "Load the page again", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (typed) go(address.getText().toString());
+                else if (!busy()) site.reload();
+            }
+        });
+        bar.addView(reload);
         toggle = button("Agent \u25be", "Make the agent panel smaller or larger", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 resize(size.equals("half") ? "small" : size.equals("small") ? "full" : "half");
@@ -271,13 +293,24 @@ public final class MainActivity extends Activity {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
     }
 
+    /** While a typed address waits to be opened, the button beside it says Go instead of loading the page again. */
+    private void typed(boolean now) {
+        typed = now;
+        reload.setText(now ? "Go" : "\u21bb");
+        reload.setContentDescription(now ? "Open this address" : "Load the page again");
+    }
+
+    private static boolean isAddress(String text) {
+        return text.matches("(?i)https?://.*") || text.matches(LOCAL) || !text.contains(" ") && text.matches("[^/]+(\\.[^/]+|:\\d+)(/.*)?");
+    }
+
     private void go(String text) {
         text = text.trim();
         if (text.isEmpty() || busy()) return;
+        typed(false);
         if (!text.matches("(?i)https?://.*")) {
-            boolean address = !text.contains(" ") && text.matches("[^/]+(\\.[^/]+|:\\d+)(/.*)?");
-            boolean local = text.matches("(localhost|\\d+\\.\\d+\\.\\d+\\.\\d+)(:\\d+)?(/.*)?");
-            text = address || local ? (local ? "http://" : "https://") + text : "https://www.google.com/search?q=" + Uri.encode(text);
+            boolean local = text.matches(LOCAL);
+            text = isAddress(text) ? (local ? "http://" : "https://") + text : "https://www.google.com/search?q=" + Uri.encode(text);
         }
         ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
         address.clearFocus();

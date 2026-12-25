@@ -50,7 +50,7 @@ old one must be uninstalled first.
   Fixed on the way: a slow model (the next one is asked too after 12 s), email and phone fields (they were masked before the check, so every such form was
   refused), checkouts of several pages, saved addresses, sign-in pages with a sign-up form, orders behind the account page, cart lines with extra links,
   signing in before the cart is read, buttons that show only under the mouse, and tick boxes. New kind of task: mark as done.
-  College portal with the real model: 13 of 13. The app's agent with the real model: 7 of 7. App version 1.3, extension 1.5.0.
+  College portal with the real model: 13 of 13. The app's agent with the real model: 7 of 7. App version 1.3.1 (1.3 plus a Go button beside the address, after the first try on a real phone), extension 1.5.0.
   277 tests, 0 of 48 attack runs broken, 17 of 17 extension scenarios.
 
 ## Left to do

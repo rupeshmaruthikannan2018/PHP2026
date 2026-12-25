@@ -228,7 +228,7 @@
     if (!start.request) return problem("Say what you want done first.");
     if (start.browser === "tab") {
       const tab = await currentTab();
-      if (!/^https?:/.test(tab?.url || "")) return problem(app ? "Open the website above first." : "Open the website in this tab first.");
+      if (!/^https?:/.test(tab?.url || "")) return problem(app ? "Type the website's address at the top and tap Go first." : "Open the website in this tab first.");
       if (app) Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: true });
       else {
         const site = `${new URL(tab.url).protocol}//${new URL(tab.url).hostname}/*`;
