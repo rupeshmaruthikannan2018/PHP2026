@@ -59,10 +59,6 @@ def test_logs_saved_by_powershell(go):
 
 def test_files_that_are_not_read_are_named(tmp_path, go):
     (tmp_path / "tf").mkdir(exist_ok=True)
-    (tmp_path / "tf/more.tf.json").write_text("{}")
-    (tmp_path / "tf/more.tofu").write_text("")
-    notes = " ".join(go(role(BODY).encode())["notes"])
-    assert "more.tf.json" in notes and "more.tofu" in notes
     (tmp_path / "tf/main_override.tf").write_text('resource "aws_iam_role_policy" "app" {\n  policy = "{}"\n}\n')
     data = go(role(BODY).encode())
     assert not data["changes"] and "main_override.tf changes it" in " ".join(data["notes"])

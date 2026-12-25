@@ -39,7 +39,7 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
     return {
         "kind": result.kind, "until": result.until,
         "stats": result.stats, "coverage": _rel(result.coverage, base), "changes": changes,
-        "skipped": [{"title": s.title, "reason": s.reason, "kind": s.kind, "cloud": s.cloud} for s in result.skipped],
+        "skipped": [{"title": s.title, "reason": s.reason, "kind": s.kind, "cloud": s.cloud, "text": s.text} for s in result.skipped],
         "findings": [{**f, "file": _rel(f["file"], base)} for f in result.findings],
         "warnings": result.warnings, "notes": result.notes, "terraform_plan": plan,
         "paths": [{**p, "closed": (p["start"], p["goal"]) not in still} for p in result.paths_before]}

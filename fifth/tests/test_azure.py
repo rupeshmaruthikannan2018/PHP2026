@@ -257,3 +257,6 @@ def test_refused_blob_work_comes_back(cloud, tmp_path):
                     + [blob("app", "delete", 125, 403, "Denied")], "azure")
     assert not one(r).blocked, one(r).blocked
     assert [d.action for d in one(r).decisions] == [BLOB + "delete"] and f'"{BLOB}delete"' in back
+    assert back.count("trimguard:keep") == 1
+    _, last = cloud("azure", back, every("app", VM + "start/action") + [blob("app", "read", d) for d in DAYS])
+    assert last == back  # the next run has only the old log, and still leaves it alone

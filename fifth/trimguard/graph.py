@@ -1,40 +1,80 @@
 """Graph of who can become whom, from the internet to administrator or sensitive data."""
 from __future__ import annotations
 
+import re
+from functools import lru_cache
+from pathlib import Path
+
 import networkx as nx
+from yaml import safe_load as load_yaml
 
 from . import azure, catalog, gcp
-from .iam import allows, as_list, parse_policy
+from .iam import allows, as_list, match_resource, parse_policy
 from .k8s import CLUSTER_ADMIN, Access, pod_labels, pod_spec, rule_allows
 
 AWS_ADMIN, K8S_ADMIN, INTERNET = "AWS administrator", "Cluster administrator", "Internet"
 CLOUDS = {"gcp": gcp, "azure": azure}
 ADMINS = (AWS_ADMIN, K8S_ADMIN, gcp.ADMIN, azure.ADMIN)
-SENSITIVE_TAGS = {"sensitivity", "dataclass", "classification", "data-classification", "data_classification"}
-SENSITIVE_VALUES = {"high", "sensitive", "confidential", "restricted", "pii", "secret"}
+DATA = load_yaml((Path(__file__).parent / "data" / "graph.yaml").read_text(encoding="utf-8"))
+# Read calls that tell about a resource instead of handing over what is in it.
+_ABOUT = re.compile(r":(Describe|List|Check|Validate|Test|Preview|Create)|Tag|Polic|Attribute|Config|Metric|Status|Url|Acl|"
+                    r"Setting|Statistic|Summar|Permission|Metadata|LastUsage|PublicKey|History$")
 
-# Passing a role to a service and getting code to run as it.
-# After Rhino Security Labs' list and pathfinding.cloud.
-PASS_ROLE = [
-    ("lambda.amazonaws.com", ["lambda:CreateFunction"],
-     ["lambda:InvokeFunction", "lambda:AddPermission", "lambda:CreateEventSourceMapping"]),
-    ("ec2.amazonaws.com", ["ec2:RunInstances"], []),
-    ("cloudformation.amazonaws.com", ["cloudformation:CreateStack"], []),
-    ("glue.amazonaws.com", ["glue:CreateDevEndpoint"], []),
-    ("glue.amazonaws.com", ["glue:CreateJob", "glue:StartJobRun"], []),
-    ("sagemaker.amazonaws.com", ["sagemaker:CreateNotebookInstance", "sagemaker:CreatePresignedNotebookInstanceUrl"],
-     []),
-    ("ecs-tasks.amazonaws.com", ["ecs:RegisterTaskDefinition", "ecs:RunTask"], []),
-    ("codebuild.amazonaws.com", ["codebuild:CreateProject", "codebuild:StartBuild"], []),
-    ("datapipeline.amazonaws.com", ["datapipeline:CreatePipeline", "datapipeline:PutPipelineDefinition"], []),
-]
+
+# Every built-in Kubernetes kind that starts pods, with its API group and name.
+PODS = {"Pod": ("", "pods"), "ReplicationController": ("", "replicationcontrollers"), "Deployment": ("apps", "deployments"),
+        "StatefulSet": ("apps", "statefulsets"), "DaemonSet": ("apps", "daemonsets"), "ReplicaSet": ("apps", "replicasets"),
+        "Job": ("batch", "jobs"), "CronJob": ("batch", "cronjobs")}
 OWN_POLICY = {"role": ["iam:AttachRolePolicy", "iam:PutRolePolicy"], "user": ["iam:AttachUserPolicy",
                                                                               "iam:PutUserPolicy"],
               "group": ["iam:AttachGroupPolicy", "iam:PutGroupPolicy"]}
-READS = {"aws_s3_bucket": (["s3:GetObject"], "/any"), "aws_dynamodb_table": (["dynamodb:GetItem", "dynamodb:Scan",
-                                                                              "dynamodb:Query"], ""),
-         "aws_secretsmanager_secret": (["secretsmanager:GetSecretValue"], ""),
-         "aws_ssm_parameter": (["ssm:GetParameter"], "")}
+
+
+class Sensitive:
+    """Which data matters: by tag or label, by type, or because the settings name it."""
+
+    def __init__(self, names=(), tags=None):
+        self.names = {str(n) for n in names}
+        self.tags = {k.lower(): {str(v).lower() for v in DATA["sensitive_values"]} for k in DATA["sensitive_tags"]}
+        for k, v in (tags or {}).items():
+            self.tags[str(k).lower()] = {str(x).lower() for x in as_list(v)}
+
+    def __call__(self, values: dict, *names) -> bool:
+        if self.names.intersection(map(str, names)):
+            return True
+        labels = next((values[k] for k in ("tags_all", "tags", "labels") if isinstance(values.get(k), dict)), {})
+        return any(str(v).lower() in self.tags.get(str(k).lower(), ()) or "*" in self.tags.get(str(k).lower(), ())
+                   for k, v in labels.items())
+
+
+@lru_cache(None)
+def _readers(service: str) -> tuple:
+    """((action, patterns)) of one service that read what a resource holds."""
+    return tuple((a, tuple(catalog.resource_patterns(a))) for a in catalog.all_actions()
+                 if a.startswith(service + ":") and catalog.level(a) == "R" and not _ABOUT.search(a))
+
+
+def reads(rtype: str, arn: str) -> list[tuple[str, str]]:
+    """[(action, resource)] that hand over the data in a resource."""
+    if rtype in DATA["reads"]:
+        known = DATA["reads"][rtype]
+        return [(a, arn + known.get("inside", "")) for a in known["actions"]]
+    return [(a, arn + inside) for a, patterns in _readers((arn.split(":") + ["", "", ""])[2])
+            for inside in ("", "/any", ":any") if any(match_resource(p, arn + inside) for p in patterns)]
+
+
+@lru_cache(None)
+def pass_role(service: str) -> list[tuple[list, list, str]]:
+    """[(actions needed, one of these too, what it does)] to make a service work with a role that is passed to it."""
+    known = [(w["needs"], w.get("one_of", []), "") for w in DATA["pass_role"] if w["service"] == service]
+    label = service.split(".")[0]
+    prefix = next((p for p in sorted(catalog.passers(), key=len, reverse=True)
+                   if label == p or label.startswith(p + "-")), None)
+    listed = {need[0] for need, _, _ in known}  # these need more than the one call
+    more = [f"{prefix}:{a}" for a in catalog.passers().get(prefix, ())]
+    if service == "ec2.amazonaws.com":
+        more = [a for a in catalog.profile_passers() if ":CreateLaunch" not in a]  # a template starts nothing yet
+    return known + [([a], [], ", and the service then acts as it") for a in more if a not in listed]
 
 
 def aws_node(arn: str) -> str:
@@ -84,7 +124,7 @@ class View:
         return role_obj.raw.get("rules") or []
 
 
-def _trusts(role, who: str, account: str, service: str = "") -> bool:
+def _trusts(role, who: str, account: str) -> bool:
     for s in role.trust:
         if s.get("Effect", "Allow") != "Allow":
             continue
@@ -93,15 +133,22 @@ def _trusts(role, who: str, account: str, service: str = "") -> bool:
             return True
         if isinstance(pr, dict):
             aws = [str(x) for x in as_list(pr.get("AWS"))]
-            if service and service in as_list(pr.get("Service")):
-                return True
             if who and ("*" in aws or who in aws or account in aws or f"arn:aws:iam::{account}:root" in aws):
                 return True
     return False
 
 
-def build(access: View, sensitive=()) -> nx.DiGraph:
+def _services(role) -> list[str]:
+    """AWS services that may work as this role."""
+    found = [x for s in role.trust if s.get("Effect", "Allow") == "Allow" and isinstance(s.get("Principal"), dict)
+             for x in as_list(s["Principal"].get("Service"))]
+    everyone = any(s.get("Principal") in ("*", ["*"]) for s in role.trust if s.get("Effect", "Allow") == "Allow")
+    return sorted({str(x) for x in found} | ({w["service"] for w in DATA["pass_role"]} if everyone else set()))
+
+
+def build(access: View, settings=None) -> nx.DiGraph:
     g = nx.DiGraph()
+    sensitive = Sensitive(settings.sensitive, settings.sensitive_tags) if settings else Sensitive()
     if access.project:
         _aws(g, access, sensitive)
         _mark(g, "aws")
@@ -137,14 +184,13 @@ def _aws(g, access, sensitive):
     profiles = {str(r["values"].get("name")): p.by_name.get(("role", str(r["values"].get("role"))))
                 for r in by_type.get("aws_iam_instance_profile", [])}
     data = []
-    for t, (acts, suffix) in READS.items():
-        for r in by_type.get(t, []):
-            v = r["values"]
-            tagged = any(str(k).lower() in SENSITIVE_TAGS and str(x).lower() in SENSITIVE_VALUES
-                         for k, x in (v.get("tags") or {}).items()) if isinstance(v.get("tags"), dict) else False
-            if tagged or t == "aws_secretsmanager_secret" or v.get("arn") in sensitive:
-                data.append((f"Sensitive data {v.get('bucket') or v.get('name') or r['address']}", acts,
-                             str(v.get("arn")).replace("??????", "AbCdEf") + suffix))
+    for r in p.resources:
+        v, t = r["values"], r["type"]
+        arn = v.get("arn")
+        if isinstance(arn, str) and arn.startswith("arn:") and (
+                t in DATA["always_sensitive"] or str(v.get("type")) == "SecureString" or sensitive(v, arn)):
+            arn = arn.replace("??????", "AbCdEf")
+            data.append((f"Sensitive data {v.get('bucket') or v.get('name') or r['address']}", reads(t, arn)))
     for x in p.principals.values():
         if x.kind == "group":
             continue
@@ -162,11 +208,15 @@ def _aws(g, access, sensitive):
                 if can("iam:CreatePolicyVersion", arn):
                     _edge(g, me, AWS_ADMIN, "iam:CreatePolicyVersion on its own policy")
         if can("iam:PassRole", None):
-            for service, need, either in PASS_ROLE:
-                if all(can(a, None) for a in need) and (not either or any(can(a, None) for a in either)):
-                    for r in roles:
-                        if can("iam:PassRole", r.arn) and _trusts(r, "", acct, service):
-                            _edge(g, me, aws_node(r.arn), f"iam:PassRole with {need[0]}")
+            for r in roles:
+                if not can("iam:PassRole", r.arn):
+                    continue
+                for service in _services(r):
+                    way = next(((need, then) for need, either, then in pass_role(service) if all(can(a, None) for a in need)
+                                and (not either or any(can(a, None) for a in either))), None)
+                    if way:
+                        _edge(g, me, aws_node(r.arn), f"iam:PassRole with {way[0][0]}{way[1]}")
+                        break
         for r in roles:
             if r is not x and can("sts:AssumeRole", r.arn):
                 if _trusts(r, x.arn, acct):
@@ -181,8 +231,8 @@ def _aws(g, access, sensitive):
             if role in p.principals and role != x.arn and \
                     can("lambda:UpdateFunctionCode", str(fn["values"].get("arn"))):
                 _edge(g, me, aws_node(role), f"rewrites the code of {fn['values'].get('function_name')}")
-        for label, acts, arn in data:
-            a = next((a for a in acts if can(a, arn)), None)
+        for label, ways in data:
+            a = next((a for a, arn in ways if can(a, arn)), None)
             if a:
                 g.add_node(label, kind="data")
                 _edge(g, me, label, a)
@@ -222,8 +272,7 @@ def _k8s(g, access):
     c = access.cluster
     accounts = {(o.namespace, o.name): o for o in c.of("ServiceAccount")}
     runs_as = {}
-    for w in [o for o in c.objects if o.kind in {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job",
-                                                 "CronJob", "Pod"}]:
+    for w in [o for o in c.objects if o.kind in PODS]:
         node = f"{w.kind} {w.namespace}/{w.name}"
         spec = pod_spec(w)
         sa = (w.namespace, spec.get("serviceAccountName") or "default")
@@ -277,7 +326,7 @@ def _k8s(g, access):
                     _edge(g, me, K8S_ADMIN, "can install a mutating webhook")
             for other in accounts:
                 if scope in (None, other[0]):
-                    if any(can("create", *t) for t in (("", "pods"), ("apps", "deployments"), ("batch", "jobs"))):
+                    if any(can("create", *t) for t in PODS.values()):
                         _edge(g, me, sa_node(*other), "can start a pod as it")
                     elif can("create", "", "serviceaccounts/token"):
                         _edge(g, me, sa_node(*other), "can mint its token")

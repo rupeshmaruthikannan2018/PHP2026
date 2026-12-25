@@ -126,8 +126,10 @@ measured for the other clouds, which publish no such policies.
    region, or when calls do not say who made them.
 6. **It can take a mistake back.** After a merge, `--restore` finds calls that are refused since, and gives
    back only that permission on only that resource, proved to be no more than was allowed before.
-
 7. **Its AI has to pass an exam.** It can only pick from a list, and is not heard unless it scores well enough first.
+8. **It works out Terraform code instead of guessing.** Loops, conditions, `dynamic` blocks, merged documents, types and about
+   75 functions give the value Terraform gives, checked on thousands of random expressions. What it cannot work out it calls unknown.
+9. **Repairs are rules, not code.** `--fix` handles a rule you wrote yourself the same way as the ones it comes with.
 
 [docs/reading-notes.md](docs/reading-notes.md) compares it with iam-autopilot, AWS Access Analyzer, an AWS sample that
 writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audit2rbac and others, and says where
@@ -157,6 +159,42 @@ pip install ./fifth
 | `--project` | the Google Cloud project, when neither the code nor the logs say it |
 | `--k8s`, `--k8s-audit`, `--audit-policy` | rendered YAML, the audit log and the API server's audit policy |
 
+## Repairing misconfigurations
+
+The report also lists risky settings. `--fix RULE` (or `--fix all`) repairs the ones that come down to a setting, for example
+`--fix EC2_IMDSV1,K8S_PRIVILEGED`. The edit is made in a copy, read back and judged again: the finding must be gone, no new one may
+appear, and nothing but the named setting may differ. With `--terraform-plan`, a repair that would delete or rebuild something is
+reported as a problem. Each one says what may stop working.
+
+Which setting repairs which finding is data (`trimguard/policies/repairs.rego`). Add a rule of your own in a `--policy-dir`:
+
+```rego
+package trimguard.misconfig
+import rego.v1
+
+findings contains finding(r, "QUEUE_PLAIN", "medium", "Queue is not encrypted", "Turn on encryption") if {
+	some r in input.resources
+	r.type == "aws_sqs_queue"
+	not r.values.sqs_managed_sse_enabled == true
+}
+repairs["QUEUE_PLAIN"] := repair({"sqs_managed_sse_enabled": true}, "nothing known")
+```
+
+Dots reach into nested blocks (`metadata_options.http_tokens`), and a path that starts with `container.` belongs to the container
+the finding names.
+
+The public access block for S3 buckets needs no `--fix`, because the logs can prove it: it is added when every object
+read is logged and none was anonymous.
+
+What counts as risky or sensitive can be set in the `--config` file:
+
+```yaml
+public_ports: [80, 443, 8443]          # may be open to everyone
+admin_ports: {9000: Our console}       # report as an administration port
+sensitive: [arn:aws:s3:::invoices]     # data that matters, by name
+sensitive_tags: {tier: [gold], owner-data: "*"}   # or by tag or label
+```
+
 ## Rare jobs
 
 A job that runs once a year is the classic way such clean-ups go wrong. Three things help:
@@ -172,7 +210,7 @@ A job that runs once a year is the classic way such clean-ups go wrong. Three th
 * `keep_actions` and `trimguard:keep` protect what you already know about.
 
 To protect something, put `trimguard:keep` in a comment on a policy, or list actions and identities
-in a `--config` file (`keep_actions`, `keep_principals`, `min_days`, `sensitive`).
+in a `--config` file (`keep_actions`, `keep_principals`, `min_days`).
 [examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job that does all of this for AWS, with
 [one for Google Cloud](examples/trimguard-gcp.yml) and [one for Azure](examples/trimguard-azure.yml). Its shell
 steps pass a two-week run against emulators (`lab/weekly.py`): the clean-up is merged, a yearly job is
@@ -216,8 +254,14 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
   refused for lack of permission, so there it only helps for blob and vault work. A policy or role that is no longer in the
   code is not given back automatically.
 * Service control policies, permission boundaries and bucket policies are not trimmed.
-* Terraform files ending in `.tf.json` or `.tofu` are not read, and what an override file changes is left alone. The report
-  and the pull request name them.
+* What an override file changes is left alone, and the report names the file. Files ending in `.tf.json` or `.tofu.json` are
+  read and judged, but only a policy written there as one quoted string is edited.
+* A policy that an expression builds (`merge`, a loop, `templatefile`) is worked out and judged, but there is no text to edit.
+  The report then prints the smaller policy, with the same proof, to paste by hand.
+* About one in twenty of the random expressions in `lab/expressions.py` stays unknown to the reader. An unknown value is
+  never guessed: what depends on it is left alone and listed.
+* `--fix` writes settings, and logs cannot show who relied on the old one. So every such change asks for a person's
+  judgement and none is on by default. Settings that would make Terraform rebuild something have no repair.
 * When the logs record almost nothing, a very broad AWS policy cannot be written out within AWS's size limit. It is then left
   as it is, with the reason.
 * Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
@@ -234,6 +278,7 @@ python tools/benchmark.py --roles 500 --events 1000000
 docker run -d --name ls -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock localstack/localstack:4.14.0
 python lab/run.py --kube-bin DIR                   # DIR holds kube-apiserver, etcd and kubectl
 python lab/clouds.py                               # Google Cloud and Azure; needs nothing else
+python lab/expressions.py --work /tmp/x --seed 5   # random Terraform expressions, compared with Terraform
 python lab/live_rehearsal.py                       # the live AWS test on Moto, with six deliberate failures
 ```
 

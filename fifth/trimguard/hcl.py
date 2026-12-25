@@ -5,6 +5,7 @@ exactly as their author wrote them.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -15,7 +16,11 @@ class HclError(ValueError):
 
 @dataclass
 class Node:
-    """kind: lit, tmpl, obj, tup, call, ref, raw. start and end are offsets into the file."""
+    """kind: lit, tmpl, obj, tup, call, ref, path, raw. start and end are offsets into the file.
+
+    raw is an expression with operators or a loop. Its value says which: ("ops", parts), ("unary", sign), ("group",),
+    ("spread",), ("for", names, has key, has condition, grouped) or None when it could not be taken apart.
+    """
     kind: str
     start: int
     end: int
@@ -147,7 +152,7 @@ class Parser:
             parts.append(self.term(multiline))
             mark = self.i
         self.i = mark
-        return Node("raw", start, mark, None, [p for p in parts if isinstance(p, Node)])
+        return Node("raw", start, mark, ("ops", parts), [p for p in parts if isinstance(p, Node)])
 
     def term(self, multiline: bool) -> Node:
         s, start = self.s, self.i
@@ -164,14 +169,14 @@ class Parser:
             inner = self.term(multiline)
             if c == "-" and inner.kind == "lit" and isinstance(inner.value, (int, float)):
                 return Node("lit", start, self.i, -inner.value)
-            return Node("raw", start, self.i, None, [inner])
+            return Node("raw", start, self.i, ("unary", c), [inner])
         elif c == "(":
             self.i += 1
             self.ws()
             inner = self.expr(True)
             self.ws()
             self.eat(")")
-            node = Node("raw", start, self.i, None, [inner]) if inner.kind == "raw" else \
+            node = Node("raw", start, self.i, ("group",), [inner]) if inner.kind == "raw" else \
                 Node(inner.kind, start, self.i, inner.value, inner.items)
         elif c == "[":
             node = self.tuple()
@@ -238,15 +243,63 @@ class Parser:
             self.ws()
             if self.peek("..."):
                 self.i += 3
-                args[-1] = Node("raw", args[-1].start, self.i, None, [args[-1]])
+                args[-1] = Node("raw", args[-1].start, self.i, ("spread",), [args[-1]])
                 self.ws()
             if self.peek(","):
                 self.i += 1
         self.eat(")")
         return Node("call", start, self.i, name, args)
 
-    def _skip_for(self, close: str, start: int) -> Node:
-        """A `for` expression is kept as text: its result needs real evaluation."""
+    def _word(self, word: str) -> bool:
+        """Step over a keyword if it is next."""
+        self.ws()
+        m = _IDENT.match(self.s, self.i)
+        if m and m.group() == word:
+            self.i = m.end()
+            return True
+        return False
+
+    def _for(self, close: str, start: int) -> Node:
+        """[for v in list : value if test] and {for k, v in map : key => value...}"""
+        inside = self.i
+        try:
+            self._word("for")
+            self.ws()
+            names = [self.ident()]
+            self.ws()
+            if self.peek(","):
+                self.i += 1
+                self.ws()
+                names.append(self.ident())
+            if not self._word("in"):
+                self.fail("expected in")
+            self.ws()
+            items = [self.expr(True)]
+            self.ws()
+            self.eat(":")
+            self.ws()
+            items.append(self.expr(True))
+            self.ws()
+            keyed, grouped = close == "}", False
+            if keyed:
+                self.eat("=>")
+                self.ws()
+                items.append(self.expr(True))
+                self.ws()
+                if grouped := self.peek("..."):
+                    self.i += 3
+            if tested := self._word("if"):
+                self.ws()
+                items.append(self.expr(True))
+                self.ws()
+            self.eat(close)
+            return Node("raw", start, self.i, ("for", names, keyed, tested, grouped), items)
+        except HclError:
+            self.i = inside
+            return self._skip_for(start)
+
+    def _skip_for(self, start: int) -> Node:
+        """A loop this reader cannot take apart is kept as text."""
         depth = 1
         while depth:
             self.ws()
@@ -267,7 +320,7 @@ class Parser:
         self.eat("[")
         self.ws()
         if re.compile(r"for\b").match(self.s, self.i):
-            return self._skip_for("]", start)
+            return self._for("]", start)
         items = []
         while True:
             self.ws()
@@ -287,14 +340,14 @@ class Parser:
         self.eat("{")
         self.ws()
         if re.compile(r"for\b").match(self.s, self.i):
-            return self._skip_for("}", start)
+            return self._for("}", start)
         items = []
         while True:
             self.ws()
             if self.peek("}"):
                 break
             key = self.expr(True)
-            if key.kind == "ref":
+            if key.kind == "ref" and self.s[key.start] != "(":  # {(name) = ...} means the value of name
                 key = Node("lit", key.start, key.end, key.value)
             self.ws()
             if self.peek("="):
@@ -381,9 +434,17 @@ class Parser:
         if not end:
             self.fail("unclosed heredoc")
         body_start, body_end = m.end(), end.start()
+        parts = self._template(body_start, body_end)
+        self.i = end.end()
+        if all(isinstance(p, str) for p in parts):
+            return Node("lit", start, self.i, "".join(parts), [("heredoc", body_start, body_end)])
+        return Node("tmpl", start, self.i, ("heredoc", body_start, body_end), parts)
+
+    def _template(self, start: int, end: int) -> list:
+        """Text with ${...} in it, up to `end`."""
         parts, buf = [], []
-        self.i = body_start
-        while self.i < body_end:
+        self.i = start
+        while self.i < end:
             if self.s.startswith(("$${", "%%{"), self.i):
                 buf.append(self.s[self.i + 1:self.i + 3])
                 self.i += 3
@@ -396,12 +457,12 @@ class Parser:
             else:
                 buf.append(self.s[self.i])
                 self.i += 1
-        if buf:
-            parts.append("".join(buf))
-        self.i = end.end()
-        if all(isinstance(p, str) for p in parts):
-            return Node("lit", start, self.i, "".join(parts), [("heredoc", body_start, body_end)])
-        return Node("tmpl", start, self.i, ("heredoc", body_start, body_end), parts)
+        return parts + (["".join(buf)] if buf else [])
+
+
+def template(text: str, name: str = "") -> Node:
+    """The content of a file given to templatefile()."""
+    return Node("tmpl", 0, len(text), None, Parser(text, name)._template(0, len(text)))
 
 
 def parse(text: str, name: str = "") -> Block:
@@ -411,6 +472,61 @@ def parse(text: str, name: str = "") -> Block:
     root = Block("root", [], 0, len(text), file=name)
     parser.body(root, top=True)
     return root
+
+
+# How many names follow each kind of block in Terraform's JSON form.
+_LABELS = {"resource": 2, "data": 2, "ephemeral": 2, "variable": 1, "output": 1, "module": 1, "provider": 1, "dynamic": 1, "check": 1}
+
+
+class _Json(Parser):
+    """In JSON the escapes are undone first. What is left can hold ${...}, whose offsets then count from that text."""
+
+    def string(self) -> Node:
+        start = self.i
+        try:
+            value, self.i = json.JSONDecoder(strict=False).raw_decode(self.s, start)
+            parts = template(value, self.name).items
+        except ValueError as err:
+            self.i = start
+            self.fail(f"not a valid string ({err})")
+        if all(isinstance(p, str) for p in parts):
+            return Node("lit", start, self.i, "".join(parts))
+        return Node("tmpl", start, self.i, None, parts)
+
+
+def parse_json(text: str, name: str = "") -> Block:
+    """Terraform's JSON form, read into the same blocks. JSON is close enough to HCL for the same expression reader."""
+    parser = _Json(text.replace("\ufeff", " ", 1) if text.startswith("\ufeff") else text, name)
+    parser.ws()
+    top = parser.object() if parser.peek("{") else None
+    if top is None:
+        parser.fail("expected an object")
+    root = Block("root", [], 0, len(text), file=name)
+    _json_body(root, top)
+    return root
+
+
+def _json_body(block: Block, node: Node):
+    for key, value in node.items if node.kind == "obj" else ():
+        if key.value == "//":
+            continue
+        nested = [n for n in (value.items if value.kind == "tup" else [value]) if isinstance(n, Node)]
+        block.attrs[key.value] = Attr(key.value, key.start, value.end, value)
+        if nested and all(n.kind == "obj" for n in nested):
+            for n in nested:
+                _json_block(block, key.value, [], n, _LABELS.get(key.value, 0), key.start)
+
+
+def _json_block(parent: Block, kind: str, labels: list, node: Node, more: int, start: int):
+    if more:
+        for key, value in node.items:
+            for n in value.items if value.kind == "tup" else [value]:
+                if n.kind == "obj":
+                    _json_block(parent, kind, [*labels, key.value], n, more - 1, key.start)
+        return
+    child = Block(kind, labels, start, node.end, file=parent.file)
+    _json_body(child, node)
+    parent.blocks.append(child)
 
 
 def quote(value: str) -> str:

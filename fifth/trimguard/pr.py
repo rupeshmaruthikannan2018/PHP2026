@@ -42,6 +42,12 @@ def _plain(text) -> str:
     return re.sub(r"([\\`*_\[\]<>|@#])", r"\\\1", str(text)).replace("\n", " ")
 
 
+def _held(x) -> str:
+    """One thing left alone, with the text to paste if there is one."""
+    line = f"- {_code(x.title)}: {_plain(x.reason)}"
+    return line if not x.text else f"{line}\n\n  ~~~\n" + "".join(f"  {t}\n" for t in x.text.replace("~~~", "").split("\n")) + "  ~~~"
+
+
 def _short(names, limit=8) -> str:
     names = list(names)
     return ", ".join(map(_code, names[:limit])) + (f" and {len(names) - limit} more" if len(names) > limit else "")
@@ -65,7 +71,7 @@ def restore_body(result, base: Path) -> str:
     out += ["", "Z3 proved that nothing here goes beyond what was allowed before the change, and Open Policy Agent "
                 "confirmed that the refused calls would work again.", ""]
     if result.skipped:
-        out += ["### To do by hand", ""] + [f"- {_code(x.title)}: {_plain(x.reason)}" for x in result.skipped] + [""]
+        out += ["### To do by hand", ""] + list(map(_held, result.skipped)) + [""]
     return "\n".join(out)
 
 
@@ -108,7 +114,7 @@ def body(result, base: Path | None = None) -> str:
     held = [x for x in result.skipped if x.kind != "nothing-to-do"]
     if held:
         out += ["<details><summary>Left alone</summary>", ""]
-        out += [f"- {_code(x.title)}: {_plain(x.reason)}" for x in held[:60]] + ["", "</details>", ""]
+        out += list(map(_held, held[:60])) + ["", "</details>", ""]
     if result.notes:
         out += ["<details><summary>Not analysed</summary>", "", *(f"- {_plain(n)}" for n in dict.fromkeys(result.notes[:60])), "",
                 "</details>", ""]
@@ -121,7 +127,7 @@ def _change(c, base, box=False) -> list[str]:
     where = f"{Path(c.file).relative_to(base).as_posix() if inside else Path(c.file).name}:{c.line}"
     out = [f"{'- [ ] ' if box else '- '}**{_plain(c.title)}** ({_plain(where)})"]
     if c.kind == "harden":
-        return [*out, "  - Turns on the public access block. " + " ".join(map(_plain, c.notes))]
+        return [*out, *(f"  - {_plain(n)}" for n in c.notes), *(f"  - Check: {_plain(r)}" for r in c.review)]
     used = sorted({d.action for d in c.decisions if d.verdict == "used"})
     gone = sorted({d.action for d in c.decisions if d.verdict in ("unused", "assumed")}, key=rank)
     blind = sorted({d.action for d in c.decisions if d.verdict == "blind"}, key=rank)

@@ -187,7 +187,8 @@ class RoleRefiner:
         """True when there is a reason to leave it alone before looking at its permissions."""
         text = self.m.project.texts[block.file]
         above = text[text.rfind("\n", 0, max(0, text.rfind("\n", 0, block.start))) + 1:block.end]
-        if KEEP_MARK in above:
+        inside = [text[a:b] for a, b in _lists(block)]  # a mark in a list is about one permission, not the whole role
+        if above.count(KEEP_MARK) > sum(x.count(KEEP_MARK) for x in inside):
             self.skipped.append(Skipped(title, "it is marked trimguard:keep"))
             return True
         for p in principals:
@@ -214,7 +215,7 @@ class RoleRefiner:
             self.where.append(f"no logs were given, only other evidence. Make sure it is about {', '.join(dark)}")
         return False
 
-    def judge(self, names, principals, broad: bool) -> list[Decision]:
+    def judge(self, names, principals, broad: bool, marked=()) -> list[Decision]:
         used = set().union(*(self.by_principal.get(p, set()) for p in principals))
         unmapped = {s for p in principals for s in self.usage.unmapped.get(p, ())}
         busy = {self.m.service(a) for a in used}
@@ -228,6 +229,9 @@ class RoleRefiner:
             if any((p, a, None) in self.usage.refused for p in principals):
                 # Granted now, refused before: it has just been given back, or the role is new.
                 out.append(Decision(a, KEEP, "it was refused at some point in this log, so somebody needs it"))
+                continue
+            if any(match_action(k, a) for k in marked):
+                out.append(Decision(a, KEEP, "it is marked trimguard:keep"))
                 continue
             if any(match_action(k, a) for k in self.cfg.keep_actions):
                 out.append(Decision(a, KEEP, "kept by your settings"))
@@ -304,7 +308,8 @@ class RoleRefiner:
         if self._gate(title, role.row["block"], principals, [g for g, _ in held]):
             return
         planes = self.m.names(role)
-        decisions = [self.judge(n, principals, role.broad) for n in planes]
+        stay = marked(self.m.project.texts[role.row["block"].file], role.row["block"])
+        decisions = [self.judge(n, principals, role.broad, stay) for n in planes]
         kept = tuple(frozenset(d.action for d in ds if d.verdict in (USED, BLIND, KEEP)) for ds in decisions)
         flat = [d for ds in decisions for d in ds]
         if not any(kept):
@@ -368,8 +373,34 @@ def named_statement(names, subtract=(), plane: int = 0) -> list[Statement]:
     return out + ([Statement("Deny", tuple(subtract), (), ("*",), sid=sid)] if names and subtract else [])
 
 
-def replace_list(project, attr, file: str, names: list[str]) -> Edit:
-    """New text for a list of permissions. Entries that stay keep their place and their comments."""
+def _lists(block) -> list[tuple[int, int]]:
+    """Where the written-out lists of a block are, each up to the end of its last line."""
+    return [(a.expr.start, a.expr.end) for b in [block, *block.blocks] for a in b.attrs.values()
+            if a.expr.kind == "tup"]
+
+
+def _comments(text: str, node) -> dict[int, str]:
+    """{index: comment} for the entries of a list marked trimguard:keep, on their own line or the line above."""
+    out = {}
+    for i, n in enumerate(node.items):
+        stop = min(x for x in (text.find("\n", n.end), node.end, *(m.start for m in node.items[i + 1:i + 2])) if x >= 0)
+        above = text[text.rfind("\n", 0, max(0, text.rfind("\n", 0, n.start))) + 1:n.start].strip()
+        for part in (text[n.end:stop].lstrip(" ,"), above.split("\n")[0].strip()):
+            if KEEP_MARK in part and part.startswith(("#", "//", "/*")):
+                out[i] = part.strip()
+                break
+    return out
+
+
+def marked(text: str, block) -> list[str]:
+    """Permissions a person, or an earlier give-back, marked to stay."""
+    found = [a.expr for b in [block, *block.blocks] for a in b.attrs.values() if a.expr.kind == "tup"]
+    return [e.items[i].value for e in found for i in _comments(text, e) if e.items[i].kind == "lit"]
+
+
+def replace_list(project, attr, file: str, names: list[str], given=()) -> Edit:
+    """New text for a list of permissions. Entries that stay keep their place and their comments.
+    The ones in `given` were given back, and get a mark so that the next run leaves them alone."""
     text = project.texts[file]
     if attr.expr.kind != "tup" or any(n.kind != "lit" for n in attr.expr.items):
         raise ValueError(f"{attr.name} is computed, not written out")
@@ -379,8 +410,13 @@ def replace_list(project, attr, file: str, names: list[str]) -> Edit:
         return Edit(file, attr.expr.start, attr.expr.end, "[]")
     spelled = {n.value: text[n.start:n.end] for n in attr.expr.items}
     lines = [spelled.get(n) or hcl.quote(n) for n in names]
-    return Edit(file, attr.expr.start, attr.expr.end,
-                _edit_list(text, attr.expr, lines, _line_indent(text, attr.start), True))
+    pad = _line_indent(text, attr.start)
+    notes = {order[i]: c for i, c in _comments(text, attr.expr).items()}
+    notes |= {n: f"# {KEEP_MARK}: given back after the call was refused" for n in given}
+    if set(names) - set(order) and notes:
+        rows = "".join(f"{pad}  {x},{' ' + notes[n] if n in notes else ''}\n" for n, x in zip(names, lines))
+        return Edit(file, attr.expr.start, attr.expr.end, f"[\n{rows}{pad}]")
+    return Edit(file, attr.expr.start, attr.expr.end, _edit_list(text, attr.expr, lines, pad, True))
 
 
 def fresh_name(module, rtype: str, base: str) -> str:

@@ -38,6 +38,7 @@ class Obj:
     file: str
     node: object
     line: int
+    listed: bool = False  # an item of a List, not a document of its own
 
     @property
     def title(self) -> str:
@@ -101,17 +102,21 @@ class Cluster:
                 continue
             self.texts[str(f)] = text
             for node, raw in zip(nodes, docs):
-                if not isinstance(raw, dict) or "kind" not in raw:
-                    continue
-                if raw["kind"] == "List":
-                    self.notes.append(f"{f.name}: a List object was skipped; write its items as separate documents")
-                    continue
-                meta = raw.get("metadata") or {}
-                kind = raw["kind"]
-                clusterwide = kind in ("ClusterRole", "ClusterRoleBinding", "Namespace", "PersistentVolume")
-                self.objects.append(Obj(kind, str(meta.get("name", "")),
-                                        "" if clusterwide else meta.get("namespace") or "default",
-                                        raw, str(f), node, node.start_mark.line + 1))
+                self._read(f, node, raw)
+
+    def _read(self, f: Path, node, raw, listed=False):
+        if not isinstance(raw, dict) or "kind" not in raw:
+            return
+        kind = raw["kind"]
+        if str(kind).endswith("List") and isinstance(raw.get("items"), list):  # what `kubectl get -o yaml` prints
+            inside = next(v for k, v in node.value if k.value == "items")
+            for n, r in zip(inside.value, raw["items"]):
+                self._read(f, n, r, True)
+            return
+        meta = raw.get("metadata") or {}
+        clusterwide = kind in ("ClusterRole", "ClusterRoleBinding", "Namespace", "PersistentVolume")
+        self.objects.append(Obj(kind, str(meta.get("name", "")), "" if clusterwide else meta.get("namespace") or "default",
+                                raw, str(f), node, node.start_mark.line + 1, listed))
 
     def of(self, *kinds):
         return [o for o in self.objects if o.kind in kinds]
@@ -554,12 +559,16 @@ class RbacRefiner:
         meta = {k.value: v for k, v in fields["metadata"].value}
         ref = {k.value: v for k, v in fields["roleRef"].value}
         end = _leaf_end(b.node)
-        role = "\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n" \
-               f"  name: {name}\nrules:\n" + "\n".join(_dump_rule(r, "  ") for r in after)
+        pad = " " * b.node.start_mark.column
+        role = f"\n{pad[2:] + '- ' if b.listed else '---' + chr(10)}apiVersion: rbac.authorization.k8s.io/v1\n" \
+               f"{pad}kind: ClusterRole\n{pad}metadata:\n{pad}  name: {name}\n{pad}rules:\n" + \
+               "\n".join(_dump_rule(r, pad + "  ") for r in after)
         change = Change(b.title, b.file, b.line, sorted({n for _, n in subjects}), CLUSTER_ADMIN, after, [
             Edit(b.file, meta["name"].start_mark.index, meta["name"].end_mark.index, name),
             Edit(b.file, ref["name"].start_mark.index, ref["name"].end_mark.index, name),
             Edit(b.file, end, end, role)], decisions, 0, kind="rbac", cloud="kubernetes", source=b)
+        if b.node.flow_style:
+            change.blocked = "it is written in one-line style; reformat it first"
         change.review.append(f"Kubernetes cannot repoint a binding, so this creates {name}. The old {b.kind} "
                              f"{b.name} must be deleted (kubectl delete, or pruning in your GitOps tool) or nothing "
                              "is gained")

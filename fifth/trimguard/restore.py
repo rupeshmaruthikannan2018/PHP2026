@@ -264,7 +264,7 @@ def _roles(model, removed: list[Removed], usage) -> tuple[list[Change], list[Ski
         c.before, c.after = ([s for pair in c.pairs for s in pair[k]] for k in (0, 1))
         c.added, c.within = named_statement(sorted(wanted)), [r.originals for r in runs]
         try:
-            c.edits = model.write_custom(role, tuple(after))
+            c.edits = model.write_custom(role, tuple(after), sorted(wanted))
         except (ValueError, KeyError) as err:
             c.blocked = f"it cannot be written back: {err}"
         changes.append(c)

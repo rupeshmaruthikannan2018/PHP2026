@@ -7,6 +7,9 @@ finding(r, id, severity, title, fix) := {
 	"id": id, "severity": severity, "target": r.address, "title": title, "fix": fix, "file": r.file, "line": r.line,
 }
 
+# The same for one container of a pod.
+in_container(x, id, severity, title, fix) := object.union(finding(x.w, id, severity, title, fix), {"part": x.c.name})
+
 as_list(x) := x if is_array(x)
 
 as_list(x) := [x] if not is_array(x)
@@ -33,7 +36,30 @@ findings contains finding(r, "S3_PUBLIC_ACL", "high", "Bucket ACL opens it to ev
 }
 
 # --- network ----------------------------------------------------------------------
-admin_ports := {22: "SSH", 3389: "Remote Desktop", 3306: "MySQL", 5432: "PostgreSQL", 27017: "MongoDB", 6379: "Redis"}
+# Names and more ports come from `admin_ports` in the settings file; ports meant for everyone from `public_ports`.
+admin_ports := {to_number(p): name | some p, name in object.union(
+	{"22": "SSH", "3389": "Remote Desktop", "3306": "MySQL", "5432": "PostgreSQL", "27017": "MongoDB", "6379": "Redis", "1433": "SQL Server", "9200": "Elasticsearch", "2375": "Docker", "6443": "Kubernetes"},
+	object.get(object.get(input, "config", {}), "admin_ports", {}),
+)}
+
+public_ports := {p | some p in object.get(object.get(input, "config", {}), "public_ports", [80, 443])}
+
+# An open range that is neither a port for everyone nor one of the named ones.
+odd_range(from, to) if {
+	not from in {0, -1}
+	some p in {from, to}
+	not p in public_ports
+	every port, _ in admin_ports { not between(from, to, port) }
+}
+
+between(from, to, port) if {
+	from <= port
+	port <= to
+}
+
+range_text(from, to) := sprintf("Port %d", [from]) if from == to
+
+range_text(from, to) := sprintf("Ports %d to %d", [from, to]) if from != to
 
 open_world(rule) if {
 	some k in ["cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6"]
@@ -62,6 +88,14 @@ findings contains finding(o.r, "SG_ADMIN_PORT_OPEN", "high", sprintf("%s is open
 	is_number(o.rule.from_port)
 	is_number(o.rule.to_port)
 	any_port(o.rule, port)
+}
+
+findings contains finding(o.r, "SG_PORT_OPEN", "medium", sprintf("%s open to the whole internet", [range_text(o.rule.from_port, o.rule.to_port)]), "Limit the source range, or add the port to public_ports in the settings file if everyone needs it") if {
+	some o in open_rules
+	is_number(o.rule.from_port)
+	is_number(o.rule.to_port)
+	odd_range(o.rule.from_port, o.rule.to_port)
+	not lower(sprintf("%v", [object.get(o.rule, "protocol", object.get(o.rule, "ip_protocol", ""))])) in {"icmp", "icmpv6", "1", "58"}
 }
 
 any_port(rule, port) if {
@@ -143,23 +177,51 @@ containers contains {"w": w, "c": c} if {
 	some c in array.concat(object.get(w.spec, "containers", []), object.get(w.spec, "initContainers", []))
 }
 
-findings contains finding(x.w, "K8S_PRIVILEGED", "critical", sprintf("Container %s is privileged: it controls the node", [x.c.name]), "Set securityContext.privileged = false and add only the capability it needs") if {
+findings contains in_container(x, "K8S_PRIVILEGED", "critical", sprintf("Container %s is privileged: it controls the node", [x.c.name]), "Set securityContext.privileged = false and add only the capability it needs") if {
 	some x in containers
 	x.c.securityContext.privileged == true
 }
 
-findings contains finding(x.w, "K8S_PRIVILEGE_ESCALATION", "medium", sprintf("Container %s may gain extra privileges", [x.c.name]), "Set securityContext.allowPrivilegeEscalation = false") if {
+findings contains in_container(x, "K8S_PRIVILEGE_ESCALATION", "medium", sprintf("Container %s may gain extra privileges", [x.c.name]), "Set securityContext.allowPrivilegeEscalation = false") if {
 	some x in containers
 	not object.get(object.get(x.c, "securityContext", {}), "allowPrivilegeEscalation", true) == false
+	not x.c.securityContext.privileged == true # reported above, and Kubernetes refuses the two together
+	not node_admin(x.c)
 }
 
-findings contains finding(x.w, "K8S_RUNS_AS_ROOT", "medium", sprintf("Container %s may run as root", [x.c.name]), "Set securityContext.runAsNonRoot = true") if {
+# Kubernetes counts this capability as privileged.
+node_admin(c) if {
+	some k in c.securityContext.capabilities.add
+	upper(k) in {"SYS_ADMIN", "CAP_SYS_ADMIN", "ALL"}
+}
+
+findings contains in_container(x, "K8S_NODE_CAPABILITY", "high", sprintf("Container %s holds a capability that controls the node", [x.c.name]), "Add only the capability it needs, never SYS_ADMIN or ALL") if {
 	some x in containers
-	not object.get(object.get(x.c, "securityContext", {}), "runAsNonRoot", false) == true
-	not object.get(object.get(x.w.spec, "securityContext", {}), "runAsNonRoot", false) == true
+	node_admin(x.c)
 }
 
-findings contains finding(x.w, "K8S_UNPINNED_IMAGE", "low", sprintf("Container %s uses an image tag that can change", [x.c.name]), "Pin a version or digest") if {
+findings contains in_container(x, "K8S_RUNS_AS_ROOT", "medium", sprintf("Container %s may run as root", [x.c.name]), "Set securityContext.runAsNonRoot = true") if {
+	some x in containers
+	not ordinary_user(x)
+	not own(x, "runAsUser") == 0
+}
+
+findings contains in_container(x, "K8S_TOLD_TO_BE_ROOT", "medium", sprintf("Container %s is told to run as root", [x.c.name]), "Give securityContext.runAsUser a number above 0 that the image supports") if {
+	some x in containers
+	own(x, "runAsUser") == 0
+}
+
+# A container's own settings win over those of its pod.
+own(x, key) := object.get(object.get(x.c, "securityContext", {}), key, object.get(object.get(x.w.spec, "securityContext", {}), key, null))
+
+ordinary_user(x) if own(x, "runAsUser") > 0
+
+ordinary_user(x) if {
+	own(x, "runAsUser") == null
+	own(x, "runAsNonRoot") == true
+}
+
+findings contains in_container(x, "K8S_UNPINNED_IMAGE", "low", sprintf("Container %s uses an image tag that can change", [x.c.name]), "Pin a version or digest") if {
 	some x in containers
 	unpinned(x.c.image)
 }

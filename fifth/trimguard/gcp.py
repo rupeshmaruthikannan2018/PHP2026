@@ -560,10 +560,10 @@ class GcpModel(Model):
         edits = [self._role_edit(g, f"{rtype}.{name}.id"), Edit(g.file, g.block.end, g.block.end, text)]
         return after, edits, notes, row["module"].full(f"{rtype}.{name}")
 
-    def write_custom(self, role: Role, after) -> list[Edit]:
+    def write_custom(self, role: Role, after, given=()) -> list[Edit]:
         block = role.row["block"]
         return [replace_list(self.project, block.attrs["permissions"], block.file,
-                             [a for s in after[0] for a in s.actions])]
+                             [a for s in after[0] for a in s.actions], given)]
 
 
 def computed(module, rtype, addr, attr, own):
@@ -614,10 +614,7 @@ def edges(g, model: GcpModel, changes, edge, sensitive, internet: str):
                      ("secret_manager_secret", str(r["values"].get("secret_id")))))
     for r in model.rows["google_storage_bucket"]:
         name = str(r["values"].get("name"))
-        labels = r["values"].get("labels") if isinstance(r["values"].get("labels"), dict) else {}
-        from .graph import SENSITIVE_TAGS, SENSITIVE_VALUES
-        if name in sensitive or any(str(k).lower() in SENSITIVE_TAGS and str(v).lower() in SENSITIVE_VALUES
-                                    for k, v in labels.items()):
+        if sensitive(r["values"], name):
             data.append((f"Sensitive data {name}", "storage.objects.get", ("storage_bucket", name)))
     for label, _, _ in data:
         g.add_node(label, kind="data")

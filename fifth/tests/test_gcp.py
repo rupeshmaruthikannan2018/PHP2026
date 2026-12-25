@@ -346,6 +346,25 @@ resource "google_project_iam_custom_role" "r" {
     assert v["compute.instances.delete"] == "keep" and v["compute.instances.stop"] == "unused"
 
 
+def test_a_give_back_survives_a_run_that_never_saw_the_refusal(cloud, tmp_path):
+    role = PROJECT + '''resource "google_project_iam_custom_role" "r" {
+  role_id     = "r"
+  title       = "r"
+  permissions = ["compute.instances.start", "compute.instances.stop", "compute.instances.delete"]
+}
+''' + account("w", "google_project_iam_custom_role.r.id")
+    first, tf = cloud("gcp", role, every("w", "compute.instances.start"))
+    assert "instances.delete" not in tf
+    r, back = again(tmp_path, first, tf, [gcp_event("w", "compute.instances.delete", day=125, granted=False)])
+    assert not one(r).blocked and back.count("trimguard:keep") == 1
+    _, after = cloud("gcp", back, every("w", "compute.instances.start"))  # an old log, in which nothing was refused
+    assert after == back
+    # The mark speaks for one permission, not for the whole role.
+    wide = back.replace('"compute.instances.start"', '"compute.instances.reset",\n    "compute.instances.start"', 1)
+    _, after = cloud("gcp", wide, every("w", "compute.instances.start"))
+    assert "trimguard:keep" in after and "instances.delete" in after and "instances.reset" not in after
+
+
 def elsewhere(kind, body):
     return PROJECT + f'resource "google_{kind}_iam_member" "m" {{\n{body}  member = "serviceAccount:app@shop-prod.iam.' \
                      'gserviceaccount.com"\n}\n'

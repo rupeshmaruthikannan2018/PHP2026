@@ -166,6 +166,26 @@ def test_a_refused_request_comes_back(tmp_path, kind, ref):
         assert go(days + after, out="four") == back
 
 
+@pytest.mark.parametrize("kind,ref", [("Role", None), ("ClusterRole", "cluster-admin")])
+def test_objects_in_a_list_are_trimmed_too(tmp_path, kind, ref):
+    """What `kubectl get -o yaml` prints is one List."""
+    from trimguard.cli import main
+    docs = manifest('  - apiGroups: [""]\n    resources: ["pods", "secrets"]\n    verbs: ["get", "delete"]', kind, ref).split("---\n")
+    items = "".join("- " + d.strip().replace("\n", "\n  ") + "\n" for d in docs if d.strip())
+    (tmp_path / "k8s").mkdir()
+    file = tmp_path / "k8s/all.yaml"
+    file.write_text("apiVersion: v1\nkind: List\nitems:\n" + items)
+    (tmp_path / "a.jsonl").write_text("\n".join(json.dumps(call("get", "pods", "p", day=d)) for d in range(0, 121, 5)))
+    assert main(["--k8s", str(tmp_path / "k8s"), "--k8s-audit", str(tmp_path / "a.jsonl"), "--out", str(tmp_path / "out"),
+                 "--apply"]) == 0
+    (c,) = json.loads((tmp_path / "out/report.json").read_text())["changes"]
+    assert not c["blocked"] and c["proof"]["proved"]
+    after = yaml.safe_load(file.read_text())["items"]
+    (role,) = [d for d in after if d["kind"] == kind]
+    assert [(r["resources"], r["verbs"]) for r in role["rules"]] == [(["pods"], ["get"])]
+    assert next(d for d in after if d["kind"] == kind + "Binding")["roleRef"]["name"] == role["metadata"]["name"]
+
+
 # ---- what an audit policy leaves out ---------------------------------------------
 WILD = '  - apiGroups: ["*"]\n    resources: ["*"]\n    verbs: ["*"]'
 ALL = "{level: Metadata}"

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 
 from . import catalog, hcl
 from .iam import Statement, as_list, covers, expand, match_action, match_resource, parse_policy, severe, touches
+from .prove import never_wider
 from .tfmodel import is_unknown
 
 USED, UNUSED, BLIND, KEEP, ASSUMED = "used", "unused", "blind", "keep", "assumed"
@@ -47,6 +48,13 @@ class Settings:
     last_accessed: dict = field(default_factory=dict)  # principal ARN -> services used, any call type
     sensitive: list = field(default_factory=list)
     forget_days: float = 400  # how long --history remembers a call
+    admin_ports: dict = field(default_factory=dict)  # port -> name, beside the ones the rules know
+    public_ports: list = field(default_factory=lambda: [80, 443])  # may be open to everyone
+    sensitive_tags: dict = field(default_factory=dict)  # tag name -> values that mark data as sensitive
+
+    def rules(self) -> dict:
+        """What the Rego rules may look at, as input.config."""
+        return {"admin_ports": {str(k): v for k, v in self.admin_ports.items()}, "public_ports": self.public_ports}
 
 
 @dataclass
@@ -58,7 +66,7 @@ class Decision:
     last: str = ""
 
 
-@dataclass
+@dataclass(frozen=True)
 class Edit:
     file: str
     start: int
@@ -105,6 +113,7 @@ class Skipped:
     reason: str
     kind: str = "held"  # held, unused-principal, nothing-to-do
     cloud: str = "aws"
+    text: str = ""  # something ready to paste
 
 
 class Refiner:
@@ -350,11 +359,8 @@ class Refiner:
         return None
 
     def _document(self, doc):
-        if doc.kind == "none":
-            self.skipped.append(Skipped(doc.name, doc.hold))
-            return
         if doc.hold:
-            self.skipped.append(Skipped(doc.name, doc.hold))
+            self._by_hand(doc)
             return
         if not doc.principals:
             self.skipped.append(Skipped(doc.name, "it is not attached to anyone in this code"))
@@ -416,6 +422,27 @@ class Refiner:
             change.after = []
             change.pairs = [(b, []) for b, _ in change.pairs]
         self._finish(change)
+
+    def _by_hand(self, doc):
+        """A policy this tool must not edit, but whose content it knows, still gets a smaller one to paste."""
+        arns = self.members(doc.principals)
+        rows = [v for st in doc.statements for v in dict.fromkeys(st.values)]
+        known_all = rows and all(len(set(st.values)) == 1 for st in doc.statements) and \
+            not any(is_unknown(a) for v in rows for a in v.actions) and not any(is_unknown(self.p.principals[a].name) for a in arns)
+        after, why, text = [], doc.hold, ""
+        if known_all and any(self.by_principal.get(a) for a in arns):
+            used, known = self.evidence(arns), self.symbols(doc.module)
+            for v in rows:
+                after += [v] if v.effect != "Allow" or (v.sid or "").startswith(KEEP_SID) else \
+                    self.groups(v, self.judge([v], arns, used), used, known)
+            if after == rows:
+                why += ". Nothing in it can be shown to be unused"
+            elif not after:
+                why += ". The logs show no use of anything in it, so it may be possible to remove it"
+            elif never_wider(rows, after)["proved"]:
+                why += ". The logs support the smaller policy below. It is proved to allow nothing new"
+                text = json.dumps({"Version": "2012-10-17", "Statement": [s.to_json() for s in after]}, indent=2)
+        self.skipped.append(Skipped(doc.name, why, text=text))
 
     def _finish(self, change: Change):
         u = self.usage

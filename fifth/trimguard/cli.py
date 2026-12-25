@@ -12,6 +12,7 @@ import yaml
 from . import __version__, advice, logs, pr, report, restore, textfile
 from .engine import CLOUDS, Inputs, run
 from .refine import Settings
+from .tfmodel import ENDINGS
 from .tfverify import tidy
 
 
@@ -37,7 +38,8 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--k8s-audit", type=Path, help="Kubernetes audit log (JSON lines)")
     g.add_argument("--audit-policy", type=Path, help="the API server's audit policy file")
     g = p.add_argument_group("how to judge")
-    g.add_argument("--config", type=Path, help="YAML with min_days, keep_actions, keep_principals, sensitive")
+    g.add_argument("--config", type=Path, help="YAML settings, such as min_days, keep_actions, keep_principals, "
+                   "sensitive, sensitive_tags, admin_ports, public_ports")
     g.add_argument("--min-days", type=float, help="log history needed before a change counts as verified (90)")
     g.add_argument("--keep-resources", action="store_true", help="only remove actions, never narrow resources")
     g.add_argument("--policy-dir", type=Path, action="append", default=[], help="extra Rego rules")
@@ -53,6 +55,8 @@ def _parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("what to do")
     g.add_argument("--out", type=Path, default=Path("trimguard-out"), help="folder for the report and the patch")
     g.add_argument("--terraform-plan", action="store_true", help="also check the result with `terraform plan`")
+    g.add_argument("--fix", action="append", default=[], metavar="RULE", help="also repair misconfigurations: rule names "
+                   "from the report with commas, or all. Each one names what may stop working and needs your judgement")
     g.add_argument("--apply", action="store_true", help="write the changes into your files")
     g.add_argument("--restore", type=Path, metavar="REPORT_JSON", help="after a merge: find calls refused since that "
                    "report (or a folder of them) was made, and give back only those permissions")
@@ -67,7 +71,7 @@ def _parser() -> argparse.ArgumentParser:
 def _settings(args) -> Settings:
     raw = (yaml.safe_load(textfile.read(args.config)) or {}) if args.config else {}
     unknown = set(raw) - {"min_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
-                          "sensitive", "forget_days"}
+                          "sensitive", "forget_days", "admin_ports", "public_ports", "sensitive_tags"}
     if unknown:
         raise ValueError(f"{args.config}: unknown settings {', '.join(sorted(unknown))}")
     s = Settings(**raw)
@@ -115,6 +119,9 @@ def main(argv=None) -> int:
     if args.restore and not (args.cloudtrail or args.logs or args.k8s_audit):
         print("--restore needs the code and logs.", file=sys.stderr)
         return 2
+    if args.fix and args.restore:
+        print("--fix belongs to a normal run, not to --restore.", file=sys.stderr)
+        return 2
     if args.advice and not args.advice_model:
         print("--advice needs --advice-model.", file=sys.stderr)
         return 2
@@ -124,7 +131,7 @@ def main(argv=None) -> int:
             if path and not path.exists():
                 print(f"{path} does not exist.", file=sys.stderr)
                 return 2
-    for name, endings in (("terraform", (".tf", ".tf.json", ".tofu")), ("k8s", (".yaml", ".yml"))):
+    for name, endings in (("terraform", ENDINGS), ("k8s", (".yaml", ".yml"))):
         folder = getattr(args, name)
         if folder and (why := _nothing_in(folder, endings, deep=name == "k8s")):
             print(f"--{name}: {why}", file=sys.stderr)
@@ -177,7 +184,8 @@ def _work(args) -> int:
         gcp_project=args.project,
         state=args.state, trail=args.trail, history=args.history, audit_policy=args.audit_policy,
         last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
-        workers=args.workers, settings=_settings(args), verified_only=args.verified_only)
+        workers=args.workers, settings=_settings(args), verified_only=args.verified_only,
+        fix=[x.strip() for f in args.fix for x in f.split(",") if x.strip()])
     result = restore.run(inputs, args.restore, say) if args.restore else run(inputs, say)
     tidy(result)
     base = pr.repo_root(result.root)

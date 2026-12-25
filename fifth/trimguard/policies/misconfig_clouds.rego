@@ -62,6 +62,26 @@ port_in(p, port) if {
 	port <= to_number(b)
 }
 
+# "8080" and "8000-8100" as two numbers.
+span(p) := [to_number(p), to_number(p)] if regex.match(`^\d+$`, p)
+
+span(p) := [to_number(a), to_number(b)] if {
+	regex.match(`^\d+-\d+$`, p)
+	[a, b] := split(p, "-")
+}
+
+findings contains finding(r, "GCP_FIREWALL_PORT_OPEN", "medium", sprintf("%s open to the whole internet", [range_text(s[0], s[1])]), "Limit source_ranges, or add the port to public_ports in the settings file if everyone needs it") if {
+	some r in input.resources
+	r.type == "google_compute_firewall"
+	object.get(r.values, "direction", "INGRESS") == "INGRESS"
+	some c in as_list(object.get(r.values, "source_ranges", []))
+	c in anywhere
+	some allow in as_list(object.get(r.values, "allow", []))
+	some p in object.get(allow, "ports", [])
+	s := span(sprintf("%v", [p]))
+	odd_range(s[0], s[1])
+}
+
 findings contains finding(r, "GCP_SQL_OPEN", "high", "Database accepts connections from the whole internet", "Remove 0.0.0.0/0 from authorized_networks and use the Cloud SQL connector") if {
 	some r in input.resources
 	r.type == "google_sql_database_instance"
@@ -121,7 +141,7 @@ az_rules contains {"r": r, "rule": r.values} if {
 	r.type == "azurerm_network_security_rule"
 }
 
-list_or_one(rule, one, many) := as_list(object.get(rule, many, [])) if count(as_list(object.get(rule, many, []))) > 0
+list_or_one(rule, _, many) := as_list(object.get(rule, many, [])) if count(as_list(object.get(rule, many, []))) > 0
 
 list_or_one(rule, one, many) := [object.get(rule, one, "")] if count(as_list(object.get(rule, many, []))) == 0
 
@@ -134,6 +154,17 @@ findings contains finding(x.r, "AZ_NSG_ADMIN_PORT", "high", sprintf("%s is open 
 	some port, name in admin_ports
 	some p in list_or_one(x.rule, "destination_port_range", "destination_port_ranges")
 	port_in(sprintf("%v", [p]), port)
+}
+
+findings contains finding(x.r, "AZ_NSG_PORT_OPEN", "medium", sprintf("%s open to the whole internet", [range_text(r[0], r[1])]), "Limit the source, or add the port to public_ports in the settings file if everyone needs it") if {
+	some x in az_rules
+	lower(object.get(x.rule, "direction", "")) == "inbound"
+	lower(object.get(x.rule, "access", "")) == "allow"
+	some s in list_or_one(x.rule, "source_address_prefix", "source_address_prefixes")
+	s in anywhere
+	some p in list_or_one(x.rule, "destination_port_range", "destination_port_ranges")
+	r := span(sprintf("%v", [p]))
+	odd_range(r[0], r[1])
 }
 
 findings contains finding(r, "AZ_SQL_OPEN", "high", "Database server accepts connections from the whole internet", "Name the addresses that need it") if {

@@ -125,6 +125,16 @@ def is_read(action: str) -> bool:
     return level(action) in "LR"
 
 
+def passers() -> dict:
+    """{service: operations that hand it a role to work as}, from the AWS service models."""
+    return _load()["passers"]
+
+
+def profile_passers() -> list[str]:
+    """Actions that take an instance profile, which is how a role gets onto a machine."""
+    return _load()["profiles"]
+
+
 def resource_patterns(action: str) -> list[str]:
     """ARN shapes the action accepts. Empty means it only works with Resource "*"."""
     svc, _, name = action.partition(":")

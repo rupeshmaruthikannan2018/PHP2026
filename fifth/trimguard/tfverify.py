@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import textfile
 from .iam import as_list, parse_policy
+from .tfmodel import code_files
 
 ALLOWED = {"aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy", "aws_iam_role",
            "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",
@@ -49,10 +50,12 @@ def _drifted(before: dict, after: dict) -> set:
     return {k for k in set(before or {}) | set(after or {}) if (before or {}).get(k) != (after or {}).get(k)}
 
 
-def binary() -> str:
-    found = os.environ.get("TRIMGUARD_TERRAFORM") or shutil.which("terraform") or shutil.which("tofu")
+def binary(folder: Path | None = None) -> str:
+    """Only OpenTofu reads .tofu files, so code that has them is never checked with Terraform."""
+    opentofu = folder is not None and any(".tofu" in f.name for f in code_files(folder))
+    found = os.environ.get("TRIMGUARD_TERRAFORM") or not opentofu and shutil.which("terraform") or shutil.which("tofu")
     if not found:
-        raise RuntimeError("terraform was not found. Install it, or set TRIMGUARD_TERRAFORM")
+        raise RuntimeError(f"{'tofu' if opentofu else 'terraform'} was not found. Install it, or set TRIMGUARD_TERRAFORM")
     return found
 
 
@@ -62,7 +65,7 @@ def check(result, base: Path | None = None) -> dict:
     Anything planned for the edited code that was not already planned must be a policy change,
     and every planned policy must be exactly the one that was proved safe.
     """
-    top, terraform = base or result.root, binary()
+    top, terraform = base or result.root, binary(result.root)
     problems, seen = [], []
     with tempfile.TemporaryDirectory() as tmp:
         plans = []
@@ -76,6 +79,8 @@ def check(result, base: Path | None = None) -> dict:
         already = {r["address"]: _planned(r) for r in plans[0].get("resource_changes", [])
                    if r["change"]["actions"] not in (["no-op"], ["read"])}
         proved, roles = {}, [_proved_names(c) for c in result.accepted if c.kind in ("grant", "role")]
+        repaired = {a: c.source.keys for c in result.accepted if getattr(c.source, "kind", "") == "repair" for a in c.source.owners}
+        first = {r["address"]: r["change"].get("after") or {} for r in plans[0].get("resource_changes", [])}
         owned = {a for c in result.accepted if c.kind in ("grant", "delete-grant") for a in c.source.owners}
         for c in result.accepted:
             if c.kind in ("edit", "delete", "restore"):
@@ -88,6 +93,12 @@ def check(result, base: Path | None = None) -> dict:
             if acts in (["no-op"], ["read"]) or already.get(r["address"]) == _planned(r):
                 continue
             seen.append({"address": r["address"], "actions": acts})
+            if r["address"] in repaired:
+                if "delete" in acts:
+                    problems.append(f"{r['address']} would be deleted and made again")
+                elif more := _drifted(first.get(r["address"]), r["change"].get("after")) - repaired[r["address"]]:
+                    problems.append(f"{r['address']} would also change in {', '.join(sorted(more))}")
+                continue
             if not _allowed(r["type"]):
                 problems.append(f"{r['address']} would also change")
             elif r["type"] == "aws_iam_role" and _drifted(r["change"]["before"], r["change"]["after"]) \
@@ -141,5 +152,5 @@ def tidy(result):
         run = subprocess.run([tool, "fmt", "-"], input=text, capture_output=True, text=True)
         return run.stdout if run.returncode == 0 else None
     for f, new in result.files.items():
-        if f.endswith(".tf") and fmt(result.originals[f]) == result.originals[f]:
+        if f.endswith((".tf", ".tofu")) and fmt(result.originals[f]) == result.originals[f]:
             result.files[f] = fmt(new) or new

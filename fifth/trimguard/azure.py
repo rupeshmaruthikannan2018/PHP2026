@@ -568,14 +568,14 @@ class AzureModel(Model):
         raise ValueError("Azure keeps custom roles on a resource group or higher, and this code does not say which one; "
                          "replace it by hand")
 
-    def write_custom(self, role: Role, after) -> list[Edit]:
+    def write_custom(self, role: Role, after, given=()) -> list[Edit]:
         block = role.row["block"].children("permissions")[0]
         file, out = role.row["block"].file, []
         for old, new, keys in zip(role.planes, after, (("actions", "not_actions"), ("data_actions", "not_data_actions"))):
             for effect, key in zip(("Allow", "Deny"), keys):
                 names = [[a for s in x if s.effect == effect for a in s.actions] for x in (old, new)]
                 if names[0] != names[1]:
-                    out.append(replace_list(self.project, block.attrs[key], file, names[1]))
+                    out.append(replace_list(self.project, block.attrs[key], file, names[1], given if effect == "Allow" else ()))
         return out
 
 
@@ -658,12 +658,9 @@ def edges(g, model: AzureModel, changes, edge, sensitive, internet: str):
         if ksa and parent in users:
             edge(g, f"ServiceAccount {ksa[1]}/{ksa[2]}", node(parent), "workload identity")
     data = []
-    from .graph import SENSITIVE_TAGS, SENSITIVE_VALUES
     for r in rows["azurerm_key_vault"] + rows["azurerm_storage_account"]:
-        tags = r["values"].get("tags") if isinstance(r["values"].get("tags"), dict) else {}
         vault = r["type"] == "azurerm_key_vault"
-        if vault or str(r["values"].get("name")) in sensitive or \
-                any(str(k).lower() in SENSITIVE_TAGS and str(v).lower() in SENSITIVE_VALUES for k, v in tags.items()):
+        if vault or sensitive(r["values"], str(r["values"].get("name"))):
             label = f"Sensitive data {r['values'].get('name')}"
             g.add_node(label, kind="data")
             data.append((label, where(r), vault))

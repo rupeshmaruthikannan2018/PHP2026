@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import catalog, hcl, textfile
+from . import catalog, functions, hcl, textfile
 from .hcl import Block, Node
 from .iam import Principal, Statement, as_list, parse_policy, parse_statement
 
@@ -31,8 +31,45 @@ class Unknown:
     __repr__ = __str__
 
 
+ENDINGS = (".tf", ".tofu", ".tf.json", ".tofu.json")
+
+
+def code_files(folder: Path) -> list[Path]:
+    """The files Terraform or OpenTofu reads there. OpenTofu takes main.tofu instead of a main.tf beside it."""
+    files = sorted(f for f in folder.iterdir() if f.name.endswith(ENDINGS) and f.is_file()) if folder.is_dir() else []
+    names = {f.name for f in files}
+    return [f for f in files if f.name.replace(".tf", ".tofu") == f.name or f.name.replace(".tf", ".tofu") not in names]
+
+
+def in_json(file: str) -> bool:
+    return str(file).endswith((".tf.json", ".tofu.json"))
+
+
 def is_unknown(value) -> bool:
     return isinstance(value, Unknown) or (isinstance(value, str) and "${tf:" in value)
+
+
+def _unsettled(value) -> bool:
+    """True when any part of a value is unknown."""
+    if isinstance(value, dict):
+        return any(_unsettled(x) for kv in value.items() for x in kv)
+    return any(map(_unsettled, value)) if isinstance(value, list) else is_unknown(value)
+
+
+# These pass an unknown part through, so the parts that are known still count.
+_PASSES = {"concat", "flatten", "merge", "keys", "values", "tolist", "tomap", "toset", "distinct", "jsonencode", "join",
+           "format", "lookup", "sensitive", "nonsensitive", "coalesce", "formatlist", "compact", "zipmap", "element", "slice"}
+# A list written with these is still a list of plain entries, which can be edited in place.
+_PLAIN_CALLS = {"concat", "tolist", "toset", "distinct", "sort", "flatten", "jsonencode", "format", "join", "lower", "upper",
+                "replace", "tostring", "file", "merge", "lookup", "try", "split", "tomap"}
+
+
+def computed(node) -> bool:
+    """True for a loop, a condition or a function result, which has no text of its own to edit."""
+    if node.kind == "raw" or node.kind == "call" and node.value not in _PLAIN_CALLS:
+        return True
+    parts = [y for x in node.items for y in (x if isinstance(x, tuple) else (x,)) if isinstance(y, Node)]
+    return any(map(computed, parts))
 
 
 @dataclass
@@ -40,6 +77,10 @@ class Scope:
     module: "Module"
     each: tuple | None = None  # (key, value)
     count: int | None = None
+    names: dict = field(default_factory=dict)  # what `for`, a dynamic block or a template file calls its values
+
+    def naming(self, **names) -> "Scope":
+        return replace(self, names={**self.names, **names})
 
 
 @dataclass(eq=False)
@@ -55,6 +96,7 @@ class SrcStatement:
     hold: str = ""
     index: int = 0
     trust: dict = field(default_factory=dict)  # raw statement, with Principal
+    whole: list = field(default_factory=list)  # the raw statement of every instance
 
 
 @dataclass(eq=False)
@@ -100,9 +142,10 @@ class Module:
         self.tfvars: dict = {}
         self._busy: set = set()
         changed = {}  # what override files change -> which file
-        for f in sorted(path.glob("*.tf")):
+        for f in code_files(path):
             root = project.parse(f)
-            if f.stem == "override" or f.stem.endswith("_override"):
+            stem = f.name.split(".")[0]
+            if stem == "override" or stem.endswith("_override"):
                 changed.update({tuple(b.labels): f.name for b in root.blocks if b.type == "resource"})
                 continue
             for b in root.blocks:
@@ -124,10 +167,6 @@ class Module:
             if self.resources.pop(labels, None):
                 project.notes.append(f"{address}{'.' if address else ''}{'.'.join(labels)}: {name} changes it, so it is "
                                      "left alone")
-        for f in sorted([*path.glob("*.tf.json"), *path.glob("*.tofu")]):
-            note = f"{f.name}: this kind of file is not read, so what it grants is not in this report"
-            if note not in project.notes:
-                project.notes.append(note)
         if parent is None:
             for f in [path / "terraform.tfvars", *sorted(path.glob("*.auto.tfvars"))]:
                 if f.exists():
@@ -154,8 +193,8 @@ class Module:
             out = []
             for p in node.items:
                 v = p if isinstance(p, str) else Unknown("directive") if p is None else self.eval(p, scope)
-                if isinstance(v, bool):
-                    v = str(v).lower()
+                if isinstance(v, (bool, float)):
+                    v = functions.text(v)
                 if isinstance(v, (list, dict)):
                     v = Unknown("value")
                 out.append("" if v is None else str(v))
@@ -167,73 +206,118 @@ class Module:
         if k == "obj":
             return {str(self.eval(a, scope)): self.eval(b, scope) for a, b in node.items}
         if k == "ref":
-            return Unknown(str(node.value))
+            return scope.names.get(node.value, Unknown(str(node.value)))
+        if k == "raw":
+            return self._raw(node, scope)
         if k == "call":
             return self._call(node, scope)
         if k == "path":
             return self._path(node, scope)
         return Unknown("expression")
 
+    def _raw(self, node: Node, scope: Scope):
+        """Operators, conditions and loops."""
+        def known(n):
+            v = self.eval(n, scope)
+            if _unsettled(v):
+                raise ValueError("unknown")
+            return v
+
+        form = node.value[0] if node.value else ""
+        try:
+            if form == "group":
+                return self.eval(node.items[0], scope)
+            if form == "ops":
+                return functions.operate(node.value[1], known, lambda n: self.eval(n, scope))
+            if form == "unary":
+                return functions.unary(node.value[1], known(node.items[0]))
+            if form == "for":
+                return self._loop(node, scope)
+        except (ValueError, TypeError, ArithmeticError, IndexError, KeyError):
+            pass
+        return Unknown(form or "expression")
+
+    def _loop(self, node: Node, scope: Scope):
+        _, names, keyed, tested, grouped = node.value
+        source = self.eval(node.items[0], scope)
+        if isinstance(source, Unknown) or source is None:
+            return Unknown("for")
+        rows = functions.rows(source if isinstance(source, (dict, list)) else [source])
+        out = {} if keyed else []
+        for k, v in rows:
+            here = scope.naming(**dict(zip(names, (k, v)) if len(names) == 2 else [(names[0], v)]))
+            if tested:
+                keep = self.eval(node.items[-1], here)
+                if _unsettled(keep):
+                    return Unknown("for")
+                if not functions.truth(keep):
+                    continue
+            if not keyed:
+                out.append(self.eval(node.items[1], here))
+                continue
+            name = self.eval(node.items[1], here)
+            if isinstance(name, (Unknown, list, dict)) or name is None:
+                return Unknown("for")
+            value = self.eval(node.items[2], here)
+            if grouped:
+                out.setdefault(str(name), []).append(value)
+            else:
+                out[str(name)] = value
+        return out
+
     def _call(self, node: Node, scope: Scope):
-        name = node.value
-        if name == "try":
+        name = node.value.removeprefix("core::")
+        if name in ("try", "can"):
             for a in node.items:
                 v = self.eval(a, scope)
                 if not is_unknown(v):
-                    return v
-            return Unknown("try()")
-        args = [self.eval(a, scope) for a in node.items]
-        if any(isinstance(a, Unknown) for a in args) and name != "concat":
+                    return v if name == "try" else True
             return Unknown(f"{name}()")
+        args = []
+        for a in node.items:
+            spread = a.kind == "raw" and a.value == ("spread",)
+            v = self.eval(a.items[0] if spread else a, scope)
+            args += v if spread and isinstance(v, list) else [v]
+        partly = any(isinstance(a, Unknown) for a in args) if name in _PASSES else any(map(_unsettled, args))
         try:
-            if name in ("toset", "tolist", "distinct", "sort"):
-                vals = list(dict.fromkeys(args[0])) if name != "tolist" else list(args[0])
-                return sorted(vals) if name in ("toset", "sort") else vals
-            if name == "tomap":
-                return args[0]
             if name == "concat":
                 return [x for a in args for x in as_list(a)]
-            if name == "flatten":
-                return [x for a in args[0] for x in as_list(a)]
-            if name == "merge":
-                return {k: v for a in args for k, v in a.items()}
-            if name == "join":
-                return args[0].join(str(x) for x in args[1])
-            if name == "split":
-                return args[1].split(args[0])
-            if name == "format":
-                return re.sub(r"%[svdq]", "%s", args[0]) % tuple(args[1:])
+            if partly:
+                return Unknown(f"{name}()")
+            if name == "jsonencode":
+                out = json.dumps(args[0], default=str, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                return out.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+            if name == "file":
+                return textfile.read(self._beside(args[0]))
+            if name == "templatefile":
+                path = self._beside(args[0])
+                return self.eval(hcl.template(textfile.read(path), str(path)), Scope(self, names=dict(args[1])))
+            if name == "abspath":
+                return args[0]
             if name == "lookup":
                 return args[0].get(args[1], args[2] if len(args) > 2 else Unknown("lookup()"))
-            if name in ("lower", "upper"):
-                return getattr(args[0], name)()
-            if name == "replace" and not args[1].startswith("/"):
-                return args[0].replace(args[1], args[2])
-            if name == "tostring":
-                return str(args[0])
-            if name == "jsonencode":
-                return json.dumps(args[0], default=str)
-            if name == "keys":
-                return sorted(args[0])
-            if name == "values":
-                return [args[0][k] for k in sorted(args[0])]
-            if name == "length":
-                return len(args[0])
-            if name == "coalesce":
-                return next(a for a in args if a not in (None, ""))
-            if name in ("file", "abspath"):
-                return textfile.read(args[0]) if name == "file" else args[0]
-        except (TypeError, KeyError, IndexError, AttributeError, OSError, StopIteration, ValueError):
+            if name == "join":
+                return args[0].join(str(x) for x in args[1])
+            if name in functions.FUNCTIONS:
+                return functions.FUNCTIONS[name](*args)
+        except (TypeError, KeyError, IndexError, AttributeError, OSError, StopIteration, ValueError, ArithmeticError,
+                re.error, functions.yaml.YAMLError):
             pass
         return Unknown(f"{name}()")
 
+    def _beside(self, name: str) -> Path:
+        """Terraform reads a relative path from the folder it runs in."""
+        path = Path(name)
+        return path if path.is_absolute() else next((p for p in (self.project.root / path, self.path / path) if p.exists()), path)
+
     def _walk(self, value, steps, scope):
-        for kind, s in steps:
+        for i, (kind, s) in enumerate(steps):
             key = s if kind == "attr" else self.eval(s, scope)
+            if key == "*" and not isinstance(value, Unknown):
+                rows = value if isinstance(value, list) else [] if value is None else [value]
+                return [self._walk(v, steps[i + 1:], scope) for v in rows]
             if isinstance(value, (Unknown, str)) or value is None or isinstance(key, Unknown):
                 return Unknown("value")
-            if key == "*":
-                return Unknown("splat")
             if isinstance(value, dict):
                 value = value.get(str(key), Unknown(f"no key {key}"))
             elif isinstance(value, list) and str(key).isdigit() and int(key) < len(value):
@@ -247,6 +331,8 @@ class Module:
         if base.kind != "ref":
             return self._walk(self.eval(base, scope), steps, scope)
         head = base.value
+        if head in scope.names:
+            return self._walk(scope.names[head], steps, scope)
         names = [s if k == "attr" else None for k, s in steps]
         label = ".".join([head, *[n if n is not None else "[...]" for n in names]])
         guard = (id(node), scope.each[0] if scope.each else None, scope.count)
@@ -257,6 +343,9 @@ class Module:
             if head == "var":
                 target, tscope = self.variable(names[0])
                 value = tscope.module.eval(target, tscope) if target is not None else Unknown(label)
+                kind = self.variables[names[0]].attrs.get("type") if names[0] in self.variables else None
+                if kind is not None and target is not None:
+                    value = self._typed(kind.expr, value)
                 return self._walk(value, steps[1:], scope) if len(steps) > 1 else value
             if head == "local" and names[0] in self.locals:
                 return self._walk(self.eval(self.locals[names[0]], Scope(self)), steps[1:], scope) \
@@ -268,22 +357,31 @@ class Module:
             if head == "path":
                 return str(self.path if names[0] == "module" else self.project.root)
             if head == "module" and names[0] in self.children:
-                kids = self.children[names[0]]
-                rest = [s for s in steps[1:] if s[0] == "attr"]
-                if len(kids) == 1 and rest and rest[0][1] in kids[0].outputs:
-                    out = kids[0].outputs[rest[0][1]].attrs.get("value")
-                    if out:
-                        return self._walk(kids[0].eval(out.expr, Scope(kids[0])), steps[steps.index(rest[0]) + 1:],
-                                          scope)
+                kids, steps = self.children[names[0]], steps[1:]
+                if steps and steps[0][0] == "index":
+                    key = self.eval(steps[0][1], scope)
+                    if key != "*":
+                        tail = f"[{json.dumps(key)}]" if not isinstance(key, Unknown) else "?"
+                        kids = [k for k in kids if k.address.endswith(tail)]
+                    steps = steps[1:]
+                    if key == "*" and steps:
+                        return [self._walk(k.output(steps[0][1]), steps[1:], scope) for k in kids]
+                if len(kids) == 1 and steps and steps[0][0] == "attr":
+                    return self._walk(kids[0].output(steps[0][1]), steps[1:], scope)
                 return Unknown(label)
             is_data = head == "data"
             if is_data:
                 rtype, steps = names[0], steps[1:]
             else:
                 rtype = head
-            if len(steps) < 2 or steps[0][0] != "attr":
+            if not steps or steps[0][0] != "attr":
                 return Unknown(label)
             name, rest, index = steps[0][1], steps[1:], None
+            if not is_data and (rtype, name) in self.resources and (
+                    not rest or rest[0][1] == "*" or rest[0][0] == "index" and self.eval(rest[0][1], scope) == "*"):
+                return self._walk(self._whole(rtype, name), rest, scope)
+            if not rest:
+                return Unknown(label)
             if rest[0][0] == "index":
                 index = self.eval(rest[0][1], scope)
                 rest = rest[1:]
@@ -295,6 +393,24 @@ class Module:
         finally:
             self._busy.discard(guard)
 
+    def output(self, name: str):
+        out = self.outputs.get(name)
+        return self.eval(out.attrs["value"].expr, Scope(self)) if out and "value" in out.attrs else Unknown(f"output {name}")
+
+    def _whole(self, rtype: str, name: str):
+        """A resource used as a value: one object, a list with count, a map with for_each."""
+        block, rows = self.resources[(rtype, name)], {}
+        for index, scope in self.instances(block):
+            state = self.project.state.get(self.full(f"{rtype}.{name}" + ("" if index is None else f"[{json.dumps(index)}]")))
+            row = {**(state or {}), **self.values(block, scope)}
+            for attr in ("arn", "id", "name"):
+                if attr not in row:
+                    row[attr] = self.resource_attr(rtype, name, index, attr)
+            rows[index] = row
+        if "for_each" in block.attrs:
+            return rows
+        return list(rows.values()) if "count" in block.attrs else rows.get(None, Unknown(f"{rtype}.{name}"))
+
     def variable(self, name: str):
         """Follow a variable to the expression that sets it, in the scope that wrote it."""
         if name in self.inputs:
@@ -304,6 +420,36 @@ class Module:
         block = self.variables.get(name)
         default = block.attrs.get("default") if block else None
         return (default.expr if default else None), Scope(self)
+
+    def _typed(self, kind: Node, value):
+        """A value the way the declared type of its variable changes it: sets, defaults of optional parts, numbers as text."""
+        if value is None or isinstance(value, Unknown):
+            return value
+        name, inside = kind.value, kind.items
+        try:
+            if kind.kind == "ref" and not is_unknown(value) and name in ("string", "number", "bool"):
+                return functions.FUNCTIONS["to" + name](value)
+            if kind.kind != "call" or not inside:
+                return value
+            if name in ("list", "set") and isinstance(value, list):
+                out = [self._typed(inside[0], v) for v in value]
+                return out if name == "list" else functions.Set(out) if _unsettled(out) else functions.as_set(out)
+            if name == "map" and isinstance(value, dict):
+                return {k: self._typed(inside[0], v) for k, v in value.items()}
+            if name == "object" and isinstance(value, dict) and inside[0].kind == "obj":
+                out = {}
+                for key, part in inside[0].items:
+                    maybe = part.kind == "call" and part.value == "optional"
+                    given = value.get(key.value)
+                    if given is None and maybe:
+                        given = self.eval(part.items[1], Scope(self)) if len(part.items) > 1 else None
+                    elif key.value not in value:
+                        given = Unknown(str(key.value))
+                    out[key.value] = self._typed(part.items[0] if maybe else part, given)
+                return out
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            pass
+        return value
 
     def full(self, addr: str) -> str:
         return f"{self.address}.{addr}" if self.address else addr
@@ -316,6 +462,11 @@ class Module:
                  ("google_project", "project_id"): p.gcp_project, ("google_client_config", "project"): p.gcp_project}
         if (rtype, attr) in known:
             return known[(rtype, attr)]
+        block = self.datas.get((rtype, name))
+        if rtype == "aws_iam_policy_document" and attr in ("json", "minified_json") and block and \
+                not {"count", "for_each"} & set(block.attrs):
+            doc = p._read("block", self, block, Scope(self), block.file)
+            return json.dumps({"Version": "2012-10-17", "Statement": [t for st in doc.statements for t in st.whole]})
         state = p.state.get(self.full(f"data.{rtype}.{name}"))
         if state and state.get(attr) is not None and rtype != "aws_iam_policy_document":
             return state[attr]
@@ -409,11 +560,30 @@ class Module:
 
     def values(self, block: Block, scope: Scope) -> dict:
         out = {k: self.eval(a.expr, scope) for k, a in block.attrs.items()}
-        for b in block.blocks:
-            out.setdefault(b.type, [])
-            if isinstance(out[b.type], list):
-                out[b.type].append(self.values(b, scope))
+        for kind, b, here in self.nested(block, scope):
+            if kind in block.attrs:
+                continue  # the JSON form has blocks and settings in one place
+            out.setdefault(kind, [])
+            if isinstance(out[kind], list):
+                out[kind].append(self.values(b, here))
         return out
+
+    def nested(self, block: Block, scope: Scope, only: str = ""):
+        """(type, block, scope) of the blocks inside, with every `dynamic` one written out."""
+        for b in block.blocks:
+            if b.type != "dynamic" or not b.labels:
+                if only in ("", b.type):
+                    yield b.type, b, scope
+                continue
+            each, content = b.attrs.get("for_each"), b.children("content")
+            if only not in ("", b.labels[0]) or not each or not content:
+                continue
+            rows = self.eval(each.expr, scope)
+            rows = functions.rows(rows) if isinstance(rows, (dict, list)) else [(Unknown("key"), Unknown("value"))]
+            called = b.attrs.get("iterator")
+            name = str(called.expr.value) if called else b.labels[0]
+            for k, v in rows:
+                yield b.labels[0], content[0], scope.naming(**{name: {"key": k, "value": v}})
 
 
 class Project:
@@ -459,7 +629,7 @@ class Project:
             text = textfile.read(path)
             self.texts[key] = text
             try:
-                self._parsed[key] = hcl.parse(text, key)
+                self._parsed[key] = (hcl.parse_json if in_json(key) else hcl.parse)(text, key)
             except RecursionError:
                 raise hcl.HclError(f"{key}: nested too deeply") from None
         return self._parsed[key]
@@ -623,7 +793,7 @@ class Project:
             if p is None:
                 self.notes.append(f"{addr}: the {kind} it is attached to is not in this code")
                 return
-            editable = editable and "for_each" not in block.attrs and "count" not in block.attrs \
+            editable = editable and not in_json(block.file) and "for_each" not in block.attrs and "count" not in block.attrs \
                 and "[" not in module.address and len([x for x in self.modules if x.path == module.path]) == 1
             a = block.attrs.get(kind)
             self.managed.append(ManagedAttachment(
@@ -636,20 +806,39 @@ class Project:
     def _document(self, m, attr, scope, addr, rtype, file, keep=True) -> Document:
         src = self._locate(m, attr.expr if attr else None, scope, file)
         if isinstance(src, str):
-            doc = Document((addr,), file, "none", m, [], hold=src)
-            self.notes.append(f"{addr}: {src}")
+            doc = self._computed_document(m, attr.expr if attr else None, scope, addr, file, src)
+            if not doc.statements:
+                self.notes.append(f"{addr}: {doc.hold}")
         else:
             doc = self._read(*src)
+            if in_json(doc.file) and doc.kind != "string":
+                doc.key = (doc.file, id(src[2]))  # offsets inside a JSON string do not tell two policies apart
+                doc.hold = doc.hold or "it is written in Terraform's JSON form, which this tool reads but does not edit"
         if keep:
             doc = self.documents.setdefault(doc.key, doc) if doc.key not in self.documents else \
                 self._merge(self.documents[doc.key], doc)
             doc.owners[addr] = rtype
         return doc
 
+    def _computed_document(self, m, node, scope, addr, file, why) -> Document:
+        """A policy with no text of its own to edit. What it grants still counts, for the graph and for a person."""
+        doc = Document((addr,), file, "none", m, [], (0, 0), hold=why)
+        try:
+            body = json.loads(m.eval(node, scope)) if node else None
+            found = [parse_statement(s) for s in as_list(body["Statement"])] if isinstance(body, dict) else None
+        except (ValueError, TypeError, KeyError, AttributeError):
+            found = None
+        if found is not None:
+            doc.hold = "the policy is built by an expression, so there is no text of its own to edit. Change it by hand"
+            for i, (raw, s) in enumerate(zip(as_list(body["Statement"]), found)):
+                doc.statements.append(SrcStatement(file, 0, 0, "none", raw, [s], hold=doc.hold, index=i, trust=raw, whole=[raw]))
+        return doc
+
     @staticmethod
     def _merge(old: Document, new: Document) -> Document:
         for a, b in zip(old.statements, new.statements):
             a.values += b.values
+            a.whole += b.whole
             a.hold = a.hold or b.hold
             for k in list(a.raw_resources):  # the text must mean the same thing in every instance
                 if k not in b.raw_resources:
@@ -665,6 +854,9 @@ class Project:
                 return "no policy text found"
             if node.kind == "call" and node.value == "jsonencode" and node.items:
                 node = node.items[0]
+                continue
+            if node.kind == "tmpl" and node.value is None and len(node.items) == 1 and isinstance(node.items[0], Node):
+                node = node.items[0]  # "${...}" around everything
                 continue
             if node.kind == "obj":
                 return ("obj", m, node, scope, self._file_of(m, node, file))
@@ -745,17 +937,21 @@ class Project:
                 if body is not None and body.kind == "tup" else None
             if nodes is None:
                 doc.hold = "its statement list is computed, not written out"
+                self._add_computed(doc, m.eval(body, scope) if body is not None else None)
                 return doc
             doc.container = body
             for i, n in enumerate(nodes):
                 st = SrcStatement(file, n.start, n.end, "obj", n, index=i)
                 if n.kind != "obj":
                     st.hold = "the statement is computed, not written out"
-                    st.values = [Statement("Allow", ("${tf:?}",), (), ("*",))]
+                    v = m.eval(n, scope)
+                    st.values = [parse_statement(v) if isinstance(v, dict) and not _unsettled(v.get("Action"))
+                                 else Statement("Allow", ("${tf:?}",), (), ("*",))]
+                    st.whole = [v] if isinstance(v, dict) else []
                 else:
                     fields = {str(k.value): v for k, v in n.items}
                     raw = {k: m.eval(v, scope) for k, v in fields.items()}
-                    self._finish(st, raw, fields.get("Resource"), m, file, scope)
+                    self._finish(st, raw, fields.get("Resource"), m, file, scope, [fields.get("Action"), fields.get("NotAction")])
                 doc.statements.append(st)
             return doc
         if kind == "block":
@@ -765,28 +961,17 @@ class Project:
                 doc.hold = "it merges other policy documents"
             if src.children("dynamic"):
                 doc.hold = "it has dynamic statement blocks"
+            if doc.hold:
+                self._merged(doc, m, src, scope)
+                return doc
             for i, b in enumerate(src.children("statement")):
                 st = SrcStatement(file, b.start, b.end, "block", b, index=i)
-                names = {"sid": "Sid", "effect": "Effect", "actions": "Action", "not_actions": "NotAction",
-                         "resources": "Resource", "not_resources": "NotResource"}
-                raw = {names[k]: m.eval(a.expr, scope) for k, a in b.attrs.items() if k in names}
-                cond: dict = {}
-                for c in b.children("condition"):
-                    v = m.values(c, scope)
-                    cond.setdefault(str(v.get("test")), {})[str(v.get("variable"))] = \
-                        [_amp(x) for x in as_list(v.get("values"))]
-                if cond:
-                    raw["Condition"] = cond
-                princ: dict = {}
-                for c in b.children("principals"):
-                    v = m.values(c, scope)
-                    princ.setdefault(str(v.get("type")), []).extend(as_list(v.get("identifiers")))
-                if princ:
-                    raw["Principal"] = princ
+                raw = self._statement(m, b, scope)
                 if b.children("dynamic"):
                     st.hold = "it has dynamic blocks"
                 res = b.attrs.get("resources")
-                self._finish(st, raw, res.expr if res else None, m, file, scope)
+                self._finish(st, raw, res.expr if res else None, m, file, scope,
+                             [b.attrs[k].expr for k in ("actions", "not_actions") if k in b.attrs])
                 doc.statements.append(st)
             return doc
         if kind == "json":
@@ -813,25 +998,86 @@ class Project:
             st = SrcStatement(file, doc.span[0], doc.span[1], "json", r, index=i)
             st.values.append(parse_statement(v))
             st.trust = v
+            st.whole = [v]
             st.raw_resources = dict(zip(as_list(v.get("Resource")), as_list(r.get("Resource"))))
             doc.statements.append(st)
         if doc.kind == "string" and src.kind == "tmpl":
             doc.hold = "it is a quoted JSON string with references inside"
         return doc
 
-    def _finish(self, st, raw, res_node, m, file, scope):
+    @staticmethod
+    def _statement(m, b, scope) -> dict:
+        """One statement block as AWS's JSON has it."""
+        names = {"sid": "Sid", "effect": "Effect", "actions": "Action", "not_actions": "NotAction",
+                 "resources": "Resource", "not_resources": "NotResource"}
+        raw = {names[k]: m.eval(a.expr, scope) for k, a in b.attrs.items() if k in names}
+        cond: dict = {}
+        for _, c, here in m.nested(b, scope, "condition"):
+            v = m.values(c, here)
+            cond.setdefault(str(v.get("test")), {})[str(v.get("variable"))] = [_amp(x) for x in as_list(v.get("values"))]
+        if cond:
+            raw["Condition"] = cond
+        princ: dict = {}
+        for _, c, here in m.nested(b, scope, "principals"):
+            v = m.values(c, here)
+            princ.setdefault(str(v.get("type")), []).extend(as_list(v.get("identifiers")))
+        if princ:
+            raw["Principal"] = princ
+        return raw
+
+    def _merged(self, doc, m, src, scope):
+        """What a document with merged or generated statements grants. Later ones replace those with the same id."""
+        def texts(key):
+            return [s for k in key if k in src.attrs for s in as_list(m.eval(src.attrs[k].expr, scope))]
+        found: list = []
+
+        def add(raws, override):
+            for raw in raws:
+                same = [i for i, x in enumerate(found) if override and raw.get("Sid") and x.get("Sid") == raw["Sid"]]
+                if same:
+                    found[same[0]] = raw
+                else:
+                    found.append(raw)
+        try:
+            for t in texts(("source_json", "source_policy_documents")):
+                add(as_list(json.loads(t)["Statement"]), False)
+            add([{"Effect": "Allow", **self._statement(m, b, here)} for _, b, here in m.nested(src, scope, "statement")], True)
+            for t in texts(("override_json", "override_policy_documents")):
+                add(as_list(json.loads(t)["Statement"]), True)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            self.notes.append(f"{'.'.join(src.labels)}: part of what it merges is only known to Terraform, so it is not counted")
+        self._add_computed(doc, found)
+
+    @staticmethod
+    def _add_computed(doc, raws):
+        for i, raw in enumerate(raws if isinstance(raws, list) else []):
+            if not isinstance(raw, dict):
+                continue
+            clean = {k: [_amp(x) for x in as_list(v)] if k in ("Action", "NotAction", "Resource", "NotResource") else v
+                     for k, v in raw.items()}
+            if isinstance(clean.get("Condition"), Unknown):
+                clean["Condition"] = {"tf": {str(clean["Condition"]): []}}
+            value = parse_statement({k: v for k, v in clean.items() if k != "Principal"})
+            doc.statements.append(SrcStatement(doc.file, 0, 0, "none", raw, [value], hold=doc.hold, index=i, trust=clean, whole=[clean]))
+
+    def _finish(self, st, raw, res_node, m, file, scope, action_nodes=()):
         raw = {k: ([_amp(x) for x in as_list(v)] if k in ("Action", "NotAction", "Resource", "NotResource") else v)
                for k, v in raw.items()}
         for key in ("Action", "NotAction"):
             if any(is_unknown(a) for a in raw.get(key) or []):
                 st.hold = "its action list is computed, not written out"
+        if any(computed(n) for n in action_nodes if n is not None):
+            st.hold = "its action list is computed, not written out"
         if isinstance(raw.get("Condition"), Unknown):
             raw["Condition"] = {"tf": {str(raw["Condition"]): []}}
         st.trust = raw
+        st.whole.append(raw)
         st.values.append(parse_statement({k: v for k, v in raw.items() if k != "Principal"}))
         if res_node is not None:
             text = self.texts[file]
             for n in res_node.items if res_node.kind == "tup" else [res_node]:
+                if computed(n):
+                    continue  # its text stands for all of its values, not for one
                 for v in as_list(m.eval(n, scope)):
                     st.raw_resources[_amp(v)] = text[n.start:n.end]
 

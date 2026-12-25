@@ -10,12 +10,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import azure, catalog, gcp, grants, graph, harden, history, k8s, opa, textfile, visibility
+from . import azure, catalog, gcp, grants, graph, harden, history, k8s, opa, repair, textfile, visibility
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
 from .refine import BLIND, Refiner, Settings, Skipped, apply_edits
-from .tfmodel import Project
+from .tfmodel import Project, in_json
 
 CLOUDS = ("aws", "gcp", "azure", "kubernetes")
 ROLE_CLOUDS = {"gcp": gcp, "azure": azure}
@@ -52,6 +52,7 @@ class Inputs:
     azure_logs: object = None
     evidence: list = field(default_factory=list)  # JSON files with what a cloud itself knows about usage
     gcp_project: str = ""
+    fix: list = field(default_factory=list)  # rule ids to repair, or "all"
 
 
 @dataclass
@@ -221,28 +222,37 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
 
     models = [p.model for p in parts.values() if p.model]
     shown = project if aws else None
-    before = graph.attack_paths(graph.build(graph.View(shown, cluster, (), models), cfg.sensitive))
+    before = graph.attack_paths(graph.build(graph.View(shown, cluster, (), models), cfg))
     known = {(p["start"], p["goal"]) for p in before}
-    after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg.sensitive))
+    after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg))
     fresh = [p for p in after if (p["start"], p["goal"]) not in known]
     lap("graph")
 
-    findings = _findings(project, cluster, audit, changes, inputs.clouds)
+    judge = lambda code, pods: _findings(code, pods, audit, changes, inputs)
+    findings = judge(project, cluster)
     if project and inputs.cloudtrail and aws:
         extra, held = harden.buckets(project, usage, coverage, findings, cfg.min_days)
         changes += extra
         skipped += held
-        fixed = {c.title.removeprefix("Public access block for ") for c in extra}
-        for f in findings:
-            f["fixed"] = f["id"] == "S3_NO_PUBLIC_ACCESS_BLOCK" and f["target"] in fixed
+    repairs = opa.evaluate("data.trimguard.misconfig.repairs", {}, inputs.policy_dirs)
+    for f in findings:
+        f["repair"] = f["id"] in repairs
+    if inputs.fix:
+        extra, held = repair.propose(project, cluster, findings, repairs, inputs.fix)
+        repair.verify(extra, findings, project, cluster, textfile.load(inputs.state) if inputs.state else None, judge)
+        changes += extra
+        skipped += held
     warnings = _gate(changes, fresh, inputs.policy_dirs)
     if inputs.verified_only:
         for c in changes:
             if c.tier == "review":
                 c.blocked = "left out because it needs a person's judgement: " + c.review[0]
     if any(c.blocked for c in changes):
-        after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg.sensitive))
+        after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg))
     lap("policy checks")
+    for f in findings:
+        f["fixed"] = f.get("fixed") or any(f in c.source.findings for c in changes if not c.blocked
+                                           and getattr(c.source, "kind", "") == "repair")
 
     files = apply_edits(texts, [e for c in changes if not c.blocked for e in c.edits])
     log(f"{sum(not c.blocked for c in changes)} changes ready, {sum(bool(c.blocked) for c in changes)} blocked, "
@@ -277,6 +287,10 @@ def reread(inputs, project, cluster, changes, texts):
 
     From here on the checks use the policy as read from the new file, not the one held in memory.
     """
+    for c in changes:
+        text = getattr(c.source, "kind", "") == "string" and c.kind != "delete"  # only a quoted policy can be swapped
+        if not c.blocked and not text and any(in_json(e.file) for e in c.edits):
+            c.blocked = "it is written in Terraform's JSON form, which this tool reads but does not edit"
     live = [c for c in changes if not c.blocked]
     if not live:
         return
@@ -483,7 +497,7 @@ def _cloud_of(rtype: str) -> str:
     return next((c for prefix, c in OWNERS.items() if rtype.startswith(prefix)), "")
 
 
-def _findings(project, cluster, audit, changes, clouds=CLOUDS) -> list[dict]:
+def _findings(project, cluster, audit, changes, inputs) -> list[dict]:
     active = {a.user for a in audit.seen}
     workloads = []
     for o in cluster.objects if cluster else []:
@@ -503,10 +517,11 @@ def _findings(project, cluster, audit, changes, clouds=CLOUDS) -> list[dict]:
     resources = [{"address": r["address"], "type": r["type"], "file": r["file"], "line": r["line"],
                   "values": r["values"], "trust": project.principals[r["values"]["arn"]].trust
                   if r["type"] == "aws_iam_role" and r["values"].get("arn") in project.principals else []}
-                 for r in (project.resources if project else []) if _cloud_of(r["type"]) in clouds]
+                 for r in (project.resources if project else []) if _cloud_of(r["type"]) in inputs.clouds]
     types = {r["address"]: _cloud_of(r["type"]) for r in resources}
-    data = json.loads(json.dumps({"resources": resources, "workloads": workloads, "blind_types": blind}, default=str))
-    found = opa.evaluate("data.trimguard.misconfig.findings", data)
+    data = json.loads(json.dumps({"resources": resources, "workloads": workloads, "blind_types": blind,
+                                  "config": inputs.settings.rules()}, default=str))
+    found = opa.evaluate("data.trimguard.misconfig.findings", data, inputs.policy_dirs)
     for f in found:
         f["cloud"] = types.get(f["target"], "aws" if not cluster else "kubernetes")
     rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}

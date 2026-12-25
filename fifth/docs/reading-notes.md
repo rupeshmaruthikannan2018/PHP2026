@@ -74,6 +74,10 @@ Each of these would have removed something in use, and has a test now.
   for it, so the tags in the request count as evidence.
 * Trail settings say what is logged today, not since when. The log itself now has to show it.
 * Some events leave out the role's ARN, and a federated session acts with its user's permissions.
+* AWS writes a read without sign-in as `ANONYMOUS_PRINCIPAL`, not only as `anonymous`. Missing it could have closed a bucket
+  that the public uses.
+* One block of code can make many buckets. Each one now has to show that nobody reads it without signing in.
+* Going through a set in Terraform gives each value as its own key, where a list gives positions.
 * Terraform's state can still list a policy that the code no longer attaches.
 
 The event reader was also run on 445 sample events from the public tests of

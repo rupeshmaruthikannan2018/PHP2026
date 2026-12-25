@@ -29,6 +29,12 @@ Version 0.7.0: the owner asked to finish the gap, a run on a real account. `live
 and `lab/live_rehearsal.py` rehearses it. The run itself needs the owner's account. When its result is known, update the
 README, this file and the pull request.
 
+Version 0.8.0: the owner asked to close every gap, not to hardcode what need not be, and to add features. Terraform code is
+now worked out in general (`trimguard/functions.py`, checked with `lab/expressions.py` against Terraform), `.tofu` and
+`.tf.json` files are read, `--fix` repairs misconfigurations from rules anybody can extend (`trimguard/repair.py`,
+`policies/repairs.rego`), and which services take a role comes from AWS's service models instead of a list
+(`tools/build_catalog.py`, `data/graph.yaml`). Give-backs on Google Cloud and Azure survive the next run.
+
 ## Run and test
 
 ```
@@ -37,6 +43,7 @@ cd fifth
 pytest                              # about two minutes
 TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py     # also 2/4, 3/4 and 4/4: all 1,644 AWS managed policies
 python tools/eval_advice.py          # how often the hints are right; add --url and --model for the AI part
+python lab/expressions.py --work /tmp/x --seed 5    # random expressions, compared with Terraform
 python lab/clouds.py                # Google Cloud and Azure, simulated
 python lab/run.py --kube-bin DIR    # AWS (needs LocalStack 4.14.0 in Docker) and Kubernetes, see README.md
 python lab/live_rehearsal.py         # the live AWS test on Moto, about four minutes

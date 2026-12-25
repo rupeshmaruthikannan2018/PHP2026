@@ -381,7 +381,7 @@ def _consume(usage: Usage, event: dict):
         usage.denied += 1  # a refused call never needed the permission
         _refusal(usage, event, acts, when)
         return
-    if ident.get("accountId") == "anonymous" or ident.get("principalId") == "anonymous":
+    if any(str(ident.get(k)).lower().startswith("anonymous") for k in ("accountId", "principalId")):
         for r in resources_for(event, "s3:GetObject"):
             if r:
                 usage.anonymous[r.split("/")[0]] += 1
