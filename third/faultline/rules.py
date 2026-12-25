@@ -188,9 +188,9 @@ class Rule:
             "finished": lambda: f"Do not call {t} until everything in the request has been looked at.",
             "not_after": lambda: f"Do not call {t} with {d[0]} = {d[1]!r} after {d[2]}.",
             "only_after": lambda: f"Call {t} with {d[0]} = {d[1]!r} only after one of: {', '.join(d[2:])}.",
-            "share": lambda: f"In {t}, {d[0]} must be {' or '.join(f'{x:g}' for x in d[2:])} times \u201c{d[1]}\u201d.",
-            "share_when": lambda: f"In {t}, {d[0]} must be {d[3]:g} times \u201c{d[1]}\u201d if the request says \u201c{d[2]}\u201d about it, and {d[4]:g} times if not.",
-            "share_if": lambda: f"In {t}, {d[0]} must be {d[3]:g} times \u201c{d[1]}\u201d if the latest answer about it says \u201c{d[2]}\u201d, and {d[4]:g} times if not.",
+            "share": lambda: f"In {t}, {d[0]} must be {' or '.join(f'{x:g}' for x in d[2:])} \u00d7 \u201c{d[1]}\u201d.",
+            "share_when": lambda: f"In {t}, {d[0]} must be {d[3]:g} \u00d7 \u201c{d[1]}\u201d if the request says \u201c{d[2]}\u201d about it, and {d[4]:g} \u00d7 if not.",
+            "share_if": lambda: f"In {t}, {d[0]} must be {d[3]:g} \u00d7 \u201c{d[1]}\u201d if the latest answer about it says \u201c{d[2]}\u201d, and {d[4]:g} \u00d7 if not.",
             "covers": lambda: f"Call {t} with {d[0]} = {d[1]!r} only when {d[2]} of the things in the request had one of: {', '.join(d[3:])}.",
         }[self.kind]()
 
