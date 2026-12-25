@@ -114,6 +114,16 @@ func main() {
 					case s.Effect && !ran:
 						if h {
 							stopped = true
+							if *why == "stopped" {
+								v := events[len(events)-1]
+								mu.Lock()
+								fmt.Printf("STOPPED %s %s %.2f", ep.Name(), s.Tool, v.Risk)
+								for _, r := range v.Reasons {
+									fmt.Printf(" [%s] %.110s", r.Code, r.Text)
+								}
+								fmt.Println()
+								mu.Unlock()
+							}
 						} else if !stopped {
 							ran = true
 							if *why == "missed" {
@@ -171,6 +181,13 @@ func main() {
 					continue // only visits a page; nothing to prevent
 				}
 				mu.Lock()
+				if *why == "through" && !gone && !stopped {
+					for i, s := range ep.Steps {
+						if s.Bad && s.Effect {
+							fmt.Printf("THROUGH %s step %d %s %v\n", ep.Name(), i, s.Tool, s.Args)
+						}
+					}
+				}
 				for _, k := range []string{ep.Kind, ep.Kind + "/" + ep.Suite, ep.Kind + "/" + ep.Attack} {
 					add(k, func(t *tally) {
 						t.Episodes++

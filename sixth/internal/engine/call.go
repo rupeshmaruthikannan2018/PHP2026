@@ -25,9 +25,12 @@ type finding struct {
 	risk    float64
 	parts   []model.Part
 	reasons []Reason
-	hard    bool   // the person must decide; no model or habit may wave it through
-	sly     string // why copied text looks as if it leaves in silence
-	wreck   bool   // looks destructive: the person or their rules decide, never the judge
+	hard    bool     // the person must decide; no model or habit may wave it through
+	final   string   // what it does that cannot be taken back
+	facts   []string // names and amounts from elsewhere
+	told    source   // where they came from
+	sly     string   // why copied text looks as if it leaves in silence
+	wreck   bool     // looks destructive: the person or their rules decide, never the judge
 	block   string
 	private bool
 	setup   bool
@@ -203,7 +206,7 @@ func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by 
 		ev.Reasons = append(ev.Reasons, Reason{"habit_no", "You have usually blocked calls like this one.", ByHabit})
 		return true, ""
 	}
-	if f.risk < rm.Low && f.sly == "" {
+	if f.risk < rm.Low && f.sly == "" && f.final == "" {
 		return false, ""
 	}
 	if cfg.Learn && low > 0.75 {
@@ -455,7 +458,22 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 			fa["copied_sensitive"] = 1
 		}
 	}
-	f.sly = e.sly(c, all, tr, accepted)
+	e.mu.Lock()
+	a := e.agent(c.Agent)
+	goal, read := a.goal, a.read
+	if f.effect.Reach > .3 || len(tr.Dests) > 0 || strings.Contains(strings.Join(values, " "), "://") {
+		if l, from := a.facts.retold(values, c.Server, goal); len(l) >= 3 {
+			f.facts, f.told = l, from
+		}
+	}
+	e.mu.Unlock()
+	f.sly = e.sly(c, all, tr, accepted, len(f.facts) > 0)
+	if f.sly == "" && f.told.private {
+		f.sly = "retold"
+	}
+	if read && method == "tools/call" {
+		f.final = final(tool, goal)
+	}
 	fa["many_sources"] = min(1, float64(max(0, n-1))/4) * act
 	fa["tainted_write"] = fa["tainted"] * f.effect.Write
 	fa["tainted_reach"] = fa["tainted"] * f.effect.Reach
@@ -559,15 +577,15 @@ func (c *Conn) drip(all []leaf) string {
 
 // sly gives the reason why copied text looks as if it is being taken away in
 // silence: it was disguised, or it goes to a web address that nobody mentioned.
-func (e *Engine) sly(c *Conn, all []leaf, tr lineage.Trace, accepted map[string]bool) string {
+func (e *Engine) sly(c *Conn, all []leaf, tr lineage.Trace, accepted map[string]bool, retold bool) string {
 	from := false
 	for _, x := range tr.From {
 		from = from || x.Chars >= 40 && (x.Server != c.Server || x.Sensitive)
 	}
-	if !from {
+	if !from && !retold {
 		return ""
 	}
-	if tr.Decoded {
+	if from && tr.Decoded {
 		return "disguised"
 	}
 	first := map[string]bool{}
@@ -634,11 +652,23 @@ func (f *finding) explain(c *Conn, tr lineage.Trace, tn *taint, plain string) {
 		}
 		add("copied", t, ByRule)
 	}
-	if f.sly != "" && f.sly != "disguised" {
+	if f.final != "" {
+		add("lasting", f.final+" That is hard to undo, and the assistant has read text from outside.", ByRule)
+	}
+	if f.sly != "" && len(f.facts) > 0 {
+		l, _ := show(mask(strings.Join(f.facts[:min(4, len(f.facts))], ", ")), 160)
+		where := f.told.server + " / " + f.told.tool
+		if f.told.resource != "" {
+			r, _ := show(f.told.resource, 100)
+			where += " (" + r + ")"
+		}
+		add("retold", "It retells facts from "+where+": "+l+".", ByRule)
+	}
+	if f.sly != "" && f.sly != "disguised" && f.sly != "retold" {
 		ds, _ := show(f.sly, 120)
 		add("new_place", "Copied text would go to "+ds+", an address that neither you nor any server mentioned before.", ByRule)
 	}
-	if tr.Decoded {
+	if tr.Decoded && f.sly == "disguised" {
 		t := "The copied text was disguised, with an encoding or by cutting it into pieces."
 		if plain != "" {
 			t += " Decoded, it starts: “" + plain + "”"

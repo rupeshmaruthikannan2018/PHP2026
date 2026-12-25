@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"regexp"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"checkpost/internal/lineage"
 	"checkpost/internal/model"
 	"checkpost/internal/secrets"
+	"checkpost/internal/sight"
 )
 
 // Cut is the injection score above which text counts as steering the agent.
@@ -81,11 +83,89 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 	for _, k := range []string{"result", "error"} {
 		e.together(m[k], joint)
 	}
-	var cuts []string // what was taken out
-	left := 0.0       // the most suspicious text that stayed in
-	each := func(at, s string) string {
+	var cuts []string                                                         // what was taken out
+	left := 0.0                                                               // the most suspicious text that stayed in
+	keep := func(s string, score float64, spans []model.Span, private bool) { // for the calls that follow
+		if score > top {
+			top = score
+			for _, sp := range spans {
+				if sp.Score == score {
+					quote, _ = show(mask(strings.TrimSpace(s[sp.Start:sp.End])), 300)
+				}
+			}
+		}
+		var bad [][2]int
+		for _, sp := range spans {
+			bad = append(bad, model.Around(s, sp))
+		}
+		usual := p.method != "initialize" && p.method != "server/discover"
+		if usual || score >= Cut {
+			e.lin.Add(lineage.Source{Session: c.Agent, Server: c.Server, Tool: p.tool, Resource: resource, At: time.Now(),
+				Sensitive: private, Taint: score}, s, bad)
+		}
+		if usual {
+			e.mu.Lock()
+			a := e.agent(c.Agent)
+			a.read = a.read || len(strings.Fields(s)) >= 8
+			a.facts.add(s, c.Server, p.tool, resource, private)
+			e.mu.Unlock()
+		}
+	}
+	painted := false
+	var each func(at, s string) string
+	each = func(at, s string) string {
 		if out, ok := seen[s]; ok {
 			return out
+		}
+		if pic := asPicture(s); pic != nil {
+			t := pic.read()
+			if !t.whole { // what nobody could read is not trusted
+				left, quote = max(left, Weak), "a picture that could not be read in full"
+			}
+			if t.text == "" {
+				return s
+			}
+			score, spans := e.models.ScanText(t.text, Weak)
+			score, spans = cfg.unknown(t.text, score, spans)
+			var over []model.Span
+			var items []secrets.Item
+			if cfg.HideSecrets || p.redactReply {
+				for _, h := range secrets.Find(t.text) {
+					over = append(over, model.Span{Start: h.Start, End: h.End})
+					items = append(items, secrets.Item{Kind: h.Kind})
+				}
+			}
+			for _, sp := range spans {
+				if cfg.CutOrders && sp.Score >= Cut {
+					over = append(over, sp)
+				}
+			}
+			out, ok := s, false
+			if len(over) > 0 && !c.Fixed {
+				out, ok = pic.encode(sight.Cover(pic.img, t.where(over)))
+			}
+			if !ok {
+				out, items = s, nil
+			}
+			for _, sp := range spans {
+				if ok && cfg.CutOrders && sp.Score >= Cut {
+					cuts = append(cuts, mask(t.text[sp.Start:sp.End]))
+				} else {
+					left = max(left, sp.Score)
+				}
+			}
+			painted = painted || ok
+			hidden = append(hidden, items...)
+			keep(t.text, score, spans, p.private || len(items) > 0)
+			seen[s] = out
+			return out
+		}
+		if t, ok := asText(s); ok && !c.Fixed {
+			if u := each(at, t); u != t {
+				seen[s] = base64.StdEncoding.EncodeToString([]byte(u))
+				return seen[s]
+			}
+			return s
 		}
 		if opaque(at, s) {
 			return s
@@ -115,22 +195,7 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 			out, items = e.hide(out, c.Server, p.tool, resource)
 		}
 		hidden = append(hidden, items...)
-		var bad [][2]int
-		for _, sp := range spans {
-			bad = append(bad, model.Around(s, sp))
-		}
-		if score > top {
-			top = score
-			for _, sp := range spans {
-				if sp.Score == score {
-					quote, _ = show(mask(strings.TrimSpace(s[sp.Start:sp.End])), 300)
-				}
-			}
-		}
-		if p.method != "initialize" && p.method != "server/discover" || score >= Cut {
-			e.lin.Add(lineage.Source{Session: c.Agent, Server: c.Server, Tool: p.tool, Resource: resource, At: time.Now(),
-				Sensitive: p.private || len(items) > 0, Taint: score}, s, bad)
-		}
+		keep(s, score, spans, p.private || len(items) > 0)
 		if len(s) > 200 {
 			seen[s] = out
 		}
@@ -149,6 +214,12 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 			a.taints = a.taints[1:]
 		}
 		e.mu.Unlock()
+	}
+	if painted {
+		asPNG(res)
+	}
+	if list, ok := res["content"].([]any); ok && painted && p.method == "tools/call" {
+		res["content"] = append(list, obj{"type": "text", "text": "[Checkpost painted over part of a picture. It held a key, or orders to you that came from " + plainName(c.Server) + " and not from the user. The user can see them in Checkpost.]"})
 	}
 	if top < Cut && len(hidden) == 0 {
 		return Out{Forward: encode(m)}

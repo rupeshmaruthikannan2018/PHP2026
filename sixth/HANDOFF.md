@@ -2,7 +2,7 @@
 
 State on 25 December 2026. Everything is in `sixth/`, on branch `claude/project-thread-e00wr7`, [pull request 5](https://github.com/rupeshmaruthikannan2018/PHP2026/pull/5), not merged. Rule from rupesh: change nothing in the repository outside the project folder.
 
-**What it is.** A guard between AI apps and their MCP servers, with a dashboard that asks Block, Redact or Allow once. `README.md` explains use, measurements and limits. One Go program with no libraries; the trained models are inside it.
+**What it is.** A guard between AI apps and their MCP servers, with a dashboard that asks Block, Redact or Allow once. `README.md` explains use, measurements and limits. One Go program with one library (the Go team's WebP decoder); the trained models are inside it.
 
 **Run and test**
 
@@ -20,7 +20,7 @@ python tests/claude_code.py ./checkpost   18 checks with the real Claude Code, n
 
 **Where things are.** `internal/engine` decides, `internal/model` holds the models, `internal/reader` is the language model that finds hidden orders (`train/make_tags.py`, `train_reader.py`, `pack_reader.py`), `internal/engine/cut.go` and `internal/model/whole.go` cut them out, `internal/model/plain.go` undoes disguises, `internal/server` is the dashboard and the phone pairing, `internal/proxy` wraps a local server, `internal/engine/own.go`, `internal/server/hook.go` and `internal/install/hooks.go` guard the built-in tools of Claude Code and Cursor, `internal/practice` holds the practice attacks and the real-model option (`ai.go`), `android/` the app, `train/` and `bench/` training and measuring.
 
-**Attacked by its own tester.** Three rounds of test, fix, test again on 25 December. The last one attacked what leaves the computer (`internal/engine/outgoing_test.go`), broken files (`files_test.go`), error messages (`errors_test.go`) and hostile remote servers (`TestRemoteErrorText`). What it found is fixed and stays as a test.
+**Attacked by its own tester.** Four rounds of test, fix, test again on 25 December. The last one attacked what leaves the computer (`internal/engine/outgoing_test.go`), broken files (`files_test.go`), error messages (`errors_test.go`) and hostile remote servers (`TestRemoteErrorText`). The fourth closed the open gaps: orders in pictures (`picture_test.go`), retold private text (`facts_test.go`), steps that are hard to undo (`lasting.go`) and misspelled orders (`marks_test.go`). What they found is fixed and stays as a test.
 
 **Checked for the Android app.** The phone version of the guard passes all 37 practice checks under Android 14's own arm64 loader on an emulated processor. The app installs on an emulated Android 11 phone.
 
@@ -30,7 +30,7 @@ python tests/claude_code.py ./checkpost   18 checks with the real Claude Code, n
 2. Run Checkpost on Windows and macOS. It is only compiled for them.
 3. Pair a real phone with a computer. That was tested with an imitated phone.
 4. Run the Cursor hooks inside Cursor. They were tested with imitated messages only.
-5. Hidden instructions: 94.6% of recorded attacks now end without harm. Next: a multilingual model in place of the word list (`internal/model/lang.go`), a live assistant in the benchmark, and test texts written by somebody else.
+5. Hidden instructions: 99.4% of recorded attacks now end without harm, but the last rules were made while looking at those attacks. Pictures are read by `internal/sight`. Next: a multilingual model in place of the word list (`internal/model/lang.go`), a live assistant in the benchmark, and test texts written by somebody else.
 6. Speed: the language model costs about 30 ms for each half page. A kernel for wider processors (AVX-512, VNNI) or less overlap between windows would help. The final weights are the average of the last two training runs. Refitting the risk weights was tried and dropped: it made ordinary file edits ask.
 
 **Signing the app.** `dist/signing.keystore` is not in the repository. A copy is in the project's files as `sixth/checkpost-signing.keystore`. Point `CHECKPOST_KEYSTORE` to it before running `android/build.sh`, or Android will ask to remove the old app first. Never commit it.

@@ -61,3 +61,5 @@
   - nx-mcp 0.25.5: MIT
   - tavily-mcp 0.2.22: MIT
 - `train/data/llm_texts.jsonl` was written by a local language model for this project.
+
+**Text in pictures.** `internal/sight/sight.bin.gz` was trained from nothing on lines drawn by `train/make_lines.py`: comment lines of the Go source tree (BSD licence) and made-up text, in the fonts of a Linux computer and 29 `@fontsource` packages (open licences). No font is part of the program. `golang.org/x/image` (BSD licence, the Go authors) reads WebP pictures.

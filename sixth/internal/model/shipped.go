@@ -72,7 +72,7 @@ type Effect struct {
 func ToolText(name, desc string, params []string) string {
 	var b strings.Builder
 	// The name carries the most signal, so it is split into words and repeated.
-	n := splitName(name)
+	n := SplitName(name)
 	b.WriteString("nm" + strings.ReplaceAll(n, " ", " nm") + " " + n + " ")
 	if len(desc) > 600 {
 		desc = desc[:600]
@@ -84,7 +84,8 @@ func ToolText(name, desc string, params []string) string {
 	return b.String()
 }
 
-func splitName(s string) string {
+// SplitName turns a tool name into separate lower-case words.
+func SplitName(s string) string {
 	var b strings.Builder
 	prevLower := false
 	for _, r := range s {
@@ -176,7 +177,8 @@ func (s *Shipped) undisguised(text string, cut float64) (float64, []Span) {
 		top = sure
 	}
 	spans = keep
-	for _, sp := range foreign(c.text, sentences(c.text)) {
+	us := sentences(c.text)
+	for _, sp := range append(foreign(c.text, us), posing(c.text, us)...) {
 		if top = max(top, sp.Score); sp.Score >= cut {
 			spans = append(spans, sp)
 		}

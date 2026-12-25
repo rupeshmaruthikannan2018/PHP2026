@@ -95,6 +95,8 @@ type agent struct {
 	noes   int
 	lastNo time.Time
 	seen   time.Time
+	read   bool // it has read text from a server
+	facts  facts
 }
 
 type saved struct {
