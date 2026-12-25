@@ -64,6 +64,24 @@ class RightsDesk:
         self.store.put("request", request_id, request)
         return request
 
+    # --- Who looked at or changed what (rule 6 asks for access logs, kept for a year)
+
+    def note_visit(self, who, what, consent_id=None):
+        now = self.clock()
+        self.store.put("visit", f"{now:.3f}-{secrets.token_hex(4)}",
+                       {"at": now, "who": who, "what": what, "consentId": consent_id})
+
+    def visits(self, consent_id=None):
+        """Newest first."""
+        found = [v for v in self.store.all("visit").values() if consent_id in (None, v["consentId"])]
+        return found[::-1]
+
+    def forget_visits(self):
+        """Remove entries older than a year."""
+        for key, v in self.store.all("visit").items():
+            if self.clock() - v["at"] > 365 * DAY:
+                self.store.delete("visit", key)
+
     def requests(self, consent_id=None):
         found = [r for r in self.store.all("request").values()
                  if consent_id in (None, r["consentId"])]

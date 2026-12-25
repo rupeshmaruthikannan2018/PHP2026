@@ -549,6 +549,7 @@ function dutiesPage() {
     D.breaches.map(breachCard),
     systems(D.systems),
     lawful(D.openings),
+    visits(D.visits),
     h("section", {}, h("h2", {}, "Data breach"), muted("Finds who is affected, drafts each notice the law asks for, and tracks the deadlines. It shows the notice to people on their own pages, and sends nothing outside this program."),
       fold("breach", "Report a breach", h("div", { class: "form" }, h("label", { class: "wide" }, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
         button("act", "Prepare the notices", "Preparing…", async () => {
@@ -570,6 +571,11 @@ function systems(list) {
       button("act", "Create its key", "Creating…", async () => {
         held.key = { name: name.value, ...await api("/api/system", {}, { name: name.value, url: url.value }) };
         held.open.delete("system"); await redraw(); })));
+}
+function visits(list) {
+  return h("section", {}, h("h2", {}, "Who looked at what"), muted("Every time a record is opened or changed, it is written down here and kept for a year. These are the last 50."),
+    list.length ? h("details", {}, h("summary", {}, "Show the list"), table(["When", "Who", "What", "Consent"], list.map(v => [when(v.at), v.who, v.what,
+      v.consentId ? h("a", { href: `#/people/${v.consentId}` }, short(v.consentId)) : ""]))) : muted("Nothing yet."));
 }
 function lawful(openings) {
   const id = h("input", {}), order = h("input", {}), reason = h("input", {});

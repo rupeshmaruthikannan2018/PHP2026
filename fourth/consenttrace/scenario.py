@@ -526,6 +526,7 @@ class Run:
             self._tell("ended", consent_id)
         self.desk.store.put("meta", "endedUntil", now)
         self.systems.tidy()
+        self.desk.forget_visits()
         if self.desk.store.all("renewal"):
             self.finish_renewals()
             done.append("renewals")

@@ -49,6 +49,12 @@ jobs:
           call start.bat backup --out all.backup || exit /b 1
           call start.bat restore all.backup --data restored || exit /b 1
           call start.bat export --project my-project --data restored --out own-evidence || exit /b 1
+          set CONSENTTRACE_LOCK=only-for-this-test
+          call start.bat export --project my-project --data restored --out own-evidence || exit /b 1
+          findstr /m wrap restored\*.db /s && exit /b 1
+          set CONSENTTRACE_LOCK=the-wrong-one
+          call start.bat export --project my-project --data restored --out own-evidence && exit /b 1
+          exit /b 0
       - name: Dashboard in Microsoft Edge
         if: runner.os == 'Windows'
         env:

@@ -188,8 +188,8 @@ And these are limits of this version:
 - Names in notes can be missed. That is why notes are discarded and never reach training.
 - Each full rebuild spends privacy budget. About seven fit. Rebuild monthly rather than after each
   withdrawal. The affected parts stay paused until then.
-- On Windows, key files are protected only by your user account. Turn on BitLocker.
-- No outside security review has been done.
+- Stored data is readable by anyone who can read your files, unless you [lock it](SECURITY.md) with `--lock`.
+- We did our own [security review](SECURITY.md). No outside review has been done.
 
 ## Running a party on another computer
 
@@ -202,6 +202,7 @@ required. This has been tested between programs on one computer, not across a re
 - [docs/RELATED_WORK.md](docs/RELATED_WORK.md): the rules, the existing projects, and the gap
 - [docs/OWN_DATA.md](docs/OWN_DATA.md): use your own files
 - [docs/CONNECT.md](docs/CONNECT.md): connect other software
+- [SECURITY.md](SECURITY.md): locking the data, our own security review, and what is still open
 - [docs/RESULTS.md](docs/RESULTS.md): measurements and how to repeat them
 
 ## Tests

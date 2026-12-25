@@ -114,14 +114,20 @@ Other things we read:
   step, inside one organisation. It does not cover consent.
 - [ERC-8356](https://eips.ethereum.org/EIPS/eip-8356) drafts revocable grants that include training.
   Use is self-reported.
+- [VERIDP](https://eprint.iacr.org/2026/542) (PETS 2026, abstract read) proves with zero-knowledge proofs that
+  each training step clipped and added noise correctly. That is stronger than our auditor in one way:
+  nobody has to see the records. The abstract does not mention consent or withdrawal.
 - ["Can AI be Consentful?"](https://arxiv.org/pdf/2507.01051) says consent to AI fades with time and
   should be adjustable. That supports renewal and use limits.
 
 **Patents.** Dell's [US 12,688,454](https://patentsgazette.uspto.gov/week29/OG/html/1548-3/US12688454-20260721.html)
 covers removing one person from a device-tuning model by keeping a second model trained without them.
 We saw a summary of its first claim. It looks different from what we do, but we are not patent
-lawyers. We could not read US 12,613,942 ("Manage training data in AI"). **Ask a patent attorney
-before selling this.**
+lawyers. Ava Labs' [US 12,613,942](https://patents.google.com/patent/US12613942B2/en) covers training on a
+blockchain: owners approve through a smart contract and are paid, and secure hardware certifies the
+training. We use no blockchain, payment or secure hardware, and its claims as summarised to us say nothing about
+withdrawal. Another patent, US 12,339,995 ("Consent data pipeline architecture and operation"), did not
+open. **Ask a patent attorney before selling this.**
 
 We also saw only the titles of several older US patents on consent management in general, such as
 11,928,241 and 12,353,596.
@@ -130,7 +136,7 @@ We also saw only the titles of several older US patents on consent management in
 [consent-managed-ai](https://github.com/likithkumarkillamsetty/consent-managed-ai) is not compared,
 nor is a change to openmed named
 ["Record consent withdrawal across private rounds"](https://github.com/maziyarpanahi/openmed/pull/5863),
-whose title is close to our subject. A paper named [VERIDP](https://eprint.iacr.org/2026/542.pdf) and an
+whose title is close to our subject. An
 [article on blockchain patient consent](https://pmc.ncbi.nlm.nih.gov/articles/PMC13378124/) also did
 not open. Check these before claiming to be first at anything.
 

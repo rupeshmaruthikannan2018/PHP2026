@@ -48,7 +48,13 @@ ROLES = {
         "desk": {"sign_terms"},
     },
 }
-ERRORS = {e.__name__: e for e in (ConsentError, ProviderError, ValueError, KeyError)}
+
+
+class Stale(Exception):
+    pass
+
+
+ERRORS = {**{e.__name__: e for e in (ConsentError, ProviderError, ValueError, KeyError)}, "Stale": Offline}
 WINDOW = 60  # seconds a signed request stays valid
 MAX_BODY = 256 * 1024 * 1024
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -100,7 +106,8 @@ class Remote:
                 if self._tls else http.client.HTTPConnection(host, port, timeout=timeout))
         try:
             link.request("POST", "/", body, {
-                "X-Caller": signer.public, "X-Signature": signer.sign_detached(sha(body))})
+                "X-Caller": signer.public, "X-Digest": sha(body),
+                "X-Signature": signer.sign_detached(sha(body))})
             reply = link.getresponse()
             data, sig = reply.read(), reply.headers.get("X-Signature", "")
         except (OSError, http.client.HTTPException) as error:
@@ -120,25 +127,25 @@ def make_party_server(kind, party, peers, host="127.0.0.1", port=0, cert=None, k
     """`peers` maps a role to the public key allowed to act in it."""
     if host not in LOOPBACK and not cert:
         raise ValueError("a certificate is needed to listen beyond this computer")
-    lock, seen = threading.Lock(), {}
+    lock, seen, started = threading.Lock(), {}, time.time()
 
     def allowed(caller, method):
         return any(peers.get(role) == caller and method in methods
                    for role, methods in ROLES[kind].items())
 
-    def handle(body, caller, sig):
-        if not verify_detached(caller, sha(body), sig):
-            raise PermissionError("bad signature")
+    def handle(body, caller):
         call, now = json.loads(body), time.time()
         with lock:
             for old in [n for n, at in seen.items() if now - at > 2 * WINDOW]:
                 del seen[old]
+            if not allowed(caller, call["method"]):
+                raise PermissionError("this caller may not do that")
             if (call["to"] != party.public or abs(now - call["at"]) > WINDOW
                     or call["nonce"] in seen):
                 raise PermissionError("not a fresh request for this party")
+            if call["at"] < started:  # we may have done it already, before we were restarted
+                raise Stale("the request is older than this program. Please send it again")
             seen[call["nonce"]] = now
-            if not allowed(caller, call["method"]):
-                raise PermissionError("this caller may not do that")
             return getattr(party, call["method"])(*_unpack(call["args"]))
 
     class Handler(BaseHTTPRequestHandler):
@@ -154,10 +161,17 @@ def make_party_server(kind, party, peers, host="127.0.0.1", port=0, cert=None, k
             if not 0 < size <= MAX_BODY:
                 self.close_connection = True
                 return self.send_error(413)
+            caller, digest = self.headers.get("X-Caller", ""), self.headers.get("X-Digest", "")
+            # Known callers sign the digest, so a stranger cannot make us read a large body.
+            known = caller in peers.values() and verify_detached(caller, digest, self.headers.get("X-Signature", ""))
+            if not known and size > 1_000_000:
+                self.close_connection = True
+                return self.send_error(413)
             body = self.rfile.read(size)
             try:
-                out = {"result": _pack(handle(body, self.headers.get("X-Caller", ""),
-                                              self.headers.get("X-Signature", "")))}
+                if not known or sha(body) != digest:
+                    raise PermissionError("this caller may not do that")
+                out = {"result": _pack(handle(body, caller))}
             except Exception as error:  # the caller must hear about any failure
                 out = {"error": str(error), "type": type(error).__name__}
             data = canonical(out)

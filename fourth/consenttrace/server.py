@@ -1,7 +1,10 @@
 """Local dashboard. Binds to this computer only and needs the token printed at start."""
 
+import base64
+import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -27,9 +30,25 @@ from .words import WORDS
 
 TIDY_SECONDS = 60
 PAGE = Path(__file__).parent / "static" / "index.html"
-CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-       "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
-       "frame-ancestors 'none'")
+
+# What goes into the access log, in the words the dashboard shows.
+LOGGED = {
+    "/api/person": "opened the record", "/api/standard": "downloaded the consent",
+    "/api/batch": "opened a training step", "/api/export": "downloaded the evidence",
+    "/api/try": "tried a withdrawal", "/api/rebuild": "rebuilt the model", "/api/link": "made a personal link",
+    "/api/system": "connected a system", "/api/system-remove": "removed a system",
+    "/api/lawful": "opened a sealed copy", "/api/enrol": "added a person", "/api/renew": "changed the consent",
+    "/api/removal": "asked for proof of removal", "/api/request": "sent a request",
+    "/api/answer": "answered a request", "/api/breach": "recorded a breach",
+    "/api/breach-facts": "completed a breach report", "/api/duty": "marked a notice as sent"}
+
+
+def policy(page):
+    """Only the script that is part of our page may run, so injected text never can."""
+    script = re.search(rb"<script>(.*?)</script>", page.replace(b"\r\n", b"\n"), re.DOTALL)[1]
+    allowed = base64.b64encode(hashlib.sha256(script).digest()).decode()
+    return ("default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; "
+            f"script-src 'sha256-{allowed}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 class NotFound(Exception):
@@ -202,7 +221,8 @@ class Dashboard:
     def duties(self, name):
         run = self.runs[name]
         return {"requests": run.desk.requests(), "breaches": run.desk.breaches(),
-                "openings": run.custodian.openings(), "systems": run.systems.listing()}
+                "openings": run.custodian.openings(), "systems": run.systems.listing(),
+                "visits": run.desk.visits()[:50]}
 
     # --- One person's own page
 
@@ -356,14 +376,15 @@ def make_handler(dash, token, port, public=None):
         def log_message(self, *args):
             pass
 
-        def reply(self, status, body, kind="application/json"):
+        def reply(self, status, body, kind="application/json", csp="default-src 'none'"):
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             for key, value in {
                     "Content-Type": kind, "Content-Length": str(len(body)),
                     "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                    "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP}.items():
+                    "Referrer-Policy": "no-referrer", "Content-Security-Policy": csp,
+                    **({"Strict-Transport-Security": "max-age=31536000"} if public else {})}.items():
                 self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
@@ -374,7 +395,8 @@ def make_handler(dash, token, port, public=None):
                 return self.reply(403, {"error": "wrong host"})
             url = urlsplit(self.path)
             if url.path == "/" and not post:
-                return self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                page = PAGE.read_bytes()
+                return self.reply(200, page, "text/html; charset=utf-8", policy(page))
             given, mine = self.headers.get("X-Token", ""), None
             if not secrets.compare_digest(given.encode(), token.encode()):
                 with dash.lock:
@@ -404,6 +426,9 @@ def make_handler(dash, token, port, public=None):
                     return self.reply(404, {"error": "no such page"})
                 with dash.lock:
                     out = action()
+                    if url.path in LOGGED:
+                        who = "The operator" if not mine else "The person" if given.startswith("me-") else "A system"
+                        dash.runs[name].desk.note_visit(who, LOGGED[url.path], self.about_whom(name, url.path, q))
                 if post:
                     dash.wake.set()
                 self.reply(200, out, "application/octet-stream" if isinstance(out, bytes)
@@ -417,6 +442,14 @@ def make_handler(dash, token, port, public=None):
                 self.reply(503, {"error": str(error)})
             except (KeyError, ValueError, TypeError, AttributeError, StopIteration):
                 self.reply(400, {"error": "that request does not make sense"})
+
+        @staticmethod
+        def about_whom(name, path, q):
+            """The consent a call was about, if it was about one."""
+            if path == "/api/answer":
+                return next((r["consentId"] for r in dash.runs[name].desk.requests() if r["id"] == q["id"]), None)
+            return q["id"] if path in ("/api/person", "/api/standard", "/api/link", "/api/lawful", "/api/renew",
+                                       "/api/removal", "/api/request") else None
 
         def do_GET(self):
             self.handle_call(False)

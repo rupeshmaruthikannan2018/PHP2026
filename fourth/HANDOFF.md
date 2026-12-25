@@ -36,15 +36,16 @@ when the usual one is busy, repeated people refused, adding people later, traini
 locked backups (`backup.py`), a public https address, signed
 statements in each person's receipt, and stricter checks of the log's end and the synthetic totals. After a second round: writes that belong
 together are saved as one and finished after a sudden stop (`Store.together`, `Run.recover`,
-`tests/test_stops.py`), and the page keeps the keyboard focus.
+`tests/test_stops.py`), and the page keeps the keyboard focus. Then our own security review (`SECURITY.md`,
+`tests/test_security.py`): password lock (`--lock`), access log, stricter calls between parties.
 
 ## Left
 
 - The owner's review and merge of the pull request.
 - A run on the owner's own Windows laptop.
 - A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3).
-- Reading what could not be opened: GitHub `consent-managed-ai` and openmed pull request 5863, the
-  VERIDP paper, and US patent 12,613,942. Make no "first" claim before that.
+- Reading what could not be opened: GitHub `consent-managed-ai`, openmed pull request 5863 and US
+  patent 12,339,995. An outside security review. Make no "first" claim before that.
 - Optional: sending reminders by SMS or email, and secure hardware for providers.
 
 No API key or password is needed or stored.

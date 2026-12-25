@@ -45,7 +45,7 @@ def rows(run):
         ["DPDP Act s.8(3), s.12", "Accurate data, corrected on request",
          MET, "People can correct their values. New training uses the corrected record."],
         ["DPDP Act s.8(5), Rules r.6", "Encryption, access control, logs, backups, one year of logs",
-         PART, "Each record has its own key, each role has its own access list, and logs are signed and chained. Backups, disk encryption and key storage in hardware are yours."],
+         PART, "Each record has its own key, each role has its own access list, and training logs are signed and chained. Every opening or change of a record is logged for a year. Started with --lock, all stored data is encrypted under your password. Regular backups and key storage in hardware are yours."],
         ["DPDP Act s.8(6), Rules r.7", "Tell each affected person and the Board about a breach, with a full report in 72 hours",
          PART, f"{len(breaches)} recorded. The affected people are found, every notice is drafted and each deadline is tracked. People can read theirs on their own page. Sending the others is yours."],
         ["DPDP Act s.8(7), Rules r.8(3)", "Erase after withdrawal, but keep data and logs for one year for lawful demands",

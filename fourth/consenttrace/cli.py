@@ -14,7 +14,7 @@ from .coordinator import Offline, TrainingError
 from .demo_data import SCENARIOS
 from .remote import run_party
 from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run
-from .store import InUse
+from .store import PASSWORD, SHORTEST, InUse, Locked, Store
 
 
 def build(folder, name, limit=None, separate=False, network=False):
@@ -105,6 +105,26 @@ def write_example(args, parser):
     return 0
 
 
+def unlock(args, names):
+    """Ask for the password if the data is locked, or is to be locked from now on."""
+    if os.environ.get(PASSWORD):
+        return
+    found = [Path(args.data) / n / "consumer.db" for n in names]
+    locked = False
+    for path in [p for p in found if p.is_file()]:
+        try:
+            Store(path, "").close()
+        except Locked:
+            locked = True
+    if locked:
+        os.environ[PASSWORD] = getpass.getpass("Password for this data: ")
+    elif args.lock:
+        given = getpass.getpass(f"Choose a password, at least {SHORTEST} characters: ")
+        if getpass.getpass("Again: ") != given:
+            raise Locked("the two passwords differ")
+        os.environ[PASSWORD] = given
+
+
 def keep_safe(args):
     def password(again=False):
         given = os.environ.get("CONSENTTRACE_PASSWORD") or getpass.getpass("Password for the backup: ")
@@ -144,6 +164,7 @@ def main(argv=None):
     parser.add_argument("--one-process", action="store_true",
                         help="run every party inside one program")
     parser.add_argument("--open", action="store_true", help="open the dashboard in a browser")
+    parser.add_argument("--lock", action="store_true", help="encrypt all stored data with a password")
     parser.add_argument("--port", type=int, default=8740)
     parser.add_argument("--provider", help="for add: whose file it is")
     parser.add_argument("--public", help="for serve: the https address that other people use")
@@ -162,7 +183,11 @@ def main(argv=None):
     if args.command == "party":
         if not (args.kind and args.name and args.store and args.peers):
             parser.error("party needs --kind, --name, --store and --peers")
-        return run_party(args)
+        try:
+            return run_party(args)
+        except Locked as error:
+            print(f"Stopped: {error}", file=sys.stderr)
+            return 2
 
     if args.project and args.command == "demo":
         parser.error("demo withdraws somebody's consent, so it does not run on your own data")
@@ -181,6 +206,7 @@ def main(argv=None):
         languages.load_all()
         own = args.project and project.load(args.project)
         names = [own] if own else list(SCENARIOS) if args.command == "serve" else [args.scenario]
+        unlock(args, names)
         for name in names:
             runs[name] = build(args.data, name, args.limit, not args.one_process, args.network)
         run = runs[names[0]]
@@ -197,7 +223,7 @@ def main(argv=None):
             return demo(run, Path(args.out or "evidence"))
         print(f"wrote the evidence to {export(run, args.out or 'evidence')}")
         return 0
-    except (project.ProjectError, languages.LanguageError, NotPossible, InUse, backup.BackupError,
+    except (project.ProjectError, languages.LanguageError, NotPossible, InUse, Locked, backup.BackupError,
             FileExistsError, FileNotFoundError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 2
