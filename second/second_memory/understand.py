@@ -28,7 +28,7 @@ MAX_PARTS = 80
 _QUESTIONS = {"steers": ("steers", ("informs",)), "forget": ("forget", ("tells", "informs", "asks")),
               "lasting": ("lasting", ("passing",)), "whole": ("whole", ("single",)),
               "introduces": ("introduces", ("feels",)), "figures": ("figures", ("counts",)),
-              "settles": ("settles", ("shifts",))}
+              "settles": ("settles", ("shifts",)), "trades": ("trades", ("traits",))}
 
 
 class Embedder(Protocol):
@@ -144,16 +144,20 @@ class Understanding:
         """One learned judgement over all areas at once, with ordinary talk as the area "none of these"."""
         if self._area_fit is None:
             np = self.np
-            groups = [*areas().values(), [*examples()["passing"], *examples()["tells"]]]
+            ordinary = [t for name in ("passing", "tells", "informs", "asks") for t in examples()[name]]
+            ordinary += examples()["introduces"] + examples()["traits"]
+            groups = [*(g + examples()["trades"] if name == "work" else g for name, g in areas().items()), ordinary]
             x = np.concatenate([self.vectors(g) for g in groups]).astype(np.float64)
             y = np.concatenate([np.full(len(g), n) for n, g in enumerate(groups)])
             weight = (1 / np.bincount(y))[y] / len(groups)
-            w, b = np.zeros((x.shape[1], len(groups))), np.zeros(len(groups))
-            for _ in range(500):
-                error = (self._shares(x @ w + b) - np.eye(len(groups))[y]) * weight[:, None]
-                w -= 4.0 * (x.T @ error + 0.002 * w)
-                b -= error.sum(0)
-            self._area_fit = (w, b)
+            middle = x.mean(0)
+            x = np.column_stack([x - middle, np.ones(len(x))])
+            w = before = np.zeros((x.shape[1], len(groups)))
+            for n in range(200):  # going on a little in the last direction saves most of the steps
+                ahead = w + n / (n + 3) * (w - before)
+                error = (self._shares(x @ ahead) - np.eye(len(groups))[y]) * weight[:, None]
+                w, before = ahead - 4.0 * (x.T @ error + 0.0005 * ahead), w
+            self._area_fit = (w, middle)
         return self._area_fit
 
     def _shares(self, scores: Any) -> Any:
@@ -162,9 +166,15 @@ class Understanding:
 
     def in_area(self, area: str, seen: Any) -> list[float]:
         """How surely each text, given as its vector, belongs to one of the areas, from 0 to 1."""
-        w, b = self._areas_fit()
+        return [share for share, _ in self.area_of(area, seen)]
+
+    def area_of(self, area: str, seen: Any) -> list[tuple[float, bool]]:
+        """The same, and whether no other area fits better."""
+        w, middle = self._areas_fit()
+        x = seen.astype(self.np.float64) - middle
         column = list(areas()).index(area)
-        return [float(v) for v in self._shares(seen.astype(self.np.float64) @ w + b)[:, column]]
+        shares = self._shares(x @ w[:-1] + w[-1])
+        return [(float(row[column]), bool(row[column] >= row[:-1].max())) for row in shares]
 
     def answers_to(self, request: str, said: Any) -> list[float]:
         """How close each text comes to what a forget request names, in any language.

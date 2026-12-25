@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from . import text as tx
 from .extract import Fact, attribute_name, check_proposal, extract
 from .ledger import Event, Ledger, canonical, load_key
+from .locked import OPERATIONAL, connect
 from .screen import Flag, screen
 from .timeparse import find_range, iso, to_epoch
 from .trust import Origin, Policy
@@ -181,7 +182,7 @@ class Memory:
 
     def __init__(self, path: str | Path = ":memory:", *, key: bytes | None = None, key_file: str | Path | None = None,
                  policy: Policy | None = None, embedder: Embedder | None = None,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time, password: str | None = None) -> None:
         self.path = str(path)
         self.policy = policy or Policy()
         self.embedder = embedder
@@ -203,7 +204,7 @@ class Memory:
         self._clear: float = getattr(embedder, "clear", {}).get("answers", 0.5)
         self._depth = 0
         self._emitted = 0  # events written so far by the change that is under way
-        self.db = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
+        self.db: sqlite3.Connection = connect(self.path, password)  # with a password the file is encrypted
         self.db.execute("PRAGMA secure_delete=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
@@ -211,7 +212,7 @@ class Memory:
         try:
             self.db.execute("INSERT INTO fts(fts, rank) VALUES('secure-delete', 1)")
             self._search_erases = True
-        except sqlite3.OperationalError:  # before SQLite 3.42 the search index keeps deleted words until it is rewritten
+        except OPERATIONAL:  # before SQLite 3.42 the search index keeps deleted words until it is rewritten
             self._search_erases = False
         self.ledger = Ledger(self.db, key)
         if embedder:  # vectors of another model mean nothing to this one; index_missing makes new ones
@@ -790,7 +791,7 @@ class Memory:
         moment = self.clock() if now is None else to_epoch(now)
         point = None if as_of is None else to_epoch(as_of)
         with self._view():
-            ranked, routes, bad, similarity = self._search(space, query, k, moment, point, tuple(kinds or ()))
+            ranked, routes, bad, similarity, ahead = self._search(space, query, k, moment, point, tuple(kinds or ()))
             hits, withheld, conflicts = self._filter(space, query, ranked, k, purpose, point)
         if token_budget is not None:
             hits = self._pack(hits, token_budget)
@@ -801,11 +802,13 @@ class Memory:
         wanted = tx.content_tokens(query)
         found: set[str] = set()
         asked = {tx.relative(w) for w in tx.words(query) if tx.is_relative(w)}
+        related = False
         about = not asked  # "what is my mother's name" is not answered by the name of a sister
         for item, _, _ in hits:
             said = f"{item.text} {item.speaker} {item.entity} {item.attribute}"
             found |= tx.content_tokens(said)
-            about = about or bool(asked & {tx.relative(w) for w in tx.words(said)}) and item is hits[0][0]
+            if item is hits[0][0] and asked & {tx.relative(w) for w in tx.words(said)}:
+                about = related = True
         # "Passport number" is not answered by a phone number.
         which = _WHICH_NUMBER.search(tx.normalise(query).lower())
         if which and tx.stem(which[1]) not in found | tx.STOP and similarity < 0.6:
@@ -814,17 +817,20 @@ class Memory:
         # counts: "living in chaos" is not a home.
         plain = tx.normalise(query).lower()
         if about and self.mind and wanted and _OWNER.search(plain) and not _OF_ANOTHER.search(plain) and similarity < 0.6 and any(
-                wanted <= hint | {tx.stem(name)} for name, hint in SLOT_WORDS.items()):
+                wanted <= SLOT_WORDS[name] | {tx.stem(name)} for name in ("name", "age", "home", "employer")):
             about = False
+        if asked and wanted & (SLOT_WORDS["name"] | {tx.stem("name")}) and similarity < 0.6:
+            about = related = False  # a note about the husband that does not give his name; a known name is found by its slot
         coverage = len(wanted & found) / len(wanted) if wanted else (1.0 if hits else 0.0)
-        strong = any("slot" in routes[i.id] for i, _, _ in hits) or about and similarity >= self._clear
+        strong = any("slot" in routes[i.id] for i, _, _ in hits) or about and (
+            similarity >= self._clear - _RELATED * related or similarity + ahead >= self._clear + _STANDS_OUT)
         return Recall(query, [Hit(i, s, labels, sorted(routes[i.id])) for i, s, labels in hits], withheld, conflicts,
                       # Half the words is a weak sign: "my dog's name" shares one of two with "my sister's name".
                       bool(hits) and (strong or about and coverage > 0.5 or self.mind is None and coverage == 0.5),
                       coverage, (time.perf_counter() - start) * 1000, bad)
 
     def _search(self, space: str, query: str, k: int, now: float, as_of: float | None,
-                kinds: tuple[str, ...]) -> tuple[list[tuple[Item, float]], dict[str, set[str]], int, float]:
+                kinds: tuple[str, ...]) -> tuple[list[tuple[Item, float]], dict[str, set[str]], int, float, float]:
         depth = max(60, 6 * k)
         args: list[Any]
         if as_of is None:
@@ -838,10 +844,12 @@ class Memory:
             args += kinds
         terms = [w for w in tx.words(query) if w not in tx.STOP] or tx.words(query)
         lists: dict[str, list[str]] = {}
-        similarity = 0.0
+        similarity = ahead = 0.0
         if terms:
             # Quoting each term keeps FTS5 query syntax typed by a user or attacker harmless.
             match = " OR ".join('"' + t.replace('"', '""') + '"' for t in tx.with_forms(terms[:64]))
+            # "Where does my brother live" also looks for "தம்பி", with any ending.
+            match += "".join(f' OR "{w}"' + ("" if w.isascii() else "*") for t in terms[:64] for w in tx.same_relatives(t))
             lists["words"] = [r[0] for r in self.db.execute(
                 f"SELECT i.id FROM fts CROSS JOIN items i ON i.seq=fts.rowid WHERE fts MATCH ? AND {alive} "
                 "ORDER BY bm25(fts), i.seq DESC LIMIT ?", [match, *args, depth])]
@@ -868,7 +876,7 @@ class Memory:
                 "ORDER BY i.trust DESC, i.seq DESC LIMIT ?", [*args, *asked_slots[:50], k])] if asked_slots else []
             lists["slot"] = slots
         if self.embedder and query.strip():
-            lists["meaning"], similarity = self._similar(space, query, alive, args, depth)
+            lists["meaning"], similarity, ahead = self._similar(space, query, alive, args, depth)
         span = find_range(query, now)
         if span:
             pool = dict.fromkeys([*lists.get("words", []), *lists.get("meaning", [])])
@@ -886,7 +894,7 @@ class Memory:
                 routes.setdefault(item_id, set()).add(name)
         ids = [i for i, _ in sorted(scores.items(), key=lambda pair: -pair[1])[:depth]]
         if not ids:
-            return [], routes, 0, similarity
+            return [], routes, 0, similarity, ahead
         items, bad = self._load(f"i.id IN ({','.join('?' * len(ids))})", ids)
         usage = {r[0]: (r[1], r[2]) for r in self.db.execute(
             f"SELECT id, uses, last FROM usage WHERE id IN ({','.join('?' * len(ids))})", ids)}
@@ -902,7 +910,7 @@ class Memory:
                 score *= 0.8  # the question names someone else
             ranked.append((item, score))
         ranked.sort(key=lambda pair: (-pair[1], pair[0].id))
-        return ranked, routes, bad, similarity
+        return ranked, routes, bad, similarity, ahead
 
     def sentence_vectors(self, space: str, sentences: list[tuple[str, str]]) -> list[bytes]:
         """A vector for each (memory id, sentence). A memory of one sentence already has it stored."""
@@ -914,7 +922,9 @@ class Memory:
         made = dict(zip(new, self.mind.embedder.embed(new) if new else [], strict=True))
         return [stored.get((n, s)) or made[s] for n, s in sentences]
 
-    def _similar(self, space: str, query: str, alive: str, args: list[Any], depth: int) -> tuple[list[str], float]:
+    def _similar(self, space: str, query: str, alive: str, args: list[Any], depth: int
+                 ) -> tuple[list[str], float, float]:
+        """The closest memories, how close the best is, and how far it is ahead of the next one that says something else."""
         import numpy as np
 
         assert self.embedder is not None
@@ -928,18 +938,24 @@ class Memory:
             self._matrix[space] = cached
         _, ids, matrix = cached
         if matrix is None:
-            return [], 0.0
-        scores = matrix @ np.frombuffer(self.embedder.embed([query])[0], dtype=np.float32)
+            return [], 0.0, 0.0
+        wanted = self.embedder.embed([query])[0]
+        if turn := getattr(self.embedder, "ask", None):  # some models can turn a question towards its answer
+            wanted = turn(wanted)
+        scores = matrix @ np.frombuffer(wanted, dtype=np.float32)
         allowed = {r[0] for r in self.db.execute(f"SELECT i.id FROM items i WHERE {alive}", args)}
         out: list[str] = []
-        best = 0.0
+        best, ahead, first = 0.0, 0.0, None
         for index in np.argsort(-scores):
             if ids[index] in allowed:
-                best = best if out else float(scores[index])
+                if first is None:
+                    best, first = float(scores[index]), matrix[index]
+                elif not ahead and float(matrix[index] @ first) < _SAME_THING:
+                    ahead = best - float(scores[index])
                 out.append(ids[index])
                 if len(out) == depth:
                     break
-        return out, best
+        return out, best, ahead
 
     def _filter(self, space: str, query: str, ranked: list[tuple[Item, float]], k: int, purpose: str,
                 as_of: float | None) -> tuple[list[tuple[Item, float, list[str]]], list[Withheld], list[str]]:
@@ -1414,6 +1430,9 @@ class Memory:
 _OWNER = re.compile(r"\b(?:i|i'm|im|me|my|mine|we|our|us|user|owner|நான்|என்|எனது|मैं|मेरा|मेरी|मेरे|naan|mera|meri)(?!\w)")
 _OF_ANOTHER = re.compile(r"\b(?:my|our) [a-z]+(?:'s|s'|(?<!s)s) [a-z]")  # "my sister's name", also typed as "my sisters name"
 _WHICH_NUMBER = re.compile(r"(\S{3,}) (?:number|no|num|code|pin|password|id|எண்|நம்பர்|नंबर|नम्बर)(?!\w)")
+# Across languages the right note is rarely very close, but it stands out from the others. Chosen on the tester rounds up to 9.
+_RELATED = 0.12  # the same relative is named, so a weaker likeness is enough
+_STANDS_OUT, _SAME_THING = 0.06, 0.8
 SLOT_WORDS = {
     "age": {tx.stem("old")},
     "name": {"பெயர்", "नाम", "naam", "peru"},
@@ -1421,7 +1440,8 @@ SLOT_WORDS = {
     "home": {tx.stem(w) for w in ("live", "lives", "living", "reside", "city", "home", "based")} |
             {"வசிக்கிறேன்", "இருக்கிறேன்", "ஊர்", "வீடு", "रहता", "रहती", "घर", "irukken", "iruken", "rehta", "rehti", "ghar"},
     "employer": {tx.stem(w) for w in ("work", "works", "working", "employer", "company", "employed")},
-    "job": {tx.stem(w) for w in ("job", "profession", "occupation", "work")},
+    "job": {tx.stem(w) for w in ("job", "profession", "occupation", "work", "trade", "living")} |
+           {"வேலை", "தொழில்", "velai", "velaiya", "काम", "kaam", "naukri", "नौकरी"},
     "allergy": {tx.stem(w) for w in ("allergic", "allergy", "allergies")},
     "diet": {tx.stem(w) for w in ("diet", "eat", "food")},
     "phone": {tx.stem(w) for w in ("phone", "number", "mobile")} | {"தொலைபேசி", "கைபேசி", "फ़ोन", "फोन"},

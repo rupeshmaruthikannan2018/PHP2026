@@ -431,7 +431,19 @@ async function plan(request, box, field, otherwise) {
   }
   if (p.maybe.length) {
     box.append(el("h2", p.matches.length ? "Maybe these too" : "Did you mean one of these?"), el("p", "I am not sure about these. Tick what should go."));
-    ticks.push(...p.maybe.map((m) => line(m, false)));
+    const unsure = p.maybe.map((m) => line(m, false));
+    ticks.push(...unsure);
+    // The likeliest come first, so a long list opens step by step.
+    let shown = 0;
+    const more = action("", "plain", () => step(50));
+    const step = (by) => {
+      shown += by;
+      unsure.forEach(([tick], n) => { tick.parentElement.hidden = n >= shown; });
+      more.hidden = shown >= unsure.length;
+      more.textContent = `Show ${Math.min(50, unsure.length - shown)} more of ${unsure.length}`;
+    };
+    step(10);
+    box.append(more);
   }
   box.append(action("Erase what is ticked", "danger solid", async () => {
     const sentences = {};

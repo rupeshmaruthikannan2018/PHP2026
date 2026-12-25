@@ -79,7 +79,7 @@ def run(job: tuple[str, int, str | None]) -> dict:
                     got.append(turn_of[item_id])
         found["Second Memory"] = got
         if embedder:
-            ids, _ = memory._similar("s", qa["question"], "i.space=? AND i.kind='episode'", ["s"], 20)
+            ids, *_ = memory._similar("s", qa["question"], "i.space=? AND i.kind='episode'", ["s"], 20)
             found["model alone"] = [turn_of[i] for i in ids]
         rows.append({"category": NAMES[qa["category"]], "conv": index,
                      "hits": {name: {k: len(gold & set(ids[:k])) / len(gold) for k in KS} for name, ids in found.items()}})

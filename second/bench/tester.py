@@ -59,6 +59,8 @@ def main() -> None:
                     first = r.hits[0].item.text if r.hits else ""
                     score("right note first" if answer else "says when nothing fits",
                           answer in first and r.answerable if answer else not r.answerable, question, answer, first, r.answerable)
+                    if answer:  # the page shows three notes at once, also under "nothing fits well"
+                        score("right note among the first three", any(answer in h.item.text for h in r.hits[:3]), question)
                 for request, notes in person["forget"].items():
                     score("taken for a forget request", forget_intent(m, request) != "no", request)
                     found = plan(m, "a", request)

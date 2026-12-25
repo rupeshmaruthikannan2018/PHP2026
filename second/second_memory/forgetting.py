@@ -201,13 +201,18 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
     if memory.mind and group:
         out.scope = f"about {group}"
         said = _statements(pool)
-        sure = memory.mind.in_area(group, _seen(memory, space, said)) if said else []
+        found = memory.mind.area_of(group, _seen(memory, space, said)) if said else []
+        sure = [p for p, _ in found]
         # The word list of a common area finds what the small model misses, and the model finds what no list names.
         known = re.compile(rf"\b(?:{_GROUPS[group]})\b", re.I)
-        near = [x for x, p in zip(said, sure, strict=True) if p >= _SURE or known.search(x[1])]
+        # A short note is about one thing, so it is ticked only when no other area fits better. A chat sentence can be about two.
+        near = [x for x, (p, best) in zip(said, found, strict=True)
+                if known.search(x[1]) or p >= _SURE and (best or x[0].kind != "note")]
         near += _echoes(near, pool, known)
-        order = sorted((n for n, p in enumerate(sure) if _UNSURE <= p < _SURE), key=lambda n: -sure[n])
-        maybe = [said[n] for n in order]
+        order = sorted((n for n, p in enumerate(sure) if p >= _UNSURE), key=lambda n: -sure[n])
+        ticked = {(i.id, s) for i, s in near}
+        maybe = [said[n] for n in order if (said[n][0].id, said[n][1]) not in ticked]
+        maybe += _repeats(near, pool, {(i.id, s) for i, s in [*near, *maybe]})
     elif memory.mind and topic and not foreign:
         out.scope = f"about {topic}"
         word = content_tokens(topic)
@@ -239,13 +244,15 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             maybe = clear + less
     out.matches = [Match(i.id, s, out.scope, i.text) for i, s in near]
     taken = {(i.id, s) for i, s in near}
-    out.maybe = [Match(i.id, s, "may be about it too", i.text) for i, s in maybe if (i.id, s) not in taken][:MAX_MAYBE]
+    out.maybe = [Match(i.id, s, "may be about it too", i.text) for i, s in maybe if (i.id, s) not in taken]
+    out.maybe = out.maybe[: MAX_MAYBE_KIND if group else MAX_MAYBE]
     return out
 
 
 MAX_MAYBE = 40
+MAX_MAYBE_KIND = 300  # a whole kind can hide in many half-sentences; the likeliest come first
 _FILLING = frozenset(stem(w) for w in "ive id youve youd saved every each left".split())  # says nothing beside a month
-_SURE, _UNSURE = 0.1, 0.04  # shares from ``in_area``, chosen on the even BEMULA dialogues
+_SURE, _UNSURE = 0.07, 0.01  # shares from ``in_area``, chosen on the even BEMULA dialogues
 _ENGLISH = re.compile(r"\b(?:the|my|that|about|i|i'm|you|your|please|and|of|to|have|it|what|any|all|forget|erase|delete)\b")
 _OTHER_SCRIPT = re.compile(r"[^\W\d_a-zA-Z\u00c0-\u024f]")
 
@@ -359,7 +366,7 @@ def _any_topic(request: str) -> str | None:
 def _statements(pool: list[tuple[Item, str]]) -> list[tuple[Item, str]]:
     """What the owner said about themselves, not every sentence that contains a word."""
     return [(i, s) for i, s in pool if i.origin == "user"
-            and (_OTHER_SCRIPT.search(s) or re.search(r"\b(?:I|my|we|our)\b|^\w{1,40} ?\w{0,40}'s ", s, re.I))
+            and (i.kind == "note" or _OTHER_SCRIPT.search(s) or re.search(r"\b(?:I|my|we|our)\b|^\w{1,40} ?\w{0,40}'s ", s, re.I))
             and (not s.rstrip().endswith("?") or _TOLD_FIRST.search(s))]
 
 
@@ -382,6 +389,24 @@ def _echoes(chosen: list[tuple[Item, str]], pool: list[tuple[Item, str]], patter
             if any(len(tokens & t) >= 2 for t in said):
                 out.append((item, sentence))
     return out
+
+
+def _repeats(chosen: list[tuple[Item, str]], pool: list[tuple[Item, str]], taken: set[tuple[str, str]]) -> list[tuple[Item, str]]:
+    """What others wrote with several of the same words, such as a letter the assistant drafted from what the owner said."""
+    said = [{t[:5] for t in content_tokens(s)} for _, s in chosen]
+    where: dict[str, list[int]] = {}
+    for n, tokens in enumerate(said):
+        for t in tokens:
+            where.setdefault(t, []).append(n)
+    found = []
+    for item, sentence in pool:
+        if item.origin == "user" or (item.id, sentence) in taken:
+            continue
+        shared = Counter(n for t in {t[:5] for t in content_tokens(sentence)} for n in where.get(t, ()))
+        most = max(shared.values(), default=0)
+        if most >= 3:
+            found.append((most, item, sentence))
+    return [(i, s) for _, i, s in sorted(found, key=lambda x: -x[0])]
 
 
 def _closest(pool: list[tuple[Item, str]], topics: list[set[str]], share: float,

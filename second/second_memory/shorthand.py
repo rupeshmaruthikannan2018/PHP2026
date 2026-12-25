@@ -14,11 +14,19 @@ from .text import negated
 Known = Mapping[tuple[str, str], str]  # (whose, what) and its current value
 Found = tuple[str, str, str, bool]  # whose, what, value, and whether it ended
 
-_FILLER = re.compile(r"^(?:(?:hi+|hey|hello|ok(?:ay)?|actually|btw|by the way|so|no|yes|yeah|oh|well|note|fyi)\b[,:! ]*)+", re.I)
+_FILLER = re.compile(r"^(?:(?:hi+|hey|hello|yo|vanakkam|namaste|வணக்கம்|नमस्ते|नमस्कार|"
+                     r"ok(?:ay)?|actually|btw|by the way|so|no|yes|yeah|oh|well|note|fyi)(?!\w)[,:! ]*)+", re.I)
 _SUBJECT = re.compile(r"^(?:now |just |finally |recently )?(?:joined|got a job|working (?:at|for)|living in|staying in|"
                       r"(?:moved|shifted|relocated) (?:to|from)|quit|left|resigned|sold|"
                       r"lost|returned|cancell?ed|broke up)\b", re.I)
-_CALLED = re.compile(r"^(?:(?:hi+|hey|hello)(?: there| all)?[,! ]+)?(?:i'?m|i am|this is) (?P<value>[^\W\d]{2,20})$", re.I)
+_CALLED = re.compile(r"^(?:(?:hi+|hey|hello|yo)(?: there| all)?[,! ]+)?(?:i'?m|i am|this is) (?P<value>[^\W\d]{2,20})$", re.I)
+# "I'm a welder", "naan oru carpenter": what somebody is. A judgement says if it is work.
+_IS_A = re.compile(r"^(?:(?:i'?m|i am) \w+(?:,| and) )?(?:i'?m (?:now )?an? (?P<en>[a-z][a-z -]{2,40}?)|"
+                   r"i am (?:now )?an? (?P<en2>[a-z][a-z -]{2,40}?)|"
+                   r"(?:naan|nan) oru (?P<ta>[a-z ]{3,30}?)|"
+                   r"main ek (?P<hi>[a-z ]{3,30}?) (?:hoon|hu+n?|ho)|நான் ஒரு (?P<tamil>.{3,40}?)|"
+                   r"मैं (?:एक )?(?P<hindi>.{3,40}?) (?:हूँ|हूं))"
+                   r"(?: (?:at|in|by|from|with|for|on) .*)?[.!।]?$", re.I)
 _AGE = re.compile(r"^(?:now )?(?:i'?m|i am|i turned|turned|i just turned|age(?: is)?:?) (?:now )?(?P<value>\d{1,3})"
                   r"(?: ?(?:years?|yrs?|y))?(?: old)?(?: now)?$", re.I)
 _LABEL = re.compile(r"^(?:(?:my|en|ennoda|mera) )?(?P<what>(?:[a-z]+ ){0,2}(?:no|num|number|id|code|pin|group|password))"
@@ -31,6 +39,7 @@ _NUMBER = re.compile(r"^(?:(?:my|en|ennoda|mera|meri) )?(?!i |we |he |she |it |t
                      r"(?P<value>[^\s\w]?\d[\d.,/]*(?:k|l|lakhs?| ?kg| ?cm)?)$", re.I)
 _TURN = (r"(?:changed|updated|switched|raised|hiked|increased|reduced|decreased|cut|dropped|extended|postponed|moved|shifted|set|"
          r"revised|rose|fell|(?:went|came|gone|come|brought|goes) (?:up|down))")
+_TURNED = re.compile(rf"\b{_TURN}\b", re.I)
 _CHANGE = re.compile(rf"^(?:i |we |they |he |she )?(?:have |has |just |'ve )*{_TURN} (?:my |the |our )?(?P<what>[\w -]{{2,40}}?) "
                      rf"(?:from .{{1,40}} )?to (?P<value>.{{1,60}})$", re.I)
 _CHANGED = re.compile(rf"^(?:my |the |our )?(?P<what>[\w -]{{2,40}}?) (?:has |have |got |was |been |is |just |now )*(?:{_TURN} "
@@ -108,18 +117,23 @@ def find(sentence: str, known: Known, name_of: Callable[[str], str],
     s = sentence.strip().rstrip(".! ")
     if _ASKED.search(s):
         return []
+    native = _FILLER.sub("", sentence.strip())
     for pattern in _RELATIVE:
-        if (m := pattern.match(sentence.strip())) and not negated(sentence):
+        if (m := pattern.match(native)) and not negated(sentence):
             return [(m["who"], "name", m["value"], False)]
     for pattern, what in _NATIVE:
-        if m := pattern.match(sentence.strip()):
+        if m := pattern.match(native):
             value = m["value"].strip()
+            if what == "employer" and value.endswith("ஆக"):  # "as a nurse", not "at"
+                return [("user", "job", value.removesuffix("ஆக").strip(), False)]
             if negated(sentence) or what == "home" and _NOT_A_PLACE.match(value):
                 return []
             return [("user", what, _place(value) if what in ("home", "employer") else value, False)]
     if m := _CALLED.match(s):
         named = judge("introduces", s) if judge else m["value"].istitle()
         return [("user", "name", m["value"], False)] if named and ("user", "name") not in known else []
+    if judge and (m := _IS_A.match(native)) and not negated(native) and judge("trades", native):
+        return [("user", "job", next(v for v in m.groupdict().values() if v), False)]
     s = _FILLER.sub("", s)
     if m := _AGE.match(s):
         return [("user", "age", m["value"], False)]
@@ -135,6 +149,8 @@ def find(sentence: str, known: Known, name_of: Callable[[str], str],
         now = known.get(("user", "employer"), "")
         same = now and (not m["value"] or m["value"].lower() in now.lower() or now.lower() in m["value"].lower())
         return [("user", "employer", now, True)] if same else []
+    if (m := _CHANGED.match(s)) and _TURNED.search(s) and (what := _meant(name_of(m["what"]), known)):
+        return [("user", what, m["value"], False)]
     if m := _LABEL.match(s):  # before the check for denials, because of the "no" in "roll no 7"
         return [("user", name_of(m["what"]), m["value"], False)]
     if negated(s):
@@ -164,4 +180,4 @@ def asks_or_tells(text: str) -> bool:
 
 def is_place(value: str) -> bool:
     """Not a room or a seat, and not "the next chapter"."""
-    return not _ROOM.match(value) and not re.match(r"(?:the|a|an|my|our|this|that) (?-i:[a-z])", value, re.I)
+    return not _ROOM.match(value) and not re.match(r"(?:in |on |at )?(?:the|a|an|my|our|this|that) (?-i:[a-z])", value, re.I)

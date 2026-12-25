@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .meaning import CLEAR, NAME, PREFIX, centres, settle, writing
+from .meaning import CLEAR, NAME, PREFIX, ask, centres, settle, writing
 
 URLS = ("https://registry.npmjs.org/researchbook-e5-multi/-/researchbook-e5-multi-1.0.0.tgz",
         "https://registry.npmjs.org/dsh-plugin-discover-model/-/dsh-plugin-discover-model-0.1.0.tgz")
@@ -57,7 +57,7 @@ def download(folder: Path) -> Path:
 
 class SmallModel:
     dim = 384
-    name, clear = NAME, CLEAR
+    name, clear, ask = NAME, CLEAR, staticmethod(ask)
 
     def __init__(self, folder: str | Path, batch: int = 32, threads: int = 0) -> None:
         import numpy

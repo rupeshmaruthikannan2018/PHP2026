@@ -11,8 +11,9 @@ requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "onnxruntime>=1.17", "tokenizers>=0.15,<1"]
 
 [project.optional-dependencies]
+encrypted = ["sqlcipher3>=0.6"]
 mcp = ["mcp>=2.3,<3"]
-dev = ["pytest>=8", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11"]
+dev = ["sqlcipher3>=0.6", "pytest>=8", "hypothesis>=6", "ruff>=0.6", "mypy>=1.11"]
 
 [project.scripts]
 second-memory = "second_memory.cli:main"
@@ -21,7 +22,7 @@ second-memory = "second_memory.cli:main"
 packages = ["second_memory", "second_memory.web"]
 
 [tool.setuptools.package-data]
-"second_memory" = ["examples.json", "centres.f32"]
+"second_memory" = ["examples.json", "centres.f32", "asking.f16"]
 "second_memory.web" = ["*"]
 
 [tool.pytest.ini_options]
@@ -38,6 +39,6 @@ strict = true
 files = ["second_memory"]
 
 [[tool.mypy.overrides]]
-module = ["onnxruntime.*", "tokenizers.*"]
+module = ["onnxruntime.*", "tokenizers.*", "sqlcipher3.*"]
 ignore_missing_imports = true
 follow_imports = "skip"

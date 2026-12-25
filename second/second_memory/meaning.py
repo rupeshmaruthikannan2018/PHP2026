@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,23 @@ def centres() -> Any:
     import numpy
 
     return numpy.frombuffer((Path(__file__).parent / "centres.f32").read_bytes(), dtype=numpy.float32).reshape(len(WRITINGS), -1)
+
+
+@lru_cache(maxsize=1)
+def _asking() -> Any:
+    import numpy
+
+    raw = (Path(__file__).parent / "asking.f16").read_bytes()
+    return numpy.frombuffer(raw, dtype=numpy.float16).reshape(384, 384).astype(numpy.float32)
+
+
+def ask(vector: bytes) -> bytes:
+    """The vector of a question, turned towards the notes that answer it. ``bench/asking.py`` learned how."""
+    import numpy as np
+
+    q = np.frombuffer(vector, dtype=np.float32)
+    turned = q + q @ _asking()
+    return bytes((turned / max(float(np.linalg.norm(turned)), 1e-9)).astype(np.float32).tobytes())
 
 
 def settle(hidden: Any, mask: Any, middles: Any) -> list[bytes]:

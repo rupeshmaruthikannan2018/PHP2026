@@ -100,6 +100,17 @@ Optional parts:
   Qwen3 4B on an ordinary 4-core processor.
 - `second-memory serve --per-user DIR` keeps one database file per user.
 
+## Lock the file with a password
+
+```sh
+pip install "second-memory[encrypted]"   # adds SQLCipher; from this folder: pip install -e ".[encrypted]"
+second-memory encrypt                    # asks for a password and turns the existing file into an encrypted one
+second-memory --password serve           # or set SECOND_PASSWORD
+```
+
+Every page of the file, its write-ahead log included, is encrypted with AES-256 and checked when it is read. There is no way back in without the password.
+Saving takes about 0.2 ms longer and opening about 0.1 s. In Python: `Memory(path, password=...)`.
+
 ## How it works
 
 1. **Every text has an origin**: you, the agent, a tool, a web page and so on. The origin sets the most trust it can get.
@@ -150,8 +161,8 @@ settings. Share of the marked evidence that was found, without any language mode
 | | top 5 | top 10 | top 20 |
 |---|---|---|---|
 | Plain word search (BM25) | 0.548 | 0.632 | 0.685 |
-| Second Memory | 0.652 | 0.733 | 0.786 |
-| Second Memory with the meaning model | 0.669 | 0.746 | 0.803 |
+| Second Memory | 0.655 | 0.735 | 0.787 |
+| Second Memory with the meaning model | 0.666 | 0.745 | 0.801 |
 
 The gain at 10 is 0.102 (95% interval 0.085 to 0.115). Most of it comes from storing the question just before
 a turn as a search key for that turn. The meaning model adds a little. This measures finding, not
@@ -223,10 +234,10 @@ more than once as the rules grew, but never used to change them.
 | Everything from one month | 10 | 10 | 100% |
 | Replace an old preference | 12 | 10 | 100% |
 | A whole kind, such as "all my health information", word lists only | 13 | 3 | 93% |
-| The same with the language model | 13 | 5 | 87% |
+| The same with the language model | 13 | 6 | 84% |
 
-**A whole kind is still the weak spot.** With the model 68% of these facts were gone, and with **Maybe these too** ticked as well, 6 of the 13
-requests would be met in full. These are hard cases: up to 3,800 sentences of chat, with the fact often a half-sentence inside a question about
+**A whole kind is still the weak spot.** With the model 74% of these facts were gone, and in 9 of the 13 requests everything asked
+for was on one of the two lists (6 before this round). The list of unsure ones is long there, 154 sentences on average, the likeliest first. These are hard cases: up to 3,800 sentences of chat, with the fact often a half-sentence inside a question about
 something else. A model for English only, used before, also met 5 of 13 and kept 92% of the other facts. The other rows are the same with and without the model. A larger
 live model (Qwen3 4B) did not do better in a short trial: it picked too few sentences or nearly all of them.
 These are not BEMULA scores: that benchmark also judges the answers of a full assistant, and leaves the choice to the
@@ -242,7 +253,7 @@ whose notes are in English, Tamil or Hindi. Before this round a request in anoth
 | A forget request is recognised | 19/22 | 22/22 |
 | Another sentence is taken for one ("she forgot my birthday") | 4/22 | 4/22 |
 | Exactly the right notes are ticked | 11/17 | 14/17 |
-| The right notes are on the list, ticked or not | 16/17 | 16/17 |
+| The right notes are on the list, ticked or not | 16/17 | 17/17 |
 
 Between the two runs, a try in the app showed that a Tamil request preferred any Tamil note to the right English one. The repair was
 chosen on other sentences, but this set had been seen by then, so the first run is the stricter number. The author wrote the sentences and
@@ -267,23 +278,25 @@ written after the code was changed and scored on the first run, on the version b
 The author wrote both the notes and the code. Two misses were fixed afterwards, so later runs of `bench/everyday.py` score higher.
 With the model for many languages the four rows are now 15/15, 22/24, 9/9 and 11/12.
 
-**Playing a tester, round after round.** Eight rounds (numbered 2 to 9 in `bench/tester.json`) of made-up people who write short notes in English, Tamil, Hindi
-or a mix, change their mind, ask and forget. One person in most rounds writes only talk that must not become a fact ("moved to plan b"). Each round was
-written before the code was changed for it, and what failed was fixed before the next. Only a first run is a fair score:
+**Playing a tester, round after round.** Twelve rounds (numbered 2 to 13 in `bench/tester.json`) of made-up people who write short notes in
+English, Tamil, Hindi or a mix, change their mind, ask and forget. In most rounds one person writes only talk that must not become a fact ("moved
+to plan b"). Each round was written before the code was changed for it, and what failed was fixed before the next. Only a first run is a fair score:
 
-| | round 2, first run | round 8, first run | **round 9, first run** | all rounds, after fixing |
-|---|---|---|---|---|
-| The current fact is right | 13/16 | 16/17 | **16/18** | 122/123 |
-| A fact on Home is not wrong | 14/16 | 18/19 | **18/21** | 148/148 |
-| The right note comes first | 12/14 | 11/14 | **18/19** | 106/117 |
-| Says so when nothing fits | 2/5 | 6/8 | **10/10** | 54/58 |
-| Nothing wrong is ticked to forget | 9/9 | 7/7 | **12/12** | 73/74 |
-| All of it is on the list to forget | 9/9 | 7/7 | **12/12** | 73/74 |
-| A question or note is not taken for a forget request | not measured | not measured | **84/89** | 625/633 |
+| | round 2, first run | round 10, first run | round 12, first run | **round 13, first run** | all rounds, after fixing |
+|---|---|---|---|---|---|
+| The current fact is right | 13/16 | 8/11 | 7/9 | **11/12** | 164/166 |
+| A fact on Home is not wrong | 14/16 | 11/14 | 9/9 | **15/16** | 208/209 |
+| The right note comes first and counts as an answer | 12/14 | 16/25 | 15/22 | **22/26** | 199/227 |
+| The right note is among the first three shown | - | - | 20/22 | **25/26** | 222/227 |
+| Says so when nothing fits | 2/5 | 12/13 | 7/8 | **10/10** | 101/103 |
+| Nothing wrong is ticked to forget | 9/9 | 13/13 | 5/10 | **10/10** | 118/120 |
+| All of it is on the list to forget | 9/9 | 13/13 | 10/10 | **10/10** | 119/120 |
+| A question or note is not taken for a forget request | - | 103/104 | 83/83 | **86/88** | 1008/1021 |
 
-The last row was added when a round played inside the phone app showed that 44 of 146 plain questions, such as "what is my cgpa", opened the list to erase. Nothing was
-erased without a tap, but it was the worst fault of all rounds, and only trying the app like a user found it. The author wrote the notes and the code, so
-expect other people's notes to do worse. Weakest: a question in one language about a note in another.
+Later rounds were made harder: round 10 asks in one language about notes in another, and round 12 asks to forget a whole kind of information.
+Playing in the phone app found what the scripts did not: 44 of 146 plain questions once opened the list to erase, and "forget all my health information"
+skipped notes without "I" or "my". The author wrote the notes and the code, so expect other people's notes to do worse. Weakest: a question in
+one language about a note in another. The right note is then usually shown, but under "Nothing fits well".
 
 **Changes over time.** Small sets written by the author, so a check of behaviour and not a score.
 
@@ -332,7 +345,7 @@ The field is not empty, and some neighbours are more mature. This is what their 
 | [SuperLocalMemory](https://pypi.org/project/superlocalmemory/) 3.8 | Local memory with a dashboard; learns from feedback which memories are useful | It learns usefulness; we learn what to question, and unlearn it on erase. Holding texts, the action check |
 | [Memgar](http://memgar.com/) | A guard with 801 word rules, comparison with attack examples, optional model | Learning from the owner, erasing, the action check, a page |
 | [ProofMem](https://glama.ai/mcp/servers/calvinchanht/proofmem) | Local memory with sources; it says forgetting "does not erase historical bytes" | Erasing the bytes, holding texts, learning, a page |
-| [ai-memory](https://alphaonedev.github.io/ai-memory-mcp/) | Signed chain, trust that grows with confirmation, erase by destroying a key | Forgetting in plain words, learning from the owner, a page. It has encryption, which we lack |
+| [ai-memory](https://alphaonedev.github.io/ai-memory-mcp/) | Signed chain, trust that grows with confirmation, erase by destroying a key | Forgetting in plain words, learning from the owner, a page. It encrypts too |
 | [OWASP Agent Memory Guard](https://pypi.org/project/agent-memory-guard/) 0.4 | Guard in front of another store: detectors, policies, source classes | Being a store: history, replacement rules, erasing, action check per value |
 | [MemLineage](https://pypi.org/project/memlineage/) 0.2 | Checks writes by where they came from | The same, and what happens after the write |
 | Mem0 2.2 | Popular memory layer; adds without overwriting; delete by id | Trust by origin, holding of orders, an erase that reaches derived memories and is checked |
@@ -424,7 +437,9 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
   asking also in Chromium 101. On an emulated Android 13 it installs and shows its page without the network permission, but Python did not
   start there: the emulator had no hardware support and its software processor hung while compiling WebAssembly.
   Erasing there replaces the database file; flash storage may keep old blocks, which Android encrypts.
-- The text is not encrypted on disk by this program. The web server listens on this computer only; put HTTPS in front before
+- The database is encrypted only if you give it a password (see "Lock the file with a password"). In the phone app there is no such password: it relies on
+  Android, which encrypts app storage and keeps other apps out. In an encrypted file, the check that erased text is gone from the file proves little, because
+  nothing in it is readable; the checks of the tables and the search still count. The web server listens on this computer only; put HTTPS in front before
   opening it to a network.
 - No outside security review and no real users yet. The author attacked the code and fixed seven problems;
   [SECURITY.md](SECURITY.md) has them, what is not protected, and a guide for an outside reviewer. Answer quality on a public benchmark was not measured.

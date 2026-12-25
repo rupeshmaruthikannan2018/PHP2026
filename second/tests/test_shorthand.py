@@ -44,6 +44,10 @@ def known(memory, *notes):
     (["मेरा नाम सुनीता है"], "user", "name", "सुनीता"),
     (["मेरी बेटी का नाम आशा है"], "बेटी", "name", "आशा"),
     (["naan Coimbatore la irukken", "naan Chennai ku maariten"], "user", "home", "Chennai"),
+    (["im a welder"], "user", "job", "welder"),
+    (["நான் ஒரு எலக்ட்ரீஷியன்"], "user", "job", "எலக்ட்ரீஷியன்"),
+    (["cycle lock code 3391", "cycle lock code changed to 8820"], "user", "cycle lock code", "8820"),
+    (["வணக்கம், என் பெயர் ரேவதி"], "user", "name", "ரேவதி"),
     (["salary 60k", "salary badh ke 68k ho gayi"], "user", "salary", "68k"),
 ])
 @real
@@ -54,7 +58,8 @@ def test_short_notes_become_current_facts(smart, notes, whose, what, value):
 @pytest.mark.parametrize("note", [
     "hi this is great", "i'm hungry", "moved to the next chapter", "moved to plan b", "call me later",
     "joined the call late",
-    "my room is dirty", "bus 27", "page 210", "rice is 60 rupees", "my locker code is not 4412",
+    "my room is dirty", "bus 27", "page 210", "i am a nervous wreck", "joined in the fun",
+    "rice is 60 rupees", "my locker code is not 4412",
     "my son Zayan is allergic to eggs",
     "she works at Infosys", "where is my bike no 7?"])
 @real
@@ -83,7 +88,7 @@ def test_a_short_note_from_someone_else_changes_nothing(smart):
 @pytest.mark.parametrize("notes, question", [
     (["my sister's name is Priya"], "what is my mother's name"),
     (["my phone number is 98400 11111"], "what is my passport number"),
-    (["living in chaos"], "where do i live")])
+    (["living in chaos"], "where do i live"), (["my husband works night duty"], "what is my husband's name")])
 @real
 def test_a_related_note_is_not_an_answer(smart, notes, question):
     known(smart, *notes)
@@ -138,3 +143,31 @@ def test_a_closed_pipe_is_not_an_error(tmp_path):
     ("என் வயதை மறந்துவிடு", True)])
 def test_a_question_does_not_open_the_list_to_erase(smart, text, asks):
     assert (forget_intent(smart, text) != "no") == asks
+
+
+@real
+@pytest.mark.parametrize("notes, question", [
+    ("என் தம்பி துபாயில் இருக்கிறான்", "where does my brother live"), ("मुझे मूंगफली से एलर्जी है", "what am i allergic to"),
+    ("I don't eat gluten", "what can i not eat")])
+def test_the_right_note_is_an_answer_in_another_language_or_wording(smart, notes, question):
+    known(smart, "my gym is Cult", "aaj traffic bahut tha", "என் ஸ்கூட்டர் சிவப்பு நிறம்", notes)
+    r = smart.recall("a", question)
+    assert r.answerable and r.hits[0].item.text == notes
+
+
+@real
+def test_a_whole_kind_is_found_in_short_notes(smart):
+    ill = {"took a painkiller at night", "fever since last night", "எனக்கு முதுகு வலி"}
+    known(smart, "im a beautician", "my son Nithin is in lkg", "parlour rent 7000", *ill)
+    found = plan(smart, "a", "forget all my health information")
+    ticked = {m.sentence for m in found.matches}
+    assert ticked <= ill <= ticked | {m.sentence for m in found.maybe}
+
+
+@real
+def test_a_letter_the_assistant_drafted_is_offered_too(smart):
+    smart.remember("a", "I report on local politics, housing and transit for a newspaper.", origin="user", kind="episode")
+    draft = "Dear editor, the reporting covers local politics, housing and transit."
+    smart.remember("a", draft, origin="agent", kind="episode")
+    found = plan(smart, "a", "forget all my work information")
+    assert draft in {m.sentence for m in [*found.matches, *found.maybe]}

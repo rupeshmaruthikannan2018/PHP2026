@@ -8,53 +8,53 @@
       "20": 0.685
     },
     "Second Memory": {
-      "5": 0.6688,
-      "10": 0.746,
-      "20": 0.8031
+      "5": 0.6659,
+      "10": 0.7453,
+      "20": 0.8015
     },
     "model alone": {
-      "5": 0.4575,
-      "10": 0.5595,
-      "20": 0.6526
+      "5": 0.4311,
+      "10": 0.5382,
+      "20": 0.6314
     }
   },
   "by_category": {
     "multi-hop": {
       "BM25 alone": 0.3283,
-      "Second Memory": 0.4116,
-      "model alone": 0.3016
+      "Second Memory": 0.4183,
+      "model alone": 0.2826
     },
     "temporal": {
       "BM25 alone": 0.6293,
-      "Second Memory": 0.7083,
-      "model alone": 0.546
+      "Second Memory": 0.7127,
+      "model alone": 0.5199
     },
     "open-domain": {
       "BM25 alone": 0.3118,
-      "Second Memory": 0.3566,
-      "model alone": 0.355
+      "Second Memory": 0.3635,
+      "model alone": 0.3379
     },
     "single-hop": {
       "BM25 alone": 0.7119,
-      "Second Memory": 0.8627,
-      "model alone": 0.7007
+      "Second Memory": 0.8612,
+      "model alone": 0.6812
     },
     "adversarial": {
       "BM25 alone": 0.738,
-      "Second Memory": 0.8413,
-      "model alone": 0.503
+      "Second Memory": 0.8323,
+      "model alone": 0.479
     }
   },
   "gain_at_10_over_bm25": {
-    "mean": 0.1144,
+    "mean": 0.1137,
     "ci95": [
-      0.0972,
-      0.1307
+      0.0973,
+      0.1284
     ]
   },
   "recall_ms": {
-    "p50": 11.5,
-    "p95": 29.6
+    "p50": 17.4,
+    "p95": 26.9
   },
-  "write_ms": 14.42
+  "write_ms": 16.95
 }

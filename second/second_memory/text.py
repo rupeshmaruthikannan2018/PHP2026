@@ -163,12 +163,18 @@ _RELATIVES = {word: names[0] for names in (
     ("daughter", "magal", "மகள்", "बेटी", "beti"), ("son", "magan", "மகன்", "बेटा", "beta"),
     ("sister", "sis", "akka", "thangachi", "அக்கா", "தங்கை", "बहन", "behen"),
     ("brother", "anna", "thambi", "அண்ணன்", "தம்பி", "भाई", "bhai"),
+    ("friend", "nanban", "thozhi", "நண்பன்", "நண்பர்", "தோழி", "dost", "saheli", "दोस्त", "सहेली"),
     ("girlfriend", "gf"), ("boyfriend", "bf")) for word in names}
 
 
 def _owner(word: str) -> str:
     """ "mother" for "mother's", and for "mothers" as it is often typed."""
-    return word if word in _RELATIVES else re.sub(r"['\u2019]?s$", "", word)
+    if word in _RELATIVES:
+        return word
+    if word.isascii():
+        return re.sub(r"['\u2019]?s$", "", word)
+    # Tamil and Hindi join endings to the word: "மகளுக்கு" is "to the daughter". A closing dot or vowel sign gives way.
+    return next((r for r in _RELATIVES if not r.isascii() and len(r) > 3 and word.startswith(r.rstrip("்ा"))), word)
 
 
 def relative(word: str) -> str:
@@ -178,3 +184,9 @@ def relative(word: str) -> str:
 
 def is_relative(word: str) -> bool:
     return _owner(word) in _RELATIVES
+
+
+def same_relatives(word: str) -> list[str]:
+    """Every known word for the relation that ``word`` names, or nothing."""
+    first = relative(word) if is_relative(word) else ""
+    return [w for w, r in _RELATIVES.items() if r == first]

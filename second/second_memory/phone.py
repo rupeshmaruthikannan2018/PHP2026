@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .ledger import load_key
-from .meaning import CLEAR, NAME, PREFIX, centres, settle, writing
+from .meaning import CLEAR, NAME, PREFIX, ask, centres, settle, writing
 from .memory import Memory
 from .server import Access, Api
 
@@ -64,7 +64,7 @@ class Pieces:
 class PhoneModel:
     """Turns texts into vectors. ``run`` takes the ids and mask as bytes and gives the model's output as bytes."""
 
-    name, clear = NAME, CLEAR
+    name, clear, ask = NAME, CLEAR, staticmethod(ask)
 
     def __init__(self, vocab: list[tuple[str, float]], run: Callable[[bytes, bytes, int, int], bytes], batch: int = 16,
                  known: dict[str, bytes] | None = None) -> None:

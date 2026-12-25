@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -11,7 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from . import forgetting, gate, imports, llm
+from . import forgetting, gate, imports, llm, locked
 from .ledger import load_key
 from .memory import Memory, NotFound
 from .pool import MemoryPool
@@ -38,11 +39,36 @@ def _load_embedder(folder: str) -> Any:
         return None
 
 
+def _password(ask: bool, again: bool = False) -> str | None:
+    """From SECOND_PASSWORD or typed in, never from the command line, where other programs could see it."""
+    given = os.environ.get("SECOND_PASSWORD")
+    if given or not ask:
+        return given or None
+    typed = getpass.getpass("Password: ")
+    if again and typed != getpass.getpass("The same password again: "):
+        raise ValueError("the two passwords differ")
+    return typed
+
+
+def _encrypt(a: argparse.Namespace) -> None:
+    if not a.per_user:
+        files = [a.db]
+    elif not (files := sorted(a.per_user.glob("*.db"))):
+        raise ValueError(f"there are no files in {a.per_user}")
+    password = _password(True, again=True) or ""
+    for file in files:
+        if a.per_user and not locked.is_plain(file):
+            continue  # done in an earlier run that was stopped
+        locked.encrypt(file, password)
+    print("Encrypted. From now on give the password with --password or in SECOND_PASSWORD. Nobody can open the file without it.")
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="second-memory", description="Memory for AI agents that you can check, correct and erase.")
     home = Path(os.environ.get("SECOND_HOME", Path.home() / ".second_memory"))
     p.add_argument("--db", type=Path, default=home / "memory.db", help="database file (default: %(default)s)")
     p.add_argument("--key-file", type=Path, default=home / "key", help="signing key; keep it apart from backups of the database")
+    p.add_argument("--password", action="store_true", help="ask for the password of an encrypted file (or set SECOND_PASSWORD)")
     p.add_argument("--space", default="me", help="whose memory to use (default: %(default)s)")
     p.add_argument("--model-folder", default=os.environ.get("SECOND_MODEL", str(home / "model")),
                    help="folder of the small language model, downloaded here if missing; 'off' uses word rules only")
@@ -84,6 +110,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_parser("still-true", help="remove the outdated mark from a memory").add_argument("id")
     c = s.add_parser("rollback", help="return to how things stood after an event")
     c.add_argument("event", type=int)
+    c = s.add_parser("encrypt", help="lock the database file with a password; stop other programs that use it first")
+    c.add_argument("--per-user", type=Path, help="the folder of one file per space, instead of --db")
     c = s.add_parser("verify", help="check that nothing was changed from outside")
     c.add_argument("--head", help="a saved head, as seq:hash")
     s.add_parser("rebuild", help="recreate the tables from the signed ledger")
@@ -98,7 +126,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 def run(a: argparse.Namespace) -> int:
-    with Memory(a.db, key_file=a.key_file, embedder=_load_embedder(a.model_folder)) as m:
+    if a.command == "encrypt":
+        _encrypt(a)
+        return 0
+    a.secret = _password(a.password)
+    with Memory(a.db, key_file=a.key_file, embedder=_load_embedder(a.model_folder), password=a.secret) as m:
         while m.index_missing():  # what was stored without the model, or with an earlier one
             pass
         if a.command == "add":
@@ -177,7 +209,7 @@ def _serve(m: Memory, a: argparse.Namespace) -> None:
         link = f"/#token={token}"
     if m.mind:
         threading.Thread(target=m.mind.warm_up, daemon=True).start()
-    pool = MemoryPool(a.per_user, key=load_key(a.key_file), embedder=m.embedder) if a.per_user else None
+    pool = MemoryPool(a.per_user, key=load_key(a.key_file), embedder=m.embedder, password=a.secret) if a.per_user else None
     server = make_server(pool or m, tokens, a.host, a.port, llm.from_env())
     print(f"Open http://{a.host}:{server.server_address[1]}{link}", flush=True)
     try:

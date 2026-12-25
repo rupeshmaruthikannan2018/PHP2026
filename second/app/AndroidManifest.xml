@@ -2,8 +2,8 @@
 <!-- No permissions at all. Without INTERNET, Android itself keeps this app off the network. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="local.secondmemory"
-    android:versionCode="3"
-    android:versionName="1.2">
+    android:versionCode="4"
+    android:versionName="1.3">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <application
         android:label="Second Memory"

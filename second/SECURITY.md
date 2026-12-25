@@ -19,7 +19,8 @@ where to look first, and what is already known. Until such a review has happened
 
 **Not protected, on purpose or for now**
 
-- Someone who has both the database and its key, or is signed in as you on the device. The text is not encrypted on disk.
+- Someone who has both the database and its key, or is signed in as you on the device. The text is encrypted on disk only if you set a password
+  (`second-memory encrypt`), and not while the program runs. The phone app relies on Android's own encryption.
 - A program that labels outside text as the owner's words, or that does not obey the action check.
 - Anyone on the network between you and the server, if you open it to a network without HTTPS in front.
 - Being kept busy: there is no limit on connections. It is meant for one computer or for use behind a proper web server.

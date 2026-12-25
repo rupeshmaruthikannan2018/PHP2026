@@ -5,7 +5,6 @@ from __future__ import annotations
 import hmac
 import json
 import secrets
-import sqlite3
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
@@ -15,6 +14,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from . import backup, chat, forgetting, gate, imports, llm
+from .locked import ERRORS
 from .memory import Memory, NotFound
 from .pool import MemoryPool
 from .trust import Origin
@@ -109,7 +109,7 @@ class Api:
             return HTTPStatus.NOT_FOUND, {"error": "there is no such memory"}
         except llm.ModelError as e:
             return HTTPStatus.BAD_GATEWAY, {"error": str(e)}
-        except sqlite3.Error:
+        except ERRORS:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "the database is busy or damaged"}
         except (ValueError, TypeError, OverflowError, PermissionError, RecursionError) as e:
             return HTTPStatus.BAD_REQUEST, {"error": str(e)}
