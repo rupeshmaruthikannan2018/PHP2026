@@ -328,6 +328,16 @@ class Run:
         taken = self._admitted() - before
         return taken, len(rows) - taken
 
+    def known_as(self, number):
+        """Today's consents of whoever has this number in an organisation's own files."""
+        found = set()
+        for provider in self.spec["providers"]:
+            if self._ids(provider).exists():
+                with open(self._ids(provider), newline="", encoding="utf-8") as f:
+                    found |= {self.consent_status(line["consent_id"])["consentId"] for line in csv.DictReader(f)
+                              if line.get("person_id", "").lower() == number.lower() and line["taken_in"] == "yes"}
+        return found
+
     def _ids(self, provider):
         return self.folder / "consent-ids" / f"{provider}.csv"
 

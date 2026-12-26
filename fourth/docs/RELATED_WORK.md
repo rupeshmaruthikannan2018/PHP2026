@@ -126,8 +126,10 @@ We saw a summary of its first claim. It looks different from what we do, but we 
 lawyers. Ava Labs' [US 12,613,942](https://patents.google.com/patent/US12613942B2/en) covers training on a
 blockchain: owners approve through a smart contract and are paid, and secure hardware certifies the
 training. We use no blockchain, payment or secure hardware, and its claims as summarised to us say nothing about
-withdrawal. Another patent, US 12,339,995 ("Consent data pipeline architecture and operation"), did not
-open. **Ask a patent attorney before selling this.**
+withdrawal. Microsoft's US 12,339,995 ("Consent data pipeline architecture and operation", granted June 2025)
+turns consent data into rules and enforces them in AI training by splitting the training data. The part we
+could read does not mention tracing a batch to its consents or removing a person from a trained model.
+The end of the text, with its claims, was cut off, so it needs a closer look. **Ask a patent attorney before selling this.**
 
 We also saw only the titles of several older US patents on consent management in general, such as
 11,928,241 and 12,353,596.
@@ -143,6 +145,17 @@ not open. Check these before claiming to be first at anything.
 How the rest was read: through a page reader that answers questions about each document, not line by
 line. Some long papers were cut off near the end. The MeitY consent framework PDF would not open, so
 its fields come from the [CDPI summary](https://docs.cdpi.dev/technical-notes/digital-ids-and-electronic-registries/electronic-signature-pki-and-trust-infra/econsent).
+
+## Fair design
+
+The consent form was checked against a list of [32 points on misleading consent designs](https://www.dpdpa.com/templates/dpdp-dark-pattern-free-consent-checklist.html).
+Changed because of it: "no" is as large and as strong as "yes", the age question comes before any
+details, no optional box is ticked in advance, and nothing stays in English on a Hindi or Tamil form.
+Withdrawing takes one confirmation. Still open: trying the wording with real users.
+
+The page for your own files follows [common advice on importing data](https://www.saasui.design/blog/saas-data-import-mapping-ux-patterns):
+show samples, propose a meaning for each column, let people correct it from a list, and count the rows
+that have a mistake.
 
 ## What this project adds
 

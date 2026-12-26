@@ -1,6 +1,6 @@
 # Handoff
 
-State on 25 December 2026, for anyone (or any new Claude session) continuing this work.
+State on 26 December 2026, for anyone (or any new Claude session) continuing this work.
 
 - **Repository:** `rupeshmaruthikannan2018/PHP2026`, folder `fourth/`
 - **Branch:** `claude/project-thread-1m9f4h`
@@ -22,7 +22,7 @@ State on 25 December 2026, for anyone (or any new Claude session) continuing thi
 
 `README.md` explains the system. `docs/RELATED_WORK.md` has the rules and the comparison with other
 projects. `docs/RESULTS.md` has the measurements. The dashboard is `consenttrace/static/index.html`:
-keep its four pages, and check it at 360 px width and in dark mode.
+keep its four main pages, and check it at 360 px width and in dark mode.
 
 ## Done
 
@@ -41,15 +41,17 @@ together are saved as one and finished after a sudden stop (`Store.together`, `R
 (`tests/test_general.py`): examples and languages are data files (`consenttrace/examples`, `texts`),
 project `settings`, own column names and masks, `new` to work out a project from CSV files (`guess.py`),
 links for colleagues (`staff.py`), signed model answers (`verify.py --answer`), and more messages to
-connected systems.
+connected systems. Then ease of use (`setup.py`, `tests/test_setup.py`): projects set up in the
+browser, progress during the first start, a Guide page, Duties in four tabs, search by the
+organisation's own number, adding people from a file, and a consent form checked against a list of
+unfair designs.
 
 ## Left
 
 - The owner's review and merge of the pull request.
-- A run on the owner's own Windows laptop.
 - A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3).
-- Reading what could not be opened: GitHub `consent-managed-ai`, openmed pull request 5863 and US
-  patent 12,339,995. An outside security review. Make no "first" claim before that.
+- Reading what could not be opened: GitHub `consent-managed-ai` and openmed pull request 5863, and the
+  claims of US patent 12,339,995. An outside security review. Make no "first" claim before that.
 - Optional: password logins, and secure hardware for providers.
 
 No API key or password is needed or stored.

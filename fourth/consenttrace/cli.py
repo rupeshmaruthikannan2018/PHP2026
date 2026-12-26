@@ -9,15 +9,20 @@ import sys
 import time
 from pathlib import Path
 
-from . import backup, bundle, compliance, guess, languages, project, settings, verify
+from . import backup, bundle, compliance, guess, languages, project, settings, setup, verify
 from .coordinator import Offline, TrainingError
-from .demo_data import SCENARIOS
+from .demo_data import EXAMPLES, SCENARIOS
 from .remote import run_party
 from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run
 from .store import PASSWORD, SHORTEST, InUse, Locked, Store
 
 
-def build(folder, name, limit=None, separate=False, network=False):
+HOW = "start.bat" if os.name == "nt" else "python -m consenttrace"  # what people type here
+
+
+def build(folder, name, limit=None, separate=False, network=False, progress=None):
+    """Open a project, and train it if that was not done yet. `progress(stage, share)` hears how far it is."""
+    progress = progress or (lambda stage, share: None)
     run = Run(folder, name, separate=separate)
     contract = run.coordinator.contract
     if contract and contract["version"] != CONTRACT_VERSION:
@@ -44,15 +49,18 @@ def build(folder, name, limit=None, separate=False, network=False):
     started = time.time()
     try:
         print(f"[{name}] rows: {run.set_up(limit, NETWORK if network else None)}", flush=True)
-    except (project.ProjectError, settings.SettingError):
+        for p in run.providers:
+            counts = p.summary(run.manager.latest()[1])["intake"]
+            print(f"[{name}] {p.name}: {counts['admitted']} of {counts['received']} records let in")
+        parts = run.coordinator.contract["training"]["shards"]
+        run.coordinator.train(lambda part, step, steps: progress(
+            f"Training part {part + 1} of {parts}", (part * steps + step) / (parts * steps)))
+        progress("The auditor redoes every step", 1)
+        run.coordinator.synthesise()
+        release = run.coordinator.release()
+    except BaseException:
         run.close()
         raise
-    for p in run.providers:
-        counts = p.summary(run.manager.latest()[1])["intake"]
-        print(f"[{name}] {p.name}: {counts['admitted']} of {counts['received']} records let in")
-    run.coordinator.train()
-    run.coordinator.synthesise()
-    release = run.coordinator.release()
     print(f"[{name}] released in {time.time() - started:.1f}s: AUC {release['auc']}, "
           f"epsilon {release['epsilon']:.2f}", flush=True)
     return run
@@ -95,7 +103,8 @@ def write_example(args, parser):
         print(f"\nwrote {path}\n  outcome: {spec['label']['name']}, "
               f"counted as yes when it is {spec['label'].get('yes', 1)}\n  used to learn: "
               f"{', '.join(f['name'] for f in spec['features'])}")
-        private = [*spec["columns"].values(), *spec["identity"]]
+        used = {spec["columns"].get(f["name"], f["name"]) for f in [*spec["features"], spec["label"]]}
+        private = [n for n in project.read_table(args.code[0])[0] if n not in used and n not in dict(left)]
         print(f"  not learned from: {', '.join(private) or 'nothing'}")
         for name, why in left:
             print(f"  left out: {name}, because {why}")
@@ -103,12 +112,14 @@ def write_example(args, parser):
             print("  the rows were copied into one file per organisation. Protect that folder like the original")
         print("\nThis is a guess. Open the file and check it: put in the notice people really saw, take min and max "
               "from general knowledge, and remove fields you do not need. Then set \"checked\" to true and run:\n"
-              f"  python -m consenttrace serve --project {path.parent} --open     (or drop the folder on start.bat)")
+              f"  {HOW} serve --project {path.parent} --open\n"
+              "The setup page in the browser does all of this without a file to edit. To use it, start without any options "
+              "and choose “Use your own data”")
         return 0
     if args.command == "template":
         folder = project.template(args.out or "my-project")
         print(f"wrote an example with made-up people to {folder}. Change it, then run:\n"
-              f"  python -m consenttrace serve --project {folder} --open")
+              f"  {HOW} serve --project {folder} --open")
         return 0
     if not args.code:
         parser.error("language needs a code, for example: language te")
@@ -119,6 +130,18 @@ def write_example(args, parser):
     print(f"wrote {out}. Translate the texts, keep the words in braces, then save it as "
           f"{args.code}.json in {languages.FOLDER}")
     return 0
+
+
+def open_saved(data):
+    """The projects somebody set up in the browser. One that was never finished is cleared away."""
+    names = []
+    for file in setup.saved(data):
+        store = file.parent / "consumer.db"
+        names.append(project.load(file))
+        if not store.is_file():
+            shutil.rmtree(file.parent)
+            del SCENARIOS[names.pop()]
+    return names
 
 
 def unlock(args, names):
@@ -167,8 +190,11 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) == 1 and (Path(argv[0]).is_dir() or argv[0].endswith("project.json")):
         argv = ["serve", "--open", "--project", argv[0]]  # a folder dropped on start.bat
-    if argv and argv[0].lower().endswith(".csv"):
-        argv = ["new", *argv]  # data files dropped on start.bat
+    dropped = argv if argv and all(a.lower().endswith(".csv") for a in argv) else []
+    if dropped:
+        argv = ["serve", "--open"]  # data files dropped on start.bat: look at them in the browser
+    elif argv and argv[0].lower().endswith(".csv"):
+        argv = ["new", *argv]
     parser = argparse.ArgumentParser(prog="consenttrace")
     parser.add_argument("command", choices=["serve", "demo", "export", "new", "template", "add", "language", "backup",
                                             "restore", "party"])
@@ -234,15 +260,32 @@ def main(argv=None):
             return write_example(args, parser)
         languages.load_all()
         own = args.project and project.load(args.project)
-        names = [own] if own else list(SCENARIOS) if args.command == "serve" else [args.scenario]
+        earlier = open_saved(args.data) if args.command == "serve" and not own else []
+        names = [own] if own else [*earlier, *([] if dropped else EXAMPLES)] if args.command == "serve" else [args.scenario]
         unlock(args, names)
-        for name in names:
-            runs[name] = build(args.data, name, args.limit, not args.one_process, args.network)
-        run = runs[names[0]]
+
+        def make(name, progress=None):
+            return build(args.data, name, args.limit, not args.one_process, args.network, progress)
+
+        # What still has to be trained is done while the browser shows how far it is.
+        later = [n for n in names if args.open and not (Path(args.data) / n / "consumer.db").is_file()]
+        for name in [n for n in names if n not in later]:
+            try:
+                runs[name] = make(name)
+            except project.ProjectError as error:
+                if name not in earlier:
+                    raise
+                # Its files were only in memory, so a set-up that was cut short cannot go on.
+                shutil.rmtree(Path(args.data) / name, ignore_errors=True)
+                print(f"[{name}] was never finished ({error}). Please set it up again in the browser", flush=True)
         if args.command == "serve":
             from .server import serve
-            return serve(runs, args.port, args.open, host=args.host, public=args.public,
+            work = setup.Setup(runs, args.data, make, [setup.upload(f) for f in dropped])
+            if later:
+                work.start(later)
+            return serve(runs, args.port, args.open, setup=work, host=args.host, public=args.public,
                          cert=args.cert, key=args.key)
+        run = runs[names[0]]
         if args.command == "add":
             taken, refused = run.add_people(args.provider, args.code)
             print(f"{taken} people let in, {refused} refused. They count from the next training: "

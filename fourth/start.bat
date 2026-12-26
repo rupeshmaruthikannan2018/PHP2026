@@ -11,15 +11,19 @@ if errorlevel 1 (
 )
 if not exist .venv\Scripts\python.exe %PY% -m venv .venv
 if errorlevel 1 goto failed
-.venv\Scripts\python.exe -m pip install --quiet --disable-pip-version-check -r requirements.txt
+rem Only the first time, or after an update that needs other packages.
+fc requirements.txt .venv\installed.txt >nul 2>nul
+if not errorlevel 1 goto ready
+echo Getting three packages from the internet. This happens once and can take a few minutes.
+.venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 goto failed
+copy /y requirements.txt .venv\installed.txt >nul
+:ready
 set "ARGS=%*"
 if "%~1"=="" set "ARGS=serve --open"
-echo Starting. The first start trains two models and takes about a minute.
+if "%~1"=="" echo Starting. Your browser opens by itself. Keep this window open while you use it.
 .venv\Scripts\python.exe -m consenttrace %ARGS%
 if errorlevel 1 goto failed
-rem Keep the window open after data files were dropped here, so the text can be read.
-if /i "%~x1"==".csv" if not defined CONSENTTRACE_NO_PAUSE pause
 exit /b 0
 :failed
 echo Something went wrong. The message above says what.

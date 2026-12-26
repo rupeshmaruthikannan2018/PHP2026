@@ -25,6 +25,16 @@
   }
  },
  "words": {
+  "Your details": "உங்கள் விவரங்கள்",
+  "Name (only used to mask the note)": "பெயர் (குறிப்பில் மறைக்க மட்டும்)",
+  "Note": "குறிப்பு",
+  "Choose…": "தேர்ந்தெடுக்கவும்…",
+  "For example: {0}": "எடுத்துக்காட்டு: {0}",
+  "This is for adults only. Tick the first box if you are 18 or older.": "இது பெரியவர்களுக்கு மட்டுமே. உங்களுக்கு 18 வயது அல்லது அதற்கு மேல் என்றால் முதல் கட்டத்தைக் குறிக்கவும்.",
+  "To agree, tick the last box. Or choose no.": "ஒப்புக்கொள்ள கடைசிக் கட்டத்தைக் குறிக்கவும். அல்லது இல்லை என்பதைத் தேர்ந்தெடுக்கவும்.",
+  "Please fill in your name.": "உங்கள் பெயரை நிரப்பவும்.",
+  "Please fill in: {0}": "நிரப்பவும்: {0}",
+  "Your answer was recorded. Nothing about you was stored.": "உங்கள் பதில் பதிவு செய்யப்பட்டது. உங்களைப் பற்றிய எதுவும் சேமிக்கப்படவில்லை.",
   "Your consent": "உங்கள் ஒப்புதல்",
   "Live": "செல்லுபடியாகும்",
   "Ended": "முடிந்தது",

@@ -5,10 +5,12 @@ Everything is checked before anything is stored, and a problem names the file an
 """
 
 import csv
+import io
 import json
 import math
 import random
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -32,6 +34,38 @@ def need(ok, problem):
         raise ProjectError(problem)
 
 
+@dataclass(frozen=True)
+class Upload:
+    """A file chosen in the browser. It is read from memory and never written to disk."""
+    name: str
+    text: str
+
+    def __str__(self):
+        return self.name
+
+
+def read_table(file):
+    """The column names of a CSV file, and its rows. Commas, semicolons and tabs all work."""
+    if isinstance(file, Upload):
+        text = file.text
+    else:
+        try:
+            text = Path(file).read_bytes().decode("utf-8-sig")
+        except FileNotFoundError as error:
+            raise ProjectError(f"{file} does not exist") from error
+        except UnicodeDecodeError as error:
+            raise ProjectError(f"{file} is not UTF-8. In Excel, save it as “CSV UTF-8”") from error
+    need("\0" not in text and not text.startswith("PK"), f"{file} is not a CSV file. In Excel, choose Save as, then “CSV UTF-8”")
+    first = text.split("\n", 1)[0]
+    try:
+        reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=max(",;\t", key=first.count))
+        found = [{k: (v or "").strip() for k, v in line.items() if isinstance(k, str) and not isinstance(v, list)}
+                 for line in reader]
+    except csv.Error as error:
+        raise ProjectError(f"{file} cannot be read as a table: {error}") from error
+    return [n for n in reader.fieldnames or () if n], found
+
+
 def load(path):
     """Read and check a project file. Returns its name, and adds it to the known scenarios."""
     path = Path(path)
@@ -43,6 +77,18 @@ def load(path):
         raise ProjectError(f"{path} does not exist") from error
     except ValueError as error:
         raise ProjectError(f"{path} is not valid JSON: {error}") from error
+    return use(spec, path)
+
+
+def use(spec, path, uploads=None):
+    """Check a project and add it to the known scenarios. Returns its name."""
+    spec = check(spec, path, uploads)
+    SCENARIOS[spec["name"]] = spec
+    return spec["name"]
+
+
+def check(spec, path, uploads=None):
+    """Check a project and fill in what it leaves out. `uploads` stand in for its files."""
     need(isinstance(spec, dict), "project.json must hold one object")
     for key in ("name", "title", "consumer", "contact", "purpose", "providers", "features", "label",
                 "noticeShown", "purposeText", "fieldText", "useText"):
@@ -67,14 +113,14 @@ def load(path):
     except settings.SettingError as error:
         raise ProjectError(str(error)) from error
     for text in ("purposeText", "fieldText", "useText", "noticeShown"):
-        need(isinstance(spec[text], dict) and spec[text].get("en"), f"{text} needs at least English (en)")
-    spec["files"] = {p: str(path.parent / f) for p, f in files.items()}
+        need(isinstance(spec[text], dict) and (spec[text].get("en") or text == "noticeShown" and any(spec[text].values())),
+             f"{text} needs at least English (en)")
+    spec["files"] = uploads or {p: str(path.parent / f) for p, f in files.items()}
     spec["providers"] = list(files)
     spec.setdefault("groups", [])
     known = {f["name"] for f in spec["features"]}
     need(set(spec["groups"]) <= known, "groups must be names of features")
-    SCENARIOS[name] = spec
-    return name
+    return spec
 
 
 def _check_fields(spec):
@@ -176,39 +222,43 @@ def _marks(line):
         (k, v["name"], v[k]) for k in ("phone", "email") if v["name"] and v[k]]
 
 
-def rows(spec, now, files=None):
+def rows(spec, now, files=None, problems=None):
     """Every row of every file, as {provider, identity, record, note, consent}.
 
-    `files` are extra ones, {provider: path}, with people who joined later.
+    `files` are extra ones, {provider: path}, with people who joined later. A row with a mistake stops
+    everything, unless `problems` is a list: then the row is left out and the mistake is added there.
     """
     out, seen = [], {}
+    if problems is None and spec.get("skipBadRows"):
+        problems = []
     for provider, file in (files or spec["files"]).items():
-        try:
-            with open(file, newline="", encoding="utf-8-sig") as f:
-                reader = csv.DictReader(f)
-                theirs = {v: k for k, v in spec["columns"].items()}
-                reader.fieldnames = [theirs.get(name, name) for name in reader.fieldnames or ()]
-                columns = set(reader.fieldnames)
-                wanted = {f["name"] for f in spec["features"] if "fromNote" not in f}
-                wanted |= {spec["label"]["name"], "consent", "consent_date"}
-                missing = sorted(spec["columns"].get(name, name) for name in wanted - columns)
-                need(not missing, f"{file} has no column {', '.join(missing)}")
-                for i, line in enumerate(reader, 2):
-                    where = f"{Path(file).name} line {i}"
-                    line = {k: (v or "").strip() for k, v in line.items() if isinstance(k, str)
-                            and not isinstance(v, list)}
-                    row = _row(spec, provider, where, i, now, line)
-                    for mark in _marks(line) if row["consent"] else ():
-                        first = seen.setdefault((provider, *mark), i)
-                        # Two consents for one person would let one stay after a withdrawal.
-                        need(first == i, f"{where} and line {first} are the same person ({mark[0]}). "
-                             "Keep one row per person")
-                    out.append({**row, "file": Path(file).name, "person": line.get("person_id", "")})
-        except FileNotFoundError as error:
-            raise ProjectError(f"{file} does not exist") from error
-        except UnicodeDecodeError as error:
-            raise ProjectError(f"{file} is not UTF-8. In Excel, save it as “CSV UTF-8”") from error
+        names, found = read_table(file)
+        theirs = {v: k for k, v in spec["columns"].items()}
+        columns = {theirs.get(name, name) for name in names}
+        wanted = {f["name"] for f in spec["features"] if "fromNote" not in f}
+        wanted |= {spec["label"]["name"], "consent", "consent_date"}
+        missing = sorted(spec["columns"].get(name, name) for name in wanted - columns)
+        need(not missing, f"{file} has no column {', '.join(missing)}")
+        short = file.name if isinstance(file, Upload) else Path(file).name
+        for i, line in enumerate(found, 2):
+            where = f"{short} line {i}"
+            line = {theirs.get(k, k): v for k, v in line.items()}
+            try:
+                row = _row(spec, provider, where, i, now, line)
+                for mark in _marks(line) if row["consent"] else ():
+                    first = seen.setdefault((provider, *mark), i)
+                    # Two consents for one person would let one stay after a withdrawal.
+                    need(first == i, f"{where} and line {first} are the same person ({mark[0]}). "
+                         "Keep one row per person")
+            except ProjectError as error:
+                if problems is None:
+                    raise
+                problems.append(str(error))
+                continue
+            out.append({**row, "file": short, "person": line.get("person_id", "")})
     agreed = sum(r["consent"] is not None and r["consent"]["adult"] and r["consent"]["expires_at"] > now for r in out)
+    need(files or agreed or not any(r["consent"] for r in out) or any(r["consent"]["adult"] for r in out if r["consent"]),
+         "nothing says who is an adult. Add a column named adult with yes or no, or say which field holds the age")
     need(files or agreed >= FEWEST, f"only {agreed} adults have a consent that is still live. At least {FEWEST} are needed, "
          "and a few thousand for a useful model")
     label = spec["label"]["name"]
@@ -242,10 +292,16 @@ def _row(spec, provider, where, number, now, line):
         "expires_at": (_date(line["consent_expires"], where, True) if line.get("consent_expires")
                        else given + spec["settings"].get("consentDays", 365) * 86400),
         # What nobody wrote down counts as no.
-        "synthetic": _yes(line.get("synthetic", ""), where, "synthetic"),
-        "adult": _yes(line.get("adult", ""), where, "adult") and not (
-            spec["ageField"] and (record.get(spec["ageField"]) or 18) < 18)}
+        "synthetic": _yes(line.get("synthetic", ""), where, "synthetic"), "adult": _adult(spec, line, record, where)}
     return row
+
+
+def _adult(spec, line, record, where):
+    """Said to be an adult, or old enough by the age field when no column says it."""
+    age = record.get(spec["ageField"]) if spec["ageField"] else None
+    if age is not None and age < 18:
+        return False
+    return _yes(line["adult"], where, "adult") if "adult" in line else age is not None
 
 
 def outside(spec, found):

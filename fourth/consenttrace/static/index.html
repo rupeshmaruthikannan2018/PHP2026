@@ -130,7 +130,15 @@ pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--b
   .steps li::before { top: 14px; bottom: -22px; left: 5px; right: auto; width: 2px; height: auto; }
   .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 10px; }
   .bar { grid-template-columns: 116px 1fr 46px; }
+  .col { grid-template-columns: 1fr; } .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); } .limits label:first-child { grid-column: 1 / -1; }
 }
+.todo { margin: 0 0 14px; padding-left: 22px; } .todo li { margin: 5px 0; }
+.equal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; margin-top: 16px; max-width: 620px; }
+.away { position: absolute; width: 1px; height: 1px; opacity: 0; } .away:focus-visible + label { outline: 3px solid var(--again); outline-offset: 2px; }
+.drop label.act { cursor: pointer; }
+.col { display: grid; grid-template-columns: 1fr 230px; gap: 8px 18px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; overflow-wrap: anywhere; }
+.limits { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.limits label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); align-content: end; } .limits input { width: 100%; min-width: 0; }
 .onpaper { display: none; } .ask ul { padding-left: 20px; }
 h2:focus { outline: none; }
 @media print {
@@ -162,9 +170,9 @@ if (location.hash && !location.hash.startsWith("#/")) {
 }
 const token = sessionStorage.getItem("token") || "";
 const $ = id => document.getElementById(id), view = $("view"), runBox = $("run");
-const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof" };
+const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof", guide: "Guide", setup: "Use your own data" };
 // A colleague's link opens part of the program. The server decides. This only hides what it would refuse.
-const JOBS = { support: ["overview", "people", "duties"], reviewer: ["overview", "proof"] };
+const JOBS = { support: ["overview", "people", "duties", "guide"], reviewer: ["overview", "proof", "guide"] };
 const boss = () => !S.role, may = p => boss() || JOBS[S.role].includes(p);
 let S = null, run = sessionStorage.getItem("run") || "", page = "overview", sub = "", held = {};
 const fresh = () => ({ picked: null, person: null, found: null, notice: null, duties: null, rules: null, report: null,
@@ -189,7 +197,12 @@ const short = s => s.slice(0, 12);
 const plural = (c, one, many) => `${n(c)} ${c === 1 ? one : many || one + "s"}`;
 const upper = s => s[0].toUpperCase() + s.slice(1);
 // A person's own page speaks their language. Everything else is in English.
-const t = (text, ...values) => ((S.words && S.words[held.lang] || {})[text] || text).replace(/\{(\d)\}/g, (_, i) => values[i]);
+const t = (text, ...values) => (((S.me ? S.words[held.lang] : speaking && S.formWords[speaking]) || {})[text] || text).replace(/\{(\d)\}/g, (_, i) => values[i]);
+// The consent form speaks the person's language too, inside a page that is in English.
+let speaking = "";
+const inTheirWords = work => { speaking = held.lang; try { return work(); } finally { speaking = ""; } };
+// A message to show as it is, because it only asks for something.
+const asking = text => Object.assign(new Error(text), { plain: true });
 const spoken = lang => S.languages[lang] ? lang : "en";  // an imported notice may be in one we lack
 const place = () => (S && S.me ? held.lang : "en") + "-IN";
 const muted = (...t) => h("p", { class: "muted" }, ...t);
@@ -220,12 +233,12 @@ async function busy(el, label, work) {
   say(""); $("main").classList.add("busy");
   if (el) { el.disabled = true; el.textContent = label; }
   try { await work(); } catch (e) {
-    say(e instanceof TypeError ? "ConsentTrace is not answering. Is its window still open?" : `That did not work: ${e.message}`, true);
+    say(e instanceof TypeError ? "ConsentTrace is not answering. Is its window still open?" : e.plain ? e.message : `That did not work: ${e.message}`, true);
   }
   if (el) { el.disabled = false; el.textContent = before; }
   $("main").classList.remove("busy");
 }
-const reload = async () => { S = await api(token.startsWith("me-") ? "/api/me" : "/api/state"); run = S.scenario; };
+const reload = async () => { S = await api(token.startsWith("me-") ? "/api/me" : "/api/state"); run = S.scenario || ""; };
 const changed = () => { held.report = held.drills = held.picked = held.rules = null; };
 
 // ---- Overview
@@ -369,7 +382,21 @@ function askModel() {
       muted("This is an estimate from noisy training, not a decision. A person has to decide."),
       button("plain", "Download the signed answer", "…", async () => save(new Blob([JSON.stringify(a)]), "answer.json"))));
 }
-const overview = () => [hero(), joined(), journey(), batchMap(), quality(), boss() && askModel(), programs(),
+function welcome() {
+  let hidden = false;
+  try { hidden = localStorage.getItem("welcome") === "hidden"; } catch { /* storage is off: show it */ }
+  if (hidden || !boss()) return "";
+  return h("section", { class: "notice", style: "padding-bottom:18px" }, h("h3", {}, "New here? Try these three things"),
+    h("ol", { class: "todo" }, S.origin.own ? [h("li", {}, "Open ", link("people", "People"), " and find someone by your own number for them."),
+        h("li", {}, "Make their ", h("b", {}, "personal link"), ", so they can see and withdraw their own consent.")] :
+      [h("li", {}, "Press ", h("b", {}, "Try a withdrawal"), " above. A made-up person leaves, and the part that learned from them stops."),
+        h("li", {}, "Press ", h("b", {}, "Rebuild without them"), ". The part is trained again without that person.")],
+    h("li", {}, "Open ", link("proof", "Proof"), " and let the independent checker confirm all of it.")),
+    h("div", { class: "row" }, link("guide", "What the pages and words mean"), S.canSetUp && link("setup", "Use your own data"),
+      h("button", { class: "plain", onclick: () => { try { localStorage.setItem("welcome", "hidden"); } catch { /* asked again next time */ } draw(); } }, "Hide this")));
+}
+const overview = () => [hero(), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
+  joined(), welcome(), journey(), quality(), boss() && askModel(), batchMap(), programs(),
   h("p", { class: "small muted" }, S.origin.own ? `This project uses ${S.origin.rows}.` :
     `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
 
@@ -379,14 +406,14 @@ async function search() {
 }
 const tabs = items => h("div", { class: "tabs" }, items.map(([to, name]) =>
   h("a", { href: "#/" + to, "aria-current": to === (sub ? `${page}/${sub}` : page) && "page" }, name)));
-const peopleTabs = () => tabs([["people", "Find a person"], ["people/join", "Give consent"]]);
+const peopleTabs = () => tabs([["people", "Find a person"], ["people/join", "Give consent"], ...(S.origin.own && boss() ? [["people/file", "Add from a file"]] : [])]);
 function people() {
-  const box = h("input", { type: "search", class: "find", placeholder: "Consent ID", value: held.query, "aria-label": "Consent ID", style: "flex:1;max-width:320px" });
+  const box = h("input", { type: "search", class: "find", placeholder: S.origin.own ? "Your number, or consent ID" : "Consent ID", value: held.query, "aria-label": "Consent ID", style: "flex:1;max-width:320px" });
   const go = () => busy(null, "", async () => { held.query = box.value; await search(); draw(); });
   box.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
   const f = held.found;
   return [peopleTabs(), h("section", {}, h("h2", {}, "Find a person"),
-    muted("People are listed by consent ID. Their names are not stored."),
+    muted(S.origin.own ? "Type the number the person has in your own files, or a consent ID. Names are not stored." : "People are listed by consent ID. Their names are not stored."),
     h("div", { class: "row", style: "margin:14px 0" }, box, h("button", { class: "act", onclick: go }, "Find"),
       h("select", { "aria-label": "Show", onchange: e => { held.only = e.target.value; go(); } },
         [["", "Everyone"], ["ending", `Ends within ${S.remindDays} days`], ["withdrawn", "Withdrawn"]].map(([k, v]) => h("option", { value: k, selected: held.only === k }, v)))),
@@ -489,15 +516,15 @@ function renewal(c) {
 function field(f, value) {
   const choices = f.values || (f.min == null ? [0, 1] : null);
   const name = t(f.meaning || f.name);
-  return choices ? h("select", { "data-name": f.name, "aria-label": name }, value === undefined && h("option", { value: "" }, "Choose…"),
+  return choices ? h("select", { "data-name": f.name, "aria-label": name }, value === undefined && h("option", { value: "" }, t("Choose…")),
       choices.map((v, i) => h("option", { value: i, selected: v === value }, shown(f, v))))
     : h("input", { "data-name": f.name, "aria-label": name, inputmode: "decimal", value: value ?? "" });
 }
 function readFields(box) {
   return Object.fromEntries([...box.querySelectorAll("[data-name]")].map(el => {
     const f = fields().find(x => x.name === el.dataset.name), choices = f.values || (f.min == null ? [0, 1] : null);
-    if (choices && el.value === "") throw new Error(`please choose: ${f.meaning || f.name}`);
-    if (!choices && isNaN(Number(el.value))) throw new Error(`please write a number for: ${f.meaning || f.name}`);
+    if (choices && el.value === "") throw asking(t("Please fill in: {0}", t(f.meaning || f.name)));
+    if (!choices && isNaN(Number(el.value))) throw asking(t("Please fill in: {0}", t(f.meaning || f.name)));
     return [f.name, choices ? choices[Number(el.value)] : el.value.trim() === "" ? null : Number(el.value)];
   }));
 }
@@ -524,37 +551,43 @@ async function loadNotice() {
   held.at = held.at || S.parties[0].name;
   held.notice = await api("/api/notice", { provider: held.at, language: held.lang });
 }
-function join() {
-  const t = held.notice, words = S.languages[held.lang];
+function join() { return inTheirWords(consentForm); }
+// Age comes first and "no" looks like "yes": see "Fair design" in docs/RELATED_WORK.md.
+function consentForm() {
+  const words = S.languages[held.lang];
   const pick = (value, items, key, label) => h("label", {}, label, h("select", { "aria-label": label, onchange: e => busy(null, "", async () => { held[key] = e.target.value; await loadNotice(); draw(); }) },
     items.map(([k, v]) => h("option", { value: k, selected: value === k }, v))));
-  const name = h("input", { autocomplete: "off" }), note = h("textarea", { placeholder: S.exampleNote && `For example: ${S.exampleNote}` });
+  const name = h("input", { autocomplete: "off" }), note = h("textarea", { placeholder: S.exampleNote && t("For example: {0}", S.exampleNote) });
   const hasNote = fields().some(f => f.fromNote);
   const chosen = choices(held.lang, S.useLimits[S.useLimits.length - 1], false);  // the careful choice comes first
   const adult = h("input", { type: "checkbox" }), agree = h("input", { type: "checkbox" });
-  const form = h("div", { class: "form" }, h("label", {}, "Name (only used to mask the note)", name),
-    fields().filter(f => !f.fromNote).map(f => h("label", {}, f.meaning || f.name, field(f))), hasNote && h("label", { class: "wide" }, "Note", note));
+  const form = h("div", { class: "form" }, h("label", {}, t("Name (only used to mask the note)"), name),
+    fields().filter(f => !f.fromNote).map(f => h("label", {}, t(f.meaning || f.name), field(f))), hasNote && h("label", { class: "wide" }, t("Note"), note));
   const send = async yes => {
-    if (yes && !adult.checked) throw new Error("only adults can take part. Tick the first box if you are 18 or older");
-    if (yes && !agree.checked) throw new Error("tick the second box to agree, or choose no");
-    if (yes && !name.value.trim()) throw new Error("please fill in the name");
+    const values = inTheirWords(() => {
+      if (!yes) return {};
+      if (!adult.checked) throw asking(t("This is for adults only. Tick the first box if you are 18 or older."));
+      if (!name.value.trim()) throw asking(t("Please fill in your name."));
+      const given = readFields(form);
+      if (!agree.checked) throw asking(t("To agree, tick the last box. Or choose no."));
+      return given;
+    });
     const r = await api("/api/enrol", {}, { provider: held.at, language: held.lang, agree: yes, adult: adult.checked,
-      name: yes ? name.value : "-", note: note.value, values: yes ? readFields(form) : {}, ...chosen.read() });
+      name: yes ? name.value : "-", note: note.value, values, ...chosen.read() });
     changed(); held.found = null; await reload();
     if (yes) { location.hash = `#/people/${r.consentId}`; return; }
-    draw(); scrollTo(0, 0); say("Your answer was recorded. Nothing about you was stored.");
+    draw(); scrollTo(0, 0); say(inTheirWords(() => t("Your answer was recorded. Nothing about you was stored.")));
   };
   return [peopleTabs(), h("section", {}, h("h2", {}, "Give or refuse consent"), muted("This is what a person sees before deciding. Use made-up values here."),
     h("div", { class: "form" }, pick(held.lang, Object.entries(S.languages).map(([k, v]) => [k, v.name]), "lang", "Language"),
       pick(held.at, S.parties.map(p => [p.name, p.name]), "at", "Asked by")),
-    noticeBox(t, held.lang),
-    h("h3", {}, "The person's details"), form,
-    chosen.view,
-    h("div", { lang: held.lang }, h("label", { class: "tick" }, adult, words.adult), h("label", { class: "tick" }, agree, words.agree),
-      h("div", { class: "row", style: "margin-top:16px" }, button("act", words.yes, "…", () => send(true)), button("plain", words.no, "…", () => send(false)))))];
+    h("div", { lang: held.lang }, h("label", { class: "tick" }, adult, words.adult), noticeBox(held.notice, held.lang),
+      h("h3", {}, t("Your details")), form, chosen.view, h("label", { class: "tick" }, agree, words.agree),
+      h("div", { class: "equal" }, button("act", words.yes, "…", () => send(true)), button("act", words.no, "…", () => send(false)))))];
 }
 
 // ---- Duties
+const dutyTabs = () => tabs([["duties", "Requests"], ["duties/breach", "Data breach"], ["duties/team", "Staff and systems"], ["duties/records", "Who looked at what"]]);
 async function loadDuties() { held.duties = await api("/api/duties"); }
 function dutiesPage() {
   const ask = { nature: "What happened, and when", extent: "How much data", place: "Where", consequences: "What it could mean for people",
@@ -568,11 +601,11 @@ function dutiesPage() {
         h("button", { class: "plain", onclick: () => { held.only = "ending"; held.found = null; location.hash = "#/people"; } }, "See who")] : muted(`None in the next ${S.remindDays} days.`)),
   ];
   if (!boss()) return requests;
-  return [...requests, D.breaches.map(breachCard),
-    staff(D),
-    systems(D.systems),
-    lawful(D.openings),
-    visits(D.visits),
+  const due = D.breaches.some(b => Object.values(b.duties).some(d => !d.doneAt));
+  if (sub === "team") return [dutyTabs(), staff(D), systems(D.systems)];
+  if (sub === "records") return [dutyTabs(), visits(D.visits), lawful(D.openings)];
+  if (sub !== "breach") return [dutyTabs(), due && h("section", { class: "ask" }, h("b", {}, "A data breach still has notices to send. "), link("duties/breach", "Open it")), ...requests];
+  return [dutyTabs(), D.breaches.map(breachCard),
     h("section", {}, h("h2", {}, "Data breach"), muted("Finds who is affected, drafts each notice the law asks for, and tracks the deadlines. It shows the notice to people on their own pages, and sends nothing outside this program."),
       fold("breach", "Report a breach", h("div", { class: "form" }, h("label", { class: "wide" }, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
         button("act", "Prepare the notices", "Preparing…", async () => {
@@ -675,6 +708,154 @@ function rulesPage() {
 const log = () => [proofTabs(), h("section", {}, h("h2", {}, "Recent events"), muted("From the signed log. Single training steps are left out."),
   table(null, S.log.map(e => [upper(e.about), h("td", { class: "muted", style: "text-align:right" }, when(e.at))])))];
 
+// ---- Guide
+function guide() {
+  const words = [["Consent", "One person's signed yes to one purpose, for a limited time. They can end it whenever they like."],
+    ["Withdrawal", "The person ends their consent. Their record leaves training at once."],
+    ["Training step", "The model learns from a small random group of people at a time. Each square on the Overview is one such step, and lists its people."],
+    ["Part", "The model is made of parts, and each person is in only one. So one withdrawal never stops the other parts."],
+    ["Rebuild", "Training a paused part again without the person who left."],
+    ["Privacy limit", "Random noise hides each single person in the model. Every rebuild uses up some of this protection, so there is a limit."],
+    ["Auditor", "A separate program with its own key. It redoes every training step before a model may be used."],
+    ["Synthetic data", "Made-up rows that look like the real ones as a group, for testing software without real people."],
+    ["Sealed", "A withdrawn record that the law says must be kept for a while. It is locked away and cannot be used for training."]];
+  const pages = [["overview", "Is the model allowed to run right now, and how good is it?"], ["people", "Find one person, see how their data was used, withdraw or renew."],
+    ["duties", "Answer people, handle a data breach, give colleagues their links."], ["proof", "Check every claim yourself, and download the files for an auditor."]];
+  return [h("section", {}, h("h2", {}, "What this program does"),
+      h("p", {}, "It trains a model on people's data only while each of them agrees, and it can prove that to anyone. The data never leaves the organisation that holds it.")),
+    h("section", {}, h("h2", {}, "The pages"), h("dl", { class: "pair" }, pages.filter(([k]) => may(k)).map(([k, what]) => [h("dt", {}, link(k, PAGES[k])), h("dd", {}, what)]))),
+    S.canSetUp && boss() && h("section", {}, h("h2", {}, "Use your own data"), muted("You need CSV files from at least two organisations, or one file that names them. They must say who agreed and when."),
+      h("a", { class: "act", style: "display:inline-block;text-decoration:none", href: "#/setup" }, "Choose your files")),
+    h("section", {}, h("h2", {}, "The words"), h("dl", { class: "pair" }, words.map(([w, what]) => [h("dt", {}, h("b", {}, w)), h("dd", {}, what)])))];
+}
+
+// ---- Use your own data
+const USES = { outcome: "What to predict", learn: "Learn from it", organisation: "Who holds the record", identity: "Identifies a person", leave: "Leave out",
+  consent: "Did they agree?", consent_date: "Day they agreed", consent_expires: "Day the consent ends", adult: "Adult, yes or no", person_id: "Your number for them",
+  language: "Language of the notice", synthetic: "Agreed to synthetic data", max_steps: "Limit on training steps", note: "Free text, masked" };
+const blankWish = () => ({ use: {}, columns: {}, notices: {}, title: "", purpose: "", consumer: "", contact: "", benefit: "", sector: "", skip: false });
+let make = { status: null, look: null, wish: blankWish() };
+// The project set up here matters more than an example that is being trained at the same time.
+const current = () => { const { job, mine } = make.status; return mine && (!mine.done || mine.error || make.follow) ? mine : job; };
+async function loadSetup() {
+  make.status = await api("/api/setup");
+  if (!make.status.files.length) make.look = null;
+  else if (!make.look) make.look = await api("/api/setup/look", {}, make.wish);
+  if (current() && !current().done) later();
+}
+// The address may already say so, when there was nothing to show there yet.
+async function goTo(to) {
+  if (location.hash !== "#/" + to) history.pushState(null, "", "#/" + to);
+  await show(); scrollTo(0, 0);
+}
+const later = () => { clearTimeout(watch.timer); watch.timer = setTimeout(watch, 700); };
+// While something is built, ask how far it is. A form that is being filled in is left alone.
+async function watch() {
+  if (page !== "setup") return;
+  try { make.status = await api("/api/setup"); } catch { return; }
+  const { files, projects } = make.status, job = current();
+  if (job.done && !job.error && job.new) {
+    make = { status: null, look: null, wish: blankWish() };
+    sessionStorage.setItem("run", run = job.name); held = fresh(); await goTo("overview");
+    return say(`${job.title} is ready.`);
+  }
+  if (S.empty && projects && !files.length) return goTo("overview");
+  const shown = $("progress");
+  if (job.done && job.new) { make.follow = false; draw(); }
+  else if (shown) shown.replaceWith(job.done && !job.error ? "" : progress(job));
+  if (!job.done) later();
+}
+const progress = job => h("section", { id: "progress" }, h("h2", {}, job.error ? "That did not work" : job.done ? "Ready" : `Getting ready: ${job.title}`),
+  job.error ? h("p", { class: "bad-t", role: "alert" }, upper(job.error)) : [h("p", { class: "muted", role: "status" }, job.stage + "…"),
+    h("div", { class: "meter", role: "meter", "aria-label": "Progress", "aria-valuenow": Math.round(100 * job.share), "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: `width:${100 * job.share}%` })),
+    h("p", { class: "small muted" }, "The model trains here on this computer. This takes a minute or two, and only the first time.")]);
+async function readFile(file) {
+  if (/\.(xlsx?|ods)$/i.test(file.name)) throw asking(`${file.name} is an Excel file. Open it, choose “Save as”, then “CSV UTF-8”, and pick that file here.`);
+  const bytes = await file.arrayBuffer();
+  try { return { name: file.name, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; }
+  catch { return { name: file.name, text: new TextDecoder("windows-1252").decode(bytes) }; }  // how older Excel saves
+}
+const choose = files => busy(null, "", async () => {
+  const chosen = await Promise.all([...files].map(readFile));
+  if (!chosen.length) return;
+  make.wish = blankWish(); make.look = await api("/api/setup/files", {}, { files: chosen }); await loadSetup(); draw();
+});
+function pickFiles() {
+  const input = h("input", { type: "file", multiple: true, accept: ".csv,text/csv", class: "away", id: "files", onchange: e => choose(e.target.files) });
+  return h("section", { class: "drop", ondragover: e => { e.preventDefault(); }, ondrop: e => { e.preventDefault(); choose(e.dataTransfer.files); } },
+    h("h2", {}, "Use your own data"), h("p", {}, "Choose one CSV file per organisation, or one file with a column that names the organisation. One row is one person."),
+    h("p", { class: "muted" }, "The files must say who agreed (yes or no), on which day, and who is an adult (or their age). They must also hold one outcome to predict, such as “repaid” or “diabetes”."),
+    h("div", { class: "row" }, input, h("label", { for: "files", class: "act" }, "Choose files"),
+      button("plain", "No file at hand? Use a made-up example", "Loading…", async () => { make.wish = blankWish(); make.look = await api("/api/setup/example", {}, {}); await loadSetup(); draw(); })),
+    h("p", { class: "small muted", style: "margin:14px 0 0" }, "The files are read into memory and not copied to disk. The program keeps only the fields you choose, encrypted. Nothing goes to the internet."));
+}
+function setupPage() {
+  const job = current(), busyNow = job && (!job.done || job.error);
+  if (busyNow && job.new && !job.error) return progress(job);
+  return [busyNow && progress(job), make.look ? review(make.look) : pickFiles()];
+}
+const lookAgain = () => busy(null, "", async () => { make.look = await api("/api/setup/look", {}, make.wish); draw(); });
+function review(look) {
+  const { wish } = make, s = look.spec, rows = look.files.reduce((a, f) => a + f.rows, 0);
+  const typed = (key, label, usual, hint) => {
+    if (!wish[key] && usual) wish[key] = usual;
+    return h("label", {}, label, h("input", { value: wish[key], placeholder: hint, oninput: e => { wish[key] = e.target.value; } }));
+  };
+  const setUse = (name, use) => {
+    if (!["learn", "identity", "leave"].includes(use)) for (const k of Object.keys(wish.use)) if (wish.use[k] === use) delete wish.use[k];
+    wish.use[name] = use; lookAgain();
+  };
+  const kinds = [["What the model learns", ["outcome", "learn"]], ["Who holds the record, and what they agreed to", ["organisation", "consent", "consent_date", "consent_expires", "adult", "language", "synthetic", "max_steps", "person_id"]],
+    ["Not learned from", ["identity", "note", "leave"]], ["Not decided yet", [""]]];
+  const offered = Object.entries(USES).filter(([k]) => k !== "organisation" || look.files.length === 1);
+  const column = c => {
+    const own = wish.columns[c.name] = wish.columns[c.name] || {};
+    const limit = (end, label) => h("label", {}, label, h("input", { inputmode: "decimal", value: own[end] ?? c[end], "aria-label": `${label}, ${c.name}`, onchange: e => { own[end] = e.target.value; lookAgain(); } }));
+    return h("div", { class: "col" }, h("div", {}, h("b", {}, c.name), h("div", { class: "small muted" }, c.samples.join(", ") || "empty", c.why && `. Left out, because ${c.why}`)),
+      h("select", { "aria-label": `What ${c.name} is for`, onchange: e => setUse(c.name, e.target.value) }, !c.use && h("option", { value: "" }, "Choose…"),
+        offered.map(([k, v]) => h("option", { value: k, selected: k === c.use }, v))),
+      c.use === "learn" && h("div", { class: "limits" }, h("label", {}, "Shown to people as", h("input", { value: own.meaning ?? c.meaning, "aria-label": `Shown to people as, ${c.name}`, oninput: e => { own.meaning = e.target.value; } })),
+        c.min != null && [limit("min", "Lowest possible"), limit("max", "Highest possible")]));
+  };
+  const stop = look.ask || look.error, wrong = look.problemCount;
+  return [h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Check what was understood"),
+        button("plain", "Choose other files", "…", async () => { await api("/api/setup/forget", {}, {}); make.look = null; make.wish = blankWish(); await loadSetup(); draw(); })),
+      muted(`${look.files.map(f => `${f.name} (${plural(f.rows, "row")})`).join(", ")}.`),
+      look.ask && h("div", { class: "ask", role: "alert" }, h("b", {}, look.ask.role === "outcome" ? "Which column should the model learn to predict?" : "Which column names the organisation that holds each record?"),
+        h("div", { class: "row", style: "margin-top:10px" }, look.ask.choices.map(c => h("button", { class: "act", onclick: () => setUse(c, look.ask.role) }, c)))),
+      look.error && h("div", { class: "ask", role: "alert" }, h("b", {}, upper(look.error) + "."), h("div", { class: "small" }, "You can change what a column is for in the list below, or correct the file and choose it again.")),
+      s && !look.error && h("p", { class: "ok-t" }, `✓ ${plural(look.people, "person", "people")} of ${n(rows)} agreed. ${upper(s.providers.join(" and "))} hold the records.`),
+      wrong > 0 && h("div", { class: "ask" }, h("b", {}, `${plural(wrong, "row has", "rows have")} a mistake`), h("ul", { class: "small" }, look.problems.map(p => h("li", {}, p)), wrong > look.problems.length && h("li", {}, `and ${n(wrong - look.problems.length)} more`)),
+        h("label", { class: "tick" }, h("input", { type: "checkbox", checked: wish.skip, onchange: e => { wish.skip = e.target.checked; } }), "Leave these rows out and go on without them")),
+      s && h("label", { class: "row small" }, `“${s.outcome}” counts as yes when it is`, h("select", { "aria-label": "Counts as yes", onchange: e => { wish.yes = e.target.value; } },
+        [s.yes, s.no].map(v => h("option", { value: v, selected: v === (wish.yes || s.yes) }, v))))),
+    !look.ask && h("section", {}, h("h2", {}, "Your columns"), muted("Correct anything that is wrong. Remove fields the model does not need. For the lowest and highest value, write what is possible for anybody, not what is in your file."),
+      look.outside > 0 && h("p", { class: "bad-t" }, `${plural(look.outside, "value lies", "values lie")} outside the lowest and highest. They count as the limit itself.`),
+      kinds.map(([title, uses]) => { const mine = look.columns.filter(c => uses.includes(c.use)).sort((a, b) => uses.indexOf(a.use) - uses.indexOf(b.use)); return mine.length > 0 && [h("h3", {}, title), mine.map(column)]; })),
+    s && h("section", {}, h("h2", {}, "In your words"), h("div", { class: "form" }, typed("title", "Name of the project", s.title), typed("purpose", "What the model is for", s.purpose),
+        typed("consumer", "Who builds the model", "", "For example: city-health-lab"), typed("contact", "Where people can send questions", "", "An e-mail address or phone number"),
+        typed("benefit", "What this makes possible for people, and who decides", "", "For example: Earlier checks. A doctor always decides."),
+        h("label", {}, "Field of work", h("select", { onchange: e => { wish.sector = e.target.value; } }, [["", "Other"], ["health", "Health"], ["finance", "Finance"]].map(([k, v]) => h("option", { value: k, selected: k === wish.sector }, v))))),
+      s.languages.map(l => h("label", { style: "display:grid;gap:5px" }, `The exact text people agreed to${s.languages.length > 1 ? ` (language: ${l})` : ""}`,
+        h("textarea", { oninput: e => { wish.notices[l] = e.target.value; } }, wish.notices[l] || ""))),
+      h("p", { class: "small muted", style: "margin-top:12px" }, "These become part of a signed contract, so they cannot be changed later. A change needs a new project."),
+      button("act", "It is right, start training", "Checking…", async () => {
+        if (stop) throw asking(look.error ? upper(look.error) + "." : "First answer the question at the top.");
+        if (wrong && !wish.skip) throw asking("Some rows have a mistake. Correct the file, or tick the box to leave them out.");
+        make.status = await api("/api/setup/create", {}, wish); make.follow = true; draw(); scrollTo(0, 0); later();
+      }))];
+}
+function fromFile() {
+  const at = h("select", {}, S.parties.map(p => h("option", {}, p.name))), file = h("input", { type: "file", accept: ".csv,text/csv" });
+  return [peopleTabs(), h("section", {}, h("h2", {}, "Add people from a file"), muted("Choose a CSV file with only the new people and the same columns as before. They count from the next full training."),
+    h("div", { class: "form" }, h("label", {}, "Who holds these records", at), h("label", {}, "File", file)),
+    button("act", "Add them", "Adding…", async () => {
+      if (!file.files.length) throw asking("Please choose a file first.");
+      const r = await api("/api/add-file", {}, { provider: at.value, ...await readFile(file.files[0]) });
+      changed(); held.found = null; location.hash = "#/overview"; say(`${plural(r.taken, "person", "people")} let in, ${n(r.refused)} refused.`);
+    }))];
+}
+
 // ---- Moving between pages
 async function loadPerson(id) {
     held.sure = false; held.person = await api("/api/person", { id });
@@ -688,7 +869,8 @@ async function prepare() {
   if (S.me) return loadPerson("");
   if (page === "people" && !sub) { if (!held.found) await search(); }
   else if (page === "people" && sub === "join") await loadNotice();
-  else if (page === "people") await loadPerson(sub);
+  else if (page === "people" && sub !== "file") await loadPerson(sub);
+  if (page === "setup") await loadSetup();
   if (page === "duties") await loadDuties();
   if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
 }
@@ -711,7 +893,7 @@ function draw() {
 }
 function render() {
   if (S.me) { view.replaceChildren(...[personPage()].flat(9).filter(Boolean)); return frame(); }
-  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : personPage, proof: { rules: rulesPage, log }[sub] || evidence };
+  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : sub === "file" ? fromFile : personPage, guide, setup: setupPage, proof: { rules: rulesPage, log }[sub] || evidence };
   view.replaceChildren(...[pages[page]()].flat(9).filter(Boolean)); frame();
 }
 function frame() {
@@ -719,14 +901,17 @@ function frame() {
     document.documentElement.lang = held.lang; runBox.setAttribute("aria-label", "Language");
     return runBox.replaceChildren(...Object.entries(S.languages).map(([k, v]) => h("option", { value: k, selected: k === held.lang }, v.name)));
   }
-  runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)));
-  $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => may(k)).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
+  runBox.hidden = S.empty;
+  if (S.empty) return $("nav").replaceChildren();
+  runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)),
+    ...(S.canSetUp && boss() ? [h("option", { value: "+" }, "+ Use your own data")] : []));
+  $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => k !== "setup" && may(k)).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
     k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties))));
 }
 async function show() {
   const [to, rest = ""] = location.hash.slice(2).split("/");
   page = PAGES[to] ? to : "overview"; sub = rest;
-  try { await reload(); if (!S.me && !may(page)) { page = "overview"; sub = ""; } await prepare(); } catch (e) {
+  try { await reload(); if (S.empty) { page = "setup"; sub = ""; } else if (!S.me && !may(page)) { page = "overview"; sub = ""; } await prepare(); } catch (e) {
     if (e.status !== 503) throw e;
     if (S) frame();
     view.replaceChildren(h("section", { class: "hero bad" }, h("div", {}, h("h2", {}, "A program has stopped"), h("p", {}, upper(e.message) + ".")),
@@ -738,6 +923,7 @@ async function show() {
 addEventListener("hashchange", () => busy(null, "", async () => { await show(); scrollTo(0, 0); }));
 runBox.addEventListener("change", () => {
   if (S.me) { held.chosen = runBox.value; return busy(null, "", show); }
+  if (runBox.value === "+") { runBox.value = run; location.hash = "#/setup"; return; }
   run = runBox.value; sessionStorage.setItem("run", run); held = fresh();
   if (sub && page === "people") location.hash = "#/people"; else busy(null, "", show);
 });

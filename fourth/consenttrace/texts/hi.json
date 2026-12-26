@@ -25,6 +25,16 @@
   }
  },
  "words": {
+  "Your details": "आपका विवरण",
+  "Name (only used to mask the note)": "नाम (केवल टिप्पणी में छिपाने के लिए)",
+  "Note": "टिप्पणी",
+  "Choose…": "चुनें…",
+  "For example: {0}": "उदाहरण: {0}",
+  "This is for adults only. Tick the first box if you are 18 or older.": "यह केवल वयस्कों के लिए है। यदि आपकी आयु 18 वर्ष या अधिक है, तो पहले बॉक्स पर निशान लगाएँ।",
+  "To agree, tick the last box. Or choose no.": "सहमति के लिए अंतिम बॉक्स पर निशान लगाएँ। या मना करें।",
+  "Please fill in your name.": "कृपया अपना नाम भरें।",
+  "Please fill in: {0}": "कृपया भरें: {0}",
+  "Your answer was recorded. Nothing about you was stored.": "आपका उत्तर दर्ज हो गया। आपके बारे में कुछ भी सहेजा नहीं गया।",
   "Your consent": "आपकी सहमति",
   "Live": "मान्य",
   "Ended": "समाप्त",

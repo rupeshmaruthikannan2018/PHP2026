@@ -1,8 +1,24 @@
 # Use your own data
 
-## The quick way: start from your CSV files
+## The easy way: in the browser
 
-Drop your CSV files on `start.bat`, or run:
+Choose **Use your own data** in the list at the top of the dashboard, or drop your CSV files on
+`start.bat`. Then:
+
+1. Answer the question if more than one column could be the outcome.
+2. Look at what each column is for, and correct it from the list beside it. For the lowest and highest
+   value, write what is possible for anybody. Numbers copied from the data can reveal one person.
+3. If rows have mistakes, they are listed with their line. Correct the file, or leave those rows out.
+4. Fill in who builds the model, where people can ask, and the exact text they agreed to. Press start.
+
+The files are read into memory and not copied to disk. What stays is in `workspace/<name>/`: the
+settings, the records, encrypted with one key per person, and the list of consent IDs. To remove a project that you
+only tried, close the program and delete that folder.
+
+Files with commas, semicolons or tabs all work, also when an older Excel saved them. An Excel workbook
+(.xlsx) has to be saved as CSV first.
+
+## The same in the terminal
 
 ```
 start.bat new clinic-a.csv clinic-b.csv --label diabetes --out my-project
@@ -42,6 +58,7 @@ The first command writes a small working project with made-up people. Change it 
 | `missing` | Optional. Words that mean nothing is known, such as `["NA"]`. |
 | `ageField` | Optional. The feature that holds the age, so that children are refused. A feature named `age` is found by itself. |
 | `settings` | Optional. See below. |
+| `skipBadRows` | Optional. `true` leaves out rows with a mistake. Otherwise the first one stops everything. |
 | `noticeShown` | **The exact words people agreed to**, per language. It is kept as evidence. |
 | `purposeText`, `fieldText`, `useText` | The words of the new notice, for people who renew or join. |
 
@@ -78,7 +95,7 @@ One row per person, saved as UTF-8 ("CSV UTF-8" in Excel). Besides the features 
 | `consent` | yes or no. A row without a yes is refused and not stored. |
 | `consent_date` | When they agreed, like 2026-05-31 or 31-05-2026. |
 | `consent_expires` | Optional. Otherwise one year after the date. |
-| `adult` | yes or no. Empty counts as no, and children are refused. |
+| `adult` | yes or no. Empty counts as no, and children are refused. Without this column, the age field decides. |
 | `synthetic` | Did they also agree to synthetic data? Empty counts as no. |
 | `language`, `max_steps` | Optional: the language of the notice, and a limit on training steps. |
 | `name`, `phone`, `email`, `address`, `aadhaar`, `note` | Optional. The first five are used only to mask the note, and are not stored. |
@@ -92,18 +109,22 @@ any of these it cannot tell. The same person at two organisations counts as two 
 
 ## More people later
 
-Put only the new people in a CSV with the same columns, close the dashboard, and run:
+Put only the new people in a CSV with the same columns. In the dashboard, open People, then "Add from
+a file". Or close the dashboard and run:
 
 ```
 start.bat add new-people.csv --provider clinic-a --project my-project
 ```
+
+For a project made in the browser, the folder is `workspace/<name>`.
 
 Then open the dashboard and choose "Train again with them".
 
 ## Good to know
 
 - `workspace/<name>/consent-ids/` holds one file per provider with the consent ID for each line and `person_id`. Each
-  provider needs it to find its own people. Give it to nobody else.
+  provider needs it to find its own people. The search under People uses it, so you can type your own
+  number for a person. Give it to nobody else.
 - Imported consents are marked as imported. The program cannot check that the file tells the truth.
 - For consents given earlier, the Act asks for a fresh notice as soon as you can (s.5(2)). Each
   person's page shows the full notice and lets them renew.

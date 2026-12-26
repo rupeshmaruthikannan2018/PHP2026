@@ -73,7 +73,7 @@ def colleague(page, url, shot, errors):
     theirs.goto(url)
     theirs.click("nav >> text=Duties")
     theirs.wait_for_selector("text=Requests from people")
-    assert theirs.locator("nav a").count() == 3 and not theirs.locator("text=Report a breach").count()
+    assert theirs.locator("nav a").count() == 4 and not theirs.locator("text=Report a breach").count()
     theirs.click("nav >> text=People")
     theirs.locator("table a").first.click()
     theirs.wait_for_selector("text=How the data was used")
@@ -82,6 +82,33 @@ def colleague(page, url, shot, errors):
     assert not theirs.locator("text=Try a withdrawal").count()
     shot("colleague", theirs)
     theirs.close()
+
+
+def own_project(page, shot):
+    """From files to a trained model without leaving the browser."""
+    page.goto(page.url.split("#")[0] + "#/overview")
+    page.select_option("#run", "+")
+    page.click("text=No file at hand")
+    page.click("button.act:text-is('diabetes')")
+    page.wait_for_selector("text=people of 3,000 agreed")
+    page.select_option("[aria-label='What bmi is for']", "leave")
+    page.wait_for_selector("text=because you chose so")
+    page.fill("[aria-label='Highest possible, age']", "110")
+    page.press("[aria-label='Highest possible, age']", "Tab")
+    for label, value in {"Name of the project": "Clinic check", "Who builds": "City Lab", "Where people": "help@example.com",
+                         "What this makes": "Earlier checks. A doctor decides."}.items():
+        page.fill(f"label:has-text('{label}') input", value)
+    page.fill("label:has-text('The exact text') textarea", "May we use your data to train a model?")
+    shot("setup")
+    page.click("text=It is right, start training")
+    page.wait_for_selector("text=Every batch has live consent")
+    assert page.locator("#run").input_value().startswith("clinic-check")
+    page.click("nav >> text=People")
+    page.fill("[type=search]", "a-00007")
+    page.click("button:has-text('Find')")
+    page.wait_for_selector("table tr:nth-child(2):last-child")
+    page.click(".tabs >> text=Add from a file")
+    page.wait_for_selector("text=Add people from a file")
 
 
 def walk(page, url, shots):
@@ -113,13 +140,16 @@ def walk(page, url, shots):
     page.select_option("[aria-label=Language]", "ta")
     page.wait_for_selector("button:has-text('ஒப்புதல் அளிக்கிறேன்')")
     page.click("button:has-text('ஒப்புதல் அளிக்கிறேன்')")
-    page.wait_for_selector("text=only adults can take part")
-    page.fill("label:has-text('Name') input", "Meena Iyer")
+    page.wait_for_selector("text=பெரியவர்களுக்கு மட்டுமே")
+    assert not page.locator("text=The person's details").count() and not page.locator("[data-name] >> text=Choose").count()
+    sizes = [b.bounding_box() for b in page.locator(".equal button").all()]
+    assert len(sizes) == 2 and sizes[0]["width"] == sizes[1]["width"]  # yes and no look alike
+    page.fill("label:has-text('பெயர்') input", "Meena Iyer")
     for name, value in {"age": "61", "kappa": "1.2", "lambda": "1.4"}.items():
         page.fill(f"[data-name={name}]", value)
     for name in ("sex", "mgus", "death"):
         page.select_option(f"[data-name={name}]", index=1)
-    page.fill("label:has-text('Note') textarea", "Meena Iyer, creatinine 1.1")
+    page.fill("label:has-text('குறிப்பு') textarea", "Meena Iyer, creatinine 1.1")
     for box in page.locator(".tick input").all():
         box.check()
     shot("give-consent")
@@ -173,6 +203,7 @@ def walk(page, url, shots):
     page.wait_for_selector("text=Before the last rebuild")
 
     page.click("nav >> text=Duties")
+    page.click(".tabs >> text=Staff and systems")
     page.click("text=Connect a system")
     page.fill("label:has-text('System name') input", "Hospital records")
     page.click("text=Create its key")
@@ -185,6 +216,7 @@ def walk(page, url, shots):
     page.click("text=Create the link")
     page.wait_for_selector("text=Link for Asha")
     colleague(page, page.input_value("[aria-label=Link]"), shot, errors)
+    page.click(".tabs >> text=Requests")
     page.click("button:has-text('See who')")
     page.locator("table a").first.click()
     page.wait_for_selector(".notice[lang]")
@@ -193,10 +225,13 @@ def walk(page, url, shots):
     page.click("button:has-text('Make a personal link')")
     personal(page, page.input_value("[aria-label='Personal link']"), shot, errors)
     page.click("nav >> text=Duties")
+    page.click(".tabs >> text=Staff and systems")
     page.wait_for_selector("text=waiting since")
+    page.click(".tabs >> text=Requests")
     page.fill("[aria-label=Answer]", "It estimates risk from blood tests.")
     page.click("button:has-text('Answer')")
     page.wait_for_selector("text=Answer saved")
+    page.click(".tabs >> text=Data breach")
     page.click("text=Report a breach")
     for box in page.locator(".form textarea").all():
         box.fill("Laptop stolen from the records room")
@@ -206,6 +241,9 @@ def walk(page, url, shots):
     page.fill("label:has-text('Why it happened') textarea", "The room was not locked")
     page.click("text=Add to the report")
     page.wait_for_selector("pre:has-text('The room was not locked')")
+    page.click(".tabs >> text=Requests")
+    page.wait_for_selector("text=still has notices to send")
+    page.click(".tabs >> text=Who looked at what")
     page.click("text=Open a sealed record")
     page.fill("label:has-text('Full consent ID') input", withdrawn)
     page.fill("label:has-text('Written order') input", "Order 12 of 2026")
@@ -230,12 +268,14 @@ def walk(page, url, shots):
 
     page.emulate_media(color_scheme="dark")
     page.set_viewport_size({"width": 390, "height": 800})
-    for path in ("overview", "people", "people/join", "duties", "proof", "proof/rules", "proof/log"):
+    for path in ("overview", "people", "people/join", "duties", "duties/breach", "duties/team", "duties/records", "proof",
+                 "proof/rules", "proof/log", "guide", "setup"):
         page.goto(url.split("#")[0] + "#/" + path)
         page.wait_for_selector("main:not(.busy)")
         page.wait_for_timeout(500)
         assert page.evaluate("document.documentElement.scrollWidth") <= 390, f"{path} is too wide"
         shot("phone-" + path.replace("/", "-"))
+    own_project(page, shot)
     page.select_option("#run", "finance")
     page.goto(url.split("#")[0] + "#/overview")
     page.wait_for_selector("text=Every batch has live consent")

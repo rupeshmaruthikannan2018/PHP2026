@@ -13,7 +13,7 @@ import re
 import statistics
 from pathlib import Path
 
-from .project import NO, YES, ProjectError, need, number
+from .project import NO, YES, ProjectError, Upload, need, number, read_table
 from .redact import redact
 
 # Other names people use for the columns that mean something to us. Compared without case and signs.
@@ -29,30 +29,40 @@ ALSO = {
     "address": "address homeaddress residence", "note": "note notes remarks comments",
 }
 EMPTY = {"na", "n/a", "nan", "null", "none", "nil", "-", "--", "?", "."}  # ways to write that nothing is known
+AGE = "age ageyears ageinyears patientage customerage currentage".split()
 MOST_VALUES = 12  # more different words than this is not a category
 IDENTIFYING = {"EMAIL", "UPI", "ABHA", "AADHAAR", "PHONE", "PAN", "GSTIN", "VOTER_ID", "PASSPORT",
                "DRIVING_LICENCE", "VEHICLE", "ACCOUNT", "IFSC"}
+
+
+class Unclear(ProjectError):
+    """More than one column could be meant. `role` says for what, `choices` which ones."""
+
+    def __init__(self, role, choices, text):
+        super().__init__(text)
+        self.role, self.choices = role, choices
 
 
 def _bare(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
-def _slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:30]
+def slug(text, usual):
+    """A short name for files and contracts. `usual` fills in where too little is left of the text."""
+    found = re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:30].strip("-")
+    return found if len(found) > 1 else f"{usual}-{found}" if found else usual
 
 
-def _read(path):
-    try:
-        with open(path, newline="", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            found = [{k: (v or "").strip() for k, v in r.items() if isinstance(k, str) and not isinstance(v, list)}
-                     for r in reader]
-            return [n for n in reader.fieldnames or () if n], found
-    except FileNotFoundError as error:
-        raise ProjectError(f"{path} does not exist") from error
-    except UnicodeDecodeError as error:
-        raise ProjectError(f"{path} is not UTF-8. In Excel, save it as “CSV UTF-8”") from error
+def _organisations(names):
+    """{name in the data: ours}. Names in another script get a number instead."""
+    ours = {n: slug(n, "organisation") for n in names}
+    return {n: f"organisation-{i}" if s == "organisation" else s for i, (n, s) in enumerate(ours.items(), 1)}
+
+
+def _say(name):
+    """A column name as words, the way a person would read it."""
+    words = re.sub(r"[_\s]+", " ", name).strip()
+    return words[:1].upper() + words[1:]
 
 
 def _numbers(values):
@@ -86,7 +96,11 @@ def _identifying(values):
     return sum(bool(set(redact(v)[1]) & IDENTIFYING) for v in sample) > len(sample) / 2
 
 
-def _pick(what, option, choices, ask):
+def looks_identifying(values):
+    return bool(values) and _identifying(values)
+
+
+def _pick(role, what, option, choices, ask):
     need(choices, f"no column fits as {what}. Name one with {option}")
     if len(choices) == 1:
         return choices[0]
@@ -97,12 +111,17 @@ def _pick(what, option, choices, ask):
         answer = ask("Number: ").strip()
         if answer.isdigit() and 0 < int(answer) <= len(choices):
             return choices[int(answer) - 1]
-    raise ProjectError(f"which column is {what}? Choose with {option}: {', '.join(choices)}")
+    raise Unclear(role, choices, f"which column is {what}? Choose with {option}: {', '.join(choices)}")
 
 
-def propose(files, label=None, by=None, ask=None):
-    """Returns (spec, rows to write per provider or None, [column, why it was left out])."""
-    read = {str(f): _read(f) for f in files}
+def propose(files, label=None, by=None, ask=None, use=None):
+    """Returns (spec, rows to write per provider or None, [column, why it was left out]).
+
+    `use` says what some columns are for, and wins over every guess: {column: "learn", "identity",
+    "leave", or one of the names in ALSO}.
+    """
+    use = use or {}
+    read = {str(f): read_table(f) for f in files}
     names = [n for n in next(iter(read.values()))[0] if all(n in columns for columns, _ in read.values())]
     everyone = [r for _, found in read.values() for r in found]
     need(everyone, "there are no rows in these files")
@@ -117,14 +136,22 @@ def propose(files, label=None, by=None, ask=None):
 
     columns, identity, left = {}, [], []
     for ours, others in ALSO.items():
-        match = next((n for n in names if n == ours), None) or next((n for n in names if _bare(n) in others.split()), None)
-        if match and match not in (label, by):
-            columns[ours] = match
+        open_to = [n for n in names if n not in use and n not in (label, by)]
+        told = [n for n in names if use.get(n) == ours]
+        need(len(told) < 2, f"only one column can be {ours}, but {' and '.join(told)} are")
+        match = [*told, *(n for n in open_to if n == ours), *(n for n in open_to if _bare(n) in others.split())]
+        if match:
+            columns[ours] = match[0]
     for needed, meaning in (("consent", "says who agreed (yes or no)"), ("consent_date", "says when they agreed")):
         need(needed in columns, f"no column {meaning}. Add one named {needed}. Without it nobody can be used")
     free = [n for n in names if n not in columns.values()]
     for n in list(free):
-        if n not in (label, by) and values[n] and _identifying(values[n]):
+        if n in (label, by):
+            continue
+        if use.get(n) == "leave":
+            left.append([n, "you chose so"])
+            free.remove(n)
+        elif use.get(n) == "identity" or n not in use and values[n] and _identifying(values[n]):
             identity.append(n)
             free.remove(n)
     for given, option in ((label, "--label"), (by, "--by")):
@@ -132,58 +159,72 @@ def propose(files, label=None, by=None, ask=None):
 
     split = None
     if len(files) == 1:
-        by = by or _pick("the organisation that holds each record", "--by",
-                         [n for n in free if n != label and 2 <= len(kinds[n]) <= 20 and _numbers(kinds[n]) is None], ask)
+        by = by or _pick("by", "the organisation that holds each record", "--by",
+                         [n for n in free if n != label and n not in use and 2 <= len(kinds[n]) <= 20 and _numbers(kinds[n]) is None], ask)
         need(len(kinds[by]) >= 2, f"{by} names only one organisation. At least two are needed")
-        split = {}
+        split, ours = {}, _organisations(kinds[by])
         for r in everyone:
             if r[by]:
-                split.setdefault(_slug(r[by]), []).append(r)
+                split.setdefault(ours[r[by]], []).append(r)
         providers = {p: f"{p}.csv" for p in split}
         free.remove(by)
     else:
-        providers = {_slug(Path(f).stem): str(Path(f).resolve()) for f in files}
+        need(by is None, "each file is one organisation, so no column is needed for that")
+        ours = _organisations([Path(str(f)).stem for f in files])
+        providers = {p: str(f) if isinstance(f, Upload) else str(Path(f).resolve()) for p, f in zip(ours.values(), files)}
         need(len(providers) == len(files), "two of the files have the same name")
-    label = label or _pick("the outcome to predict", "--label", [n for n in free if len(kinds[n]) == 2], ask)
+    label = label or _pick("label", "the outcome to predict", "--label",
+                           [n for n in free if len(kinds[n]) == 2 and n not in use], ask)
     need(len(kinds[label]) == 2, f"{label} has {len(kinds[label])} different values. An outcome needs exactly two")
     free = [n for n in free if n != label]
 
-    outcome = {"name": label, "meaning": label}
+    def named(n):
+        """Our name for a column. A colon has a meaning of its own in ours."""
+        ours = n.replace(":", " ")
+        if ours != n:
+            columns[ours] = n
+        return ours
+
+    outcome = {"name": named(label), "meaning": _say(label)}
     if kinds[label] != ["0", "1"]:
         no, yes = sorted(kinds[label], key=lambda v: (v.lower() in YES, v.lower() not in NO, v))
         outcome.update(yes=yes, no=no)
     features, groups = [], []
     for n in free:
         found = kinds[n]
-        numbers = _numbers(found)
+        numbers, told = _numbers(found), use.get(n) == "learn"
         if len(found) < 2:
+            need(not told, f"{n} is the same for everyone, so there is nothing to learn from it")
             left.append([n, "it is the same for everyone"])
-        elif all(_counter([r[n] for r in found_there if r[n] != ""]) for _, found_there in read.values()):
+        elif not told and all(_counter([r[n] for r in found_there if r[n] != ""]) for _, found_there in read.values()):
             left.append([n, "it looks like a row number or an ID"])
         elif numbers and len(found) > 2:
             low, high = _round_out(min(numbers), max(numbers))
-            f = {"name": n, "meaning": n, "min": low, "max": high}
+            f = {"name": named(n), "meaning": _say(n), "min": low, "max": high}
             middle = statistics.median(_numbers(values[n]))
             if low >= 0 and high > 20 * max(middle, 1e-9):
                 f["log"] = True
             features.append(f)
         elif len(found) <= MOST_VALUES:
-            features.append({"name": n, "meaning": n, "values": found})
+            features.append({"name": named(n), "meaning": _say(n), "values": found})
             if len(found) <= 4 and len(groups) < 2:
-                groups.append(n)
+                groups.append(named(n))
         else:
+            need(not told, f"{n} has {len(found)} different texts, so it cannot be learned from. Only numbers and "
+                 f"fields with up to {MOST_VALUES} different words can")
             left.append([n, f"it has {len(found)} different texts"])
     need(features, "no column is left to learn from")
-    title = f"Estimate {label}"
+    title = f"Estimate {_say(label)}"
+    age = next((f["name"] for f in features if _bare(f["name"]) in AGE and "min" in f), None)
     spec = {
-        "checked": False, "name": _slug(title), "title": title, "consumer": "my-ai-lab",
-        "contact": "privacy-officer@example.com", "purpose": f"Train a model that estimates {label}",
+        "checked": False, "name": slug(title, "my-project"), "title": title, "consumer": "my-ai-lab",
+        "contact": "privacy-officer@example.com", "purpose": f"Train a model that estimates {_say(label)}",
         "providers": providers, "columns": {k: v for k, v in columns.items() if k != v}, "identity": identity,
         "missing": sorted(missing),
-        "features": features, "label": outcome, "groups": groups,
+        "features": features, "label": outcome, "groups": groups, **({"ageField": age} if age else {}),
         "noticeShown": {"en": "Put here the exact text people agreed to."},
-        "purposeText": {"en": f"train an AI model that estimates {label}"},
-        "fieldText": {"en": [f["meaning"] for f in features] + [label]},
+        "purposeText": {"en": f"train an AI model that estimates {_say(label)}"},
+        "fieldText": {"en": [f["meaning"] for f in features] + [_say(label)]},
         "useText": {"en": "Say here what this makes possible, and who decides."}, "settings": {}}
     return spec, split, left
 

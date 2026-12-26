@@ -25,6 +25,16 @@
   }
  },
  "words": {
+  "Your details": "Your details",
+  "Name (only used to mask the note)": "Name (only used to mask the note)",
+  "Note": "Note",
+  "Choose…": "Choose…",
+  "For example: {0}": "For example: {0}",
+  "This is for adults only. Tick the first box if you are 18 or older.": "This is for adults only. Tick the first box if you are 18 or older.",
+  "To agree, tick the last box. Or choose no.": "To agree, tick the last box. Or choose no.",
+  "Please fill in your name.": "Please fill in your name.",
+  "Please fill in: {0}": "Please fill in: {0}",
+  "Your answer was recorded. Nothing about you was stored.": "Your answer was recorded. Nothing about you was stored.",
   "Your consent": "Your consent",
   "Live": "Live",
   "Ended": "Ended",

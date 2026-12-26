@@ -16,9 +16,13 @@ certified product. See [what remains](#what-remains).
 Install Python 3.11 or newer from [python.org](https://www.python.org/downloads/), and tick "Add
 python.exe to PATH". Then double-click `start.bat` in this folder.
 
-The first start installs three packages and trains two models: mortality risk across three
-hospitals, and loan default across three lenders. That takes a few minutes. Your browser then opens
-the dashboard. Close the black window to stop everything.
+The first start gets three packages from the internet, which can take a few minutes. Then your browser
+opens and shows how far the two example models are: mortality risk across three hospitals, and loan
+default across three lenders. Training them takes a minute or two, and happens once. Close the black
+window to stop everything.
+
+New here? The Overview starts with three things to try, and the **Guide** page explains the other pages
+and the words in plain language.
 
 ## Run it on Linux or a Mac
 
@@ -33,13 +37,13 @@ Tested on Windows Server (Python 3.11 and 3.13, with Microsoft Edge) and Linux (
 
 ## Use your own data
 
-**Drop your CSV files on `start.bat`** and it works out the project for you: which columns say who agreed,
-which identify people, what to predict and what to learn from. You check its guess before anything runs.
+Choose **Use your own data** in the list at the top of the dashboard, or drop your CSV files on
+`start.bat`. The page shows what it understood: which columns say who agreed, which identify people,
+what to predict and what to learn from. Correct anything that is wrong, fill in a few words, and press
+one button. Mistakes in a file are listed with their line. There is a made-up example to try it with.
 
-Or `start.bat template --out my-project` writes a small example project: one settings file and one CSV
-file per organisation. Put your data in it, then drop the folder on `start.bat`. Existing consents
-come in with their dates, languages and limits, and rows without one are refused. See
-[docs/OWN_DATA.md](docs/OWN_DATA.md).
+Existing consents come in with their dates, languages and limits, and rows without one are refused.
+Projects can also be written as files. See [docs/OWN_DATA.md](docs/OWN_DATA.md).
 
 ## Other ways to use it
 
@@ -152,7 +156,7 @@ told of each withdrawal, change and end until it confirms. See [docs/CONNECT.md]
 
 ## Legal duties it covers
 
-The dashboard has four pages: Overview, People, Duties and Proof. Under Proof, Rules shows each rule,
+The dashboard has four main pages: Overview, People, Duties and Proof. Under Proof, Rules shows each rule,
 what the program does, and what is left to you. It downloads as a report with a draft impact
 assessment. Duties handles requests, breaches and lawful demands for sealed records: it finds who is
 affected, drafts the notices and tracks the 6-hour, 72-hour and 90-day deadlines. It sends
@@ -162,10 +166,20 @@ Two choices to know about:
 
 - **One year of sealed storage.** Rule 8(3) asks for personal data and logs to be kept for a year.
   So a withdrawn record is sealed for 365 days, readable only by a named retention officer, and then
-  deleted. The rule does not plainly say how it applies after a withdrawal. Set `retention` to 0
-  days to erase at once, and ask a lawyer which is right for you.
+  deleted. The rule does not plainly say how it applies after a withdrawal. Set `sealDays` to 0
+  to erase at once, and ask a lawyer which is right for you.
 - **Children are refused** unless the contract allows them. Then a parent must be verified by one of
   the checks in rule 10.
+
+## Against the original request
+
+| Asked for | What there is | Where it stops |
+|---|---|---|
+| Consent-driven intake in line with DEPA and the DPDP Act | A signed contract, notice and consent. A record without a matching live consent is not stored | A lawyer has to confirm the legal side |
+| Cryptographic consent artifacts | Signed consents tied to the exact notice, and one signed withdrawal list | No link to a national ID or e-signature |
+| Automated redaction of personal details | Names, phone, Aadhaar, PAN and other identifiers are masked in notes, then the note is deleted | Some names can be missed, so notes never reach training |
+| Federated or synthetic data before training | Both: records stay with each organisation, and synthetic rows with privacy noise | Small models only |
+| A dashboard that traces every batch to a live, revocable consent | Select any training step to see its consents. Proof redoes the check with separate code | It proves what was recorded, not that the source told the truth |
 
 ## What remains
 
