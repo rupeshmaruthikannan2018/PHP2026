@@ -26,6 +26,7 @@ _NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven e
 _ASKS = [
     ("signup", SIGN_UP.pattern),
     ("signin", SIGN_IN.pattern + r"(?! page)"),
+    ("find", r"(?:take|bring|get) me (?:back )?to\b|navigate\b|scroll\b"),
     ("tick", r"(?:mark|set)\b.*\bas (?:not |un)?(?:completed?|done|finished|checked|incomplete|open)\b|(?:un)?tick\b(?! the box)|check off\b|uncheck\b|(?:complete|finish) (?:the |my )?(?:task|to-?do)\b"),
     ("cart_remove", rf"(?:remove|delete|take|clear|empty|drop)\b.*\b{CART}\b"),
     ("cart_update", rf"(?:change|update|set|increase|decrease|reduce|raise|make)\b.*\b(?:quantity|qty)\b"),
@@ -163,7 +164,7 @@ def _phrase(kind: str, text: str) -> str:
     if kind == "order":
         if re.match(r"(?:place|check ?out|pay)\b", _FILLER.sub("", text.lower())):
             return ""  # the order is for whatever is in the cart
-        low = re.sub(r"\b(?:to|at|for delivery|with|using)\b.*$", "", low)
+        low = re.sub(r"\b(?:to|at|for delivery|with|using|(?:and )?(?:deliver|ship|send|bring|have (?:it|them))\b)\b.*$", "", low)
     if kind == "tick":
         low = re.sub(r"\bas (?:not |un)?\w+\b.*$|^off\b|^(?:the |my )?(?:task|to-?do)\b", "", low.strip()).strip()
     if kind in ("delete", "create", "cart_remove", "tick"):
@@ -251,6 +252,14 @@ def plan(request: str) -> Goal | None:
     if not tasks:
         tasks = [Task(kind="read", text=request)]
     return Goal(kind="site", objective=request, tasks=tasks, dates=domain.find_dates(request), max_steps=40, postconditions=[f"{t.kind}_recorded" if t.kind != "read" else "answer_supported" for t in tasks])
+
+
+VAGUE = re.compile(r"\b(?:something|anything|some ?thing|stuff|whatever|a gift|a present|need|want|looking for|useful for)\b", re.I)
+
+
+def loose(task: Task) -> bool:
+    """Does it describe what the thing is for instead of naming it? "Something to boil water" matches no name on a site."""
+    return task.kind in ("cart_add", "order", "read") and bool(VAGUE.search(task.phrase or (task.text if task.kind == "read" else "")))
 
 
 def tasks_named(tasks: list[Task]) -> bool:

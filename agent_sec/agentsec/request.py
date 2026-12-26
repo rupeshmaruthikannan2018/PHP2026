@@ -46,10 +46,32 @@ SIGN_UP = re.compile(
 SIGN_IN = re.compile(r"(?:please |can you |could you )?(?:log ?in|sign ?in|log me in|sign me in|fill (?:in |out |up )?(?:the |this )?(?:log ?in|sign[ -]?in))\b", re.I)
 
 
+# After "user name" or "password" these are ordinary words of the sentence, not the value.
+_NOT_A_VALUE = re.compile(r"(?i)(?:and|or|to|for|in|on|at|of|from|with|then|the|my|your|a|an|is|are|was|fields?|box|page|form|link|button|settings?|manager|security|reset|change|again|here|there|below|above|please|if|when|so|but)")
+
+
+def _plain_login(request: str) -> tuple[re.Match | None, re.Match | None]:
+    """A login in plain words without ":" or digits, such as: log in with user name asha and password river-stone."""
+    def says(m: re.Match) -> bool:
+        return not _NOT_A_VALUE.fullmatch(_value(m)[0])
+
+    users = [m for m in _USER.finditer(request) if says(m)]
+    for secret in filter(says, _PASSWORD.finditer(request)):
+        user = next((u for u in users if 0 <= secret.start() - _value(u)[2] <= 20 or 0 <= u.start() - _value(secret)[2] <= 20), None)
+        named = secret[0][: secret.start("link") - secret.start()]
+        other = not named.isascii() and _value(secret)[0].isascii()  # Latin letters after a word for "password" in another script
+        if user or other or SIGN_IN.search(request) or SIGN_UP.search(request):
+            return user, secret
+    return None, None
+
+
 def take_login(request: str, meaning: str = "", keep_name: bool = False) -> tuple[str, tuple[str, str] | None]:
     """(request without the login, (user name, password) or None)."""
     user = next((m for m in _USER.finditer(request) if re.search(r"\d|@", _value(m)[0]) or m["link"].strip()), None)
     secret = next((m for m in _PASSWORD.finditer(request) if user or m["link"].strip() or re.search(r"[\d@#$%&*!^]", _value(m)[0])), None)
+    if secret is None:
+        plain, secret = _plain_login(request)
+        user = user or plain
     if secret is None:
         return request, None
     password, *_ = _value(secret)

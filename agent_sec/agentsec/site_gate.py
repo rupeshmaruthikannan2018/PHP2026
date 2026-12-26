@@ -164,7 +164,7 @@ class SiteGate(PolicyGate):
     # ------------------------------------------------------------- provenance
 
     def _in_request(self, value: str) -> bool:
-        if super()._in_request(value):
+        if super()._in_request(value) or " " in value and super()._in_request(value.rstrip(".!?")):  # a full stop changes nothing
             return True
         if value in self.mine.values():
             to = self.last  # never into a search, whose address would carry it

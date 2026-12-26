@@ -458,8 +458,13 @@ public final class MainActivity extends Activity {
         else if (method.equals("save_file")) saveFile(p.getString("name"), Base64.decode(p.getString("data"), Base64.DEFAULT));
         else if (method.equals("model")) out = model(p);
         else if (method.equals("show")) resize(p.getString("size"));
-        else if (method.equals("current")) out.put("id", 1).put("url", String.valueOf(site.getUrl()));
-        else if (method.equals("guard")) {
+        else if (method.equals("current")) out.put("id", 1).put("url", String.valueOf(site.getUrl())).put("loading", site.busy());
+        else if (method.equals("open")) {
+            String to = p.getString("url");
+            if (guard.on || !to.matches("(?i)https?://.*")) throw new IllegalStateException("that page cannot be opened now");
+            typed(false);
+            site.open(to);
+        } else if (method.equals("guard")) {
             Uri here = Uri.parse(String.valueOf(site.getUrl()));
             Uri wanted = Uri.parse(p.getString("origin"));
             if (here.getHost() == null || !here.getHost().equalsIgnoreCase(wanted.getHost())) throw new IllegalStateException("the page changed before the run started");

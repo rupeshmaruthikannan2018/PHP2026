@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
+from .assistant import Leg, Route, Talk, origin_differs, route, typed_address
 from .drivers.base import Driver, DriverError
 from .drivers.extension import ExtensionDriver
 from .journal import Journal
 from .planner import Planner
+from .request import take_login
 from .site_run import prepare
 from .vault import Vault, origin_of
 
@@ -90,6 +92,8 @@ class Core:
         self._shield = None
         self._list: list[list[str]] = []  # the entries of the last answer, to be saved as a file
         self._list_name = "list.csv"
+        self._talk = Talk()
+        self._stopped = False
 
     # ------------------------------------------------- what each home supplies
 
@@ -182,6 +186,7 @@ class Core:
             self._dismiss(str(m["run_id"]))
             await self._send_unfinished(panel)
         elif kind == "stop" and self._panel is panel and self._run:
+            self._stopped = True
             self._run.cancel()
         elif kind == "start":
             if self._run and not self._run.done():
@@ -199,8 +204,9 @@ class Core:
                     raise ValueError("Open the site that the action was sent to in this tab first.")
             if not str(m["request"]).strip():
                 raise ValueError("Say what you want done first.")
-            origin_of(m["url"])
-            self._panel = panel
+            if m.get("url"):
+                origin_of(m["url"])
+            self._panel, self._stopped = panel, False
             self._run = asyncio.create_task(self._start(panel, m))
         else:
             await self._other(panel, m)
@@ -229,9 +235,72 @@ class Core:
 
         sender = asyncio.create_task(forward())
         emit = events.put_nowait
+        try:
+            await self._work(panel, m, emit)
+        except DriverError as e:
+            emit(_ended(f"The browser could not be used: {e}."))
+        except asyncio.CancelledError:
+            emit(_ended("You stopped the run before it began."))
+        except Exception as e:
+            emit(_ended(f"The run could not start ({type(e).__name__})."))
+        finally:
+            events.put_nowait(None)
+            await sender
+            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self._send_unfinished(panel)))
+
+    async def _work(self, panel: Panel, m: dict, emit: Callable[[dict], None]) -> None:
+        if m.get("record"):
+            await self._leg(panel, m, m["request"], emit)
+            return
+        if not m.get("follow"):
+            self._talk = Talk()
+        self._talk.said.append(str(m["request"]).strip())
+        found = await route(self.planner, self._talk, m.get("url") or "", str(m.get("region") or ""))
+        if found is None and m.get("follow"):
+            self._talk.said.pop()
+            raise DriverError("the AI model did not say how that goes on. Send it again, or write the whole task in one message")
+        if found is None:
+            url = typed_address(self._talk.said[-1])
+            if not url and not m.get("url"):
+                raise DriverError("I could not find out which website this needs, the AI model may be busy. Send it again, or add the website's address")
+            found = Route(legs=[Leg(url if origin_differs(url, m.get("url") or "") else "", self._talk.said[-1], typed=True)])
+        if found.say:
+            emit({"type": "report", "report": {"task_id": "", "status": "answer", "summary": found.say}})
+            return
+        reports: list[dict] = []
+        for n, leg in enumerate(found.legs):
+            host = urlsplit(leg.url or m["url"]).netloc
+            if any(r["report"]["status"] != "done" for r in reports) and any(x.changes for x in found.legs[n:]):
+                reports.append(_ended("Not started, because the work before it was not finished.") | {"host": host})
+                break
+            if leg.needs_yes and not await self._may_open(leg):
+                reports.append(_ended(f"You did not want {host} to be used. Tell me which website to use.") | {"host": host})
+                break
+            if leg.url:
+                m = m | {"url": leg.url}
+                if m.get("browser") == "tab":
+                    m |= await panel.call("open", {"tab": m["tab"], "url": leg.url})
+                    emit({"type": "opened", "host": urlsplit(m["url"]).netloc})
+            if not leg.request:
+                reports.append({"type": "report", "report": {"task_id": "", "status": "done", "summary": f"{host} is open. What should I do there?"}, "host": host})
+                continue
+            got: list[dict] = []
+            await self._leg(panel, m, leg.request, lambda e: got.append(e) if e["type"] == "report" else emit(e))  # noqa: B023
+            reports += [r | {"host": host} for r in got[-1:]]
+            if self._stopped:
+                break
+        emit(_joined(reports))
+
+    async def _may_open(self, leg: Leg) -> bool:
+        return await self.ask({
+            "run_id": "", "step_id": "site", "action_hash": secrets.token_hex(16), "action_description": f"Use {urlsplit(leg.url).hostname} for this: {take_login(leg.request)[0]}",
+            "warnings": ["I picked this address, you did not type it. Check that it is the website you mean."],
+        })
+
+    async def _leg(self, panel: Panel, m: dict, request: str, emit: Callable[[dict], None]) -> None:
+        """One website's share of the work."""
         confirmer = self._confirmer()
         driver: Driver | None = None
-        task_id = f"task_{secrets.token_hex(4)}"  # for a run that never starts
         try:
             if m.get("browser") == "tab":
                 driver = ExtensionDriver(self.downloads, panel.call, str(m.get("agent", "browser"))[:60], int(m["tab"]), m.get("firewall") is True)
@@ -239,21 +308,32 @@ class Core:
             else:
                 driver = await self._open(m, confirmer, emit)
             driver.live = m.get("live") is True
+            record = m.get("record")
             run = await prepare(
-                request=m["request"], portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
-                vault=self.vault, folder=self.folder, on_event=emit,
-                portal_api=self._report_to(), judge=self._shield,
+                request=request, meaning=record.get("meaning") if record else None, portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
+                vault=self.vault, folder=self.folder, on_event=emit, portal_api=self._report_to(), judge=self._shield,
             )
-            await (run.recheck(m["record"]) if m.get("record") else run.run())
-        except DriverError as e:
-            emit({"type": "report", "report": {"task_id": task_id, "status": "not_done", "summary": f"The browser could not be used: {e}."}})
-        except asyncio.CancelledError:
-            emit({"type": "report", "report": {"task_id": task_id, "status": "not_done", "summary": "You stopped the run before it began."}})
-        except Exception as e:
-            emit({"type": "report", "report": {"task_id": task_id, "status": "not_done", "summary": f"The run could not start ({type(e).__name__})."}})
+            report = await (run.recheck(record) if record else run.run())
+            self._talk.listed = run.entries()
+            self._talk.done += [t.text for t in run.goal.tasks if t.done] if run.goal.tasks and report["status"] != "done" else [request] * (report["status"] == "done")
         finally:
             if driver is not None:
                 await driver.close()
-            events.put_nowait(None)
-            await sender
-            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self._send_unfinished(panel)))
+
+
+def _ended(why: str) -> dict:
+    return {"type": "report", "report": {"task_id": f"task_{secrets.token_hex(4)}", "status": "not_done", "summary": why}}
+
+
+def _joined(reports: list[dict]) -> dict:
+    """One report for work on several websites."""
+    if len(reports) == 1:
+        return reports[0]
+    lists = [r for r in reports if r.get("list")]
+    head = lists[0]["list"][0] if lists else []
+    same = [r for r in lists if r["list"][0] == head]
+    return {
+        "type": "report", "portal": "",
+        "report": {"task_id": "", "status": "done" if all(r["report"]["status"] == "done" for r in reports) else "not_done", "summary": "\n\n".join(f"{r['host']}:\n{r['report']['summary']}" for r in reports)},
+        "list": [["Website", *head], *([r["host"], *row] for r in same for row in r["list"][1:])] if same else [],
+    }

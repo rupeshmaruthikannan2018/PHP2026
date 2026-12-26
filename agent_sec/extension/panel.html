@@ -26,16 +26,32 @@
         </div>
       </section>
 
+      <section id="setup" aria-label="Setup" hidden>
+        <h2>One step, then you can start</h2>
+        <p>The agent thinks with an AI model from NVIDIA. It needs a key, which is free.</p>
+        <button id="get-key" type="button">Get a free key</button>
+        <form id="key-form">
+          <label for="key">Paste the key here</label>
+          <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-..." />
+          <p class="hint">It is encrypted on this device and sent only to NVIDIA.</p>
+          <button class="primary">Use this key</button>
+        </form>
+      </section>
+
+      <p id="welcome" class="hint" hidden>Ready. Type a task here, or open any website and press the icon of Safe Web Agent in the toolbar.</p>
+
       <form id="task">
-        <label for="request">What should I do on this website?</label>
-        <textarea id="request" rows="4" maxlength="1000" placeholder="Find the cheapest one, then add it to my cart"></textarea>
+        <label for="request">What should I do?</label>
+        <textarea id="request" rows="2" maxlength="1000" placeholder="Open flipkart and find the cheapest kettle"></textarea>
+        <button id="start" class="primary" disabled>Start</button>
         <div id="ideas" role="group" aria-label="Examples">
+          <button type="button">What can you do?</button>
           <button type="button">List everything here with its price</button>
+          <button type="button">What is this page about?</button>
           <button type="button">What is in my cart?</button>
           <button type="button">Fill in this form with my details</button>
           <button type="button">Register an account with my details</button>
         </div>
-        <p class="hint">Write in any language. Tap an earlier task to do it again.</p>
         <div id="where-to-work" class="pair">
           <div>
             <label for="browser">Work in</label>
@@ -47,37 +63,55 @@
           </div>
         </div>
         <p id="where" class="hint"></p>
-        <label class="tick"><input id="live" type="checkbox" checked /> Show me each step on the page</label>
-        <p class="hint">A password in your request is used only to sign in or to open an account. It is not sent to the AI model.</p>
-        <button id="start" class="primary" disabled>Start</button>
       </form>
 
       <section id="run" hidden aria-label="Current run">
+        <ol id="talk" aria-label="Earlier in this conversation"></ol>
         <div class="run-head">
           <div>
             <p id="asked"></p>
             <p id="meaning" class="hint" hidden></p>
           </div>
-          <button id="stop" class="quiet" type="button">Stop</button>
+          <button id="stop" type="button">Stop</button>
         </div>
-        <ol id="steps"></ol>
-        <p id="working" class="hint">Working</p>
+        <details id="log" open>
+          <summary>Steps</summary>
+          <ol id="steps"></ol>
+        </details>
+        <p id="working" class="hint" role="status"></p>
         <div id="report" role="status" hidden>
           <h2></h2>
           <p></p>
           <p id="portal-report" class="hint"></p>
+          <button id="retry" type="button" hidden>Try again</button>
           <button id="save-list" type="button" hidden>Save as a spreadsheet file</button>
           <p id="saved-file" class="hint" role="status"></p>
-          <button id="again" type="button">New task</button>
         </div>
+        <form id="reply" hidden>
+          <label for="reply-text">Reply</label>
+          <textarea id="reply-text" rows="2" maxlength="1000"></textarea>
+          <div class="answers">
+            <button id="again" type="button">New task</button>
+            <button class="primary">Send</button>
+          </div>
+        </form>
       </section>
     </main>
+
+    <section id="allow" role="alertdialog" aria-labelledby="allow-title" aria-describedby="allow-what" hidden>
+      <h2 id="allow-title">Allow this website?</h2>
+      <p id="allow-what"></p>
+      <div class="answers">
+        <button id="stop-allow" type="button">No</button>
+        <button id="allow-yes" class="primary" type="button">Allow</button>
+      </div>
+    </section>
 
     <section id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-what" hidden>
       <h2 id="confirm-title">Approve this action?</h2>
       <p id="confirm-what"></p>
       <ul id="confirm-warnings"></ul>
-      <p class="hint">Your approval covers this action once. If you say no, the run ends.</p>
+      <p class="hint">Your approval covers this action once. If you say no, nothing is done and the task ends. <span id="confirm-time"></span></p>
       <div class="answers">
         <button id="no" type="button">Don't do it</button>
         <button id="yes" class="primary" type="button">Approve once</button>
@@ -86,12 +120,8 @@
 
     <dialog id="settings">
       <h2>Settings</h2>
-      <form id="key-form" class="phone" method="dialog">
-        <label for="key">NVIDIA key</label>
-        <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-..." />
-        <p class="hint">Make one at build.nvidia.com. It is encrypted on this device and sent only to NVIDIA.</p>
-        <button>Save key</button>
-      </form>
+      <button id="change-key" class="phone" type="button">Change the NVIDIA key</button>
+      <label class="tick"><input id="live" type="checkbox" checked /> Show me each step on the page</label>
       <form id="pair" class="computer" method="dialog">
         <label for="code">Pairing code</label>
         <input id="code" autocomplete="off" spellcheck="false" />
@@ -120,7 +150,7 @@
         <input id="login-user" autocomplete="off" />
         <label for="login-pass">Password</label>
         <input id="login-pass" type="password" autocomplete="off" />
-        <p class="hint">Encrypted on this device and used only to sign in to that address. The AI model never sees it.</p>
+        <p class="hint">Encrypted on this device and used only to sign in to that address. The AI model never sees it. You can also say a login in your request, such as: log in with email: "…" and password: "…".</p>
         <button>Save login</button>
       </form>
       <form id="options" class="computer" method="dialog">

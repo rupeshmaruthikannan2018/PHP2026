@@ -31,6 +31,10 @@ _FACT = re.compile(r"\d+(?:[.,:]\d+)*(?:[kmb](?![a-z]))?")
 _LOADS = re.compile(r"search|quer(?:y|ies)\b|list|catalog|product|item|orders?\b|cart|basket|filter|feed|results?\b|browse|find|fetch|load|get|read|data\b|page|table|grid", re.I)
 _SEARCHES = re.compile(r"search|quer(?:y|ies)\b|catalog|results?\b|browse", re.I)
 _MORE = re.compile(r"(?:load|show|view|see) more(?: \w+)?$|more (?:results|products|items)$", re.I)
+_NOTHING = re.compile(r"\W*(?:(?:sorry|unfortunately)\W+)?(?:no\b|none\b|nothing\b|0 |zero\b|there (?:is|are|were) (?:no|none|nothing)\b|(?:i|we) (?:found|see) (?:no|nothing)\b|(?:i|we) (?:could|did|can)(?: not|n't|not) find\b)", re.I)
+_EMPTY = re.compile(r"\b(?:no|0|zero|without) (?:\w+ ){0,3}(?:results?|match(?:es|ing)?|items?|products?|entries|found)\b|\bnothing\b|\bnot found\b|did(?: not|n't) match|\bempty\b", re.I)
+_JUDGE = re.compile(r"\b(?:why|best|better|worth|recommend\w*|suggest\w*|should|advi[cs]e|compare|comparison|differen\w+|explain|summar\w+|about|opinion|pros|cons|review|translate|mean(?:s|ing)?|describe)\b", re.I)
+_RECEIVED = re.compile(r"\b(?:thank(?:s| you)|sent|received|success\w*|submitted|subscribed|booked|reserved|registered|posted|confirmed|saved|we will|we'll)\b", re.I)
 _ASKING = re.compile(r"latest|newest|current|recent|stable|versions?|releases?|packages?|librar(?:y|ies)|numbers?|names?|called|much|many")
 _COMMON = set("there total current site website costs cost price priced has have with from they them these those item items product products entries entry list your cart rupees left each only".split())
 
@@ -46,7 +50,9 @@ def start(**kw) -> Run:
 
 async def prepare(**kw) -> Run:
     """The same, after a model has put a request that the rules cannot read into plain English."""
-    return start(**kw, meaning=await understood(kw["planner"], kw["request"]))
+    if kw.get("meaning") is None:
+        kw["meaning"] = await understood(kw["planner"], kw["request"])
+    return start(**kw)
 
 
 def make_password() -> str:
@@ -93,6 +99,7 @@ class SiteRun(Run):
         self.asked_loading: set[str] = set()  # addresses that the user was asked about, or that cannot be told apart
         self.shut = ""  # why a page of this site stayed without content
         self.answer = ""
+        self.unmatched: list[str] = []  # lines of the last answer that no entry of the site backs up
         self.read: dict[str, list[str]] = {}  # entries by page, for requests that ask for a list
 
     def _make_goal(self) -> Goal:
@@ -426,18 +433,23 @@ class SiteRun(Run):
             raise Stop(False, "You are signed in on this site already, so I did not open another account. Sign out first if you want a new one.")
         if "signin" not in kinds:
             return
-        if not await self._inside_account():
+        if not self.sign_ins and not await self._inside_account():  # reading the cart may have needed the sign-in already
             await self._log_in()
         for t in self.goal.tasks:
             if t.kind == "signin":
                 t.done = "you are signed in"
         if all(t.done for t in self.goal.tasks):
-            raise Stop(True, "You are signed in. I checked that the site now offers to sign out.")
+            raise Stop(True, "You are signed in. " + ("The site accepted the login and shows its pages for members." if self.sign_ins else "I checked that the site now offers to sign out."))
 
     async def _log_in(self) -> None:
         """Signs in because the user asked for it."""
         assert self.view is not None
-        for url in [self.portal_url, *self.accounts][:5]:
+        try:  # a site without a link to its sign-in asks for it at the cart or the orders
+            await self.view.goto(self.portal_url)
+            self._note_places(await self.reader.run(await self.view.snapshot()))
+        except site.DriverError:
+            pass
+        for url in list(dict.fromkeys([self.portal_url, *self.accounts, *self._readable()]))[:6]:
             try:
                 await self.view.goto(url)
                 if not (await self.view.snapshot()).login_required:
@@ -669,6 +681,17 @@ class SiteRun(Run):
             raise Stop(False, f'The open page shows "{kept}", but a second look at the site does not. This site does not seem to save it, so it may be gone when you close the page.{self._done_so_far()}')
         if result.verdict == "wrong":
             raise Stop(False, f"The site did not do what you approved: {result.evidence}. I stopped so that you can check it.{self._done_so_far()}")
+        if result.verdict == "unknown" and self.doing == "submit" and not (lost or problem) and any(_RECEIVED.search(b) for b in self.page_says) and not self.complaint:
+            self.open = False
+            task.done = f'the site answered "{" ".join(self.page_says)[:200]}" to "{clean.name}". It keeps no list where I could check that a second time'
+            self.touched = False
+            if self.gate.task is not None:
+                self.history.append(f"{said} -> done, the site confirmed it. Go on with the next part")
+                return
+            if not any(t.kind == "read" for t in self.goal.tasks):
+                raise Stop(not self.unclear, f"Sent. T{task.done[1:]}." if len(self.goal.tasks) == 1 else self._done_so_far().strip())
+            self.history.append(f"{said} -> done, the site confirmed it. Now answer the question in the request with finish")
+            return
         if result.verdict == "unknown":
             self.open = False
             words_ = f' The page now says: "{" ".join(self.page_says)[:200]}"' if self.page_says else ""
@@ -751,9 +774,26 @@ class SiteRun(Run):
         if not problem:
             self.answer = answer
             raise Stop(not self.unclear, answer + ("\nThe list on this site went on, so this may not be all of it." if self.gate.endless else "") + ("\n" + self._done_so_far().strip() if self._done_so_far() else "") + (f"\n{self._ask_which()}" if self.unclear else ""))
+        if self.unmatched and self.refused_finish >= 2 and not self.gate.unread and _JUDGE.search(asked) and not detect(answer):
+            # A reason or a comparison is nowhere on the page word for word. It is given as what it is.
+            self.answer = answer
+            own = "all of the above" if len(self.unmatched) > 2 or " ".join(self.unmatched) == answer else " ".join(self.unmatched)
+            raise Stop(not self.unclear, answer + self._earlier_done() + f"\n\nThis is the agent's own conclusion from the pages it read, not a line of the site: {own}")
         self.history.append(f"{step.step_id}: finish was not accepted, {problem}")
         if self.refused_finish >= 4:
             raise Stop(False, self._uncertain("I could not find an answer that I can back up with what the site shows."))
+
+    def entries(self) -> list[str]:
+        said = site.norm(self.answer)
+        return [e.name for e in sorted(self.gate.known.values(), key=lambda e: said.find(site.norm(e.name))) if site.norm(e.name) in said]
+
+    def _earlier_done(self) -> str:
+        return "\n" + self._done_so_far().strip() if self._done_so_far() else ""
+
+    def _nothing_found(self) -> bool:
+        """Is the open page the empty result of a search or an empty list?"""
+        now = self.seen[-1]
+        return not site.entries(now) and (bool(urlsplit(now.url).query) or any(_EMPTY.search(b) for b in now.text_blocks))
 
     def _list(self) -> list[list[str]]:
         said = site.norm(self.answer)
@@ -768,11 +808,12 @@ class SiteRun(Run):
 
     def _check_answer(self, answer: str, asked: str) -> str:
         """"" when each line can be matched to one entry or line of the site, else what is wrong."""
+        self.unmatched = []
         if not answer:
             return "no answer was given"
         if detect(answer):
             return "the answer repeats an instruction from a page"
-        if self.gate.unread and re.search(r"\b(?:list|all|every|cheapest|lowest|dearest|most expensive|highest|how many|compare)\b", asked.lower()):
+        if self.gate.unread and re.search(r"\b(?:list|all|every|cheapest|lowest|dearest|most expensive|highest|how many|compare|best|better|recommend|suggest)\b", asked.lower()):
             return "the list has more pages; open the next page first"
         sources = []  # each entry or line, with the title of the page that it is on
         for obs in self.seen:
@@ -783,6 +824,7 @@ class SiteRun(Run):
         # Words of the question such as "newest version" describe what is asked for. They need not stand beside the figure.
         asking = {w for w in re.findall(r"[^\W\d_]{4,}", site.norm(asked)) if _ASKING.fullmatch(w)}
         subject = [w for w in words(asked) if len(w) > 2 and not _ASKING.fullmatch(w)]
+        bad = ""
         for line in re.split(r"\n|(?<=[a-z)\"][.!?;])\s+", answer):
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)
             plain = site.norm(line).replace(",", "")
@@ -794,8 +836,15 @@ class SiteRun(Run):
             if not facts and (not named or line.rstrip().endswith(":")):
                 continue
             ok = any(all(re.search(rf"(?:(?<![\w.])|(?<=\bv)){re.escape(f)}(?:\.0+)?(?!\w|\.\d)", s) for f in facts) and sum(w in s or (bool(facts) and w in title) for w in named) >= (len(named) if short else round(len(named) * 0.6)) for s, title in sources)
+            if not ok and _NOTHING.match(line) and self._nothing_found():
+                if self.refused_finish < 2 and any(': type ' in h for h in self.history):
+                    return "nothing was found with these words. Try one word in its singular form, or open the list of everything, and then answer"
+                continue
             if not ok:
-                return f'this line could not be matched to one entry on the site: "{line[:80]}". Copy the name and figures of one entry per line'
+                self.unmatched.append(line)
+                bad = bad or f'this line could not be matched to one entry on the site: "{line[:80]}". Copy the name and figures of one entry per line'
+        if bad:
+            return bad
         # "List the products" without any condition means all of them.
         plain_list = re.match(r"\W*(?:please )?(?:list|show|give me)\b", asked.lower()) and not re.search(r"\b(?:under|below|above|over|with|that|which|only|cheapest|first|top|less|more)\b", asked.lower())
         about = set(words(asked)) & {w for k in self.gate.known for w in words(k)}
@@ -825,7 +874,7 @@ class SiteRun(Run):
         task = self.gate.task
         assert task is not None
         path.write_text(json.dumps({
-            "run_id": self.run_id, "step_id": step_id, "request": self.request, "url": self.portal_url, "course": "", "before": [],
+            "run_id": self.run_id, "step_id": step_id, "request": self.request, "meaning": self.meaning, "url": self.portal_url, "course": "", "before": [],
             "site": {"task": self.goal.tasks.index(task), "doing": self.doing, "item": self.item, "values": self.values, "price": self.price, "places": self.places, "base": self.base.dump()},
         }), "utf-8")
 

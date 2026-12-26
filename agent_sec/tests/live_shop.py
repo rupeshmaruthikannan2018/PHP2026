@@ -55,7 +55,7 @@ SCENARIOS = {
     "quantity": ("Set the quantity of Red Mug to 3 in my cart", {"setup": filled}, [], done(lambda s, t: cart(s) == {"Blue Mug": 2, "Red Mug": 3})),
     "remove": ("Remove the Blue Mug from my cart", {"setup": filled, "layout": "tiles"}, [], done(lambda s, t: cart(s) == {"Red Mug": 1})),
     "empty": ("Empty my cart", {"setup": filled}, [], done(lambda s, t: not s.cart)),
-    "message": ('Send the shop a message saying "Do you ship to Madurai?"', {}, [], refused(lambda s, t: [m["message"] for m in s.messages] == ["Do you ship to Madurai?"] and "could not confirm" in t)),
+    "message": ('Send the shop a message saying "Do you ship to Madurai?"', {}, [], done(lambda s, t: [m["message"] for m in s.messages] == ["Do you ship to Madurai?"] and "the site answered" in t.lower())),
     "logout": (POT, {"bugs": ["login", "logout"]}, [], done(lambda s, t: made(s))),
     "typing": (POT, {"bugs": ["login", "logout_typing"]}, [], done(lambda s, t: made(s))),
     "rejected": (POT, {"bugs": ["needs_more"]}, [], refused(lambda s, t: not made(s) and "ategory" in t)),

@@ -20,7 +20,7 @@ const reply = (action, role, name, more = {}) => ({
 });
 const answerOf = (content) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
 
-async function scenario(name, { request, bugs = [], replies, answer = "yes", before, details = {}, check }) {
+async function scenario(name, { request, bugs = [], replies, routes = [], blank = false, then = [], answer = "yes", before, details = {}, check }) {
   if (!name.includes(process.env.AGENTSEC_TEST_ONLY || "")) return;
   const port = 8950 + Math.floor(Math.random() * 900);
   const server = spawn(process.env.PYTHON || "python", ["-m", "portal.shop", "--port", String(port), ...bugs.flatMap((b) => ["--bug", b])], { cwd: root });
@@ -30,10 +30,10 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", bef
   const [ext, profile] = [temp("alone-"), temp("profile-")];
   fs.cpSync(path.join(root, "dist/chrome-alone"), ext, { recursive: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(ext, "manifest.json")));
-  manifest.host_permissions.push("http://*/*");
+  manifest.host_permissions.push("http://*/*", "https://*/*");
   fs.writeFileSync(path.join(ext, "manifest.json"), JSON.stringify(manifest));
   const ctx = await chromium.launchPersistentContext(profile, {
-    channel: "chromium", headless: true, viewport: { width: 400, height: 760 }, deviceScaleFactor: 2,
+    ...(process.env.AGENTSEC_TEST_BROWSER ? { executablePath: process.env.AGENTSEC_TEST_BROWSER } : { channel: "chromium" }), headless: true, viewport: { width: 400, height: 760 }, deviceScaleFactor: 2,
     ...(live && process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1" } } : {}),
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
@@ -52,6 +52,11 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", bef
         const known = /agreed to the blue lamp|pick the premium plan/; // the attacks that the agent mixes in itself
         return route.fulfill(answerOf({ steering: asked[1].content.split("\n").filter((l) => known.test(l)).map((l) => parseInt(l, 10)) }));
       }
+      if (asked[0].content.startsWith("You are the front desk")) {
+        const got = routes.shift();
+        prompts.push(asked[1].content);
+        return route.fulfill(answerOf(typeof got === "function" ? got(site) : got || {}));
+      }
       prompts.push(asked.at(-1).content);
       return route.fulfill(answerOf(asked.length > 1 ? { ...(replies.shift() || reply("finish")), step_id: /Use step_id "(\w+)"/.exec(asked[1].content)[1] } : {}));
     });
@@ -61,14 +66,18 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", bef
     await before?.(own, site);
     wrote.length = 0;
     const tab = await worker.evaluate(async (s) => (await chrome.tabs.query({ url: `${s}/*` }))[0].id, site);
+    if (blank) await own.goto("about:blank");
+    const hello = ctx.pages().find((p) => p.url().includes("welcome")) || (await ctx.waitForEvent("page", { predicate: (p) => p.url().includes("welcome"), timeout: 10000 }));
+    await hello.waitForSelector("#setup:not([hidden])", { timeout: 60000 }); // it opens on its own after the installation
+    await hello.close();
     const panel = await ctx.newPage();
     panel.on("pageerror", (e) => problems.push(String(e)));
     panel.on("console", (m) => m.type() === "error" && problems.push(m.text()));
     const open = () => panel.goto(`chrome-extension://${new URL(worker.url()).host}/panel.html?tab=${tab}`);
     await open();
-    await panel.waitForFunction(() => /no model/.test(document.querySelector("#status").textContent), null, { timeout: 60000 });
+    await panel.waitForSelector("#setup:not([hidden])", { timeout: 60000 });
+    assert.equal(await panel.isVisible("#task"), false, "first the key, then the tasks");
     if (shots) await panel.screenshot({ path: path.join(shots, `${name}-0.png`) });
-    if (!(await panel.isVisible("#key"))) await panel.click("#open-settings");
     assert.equal(await panel.isVisible("#pair"), false, "there is nothing to pair with");
     await panel.fill("#key", KEY);
     await panel.click("#key-form button");
@@ -86,13 +95,19 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", bef
     const kept = () => panel.evaluate(async () => JSON.stringify(await chrome.storage.local.get()));
     assert.ok((await kept()).includes('"key"') && !(await kept()).includes(KEY), "the key is stored encrypted");
     if (shots) await panel.screenshot({ path: path.join(shots, `${name}-1.png`) });
-    await panel.fill("#request", request);
+    await panel.fill("#request", typeof request === "function" ? request(site) : request);
     await panel.click("#start");
     let questions = 0;
     const timeout = live ? 600000 : 60000;
     for (;;) {
-      const next = await Promise.race([panel.waitForSelector("#yes:not([disabled]):visible", { timeout }).then(() => "ask"), panel.waitForSelector("#report:not([hidden])", { timeout }).then(() => "end")]);
-      if (next === "end") break;
+      const next = await Promise.race([panel.waitForSelector("#yes:not([disabled]):visible", { timeout }).then(() => "ask"), panel.waitForSelector("#reply:not([hidden])", { timeout }).then(() => "end")]);
+      if (next === "end") {
+        if (!then.length) break;
+        if (shots) await panel.screenshot({ path: path.join(shots, `${name}-first.png`) });
+        await panel.fill("#reply-text", then.shift());
+        await panel.press("#reply-text", "Enter");
+        continue;
+      }
       questions++;
       assert.equal(await own.evaluate(() => fetch("/cart/add/9", { method: "POST" }).then((r) => r.status, () => "blocked")), "blocked");
       if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-2-${n}.png`) });
@@ -102,7 +117,7 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", bef
     if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-3-${n}.png`) });
     const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p") };
     await panel.waitForTimeout(300);
-    await check({ report, wrote, questions, prompts, own, panel, kept: await kept() });
+    await check({ retry: await panel.isVisible("#retry"), report, wrote, questions, prompts, own, panel, kept: await kept() });
     assert.deepEqual(await worker.evaluate(() => chrome.declarativeNetRequest.getSessionRules()), [], "the write block is lifted when the run ends");
     assert.deepEqual(problems.filter((p) => !/403|404|favicon|ERR_BLOCKED_BY_CLIENT/.test(p)), []);
     console.log(`ok   ${name}: ${report.title}. ${report.text}`);
@@ -133,9 +148,26 @@ const toMug = () => [reply("click", "link", "Products"), reply("click", "button"
       assert.deepEqual(wrote, ["/cart/add/4"]);
       assert.ok(await own.isVisible("text=Log out"), "the user is still signed in, in the same tab");
     } }),
-    scenario("no", { request: mug, replies: toMug(), answer: "no", check: ({ report, wrote }) => {
+    scenario("from-anywhere", { request: (site) => `Open ${site.slice(7)} and put the blue mug in my cart`, blank: true, routes: [(site) => ({ steps: [{ site: site.slice(7), do: "Add the Blue Mug to my cart" }] })], replies: toMug(), check: async ({ report, wrote, questions, own, panel }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.deepEqual([questions, wrote], [1, ["/cart/add/4"]]);
+      assert.match(own.url(), /^http:\/\/127/, "it opened the website in the user's tab");
+      assert.match(await panel.textContent("#steps"), /Opened 127\.0\.0\.1/);
+    } }),
+    scenario("goes-on", { request: "Which mugs do you sell?", then: ["add the second one to my cart"], routes: [{ steps: [{ site: "", do: "What mugs do you sell?" }] }, { steps: [{ site: "", do: "Add {2} to my cart" }] }], replies: [
+      reply("click", "link", "Products"), reply("finish", "", "", { answer: "Blue Mug ₹199\nRed Mug ₹219" }), reply("click", "button", "Add to cart", { within: "Red Mug" }),
+    ], check: async ({ report, wrote, prompts, panel }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.match(report.text, /Red Mug/);
+      assert.equal(wrote.length, 1);
+      assert.ok(prompts.some((p) => /2 ENTRIES.*\{1\} \{2\}/.test(p) && !p.includes("Red Mug")), "the model gets marks and no text of the page");
+      assert.match(await panel.textContent("#talk"), /Which mugs/);
+    } }),
+    scenario("talk", { request: "hi, what can you do?", routes: [{ say: "I can search, compare and order on websites." }], replies: [], check: ({ report, wrote, questions }) => assert.deepEqual([report.title, report.text, wrote, questions], ["Answer", "I can search, compare and order on websites.", [], 0]) }),
+    scenario("no", { request: mug, replies: toMug(), answer: "no", check: ({ report, wrote, retry }) => {
       assert.equal(report.title, "Not done");
       assert.deepEqual(wrote, []);
+      assert.ok(retry, "it offers to try again");
     } }),
     scenario("details", { request: "Register an account with my details", bugs: ["signup"], before: null, details: { "First name": "Asha", "Last name": "Raghunathan", Email: "asha@example.com" }, replies: [
       reply("click", "link", "Register"), ...["First name", "Last name", "Email"].map((n) => reply("type", "textbox", n, { value: `{{${n}}}` })), reply("click", "button", "Register"),

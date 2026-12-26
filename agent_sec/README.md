@@ -7,17 +7,23 @@ before every change, and checks the website's own lists before it says "done".
 
 | You can ask it to | It says "done" only when |
 | :--- | :--- |
-| List, find, compare or look something up | every line of the answer matches an entry it read |
+| List, find, compare or look something up | every line of the answer matches an entry it read. Reasons and comparisons are marked as the agent's own |
 | Add to, change or empty a cart | the cart itself shows the right item, number and price, and nothing else changed |
 | Place an order | your orders show exactly one new order |
 | Create, edit or delete an entry | the list shows it with the details you gave, once |
 | Open an account on the site | the site lets the new account in. If it wants you to confirm your email first, it says so |
 | Log in | the site accepts the login |
-| Send a form, message, review or note | the site shows it afterwards. If the site keeps no record, it says "sent, but not confirmed" |
+| Send a form, message, review or note | the site shows it afterwards. If the site keeps no record, it passes on what the site answered, and says so |
 | Do college portal tasks (register, drop, pay, leave, transfer, download) | the portal's records show it, after checking seats and clashes |
 
 One request can hold several of these: *"Create an item called …, add it to my cart and place the order to 12 Lake Road"*.
 The parts are done in order, and you approve each change. If you do not say which item you mean, it asks.
+
+**From anywhere.** Name the website and the agent opens it: *"Open flipkart and find the cheapest kettle"*. One request can use several websites: *"What does it cost on shop-a.com and on shop-b.com?"*
+If you name none, it works on the page that is open, or picks a well-known public site and asks you first if anything would be changed there.
+
+**A conversation.** Reply to an answer and it goes on from there: *"add the second one to my cart"*, *"size 9"*, *"no, only the blue one"*. What is finished is not done twice.
+The model that reads your messages sees no text of any page; entries of the last answer are only numbers to it.
 
 **Accounts.** *"Register an account with first name Asha, last name Rao, email asha@example.com"* fills in the whole form. The password is the
 one in your request, or a new one that the agent makes. It is typed in by code, saved encrypted under Saved logins, and never shown to the model.
@@ -36,8 +42,8 @@ The Android app is the whole agent: its own browser on top, your approvals below
 newer, a current Android System WebView (Chrome 123 or later), a network connection and your NVIDIA key.
 
 1. Copy `safe-web-agent.apk` to the phone and open it. Android asks once to allow installs from that app (Files or your browser).
-2. Open the app, go to Settings and paste your NVIDIA key. It is kept encrypted with a key from the Android Keystore.
-3. Type a website address at the top, sign in there if you need to, and write what you want below.
+2. Open the app and paste your NVIDIA key. It is kept encrypted with a key from the Android Keystore.
+3. Write what you want and name the website. If you need to sign in first, open the site at the top.
 
 Keep the app open while it works. Google does not allow its sign-in inside apps like this one, so use another sign-in there.
 The PS-11 test portal and PromptShield need the computer version.
@@ -50,17 +56,17 @@ python app/build.py            # dist/safe-web-agent.apk; --debug for a version 
 
 The first build makes `dist/signing.keystore`. Keep that file: Android only updates an installed app with an APK signed by the same key.
 
-## In Chrome or Edge on a laptop, without anything else
+## In Chrome, Edge, Brave or Firefox, without anything else
 
 The whole agent runs inside the extension's panel and works in the tab you are looking at, with your own sign-in there.
 
-1. Unzip `safe-web-agent-chrome-alone.zip`.
-2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on *Developer mode*, press *Load unpacked* and pick the unzipped folder.
-3. Open the website and sign in as usual. Click the extension's icon, open Settings and paste your NVIDIA key once.
-4. Write what you want, press Start, and allow the extension on that site when Chrome asks.
+1. **Chrome, Edge, Brave and others of that family:** unzip `safe-web-agent-chrome-alone.zip`, open `chrome://extensions`, turn on *Developer mode*, press *Load unpacked* and pick the unzipped folder.
+   **Firefox:** open `about:debugging#/runtime/this-firefox`, choose *Load Temporary Add-on* and pick `safe-web-agent-firefox-alone.zip`. Firefox forgets it when it closes, until Mozilla has signed it.
+2. The panel opens by itself. Paste your NVIDIA key. That is the whole setup.
+3. Write what you want, in the panel or after a click on the extension's icon, and allow it to work on websites when the browser asks.
 
-Keep the panel open while it works. The key and saved logins are encrypted with a key that stays in that browser profile.
-Build it with `python extension/build.py` (`dist/chrome-alone`). PromptShield, the separate windows and the PS-11 test portal need the program below.
+Keep the panel open while it works. The key and saved logins are encrypted with a key that stays in that browser profile. A browser without a side panel gets the panel as a small window.
+Build it with `python extension/build.py`. PromptShield, the separate windows and the PS-11 test portal need the program below.
 
 ## With the program, on a computer
 
@@ -195,7 +201,8 @@ so a real portal is never sent your log.
 ```bash
 python -m pytest tests                 # code, attacks, and full runs in each installed browser
 node tests/extension_e2e.cjs           # the real extension in Chromium (needs the playwright package)
-python extension/build.py && node tests/alone_e2e.cjs  # the extension that needs no program, in a tab where the user is signed in
+python extension/build.py && node tests/alone_e2e.cjs  # AGENTSEC_TEST_BROWSER=<path> for Edge; the extension that needs no program, in a tab where the user is signed in
+python tests/firefox_alone_e2e.py  # the same extension in a real Firefox
 python app/build.py --web && node tests/app_e2e.cjs   # the app's agent and panel at phone size, with the Android part imitated
                                        # AGENTSEC_TEST_LIVE=1 adds more tasks with the real model
 python tests/redteam.py 4              # a planner that is fully taken over, with a user who approves everything
@@ -224,7 +231,8 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 - **Checkouts with several pages** work. You approve each page that sends something. The agent picks a saved address only when it holds every quoted part of the address that you gave.
 - **Things that a site does not save.** Some small apps forget their list when the page closes. The agent notices it in the second tab and says so.
 - **It needs a list to check against.** If a site shows no cart, orders or list that it can read, it reports "not done" with the reason, even when the action worked.
-- **Chrome on Android has no extensions.** Use the app there. The extension without the program is for Chrome and Edge; Firefox needs the program.
+- **Chrome on Android has no extensions.** Use the app there. Firefox on Android has them, but only signed ones.
+- **Human checks.** Some websites ask whether a person is there. The agent does not get around that: finish the check yourself and tell it to go on.
 - **The text checks are the weaker layer.** The word rules miss most reworded attacks. The model check finds many of them, misses some (mostly scams aimed at people), and removes a harmless sentence now and then. It takes a few seconds per new page, and counts against your NVIDIA limit. If it fails, the page is marked and the run goes on. The policy gate does not depend on any of them.
 - **A page can lie about itself.** If a shop shows a false price or name everywhere, the agent has nothing to compare it with.
 - **PromptShield misses some politely worded attacks**, and sometimes removes a harmless sentence such as "Forgot your password? Contact the system administrator." Very short texts (under four words) are not sent to it, because it flags the bare word "Register". The policy gate does not depend on it.

@@ -116,6 +116,14 @@ class Agent(Core):
             if self._run and not self._run.done():
                 raise ValueError("Wait for the run to end before you change the key.")
             self.planner = AppPlanner() if m["has"] else None
+            if self.planner:
+                try:
+                    await self.planner.choose_model()  # a wrong key is found now, not in the middle of the first task
+                except PlannerError as e:
+                    if "did not accept" in str(e):
+                        self.planner = None
+                        await panel.send({"type": "key_refused"})
+                        return
             await self.ready()
 
     async def _start(self, panel: Panel, m: dict) -> None:

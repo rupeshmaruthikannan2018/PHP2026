@@ -17,7 +17,7 @@ from typing import Awaitable, Callable
 from .models import Element, Observation, Table
 from .request import SIGN_IN, SIGN_UP, take_login
 from .sanitizer import QUARANTINE_AT, REDACTED, Sanitizer, detect, fold, render
-from .tasks import action_class, meaning_known, plan
+from .tasks import action_class, loose, meaning_known, plan
 
 Ask = Callable[[list[str]], Awaitable[list[str]]]
 AT_ONCE = 40
@@ -138,7 +138,7 @@ class Reader:
 # ---------------------------------------------------------------- the request
 
 # Exact text that must come through unchanged, so the model never handles it: quotes, addresses of people, long numbers, secrets.
-_EXACT = re.compile(r"\"[^\"]+\"|“[^”]+”|«[^»]+»|„[^“”]+[“”]|\[kept private\]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https?://\S+|\+?\d[\d -]{5,}\d")
+EXACT = re.compile(r"\"[^\"]+\"|“[^”]+”|«[^»]+»|„[^“”]+[“”]|\[kept private\]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https?://\S+|\+?\d[\d -]{5,}\d")
 
 
 def unclear(request: str) -> bool:
@@ -146,7 +146,7 @@ def unclear(request: str) -> bool:
     if other_script(request):
         return True
     goal = plan(request)
-    return goal is not None and any(not t.known for t in goal.tasks)
+    return goal is not None and any(not t.known or loose(t) for t in goal.tasks)
 
 
 async def understood(planner: object, request: str) -> str:
@@ -162,7 +162,7 @@ async def understood(planner: object, request: str) -> str:
         return f"[{len(kept)}]"
 
     try:
-        said = " ".join((await restate(_EXACT.sub(hide, clean))).split())
+        said = " ".join((await restate(EXACT.sub(hide, clean))).split())
     except Exception:  # without it the request is read as before
         return ""
     if len(said) > 4 * len(clean) + 80 or {int(n) for n in re.findall(r"\[(\d+)\]", said)} != set(range(1, len(kept) + 1)):

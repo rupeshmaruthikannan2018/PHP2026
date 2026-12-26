@@ -133,6 +133,10 @@ class Run:
         """The entries of the answer as rows with a header, when it is a list."""
         return []
 
+    def entries(self) -> list[str]:
+        """Names of what the answer listed, in its order, so that "the second one" can be understood."""
+        return []
+
     async def _enter(self) -> None:
         """On a portal with one address per run, go to that run's own pages and stay there."""
         if self.hooks is None:
@@ -340,6 +344,14 @@ class Run:
             if not _controls(obs):
                 if idle:
                     said = " ".join(obs.text_blocks)[:200]
+                    if n > 2 and reopened < MAX_REOPENS and not self.sent and raw.url.split("#")[0].rstrip("/") != self.portal_url.rstrip("/"):
+                        reopened += 1  # a dead end on the way, so another way is tried
+                        await self.driver.goto(self.portal_url)
+                        self.history.append(f"{step_id}: that page stayed empty, so I went back to the start. Get there another way, such as a direct link instead of the search")
+                        idle = 0
+                        continue
+                    if not said:
+                        raise Stop(False, self._uncertain("The page stayed empty. Some websites first check that a person is at the screen: look at the page, finish its check if there is one, and tell me to go on."), settles=self.sent)
                     raise Stop(False, self._uncertain(f'The page has nothing I can use, so I stopped. It says: "{said}"'), settles=self.sent)
                 idle = 1
                 await asyncio.sleep(1)  # it may still be filling in

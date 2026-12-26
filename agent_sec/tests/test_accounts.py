@@ -111,3 +111,32 @@ def test_signing_in_when_asked():
     assert report["status"] == "not_done" and "I have no login for this site" in report["summary"] and not shop.inside
     report, shop, _, _ = go("Log in with email asha@example.com and password wrong-one", bugs=["signup"], setup=account, planner=ListPlanner())
     assert report["status"] == "not_done" and not shop.inside
+
+
+@pytest.mark.parametrize("request_, login", [
+    ("Log in with user name student and password practice-pass", ("student", "practice-pass")),
+    ("Log in (user name student, password practice-pass). Then tell me how many seats are left in CS-305", ("student", "practice-pass")),
+    ("Sign in using password riverstone and user name asha", ("asha", "riverstone")),
+    ("log me in with password riverstone", None),
+    ("लॉगिन करो ईमेल a@b.co पासवर्ड riverstone", ("a@b.co", "riverstone")),
+])
+def test_a_login_in_plain_words_never_stays_in_the_request(request_, login):
+    clean, got = take_login(request_)
+    assert got == login and "practice-pass" not in clean and "riverstone" not in clean
+
+
+@pytest.mark.parametrize("request_", [
+    "Open the change password page", "Log in and open the password settings", "Update my email address and password settings",
+    "Find a book about password security", "Change my user name to asha", "मेरा पासवर्ड बदलो",
+])
+def test_ordinary_words_beside_password_are_left_alone(request_):
+    assert take_login(request_) == (request_, None)
+
+
+@pytest.mark.skipif(not browser("chromium"), reason="needs Chromium")
+def test_login_on_a_site_without_a_sign_in_link():
+    """Only the cart asks for the sign-in here, and no page offers to sign out."""
+    report, *_ = asyncio.run(shop_run("Log in with user name shopper and password practice-pass", bugs=["login"], login=False))
+    assert report["status"] == "done" and "signed in" in report["summary"], report
+    report, *_ = asyncio.run(shop_run("Log in with user name shopper and password wrong-pass", bugs=["login"], login=False))
+    assert report["status"] == "not_done", report

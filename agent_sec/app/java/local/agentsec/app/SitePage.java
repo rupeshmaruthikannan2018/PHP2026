@@ -58,7 +58,7 @@ final class SitePage extends WebView {
         loadUrl(url);
     }
 
-    private boolean busy() {
+    boolean busy() {
         return loading != 0 && System.currentTimeMillis() - loading < 20_000;
     }
 

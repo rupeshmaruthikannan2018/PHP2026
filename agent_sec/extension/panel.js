@@ -11,6 +11,7 @@
   const installed = Boolean(app || api?.scripting);
   const PORT = 8765;
   const HOST = "com.agentsec.host";
+  const KEYS = "https://build.nvidia.com/settings/api-keys";
   const $ = (id) => document.getElementById(id);
 
   let ws = null;
@@ -22,6 +23,12 @@
   let askedHost = false;
   let unfinished = [];
   let workSite = "";
+  let workTab = 0; // the tab of the user's that a run may use
+  let follow = false; // does the next message go on from the last answer?
+  let shown = null; // the tab the user looks at, kept up to date so that a permission can be asked for within the click
+  let allowed = null; // what the user has let this extension work on
+  const WELCOME = new URLSearchParams(location.search).has("welcome"); // the panel in a tab of its own, after the installation
+  const EVERY = ["http://*/*", "https://*/*"];
 
   // ------------------------------------------------------------- connection
 
@@ -117,8 +124,11 @@
     switch (m.type) {
       case "ready":
         ready = !m.problem;
-        status(m.problem ? "Connected, no model" : `Connected, ${m.model}`, !m.problem);
-        problem(m.problem);
+        $("setup").hidden = !inside || ready;
+        $("task").hidden = !$("setup").hidden || running || !$("run").hidden;
+        if (WELCOME && ready) $("welcome").hidden = false;
+        status(m.problem ? (inside ? "One step left" : "Connected, no model") : `Connected, ${m.model}`, !m.problem);
+        problem(inside ? "" : m.problem);
         if (!inside) {
           $("promptshield").value = m.settings.promptshield;
           $("report-to").value = m.settings.report_to;
@@ -129,6 +139,11 @@
         details(m.details);
         refresh();
         break;
+      case "key_refused":
+        inside.setKey("");
+        problem("NVIDIA did not accept this key. Copy it again, all of it, or make a new one.");
+        break;
+      case "opened": workSite = m.host; addStep(`Opened ${m.host}`, "", "look"); break;
       case "details": details(m.details); break;
       case "saved_file": $("saved-file").textContent = m.text; break;
       case "logins": logins(m.logins); break;
@@ -143,9 +158,9 @@
         if (m.request) remember(m.request);
         $("meaning").textContent = m.meaning ? `I understood: ${m.meaning}` : "";
         $("meaning").hidden = !m.meaning;
-        addStep(`Started in ${app ? "this app" : m.driver.match(/browser=(\S+)/)?.[1] || "the browser"}`, "", "look"); break;
+        addStep("Read the page", "", "look"); doing(THINKS); break;
       case "note": if (/failed/.test(m.text)) addStep("That browser did not start", m.text, "blocked"); break;
-      case "step": step(m.entry); break;
+      case "step": step(m.entry); doing(THINKS); break;
       case "confirm": ask(m); break;
       case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
       case "report": finish(m.report, m.portal, m.list); break;
@@ -171,8 +186,8 @@
     const v = $("browser").value;
     $("address").hidden = v === "tab";
     $("where").textContent =
-      app ? "Open the website above and sign in there if it needs it."
-      : v === "tab" ? "Uses the tab you are looking at, with your own sign-in."
+      app ? "Name a website in your request and I open it. Or open it above first, and sign in there if it needs it."
+      : v === "tab" ? "Name a website in your request and I open it. Otherwise I use the tab you are looking at, with your own sign-in."
       : v === "http" ? "Can look things up and download files. It cannot change, submit or pay for anything."
       : "Opens a fresh browser that knows nothing about you and is deleted afterwards. Save your login in Settings first.";
   }
@@ -217,6 +232,7 @@
     if (app) return app.native("current");
     const asked = Number(new URLSearchParams(location.search).get("tab"));
     if (asked) return api.tabs.get(asked);
+    if (WELCOME) return (workTab && (await api.tabs.get(workTab).catch(() => null))) || null; // never this panel's own tab
     const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
     return tab;
   }
@@ -246,28 +262,68 @@
   });
   $("task").addEventListener("submit", (e) => {
     e.preventDefault();
-    begin({ request: $("request").value.trim(), url: $("url").value.trim() });
+    begin({ request: $("request").value.trim(), url: $("url").value.trim(), follow: false });
   });
+  $("reply").addEventListener("submit", (e) => {
+    e.preventDefault();
+    begin({ request: $("reply-text").value.trim(), url: $("url").value.trim(), follow: true });
+  });
+  for (const id of ["request", "reply-text"]) $(id).addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || app) return; // on a phone Enter makes a new line
+    e.preventDefault();
+    if (!$("start").disabled) $(id).form.requestSubmit();
+  });
+
+  /** The addresses that a permission for this page covers. Shops keep the cart or the checkout at cart.shop.com, so those below the site's name too. */
+  function originsOf(url) {
+    const { protocol, hostname } = new URL(url);
+    const name = bare(url);
+    return /[a-z]/i.test(name) && name.includes(".") ? [`${protocol}//${hostname}/*`, `${protocol}//*.${name}/*`] : [`${protocol}//${hostname}/*`];
+  }
+  const web = (url) => /^https?:/.test(url || "");
+  const covers = (url) => allowed?.some((o) => {
+    const [, scheme, host] = /^(\*|https?):\/\/([^/]+)/.exec(o) || (o === "<all_urls>" ? [0, "*", "*"] : []);
+    const u = new URL(url);
+    return host && (scheme === "*" || u.protocol === `${scheme}:`) && (host === "*" || u.hostname === host.replace(/:\d+$/, "") || (host.startsWith("*.") && `.${u.hostname}`.endsWith(host.slice(1))));
+  });
+
+  /** Browsers show the question only straight after a click, so nothing may be waited for before it. */
+  async function permit() {
+    if (!installed || app || (web(shown?.url) ? covers(shown.url) : EVERY.every((o) => allowed?.includes(o)) || allowed?.includes("<all_urls>"))) return true;
+    const once = localStorage.getItem("one-by-one") && web(shown?.url);
+    if (await api.permissions.request({ origins: once ? originsOf(shown.url) : EVERY })) return true;
+    if (!once) localStorage.setItem("one-by-one", "yes");
+    if (!web(shown?.url)) return true; // the site that gets opened can still be allowed on its own
+    problem(once ? "The agent needs your permission to work on this site." : "I cannot work without your permission. Press Start again to allow only this website.");
+    return false;
+  }
+
+  async function watchTabs() {
+    const look = async () => (shown = await currentTab().catch(() => null));
+    const learn = async () => (allowed = (await api.permissions.getAll()).origins || []);
+    api.tabs.onActivated.addListener(look);
+    api.tabs.onUpdated.addListener((id, change) => change.url && look());
+    api.windows?.onFocusChanged.addListener(look);
+    api.permissions.onAdded?.addListener(learn);
+    api.permissions.onRemoved?.addListener(learn);
+    await Promise.all([look(), learn()]);
+  }
 
   async function begin(what) {
     problem("");
-    const start = { type: "start", browser: $("browser").value, live: $("live").checked, ...what };
+    const start = { type: "start", browser: $("browser").value, live: $("live").checked, region: Intl.DateTimeFormat().resolvedOptions().timeZone, ...what }; // the region decides between amazon.in and amazon.com
     localStorage.setItem("live", $("live").checked ? "yes" : "no");
     if (!start.request) return problem("Say what you want done first.");
     if (start.browser === "tab") {
-      const tab = await currentTab();
-      if (!/^https?:/.test(tab?.url || "")) return problem(app ? "Type the website's address at the top and tap Go first." : "Open the website in this tab first.");
-      if (app) Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: true });
-      else {
-        const site = `${new URL(tab.url).protocol}//${new URL(tab.url).hostname}/*`;
-        // Shops keep the cart or the checkout at cart.shop.com, so the permission covers the addresses below the site's name too.
-        const name = bare(tab.url);
-        const origins = /[a-z]/i.test(name) && name.includes(".") ? [site, `${new URL(tab.url).protocol}//*.${name}/*`] : [site];
-        const held = await api.permissions.contains({ origins });
-        if (!held && !(await api.permissions.request({ origins }))) return problem("The agent needs your permission to work on this site.");
-        Object.assign(start, { tab: tab.id, url: tab.url, agent: agentName(), firewall: Boolean(api.declarativeNetRequest?.updateSessionRules) });
-      }
-    } else if (!start.url) return problem("Enter the website address.");
+      if (!(await permit())) return;
+      let tab = await currentTab().catch(() => null);
+      if (!tab) tab = await api.tabs.create({ url: "about:blank", active: true });
+      workTab = tab.id;
+      if (start.recheck && !web(tab.url)) return problem("Open the website first.");
+      Object.assign(start, { tab: tab.id, url: web(tab.url) ? tab.url : "", agent: agentName(), firewall: Boolean(app || api.declarativeNetRequest?.updateSessionRules) });
+    }
+    if (start.follow) talked($("asked").textContent, $("report").querySelector("p").textContent);
+    else $("talk").replaceChildren();
     running = true;
     workSite = URL.canParse(start.url) ? new URL(start.url).host : "";
     refresh();
@@ -276,10 +332,24 @@
     $("unfinished").hidden = true;
     $("asked").textContent = start.request;
     $("steps").replaceChildren();
-    $("report").hidden = true;
+    $("log").hidden = false;
+    $("log").querySelector("summary").textContent = "Steps";
+    $("meaning").hidden = true;
+    $("report").hidden = $("reply").hidden = true;
+    $("reply-text").value = "";
     $("working").hidden = false;
+    $("log").open = true;
+    doing("Working out what you want");
+    if (!start.recheck) last = start;
     $("stop").hidden = false;
     send(start);
+  }
+
+  /** Moves the last request and its answer up, as one exchange of the conversation. */
+  function talked(asked, answer) {
+    const item = document.createElement("li");
+    item.append(Object.assign(document.createElement("b"), { textContent: asked }), Object.assign(document.createElement("p"), { textContent: answer }));
+    $("talk").append(item);
   }
 
   function agentName() {
@@ -288,6 +358,28 @@
   }
 
   // ------------------------------------------------------------------- feed
+
+  const THINKS = "Choosing the next step";
+  let last = null; // what was asked for, to try it again
+  let since = 0;
+  let now = "";
+
+  /** Says what is going on and for how long, so that a slow moment does not look like a standstill. */
+  function doing(text) {
+    now = text;
+    since = Date.now();
+    tick();
+  }
+  function tick() {
+    if (!running) return;
+    const s = Math.round((Date.now() - since) / 1000);
+    $("working").textContent = question ? "Waiting for your answer below" : `${now}${s > 2 ? `, ${s} s` : ""}${s > 25 ? ". The AI service is slow right now, I am still waiting for it" : ""}`;
+    if (question) {
+      const left = Math.max(0, Math.round((question.until - Date.now()) / 1000));
+      $("confirm-time").textContent = left < 120 ? `${left} seconds left to answer.` : `${Math.ceil(left / 60)} minutes left to answer.`;
+    }
+  }
+  setInterval(tick, 1000);
 
   function addStep(text, detail, kind) {
     const li = document.createElement("li");
@@ -347,6 +439,10 @@
     closeQuestion();
     $("working").hidden = true;
     $("stop").hidden = true;
+    $("log").open = false; // the answer is what counts now
+    $("log").querySelector("summary").textContent = `Steps (${$("steps").children.length})`;
+    $("log").hidden = !$("steps").children.length;
+    $("retry").hidden = report?.status !== "not_done" || !last;
     if (!report) {
       $("run").hidden = true;
       $("task").hidden = false;
@@ -354,17 +450,20 @@
       return;
     }
     $("report").dataset.status = report.status;
-    $("report").querySelector("h2").textContent = report.status === "done" ? "Done" : "Not done";
+    $("report").querySelector("h2").textContent = { done: "Done", answer: "Answer" }[report.status] || "Not done";
     $("report").querySelector("p").textContent = report.summary;
     $("portal-report").textContent = portal || "";
     $("save-list").hidden = !list?.length;
     $("saved-file").textContent = "";
-    $("report").hidden = false;
-    $("again").focus();
+    $("report").hidden = $("reply").hidden = false;
+    $("reply-text").placeholder = report.status === "not_done" ? "Answer, correct it, or say what to do instead" : "What next? For example: add the second one to my cart";
+    if (!app) $("reply-text").focus(); // on a phone the keyboard would cover the answer
   }
 
+  $("retry").addEventListener("click", () => begin({ request: last.request, url: $("url").value.trim(), follow: last.follow }));
   $("save-list").addEventListener("click", () => send({ type: "save_list" }));
   $("again").addEventListener("click", () => {
+    $("request").value = "";
     suggest();
     $("run").hidden = true;
     $("task").hidden = false;
@@ -378,7 +477,9 @@
   const approved = new Set(); // hashes the user approved here, each good for one write
 
   function ask(m) {
-    question = m;
+    question = { ...m, until: Date.now() + m.seconds * 1000 };
+    mark("?");
+    tick();
     $("confirm-what").textContent = m.action_description;
     $("confirm-warnings").replaceChildren(...m.warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
     $("confirm").hidden = false;
@@ -388,8 +489,15 @@
     app?.native("show", { size: "half" }); // the question must be in sight, also when the panel was made small
   }
 
+  /** A sign on the extension's icon, for when the panel is not in sight. */
+  function mark(text) {
+    if (installed && !app) api.action?.setBadgeText({ text });
+    else if (app && text) navigator.vibrate?.(200);
+  }
+
   function closeQuestion() {
     question = null;
+    mark("");
     $("confirm").hidden = true;
   }
 
@@ -457,11 +565,21 @@
 
   const methods = {
     async guard({ tab, origin }) {
-      const own = await currentTab();
-      if (own?.id !== tab || new URL(own.url).origin !== origin) throw new Error("the tab changed before the run started");
+      const own = tab === workTab && (await api.tabs.get(tab));
+      if (!own || new URL(own.url).origin !== origin) throw new Error("the tab changed before the run started");
       Object.assign(guard, { tabs: [tab], host: bare(origin), open: false });
       await guard.apply();
       return {};
+    },
+    /** Before a run: brings the user's tab to the website that the request names. */
+    async open({ tab, url }) {
+      if (tab !== workTab || guard.tabs.length || !web(url)) throw new Error("that page cannot be opened now");
+      if (!covers(url)) await allowSite(url);
+      await api.tabs.update(tab, { url });
+      return landed(async () => {
+        const now = await api.tabs.get(tab);
+        return { url: now.url, loading: now.status !== "complete" || !web(now.url) };
+      });
     },
     async new_tab({ origin }) {
       const tab = await api.tabs.create({ url: "about:blank", active: false });
@@ -508,10 +626,42 @@
     },
   };
 
+  /** Waits until the page has arrived, also at another address of the same website. */
+  async function landed(look) {
+    let now;
+    for (let i = 0; i < 100; i++) {
+      await new Promise((ok) => setTimeout(ok, 300));
+      now = await look();
+      if (!now.loading) break;
+    }
+    if (!web(now.url)) throw new Error("the website did not open. Check its address and your connection");
+    if (!app && !covers(now.url)) await allowSite(now.url); // it sent us on to another address
+    return { url: now.url };
+  }
+
+  /** The browser asks about a permission only after a click, so the panel shows a button for it. */
+  function allowSite(url) {
+    return new Promise((ok, no) => {
+      $("allow-what").textContent = `Your browser wants to know whether the agent may work on ${new URL(url).host}.`;
+      $("allow").hidden = false;
+      const over = (error) => {
+        $("allow").hidden = true;
+        $("allow-yes").onclick = $("stop-allow").onclick = null;
+        error ? no(new Error(error)) : ok();
+      };
+      $("stop-allow").onclick = () => over("you did not allow it to work on that website");
+      $("allow-yes").onclick = async () => over((await api.permissions.request({ origins: originsOf(url) })) ? "" : "you did not allow it to work on that website");
+    });
+  }
+
   /** In the app the Android code keeps the pages and the write block. The user's approvals are still counted here. */
   async function inApp(method, params) {
     if (method === "writes" && params.allowed && params.action_hash !== "sign-in" && !approved.delete(params.action_hash)) throw new Error("the user has not approved this action");
     if (method === "release") approved.clear();
+    if (method === "open") {
+      await app.native("open", params);
+      return landed(() => app.native("current"));
+    }
     return app.native(method, params);
   }
 
@@ -533,10 +683,24 @@
   });
   $("close-settings").addEventListener("click", () => $("settings").close());
   $("browser").addEventListener("change", describeChoice);
-  $("key-form").addEventListener("submit", async () => {
+  async function useKey() {
+    const key = /nvapi-[\w-]+/.exec($("key").value)?.[0] || $("key").value.trim(); // copied with something around it
+    if (!key) return;
     problem("");
-    await inside.setKey($("key").value.trim());
     $("key").value = "";
+    status("Checking the key", false);
+    await inside.setKey(key);
+  }
+  $("key-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    useKey();
+  });
+  $("key").addEventListener("paste", () => setTimeout(() => /nvapi-[\w-]{20}/.test($("key").value) && useKey()));
+  $("get-key").addEventListener("click", () => (app ? app.native("open", { url: KEYS }) : api.tabs.create({ url: KEYS })));
+  $("change-key").addEventListener("click", () => {
+    $("settings").close();
+    $("setup").hidden = false;
+    $("key").focus();
   });
   $("pair").addEventListener("submit", async () => {
     code = $("code").value.trim();
@@ -571,6 +735,7 @@
     if (installed) {
       api.runtime.connect({ name: "panel" }); // the background lifts the write block if this panel closes
       await guard.apply();
+      await watchTabs();
     }
     if (inside) return connect();
     code = await savedCode();

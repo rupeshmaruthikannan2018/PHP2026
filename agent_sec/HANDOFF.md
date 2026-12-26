@@ -66,6 +66,19 @@ old one must be uninstalled first.
   319 tests, 17 extension scenarios, 5 for the extension without a program, 7 for the app, 0 of 93 attack runs broken (also in German and Hindi, and against saved details).
   App version 1.5, extension 1.7.0.
 
+- Plug and play round (2026-12-26): `agentsec/assistant.py` decides from the user's words alone which website a message belongs to (`route`), splits work over several websites, and
+  turns replies into the next task. `core.py` keeps the conversation (`Talk`). The key is asked for on the first screen and checked at once. New build `dist/firefox-alone`; browsers without a side panel get a window.
+  A battery of 14 everyday instructions with the real model found 5 failures (go to a page, judgement questions, empty searches, "buy … and deliver to …", things described by their use); all fixed.
+  With the real model from an empty tab: crates.io and a follow-up question, crates.io and nodejs.org in one request, and the shop (list, then "the cheapest of those, 2 of them"). PyPI's search stops at its human check, and the agent says so.
+  The stand-alone extension did full tasks in Chromium, Microsoft Edge 155 and Firefox 153.
+  Ease of use, after a user study of agent software (arXiv 2509.14528) and Nielsen's advice on long AI tasks: Start directly under the text box, what the agent does and for how long,
+  time left to answer, steps folded away once there is an answer, "Try again", "What can you do?", and a mark on the icon while it waits.
+  Logins in plain words ("user name asha and password river-stone") are recognised now; before, such a password stayed in the text for the model.
+  Not recognised: a password without digits, without ":" and without a user name or a sign-in word beside it, outside English.
+  356 tests, 17 extension scenarios, 8 for the extension without a program (Chromium and Edge), 1 long one in Firefox, 8 for the app, 0 of 54 attack runs broken.
+  tests/extension_e2e.cjs uses fixed ports, so never run two copies at once.
+  App version 1.6, extension 1.8.0.
+
 ## Left to do
 
 1. A full task on a real phone. The app starts and connects on rupesh's phone; no task there is reported yet.

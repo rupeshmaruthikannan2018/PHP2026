@@ -184,7 +184,6 @@ BUGS = [
     (["order_lost"], f"{ADD} and place the order to 12 Lake Road", {"details": POT}, "no new order", 2),
     (["order_twice"], f"{ADD} and place the order to 12 Lake Road", {"details": POT}, "2 orders instead of one", 2),
     ([], "Add the Travel Kettle to my cart", {}, "out of stock", 0),
-    ([], 'Send a message saying "where is my order"', {"details": {"Message": "where is my order"}}, "could not confirm", 1),
 ]
 
 
@@ -195,6 +194,13 @@ def test_bugs_are_reported_not_hidden(bugs, request_, options, says, writes):
     assert report["status"] == "not_done", report
     assert says in report["summary"], report["summary"]
     assert len(shop.writes) == writes == len(answers.asked), "nothing is sent twice"
+
+
+@needs_chromium
+def test_a_message_without_a_list_passes_on_what_the_site_said():
+    report, shop, answers, run = go('Send a message saying "where is my order"', details={"Message": "where is my order"})
+    assert report["status"] == "done" and "Message sent" in report["summary"] and "no list where I could check" in report["summary"], report
+    assert len(shop.messages) == len(answers.asked) == 1
 
 
 @needs_chromium

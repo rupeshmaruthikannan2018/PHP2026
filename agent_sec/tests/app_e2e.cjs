@@ -20,7 +20,7 @@ const reply = (action, role, name, more = {}) => ({
   provenance: role ? { target: "trusted_readonly_observation", ...(more.value ? { value: "user_request" } : {}) } : {},
 });
 
-async function scenario(name, { request, bugs = [], replies, answer = "yes", login = false, portal = false, check }) {
+async function scenario(name, { request, bugs = [], replies, route, blank = false, answer = "yes", login = false, portal = false, check }) {
   if (!replies && !live) return; // these need the real model
   if (!name.includes(process.env.AGENTSEC_TEST_ONLY || "")) return;
   const port = 8950 + Math.floor(Math.random() * 900);
@@ -62,10 +62,11 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", log
     };
     await newTab();
     const own = tabs.get(1);
-    await own.goto(site);
+    if (!blank) await own.goto(site);
     const native = {
       saved: () => ({ logins: kept.logins, has_key: Boolean(kept.key) }),
-      current: () => ({ id: 1, url: own.url() }),
+      current: () => ({ id: 1, url: own.url(), loading: false }),
+      open: async ({ url }) => (assert.ok(!guard.on), await own.goto(url), {}),
       show: () => ({}),
       set_key: ({ key }) => ((kept.key = key), {}),
       keep_logins: ({ text }) => ((kept.logins = text), {}),
@@ -94,6 +95,7 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", log
           const steering = asked[1].content.split("\n").filter((l) => known.test(l)).map((l) => parseInt(l, 10));
           return { status: 200, body: JSON.stringify({ choices: [{ message: { content: JSON.stringify({ steering }) } }] }) };
         }
+        if (asked[0].content.startsWith("You are the front desk")) return { status: 200, body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(route ? route(site) : {}) } }] }) };
         const step = asked.length > 1 ? { ...(replies.shift() || reply("finish", "", "", { answer: "nothing left to do" })), step_id: /Use step_id "(\w+)"/.exec(asked[1].content)[1] } : {};
         prompts.push(asked.at(-1).content);
         return { status: 200, body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(step) } }] }) };
@@ -122,7 +124,7 @@ async function scenario(name, { request, bugs = [], replies, answer = "yes", log
     await panel.waitForSelector('#status[data-state="on"]', { timeout: 60000 });
     const boot = ((Date.now() - started) / 1000).toFixed(1);
     if (shots) await panel.screenshot({ path: path.join(shots, `${name}-1.png`) });
-    await panel.fill("#request", request);
+    await panel.fill("#request", typeof request === "function" ? request(site) : request);
     await panel.click("#start");
     let questions = 0;
     const limit = live ? 600000 : 60000;
@@ -161,6 +163,10 @@ const pot = () => [
 (async () => {
   await Promise.all([
     scenario("cart", { request: mug, replies: toMug(), check: ({ report, wrote }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.deepEqual(wrote, ["/cart/add/4"]);
+    } }),
+    scenario("from-anywhere", { request: (site) => `Open ${site.slice(7)} and put the blue mug in my cart`, blank: true, route: (site) => ({ steps: [{ site: site.slice(7), do: mug }] }), replies: toMug(), check: ({ report, wrote }) => {
       assert.equal(report.title, "Done", report.text);
       assert.deepEqual(wrote, ["/cart/add/4"]);
     } }),

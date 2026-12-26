@@ -48,7 +48,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 :focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
 .tick { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .tick input { width: 18px; height: 18px; accent-color: var(--act); }
-#start { width: 100%; margin-top: 14px; }
+#start { width: 100%; margin-top: 10px; }
+#log summary { margin-top: 12px; color: var(--soft); font-size: 13px; cursor: pointer; }
+#stop { flex: none; }
 .hint { color: var(--soft); font-size: 13px; margin-top: 6px; }
 .problem { color: var(--stop); border: 1px solid currentColor; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; }
 
@@ -64,9 +66,17 @@ button:disabled { opacity: 0.45; cursor: default; }
 #steps li[data-kind="blocked"] small { color: var(--stop); }
 #report p { white-space: pre-line; }
 #report { margin-top: 6px; padding: 14px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
-#report[data-status="done"] h2 { color: var(--act); }
+#report:is([data-status="done"], [data-status="answer"]) h2 { color: var(--act); }
 #report[data-status="not_done"] h2 { color: var(--stop); }
 #report button { margin-top: 12px; }
+#setup form { margin-top: 18px; }
+#setup button { margin-top: 12px; }
+#welcome { margin: 0 0 14px; }
+#talk { list-style: none; margin: 0; padding: 0; color: var(--soft); font-size: 13px; }
+#talk li { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#talk p { white-space: pre-line; }
+#reply { margin-top: 14px; }
+#allow { position: sticky; bottom: 0; background: var(--ask); border-top: 3px solid var(--ask-line); padding: 14px 16px 16px; }
 
 #confirm { position: sticky; bottom: 0; background: var(--ask); border-top: 3px solid var(--ask-line); padding: 14px 16px 16px; max-height: 80vh; overflow: auto; }
 #confirm-what { font-size: 16px; overflow-wrap: anywhere; }
