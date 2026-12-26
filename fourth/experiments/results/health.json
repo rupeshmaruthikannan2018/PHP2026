@@ -1,0 +1,129 @@
+{
+ "rows": "survival::flchain, real and already anonymous",
+ "intake": {
+  "hospital-a": {
+   "received": 2625,
+   "admitted": 2194,
+   "refused": {
+    "purpose": 115,
+    "no consent": 101,
+    "revoked": 62,
+    "expired": 44,
+    "fields": 82,
+    "quarantined": 27
+   },
+   "masked": {
+    "DATE": 416,
+    "NAME": 1720,
+    "UPI": 461,
+    "AADHAAR": 901,
+    "EMAIL": 463,
+    "PHONE": 903,
+    "ADDRESS": 414
+   }
+  },
+  "hospital-b": {
+   "received": 2625,
+   "admitted": 2205,
+   "refused": {
+    "no consent": 117,
+    "fields": 84,
+    "expired": 63,
+    "quarantined": 21,
+    "purpose": 91,
+    "revoked": 44
+   },
+   "masked": {
+    "UPI": 416,
+    "AADHAAR": 869,
+    "EMAIL": 441,
+    "PHONE": 894,
+    "ADDRESS": 452,
+    "NAME": 1835,
+    "DATE": 443
+   }
+  },
+  "hospital-c": {
+   "received": 2624,
+   "admitted": 2231,
+   "refused": {
+    "expired": 55,
+    "purpose": 86,
+    "no consent": 104,
+    "fields": 77,
+    "quarantined": 30,
+    "revoked": 41
+   },
+   "masked": {
+    "UPI": 434,
+    "AADHAAR": 874,
+    "DATE": 458,
+    "NAME": 1863,
+    "PHONE": 880,
+    "EMAIL": 440,
+    "ADDRESS": 459
+   }
+  }
+ },
+ "trainSeconds": 5.6,
+ "releaseSeconds, with the auditor redoing everything": 3.8,
+ "groups": {
+  "sex: F": 0.8375,
+  "sex: M": 0.8293,
+  "age: 75 and over": 0.7679,
+  "age: under 75": 0.7532
+ },
+ "people": {
+  "train": 5266,
+  "test": 1364
+ },
+ "auc": {
+  "pooled, no privacy": 0.8359064720031325,
+  "federated, private, 4 shards": 0.8317279185545673,
+  "trained on synthetic rows": 0.8244811769312524
+ },
+ "epsilon": {
+  "model users": 0.9763567800174506,
+  "receipt readers": 4.791790836819822
+ },
+ "audit": {
+  "seconds": 2.6,
+  "batches": 723,
+  "traced": 33504
+ },
+ "one withdrawal": {
+  "seconds": 2.9,
+  "rebuilt": {
+   "0": 56
+  },
+  "share of training redone": 0.23333333333333334,
+  "auc after": 0.8329221905241372,
+  "epsilon after": 1.3893224382241094
+ },
+ "one percent withdraw together": {
+  "people": 66,
+  "seconds": 12.6,
+  "rebuilt": {
+   "0": 57,
+   "1": 59,
+   "2": 60,
+   "3": 59
+  },
+  "retired": [],
+  "synthetic": "replaced",
+  "epsilon after": 1.722430292826537,
+  "auc after": 0.829968674833585
+ },
+ "epsilon by full rebuilds": {
+  "0": 0.98,
+  "1": 1.41,
+  "2": 1.75,
+  "4": 2.31,
+  "8": 3.19,
+  "16": 4.58
+ },
+ "noise reuse": {
+  "mean cosine to the true gradient, same noise": 0.9999995817803885,
+  "mean cosine to the true gradient, fresh noise": 0.062355722137886115
+ }
+}

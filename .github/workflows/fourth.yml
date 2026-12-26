@@ -1,0 +1,72 @@
+name: ConsentTrace (fourth)
+on:
+  push:
+    paths: ["fourth/**", ".github/workflows/fourth.yml"]
+concurrency:
+  group: fourth-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, python: "3.11"}
+          - {os: windows-latest, python: "3.13"}
+          - {os: ubuntu-latest, python: "3.13"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: fourth
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest tests -q --durations=12 -o faulthandler_timeout=150
+      - name: Start file, whole story in the terminal
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          CONSENTTRACE_NO_PAUSE: "1"
+        run: call start.bat demo --limit 1500
+      - name: Own data files
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          CONSENTTRACE_NO_PAUSE: "1"
+        run: |
+          call start.bat template --out my-project || exit /b 1
+          call start.bat export --project my-project --out own-evidence || exit /b 1
+          .venv\Scripts\python.exe consenttrace\verify.py own-evidence\audit.json.gz --trust own-evidence\trust.json || exit /b 1
+          powershell -Command "(Get-Content my-project\clinic-a.csv)[0..5] -replace '^A-','L-' | Set-Content -Encoding utf8 late.csv"
+          call start.bat add late.csv --provider clinic-a --project my-project || exit /b 1
+          call start.bat my-project\clinic-a.csv my-project\clinic-b.csv --label diabetes --out guessed || exit /b 1
+          findstr /c:"sugar" guessed\project.json || exit /b 1
+          set CONSENTTRACE_PASSWORD=only-for-this-test
+          call start.bat backup --out all.backup || exit /b 1
+          call start.bat restore all.backup --data restored || exit /b 1
+          call start.bat export --project my-project --data restored --out own-evidence || exit /b 1
+          set CONSENTTRACE_LOCK=only-for-this-test
+          call start.bat export --project my-project --data restored --out own-evidence || exit /b 1
+          findstr /m wrap restored\*.db /s && exit /b 1
+          set CONSENTTRACE_LOCK=the-wrong-one
+          call start.bat export --project my-project --data restored --out own-evidence && exit /b 1
+          exit /b 0
+      - name: Dashboard in Microsoft Edge
+        if: runner.os == 'Windows'
+        env:
+          CONSENTTRACE_NO_PAUSE: "1"
+          PYTHONIOENCODING: utf-8
+        run: |
+          pip install playwright
+          python tests/browser_check.py --channel msedge -- cmd /c start.bat serve
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: windows-${{ matrix.python }}
+          path: fourth/shots

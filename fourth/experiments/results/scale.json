@@ -1,0 +1,7 @@
+{
+ "consents signed per second": 13885,
+ "revocation checks per second": 5542669,
+ "seconds to revoke 1,000 and publish": 0.01,
+ "list bytes for 2,000,000 consents": 250000,
+ "list bytes compressed, 1,000 revoked": 2506
+}

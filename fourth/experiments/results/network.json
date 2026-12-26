@@ -1,0 +1,130 @@
+{
+ "rows": "modeldata::credit_data, real and already anonymous",
+ "intake": {
+  "bank-a": {
+   "received": 1485,
+   "admitted": 1242,
+   "refused": {
+    "purpose": 64,
+    "no consent": 51,
+    "revoked": 36,
+    "expired": 24,
+    "fields": 55,
+    "quarantined": 13
+   },
+   "masked": {
+    "DATE": 247,
+    "NAME": 995,
+    "UPI": 263,
+    "AADHAAR": 496,
+    "EMAIL": 251,
+    "PHONE": 484,
+    "ADDRESS": 248
+   }
+  },
+  "bank-b": {
+   "received": 1485,
+   "admitted": 1249,
+   "refused": {
+    "no consent": 74,
+    "fields": 43,
+    "expired": 32,
+    "quarantined": 13,
+    "purpose": 51,
+    "revoked": 23
+   },
+   "masked": {
+    "UPI": 227,
+    "AADHAAR": 495,
+    "EMAIL": 240,
+    "PHONE": 508,
+    "ADDRESS": 261,
+    "NAME": 1060,
+    "DATE": 253
+   }
+  },
+  "nbfc-c": {
+   "received": 1484,
+   "admitted": 1263,
+   "refused": {
+    "expired": 26,
+    "purpose": 57,
+    "no consent": 61,
+    "fields": 44,
+    "quarantined": 14,
+    "revoked": 19
+   },
+   "masked": {
+    "UPI": 247,
+    "AADHAAR": 504,
+    "DATE": 253,
+    "NAME": 1040,
+    "PHONE": 511,
+    "EMAIL": 254,
+    "ADDRESS": 252
+   }
+  }
+ },
+ "trainSeconds": 6.6,
+ "releaseSeconds, with the auditor redoing everything": 2.7,
+ "groups": {
+  "Age: 44 and over": 0.7878,
+  "Age: under 44": 0.7653,
+  "Home: owner": 0.7657,
+  "Home: rent": 0.7943,
+  "Home: parents": 0.7369
+ },
+ "people": {
+  "train": 2962,
+  "test": 792
+ },
+ "auc": {
+  "pooled, no privacy": 0.8526865291571174,
+  "federated, private, 4 shards": 0.776029971217137,
+  "trained on synthetic rows": 0.7018041376330146
+ },
+ "epsilon": {
+  "model users": 0.9763567800174506,
+  "receipt readers": 4.791790836819822
+ },
+ "audit": {
+  "seconds": 1.5,
+  "batches": 723,
+  "traced": 18705
+ },
+ "one withdrawal": {
+  "seconds": 2.5,
+  "rebuilt": {
+   "0": 56
+  },
+  "share of training redone": 0.23333333333333334,
+  "auc after": 0.7962319914191572,
+  "epsilon after": 1.2822191532085814
+ },
+ "one percent withdraw together": {
+  "people": 37,
+  "seconds": 10.0,
+  "rebuilt": {
+   "0": 60,
+   "1": 59,
+   "2": 58,
+   "3": 59
+  },
+  "retired": [],
+  "synthetic": "replaced",
+  "epsilon after": 1.6455370578917563,
+  "auc after": 0.7842712842712842
+ },
+ "epsilon by full rebuilds": {
+  "0": 0.98,
+  "1": 1.41,
+  "2": 1.75,
+  "4": 2.31,
+  "8": 3.19,
+  "16": 4.58
+ },
+ "noise reuse": {
+  "mean cosine to the true gradient, same noise": 0.9999847311270339,
+  "mean cosine to the true gradient, fresh noise": 0.014298418996739568
+ }
+}

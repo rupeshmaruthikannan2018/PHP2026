@@ -1,0 +1,140 @@
+"""Other programs that hold copies or act on a consent, such as a hospital's own software.
+
+Each gets one key. With it a program can ask whether a consent is live, and is told when one is
+withdrawn, changed or over. Messages carry consent IDs, never a name or a record.
+"""
+
+import hashlib
+import hmac
+import http.client
+import json
+import secrets
+import ssl
+from urllib.parse import urlsplit
+
+from .crypto import sha
+
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+KEEP_DAYS = 365
+KINDS = ("withdrawn", "changed", "ended", "ending", "answered", "breach")
+
+
+class SystemsError(Exception):
+    pass
+
+
+class Systems:
+    def __init__(self, store, clock):
+        self.store = store
+        self.clock = clock
+
+    def add(self, name, url="", answers=False):
+        name, url = name.strip()[:80], url.strip()
+        if not name:
+            raise SystemsError("please give the system a name")
+        if url:
+            try:
+                parts = urlsplit(url)
+                fine = parts.hostname and parts.port != 0 and not parts.username and (
+                    parts.scheme == "https" or parts.scheme == "http" and parts.hostname in LOOPBACK)
+            except ValueError:
+                fine = False
+            if not fine:
+                raise SystemsError("the address must start with https://")
+        secret, system_id = "sys-" + secrets.token_urlsafe(24), secrets.token_hex(6)
+        # The key itself is kept, because it also signs the messages we send.
+        self.store.put("system", system_id, {"id": system_id, "name": name, "url": url, "key": secret, "answers": answers,
+                                             "since": self.clock()})
+        return {"id": system_id, "key": secret}
+
+    def remove(self, system_id):
+        if self.store.get("system", system_id) is None:
+            raise SystemsError("there is no such system")
+        self.store.delete("system", system_id)
+        for event in self._events(system_id):
+            self.store.delete("event", event["id"])
+
+    def owner(self, key):
+        """Which system this key belongs to. Compared by hash, so timing tells nothing."""
+        return next((s["id"] for s in self.store.all("system").values() if sha(s["key"].encode()) == sha(key.encode())), None)
+
+    def may_ask(self, system_id):
+        return bool((self.store.get("system", system_id) or {}).get("answers"))
+
+    def _events(self, system_id=None, waiting=False):
+        return [e for e in self.store.all("event").values()
+                if system_id in (None, e["system"]) and not (waiting and e["confirmedAt"])]
+
+    def tell(self, kind, consent_ids):
+        """Queue one message per system and consent."""
+        if kind not in KINDS:
+            raise ValueError(kind)
+        now, events = self.clock(), []
+        for system in self.store.all("system").values():
+            for consent_id in consent_ids:
+                event_id = secrets.token_hex(8)
+                events.append((event_id, {
+                    "id": event_id, "system": system["id"], "kind": kind, "consentId": consent_id,
+                    "at": now, "confirmedAt": None, "tries": 0}))
+        if events:
+            self.store.put_many("event", events)
+
+    def waiting(self, system_id):
+        """What this system has not confirmed yet, oldest first."""
+        return [self._public(e) for e in self._events(system_id, True)[:200]]
+
+    @staticmethod
+    def _public(event):
+        return {k: event[k] for k in ("id", "kind", "consentId", "at")}
+
+    def confirm(self, system_id, event_ids):
+        done = []
+        for event_id in event_ids:
+            event = self.store.get("event", event_id)
+            if event and event["system"] == system_id and not event["confirmedAt"]:
+                done.append((event_id, {**event, "confirmedAt": self.clock()}))
+        if done:
+            self.store.put_many("event", done)
+        return len(done)
+
+    def listing(self):
+        out = []
+        for s in self.store.all("system").values():
+            events = self._events(s["id"])
+            open_ones = [e for e in events if not e["confirmedAt"]]
+            out.append({"id": s["id"], "name": s["name"], "url": s["url"], "answers": bool(s.get("answers")), "told": len(events),
+                        "waiting": len(open_ones), "since": min((e["at"] for e in open_ones), default=None)})
+        return out
+
+    def outbox(self):
+        """[(system, messages)] for systems that have an address."""
+        found = []
+        for s in self.store.all("system").values():
+            events = self._events(s["id"], True)[:200] if s["url"] else []
+            if events:
+                found.append((s, [self._public(e) for e in events]))
+        return found
+
+    def tidy(self):
+        """Forget confirmed messages after a year."""
+        for e in self._events():
+            if e["confirmedAt"] and self.clock() - e["confirmedAt"] > KEEP_DAYS * 86400:
+                self.store.delete("event", e["id"])
+
+
+def send(system, messages, timeout=5):
+    """POST the messages. True if the system took them. Redirects are not followed."""
+    body = json.dumps({"events": messages}).encode()
+    parts = urlsplit(system["url"])
+    kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    extra = {"context": ssl.create_default_context()} if parts.scheme == "https" else {}
+    link = kind(parts.hostname, parts.port, timeout=timeout, **extra)
+    try:
+        link.request("POST", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""), body, {
+            "Content-Type": "application/json",
+            "X-Signature": hmac.new(system["key"].encode(), body, hashlib.sha256).hexdigest()})
+        return 200 <= link.getresponse().status < 300
+    except (OSError, http.client.HTTPException, ValueError):
+        return False
+    finally:
+        link.close()

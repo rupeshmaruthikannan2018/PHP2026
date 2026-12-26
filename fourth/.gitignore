@@ -1,0 +1,12 @@
+workspace/
+evidence/
+__pycache__/
+.pytest_cache/
+*.db
+.venv/
+my-project/
+shots/
+own-evidence/
+*.backup
+late.csv
+restored/

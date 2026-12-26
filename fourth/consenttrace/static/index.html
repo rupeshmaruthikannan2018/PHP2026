@@ -1,0 +1,933 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ConsentTrace</title>
+<style>
+/* Teal means a consent is live, indigo means rebuilt, coral means it needs attention.
+   The three fills were checked for the common kinds of colour blindness in both themes. */
+:root {
+  color-scheme: light dark;
+  --bg: #f1f6f5; --surface: #ffffff; --ink: #0f2422; --muted: #526765; --line: #d9e4e2;
+  --live: #009688; --again: #3f62c9; --gone: #e4572e; --idle: #bccbc8;
+  --brand: #00746a; --brand-ink: #006b61; --brand-tint: #dff2ef;
+  --gone-ink: #b23a14; --gone-tint: #fdebe5; --hero: #005a52; --hero-bad: #a83612;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c1514; --surface: #14201f; --ink: #e6f0ee; --muted: #9cb1ae; --line: #293a38;
+    --live: #10a894; --again: #6b84e8; --gone: #f0683f; --idle: #43534f;
+    --brand: #087d72; --brand-ink: #56d3c2; --brand-tint: #13332f;
+    --gone-ink: #ff9c7d; --gone-tint: #371b12; --hero: #064f48; --hero-bad: #8a2d10;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+main, .bar-top { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
+main { padding-bottom: 48px; transition: opacity .15s; }
+main.busy { opacity: .55; }
+header { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+.bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; min-height: 60px; }
+h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 9px; }
+h1 svg { width: 24px; height: 24px; }
+h2 { font-size: 18px; margin: 0 0 4px; line-height: 1.35; }
+h3 { font-size: 15px; margin: 22px 0 6px; }
+p { margin: 0 0 12px; max-width: 68ch; }
+.muted { color: var(--muted); } .small { font-size: 14px; }
+nav { display: flex; margin-left: auto; align-self: stretch; }
+nav a { display: flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); text-decoration: none;
+  border-bottom: 3px solid transparent; border-top: 3px solid transparent; }
+nav a[aria-current=page] { color: var(--brand-ink); font-weight: 600; border-bottom-color: var(--brand-ink); }
+nav b { background: var(--gone-tint); color: var(--gone-ink); font-size: 12px; line-height: 20px; min-width: 20px; padding: 0 5px;
+  border-radius: 10px; text-align: center; }
+button, select, input, textarea { font: inherit; color: var(--ink); }
+select, input:not([type=checkbox]), textarea { background: var(--surface); border: 1px solid var(--idle); border-radius: 8px;
+  padding: 9px 11px; min-width: 0; }
+textarea { min-height: 84px; width: 100%; display: block; }
+input[type=checkbox] { width: 19px; height: 19px; accent-color: var(--brand); margin: 2px 0 0; flex: none; }
+button { cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+.act, .plain, .danger { border-radius: 8px; padding: 9px 16px; border: 1px solid var(--idle); background: var(--surface); }
+.act { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+.danger { background: var(--gone-ink); border-color: var(--gone-ink); color: var(--surface); font-weight: 600; }
+:focus-visible { outline: 3px solid var(--again); outline-offset: 2px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; margin: 18px 0; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.apart { justify-content: space-between; }
+.hero { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; justify-content: space-between;
+  background: var(--hero); color: #fff; border: 0; }
+.hero.bad { background: var(--hero-bad); }
+.hero h2 { font-size: 25px; } .hero p { margin: 0; color: #ffffffe0; } .hero > div { flex: 1 1 340px; }
+.hero button { background: #fff; color: #0f2422; border: 0; border-radius: 8px; padding: 12px 20px; font-weight: 600; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); margin: 18px 0 8px; padding: 0; list-style: none; }
+.steps li { position: relative; padding: 24px 18px 0 0; }
+.steps li::before { content: ""; position: absolute; top: 5px; left: 0; right: 0; height: 2px; background: var(--line); }
+.steps li:last-child::before { right: auto; width: 0; }
+.steps li::after { content: ""; position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: 6px; background: var(--live); }
+.steps b { display: block; font-size: 24px; line-height: 1.25; font-weight: 650; }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 20px 32px; margin-top: 16px; }
+.cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(24px, 1fr)); gap: 3px; margin-top: 7px; }
+.cells button { border: 0; padding: 0; aspect-ratio: 1; border-radius: 4px; background: var(--live); min-width: 0; }
+.cells .again { background: var(--again); }
+.cells .gone { background: var(--gone) linear-gradient(45deg, transparent 42%, #fff 42% 58%, transparent 58%); }
+.cells [aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 16px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }
+.three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 18px; margin: 18px 0; }
+.three section { margin: 0; }
+.big { font-size: 30px; font-weight: 650; line-height: 1.2; margin: 2px 0 6px; }
+.meter { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin: 10px 0; }
+.meter i { display: block; height: 100%; background: var(--live); border-radius: 5px; }
+.bar { display: grid; grid-template-columns: minmax(100px, 170px) 1fr 56px; gap: 12px; align-items: center; margin: 8px 0; }
+.bar i { display: block; height: 12px; border-radius: 0 4px 4px 0; background: var(--live); min-width: 2px; }
+.bar i.no { background: var(--idle); }
+.bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.three .bar { grid-template-columns: 104px 1fr 44px; }
+details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+summary { cursor: pointer; color: var(--brand-ink); font-weight: 600; }
+details[open] > summary { margin-bottom: 10px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 0; }
+.tabs a { padding: 8px 16px; border-radius: 20px; color: var(--muted); text-decoration: none; border: 1px solid transparent; }
+.tabs a[aria-current=page] { background: var(--brand-tint); color: var(--brand-ink); font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th { text-align: left; color: var(--muted); font-weight: 500; }
+th, td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+.scroll { overflow-x: auto; }
+code { font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; } .keep { white-space: nowrap; }
+a { color: var(--brand-ink); }
+.ok-t { color: var(--brand-ink); font-weight: 600; } .bad-t { color: var(--gone-ink); font-weight: 600; }
+.pair { display: grid; grid-template-columns: 210px 1fr; gap: 9px 16px; margin: 12px 0; }
+.pair dt { color: var(--muted); } .pair dd { margin: 0; overflow-wrap: anywhere; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px 20px; margin: 16px 0; }
+.form label { display: grid; gap: 5px; font-size: 14px; color: var(--muted); align-content: start; }
+.form input, .form select { width: 100%; }
+.wide { grid-column: 1 / -1; }
+.tick { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; }
+.notice { background: var(--brand-tint); border-radius: 10px; padding: 18px 20px 8px; margin: 18px 0; }
+.notice h3 { margin-top: 0; font-size: 19px; }
+.ask { background: var(--gone-tint); border-radius: 10px; padding: 16px 18px; margin: 14px 0; }
+pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--bg); padding: 14px; border-radius: 8px; margin: 8px 0; }
+.rule { border-top: 1px solid var(--line); padding: 14px 0; }
+.tag { font-size: 13px; font-weight: 600; border-radius: 12px; padding: 2px 11px; background: var(--brand-tint); color: var(--brand-ink); white-space: nowrap; }
+.tag.part { background: var(--bg); color: var(--muted); } .tag.gone { background: var(--gone-tint); color: var(--gone-ink); }
+#message { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 3; width: max-content; max-width: min(620px, calc(100vw - 28px));
+  margin: 0; padding: 13px 20px; background: var(--ink); color: var(--bg); border: 0; box-shadow: 0 6px 24px #0004; }
+#message.bad { background: var(--hero-bad); color: #fff; }
+.todo { margin: 0 0 14px; padding-left: 22px; } .todo li { margin: 5px 0; }
+.equal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; margin-top: 16px; max-width: 620px; }
+.away { position: absolute; width: 1px; height: 1px; opacity: 0; } .away:focus-visible + label { outline: 3px solid var(--again); outline-offset: 2px; }
+.drop label.act { cursor: pointer; }
+.col { display: grid; grid-template-columns: 1fr 230px; gap: 8px 18px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; overflow-wrap: anywhere; }
+.limits { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.limits label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); align-content: end; } .limits input { width: 100%; min-width: 0; }
+@media (max-width: 640px) {
+  main, .bar-top { padding-inline: 14px; }
+  .bar-top { padding-top: 10px; justify-content: space-between; }
+  .bar-top { column-gap: 10px; } .bar-top select { max-width: 50vw; padding: 6px; font-size: 14px; }
+  .find { flex: 1 1 100% !important; max-width: none !important; } table { font-size: 14px; } td, th { padding-right: 10px; }
+  nav { width: 100%; margin: 4px 0 0; justify-content: space-between; } nav a { padding: 7px 6px; }
+  section { padding: 18px 16px; }
+  .hero h2 { font-size: 21px; } .hero button { width: 100%; }
+  .steps { grid-template-columns: 1fr; gap: 14px; }
+  .steps li { padding: 0 0 0 26px; } .steps li::after { top: 8px; }
+  .steps li::before { top: 14px; bottom: -22px; left: 5px; right: auto; width: 2px; height: auto; }
+  .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 10px; }
+  .bar { grid-template-columns: 116px 1fr 46px; }
+  .col { grid-template-columns: 1fr; } .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); } .limits label:first-child { grid-column: 1 / -1; }
+}
+.onpaper { display: none; } .ask ul { padding-left: 20px; }
+h2:focus { outline: none; }
+@media print {
+  .onpaper { display: block; }
+  :root { color-scheme: light; } body { background: #fff; color: #000; }
+  header, button, form, textarea, input, select, details, .tabs, .noprint, #message { display: none !important; }
+  section { border: 0; padding: 0; margin: 0 0 18px; box-shadow: none; break-inside: avoid; } a { color: inherit; text-decoration: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<header><div class="bar-top">
+  <h1><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="7" fill="#00746a"/><path d="M6.5 12.4l3.6 3.6 7.4-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>ConsentTrace</h1>
+  <select id="run" aria-label="Project"></select>
+  <nav id="nav" aria-label="Pages"></nav>
+</div></header>
+<main id="main">
+  <section id="message" hidden role="alert"></section>
+  <div id="view"><p class="muted" style="margin-top:24px">Loading…</p></div>
+</main>
+<script>
+"use strict";
+// The link printed at start carries the access token. After that the address holds only the page.
+if (location.hash && !location.hash.startsWith("#/")) {
+  sessionStorage.setItem("token", location.hash.slice(1));
+  sessionStorage.removeItem("run");
+  history.replaceState(null, "", location.pathname + "#/overview");
+}
+const token = sessionStorage.getItem("token") || "";
+const $ = id => document.getElementById(id), view = $("view"), runBox = $("run");
+const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof", guide: "Guide", setup: "Use your own data" };
+// A colleague's link opens part of the program. The server decides. This only hides what it would refuse.
+const JOBS = { support: ["overview", "people", "duties", "guide"], reviewer: ["overview", "proof", "guide"] };
+const boss = () => !S.role, may = p => boss() || JOBS[S.role].includes(p);
+let S = null, run = sessionStorage.getItem("run") || "", page = "overview", sub = "", held = {};
+const fresh = () => ({ picked: null, person: null, found: null, notice: null, duties: null, rules: null, report: null,
+  drills: null, link: null, query: "", only: "", lang: "en", at: "", renewal: null, sure: false, open: new Set() });
+held = fresh();
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "style") el.style.cssText = v;
+    else if (v === true) el.setAttribute(k, "");
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  el.append(...kids.flat(9).filter(k => k != null && k !== false && k !== "").map(k => k.nodeType ? k : String(k)));
+  return el;
+}
+const n = v => v.toLocaleString("en-IN");
+const when = t => new Date(t * 1000).toLocaleString(place(), { dateStyle: "medium", timeStyle: "short" });
+const day = t => new Date(t * 1000).toLocaleDateString(place(), { dateStyle: "medium" });
+const short = s => s.slice(0, 12);
+const plural = (c, one, many) => `${n(c)} ${c === 1 ? one : many || one + "s"}`;
+const upper = s => s[0].toUpperCase() + s.slice(1);
+// A person's own page speaks their language. Everything else is in English.
+const t = (text, ...values) => (((S.me ? S.words[held.lang] : speaking && S.formWords[speaking]) || {})[text] || text).replace(/\{(\d)\}/g, (_, i) => values[i]);
+// The consent form speaks the person's language too, inside a page that is in English.
+let speaking = "";
+const inTheirWords = work => { speaking = held.lang; try { return work(); } finally { speaking = ""; } };
+// A message to show as it is, because it only asks for something.
+const asking = text => Object.assign(new Error(text), { plain: true });
+const spoken = lang => S.languages[lang] ? lang : "en";  // an imported notice may be in one we lack
+const place = () => (S && S.me ? held.lang : "en") + "-IN";
+const muted = (...t) => h("p", { class: "muted" }, ...t);
+const link = (to, ...kids) => h("a", { href: "#/" + to }, ...kids);
+const button = (kind, text, busyText, work) => h("button", { class: kind, onclick: e => busy(e.target, busyText, work) }, text);
+const table = (heads, rows) => h("div", { class: "scroll" }, h("table", {},
+  heads && h("tr", {}, heads.map(t => h("th", {}, t))), rows.map(r => h("tr", {}, r.map(c => c instanceof HTMLTableCellElement ? c : h("td", {}, c))))));
+// A fold stays as the person left it when the page is drawn again.
+const fold = (key, title, ...kids) => h("details", { open: held.open.has(key),
+  ontoggle: e => held.open[e.target.open ? "add" : "delete"](key) }, h("summary", {}, title), ...kids);
+
+async function api(path, params, body) {
+  const res = await fetch(path + "?" + new URLSearchParams({ run, ...params }), {
+    headers: { "X-Token": token }, method: body ? "POST" : "GET", body: body && JSON.stringify(body) });
+  if (path === "/api/export" && res.ok) return res.blob();
+  const out = await res.json();
+  if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
+  return out;
+}
+function say(text, bad) {
+  const box = $("message");
+  box.textContent = text; box.hidden = !text; box.className = bad ? "bad" : "";
+  clearTimeout(say.timer);
+  if (text && !bad) say.timer = setTimeout(() => { box.hidden = true; }, 7000);
+}
+async function busy(el, label, work) {
+  const before = el && el.textContent;
+  say(""); $("main").classList.add("busy");
+  if (el) { el.disabled = true; el.textContent = label; }
+  try { await work(); } catch (e) {
+    say(e instanceof TypeError ? "ConsentTrace is not answering. Is its window still open?" : e.plain ? e.message : `That did not work: ${e.message}`, true);
+  }
+  if (el) { el.disabled = false; el.textContent = before; }
+  $("main").classList.remove("busy");
+}
+const reload = async () => { S = await api(token.startsWith("me-") ? "/api/me" : "/api/state"); run = S.scenario || ""; };
+const changed = () => { held.report = held.drills = held.picked = held.rules = null; };
+
+// ---- Overview
+const startButton = () => S.separate && boss() && button("act", "Start again", "Starting…", async () => {
+  await api("/api/restart", {}, {}); await reload(); draw(); });
+function hero() {
+  const card = (bad, title, text, action) => h("section", { class: "hero" + (bad ? " bad" : "") },
+    h("div", {}, h("h2", {}, title), h("p", {}, text)), action);
+  const away = S.parties.filter(p => !p.online).map(p => p.name).join(" and ");
+  if (!S.known) return card(true, "The model is paused", `${away} is offline, so nobody can confirm which consents are still live.`, startButton());
+  const parts = S.shards.filter(s => !s.retired), off = parts.filter(s => !s.inUse), dropped = S.shards.length - parts.length;
+  if (off.length) {
+    const some = off.length < parts.length;
+    return card(true, S.shards.some(s => s.cells.some(c => c.bad)) ? "Someone withdrew their consent" : "Part of the model is paused",
+      `${plural(off.length, "part")} of the model ${off.length > 1 ? "are" : "is"} paused. ` +
+      (some ? "The rest still works. " : "No model is in use. ") + planText(),
+      boss() && button("", "Rebuild without them", "Rebuilding…", async () => {
+        const r = await api("/api/rebuild", {}, {}), done = Object.keys(r.rebuilt).length;
+        changed(); await reload(); draw();
+        say(`${done ? plural(done, "part") + " rebuilt with fresh noise. " : ""}${r.retired.length ? plural(r.retired.length, "part") + " dropped, because the privacy limit was reached." : ""}` || "The model is back in use.");
+      }));
+  }
+  if (!parts.length) return card(true, "No model is in use", "Every part was dropped when the privacy limit was reached.");
+  return card(false, "Every batch has live consent", dropped ? `${dropped} of ${S.shards.length} parts were dropped when the privacy limit was reached.` :
+    `Checked against the withdrawal list signed ${when(S.list.at)}.`,
+    boss() && !S.origin.own && button("", "Try a withdrawal", "Withdrawing…", async () => { const r = await api("/api/try", {}, {}); changed(); await reload(); draw(); say(r.said); }));
+}
+const share = eps => Math.round(100 * eps / S.contract.privacy.epsilonCap);
+function planText() {
+  const p = S.plan;
+  if (!p) return "";
+  return (p.steps ? `A rebuild repeats ${plural(p.steps, "step")} and takes the privacy limit from ${share(S.epsilon)}% to ${share(p.epsilonAfter)}%. ` : "") +
+    (p.drops.length ? `${plural(p.drops.length, "part")} would be dropped, because the privacy limit does not allow more. ` : "") +
+    (S.rebuildBy ? `You can wait until ${day(S.rebuildBy)} to combine several withdrawals.` : "");
+}
+function journey() {
+  const refusedWords = { "no consent": "No consent", purpose: "Consent for another purpose", fields: "Consent misses a field",
+    expired: "Consent expired", revoked: "Already withdrawn", quarantined: "Note looked unsafe", "no label": "No outcome known",
+    "bad signature": "Bad signature", child: "Under 18", guardian: "Parent not verified", use: "Use not allowed", parties: "Consent for others" };
+  const maskedWords = { UPI: "UPI ID", PINCODE: "PIN code", PAN: "PAN", ABHA: "ABHA number", IFSC: "IFSC code" };
+  const sort = o => Object.entries(o).sort((a, b) => b[1] - a[1]), i = S.intake;
+  const refused = sort(i.refused), masked = sort(i.masked), total = list => list.reduce((a, [, v]) => a + v, 0);
+  const steps = S.shards.reduce((a, s) => a + s.cells.length, 0);
+  const step = (big, title, text) => h("li", {}, h("b", {}, big), title, h("div", { class: "muted small" }, text));
+  return h("section", {}, h("h2", {}, "How records become a model"),
+    h("ol", { class: "steps" },
+      step(n(i.admitted), "records with consent", `${n(total(refused))} others were refused`),
+      step(n(total(masked)), "names and IDs masked", "then the notes were deleted"),
+      step(n(steps), "training steps", "inside each organisation"),
+      step(S.audited == null ? "–" : n(S.audited), "steps redone by the auditor", S.audited == null ? "the auditor is offline" : S.audited === steps ? "all gave the same result" : "the rest wait for the next release")),
+    fold("why", "What was refused and masked", h("h3", {}, "Refused, and not stored"), refused.map(([k, v]) => bar(refusedWords[k] || upper(k), v, total(refused), "no")),
+      h("h3", {}, "Masked in notes"), masked.map(([k, v]) => bar(maskedWords[k] || upper(k.toLowerCase().replaceAll("_", " ")), v, masked[0][1]))));
+}
+const bar = (label, v, top, cls, text) => h("div", { class: "bar" }, h("span", {}, label),
+  h("span", {}, h("i", { class: cls, style: `width:${100 * v / top}%` })), h("span", {}, text || n(v)));
+function batchMap() {
+  const p = held.picked;
+  const part = s => h("div", {}, h("div", { class: "row apart" }, h("b", {}, `Part ${s.shard + 1}`),
+      h("span", { class: "small " + (s.inUse ? "muted" : "bad-t") }, s.retired ? "Dropped" : s.inUse ? "In use" : "Paused")),
+    h("div", { class: "cells" }, s.cells.map(c => {
+      const what = `Part ${s.shard + 1}, step ${c.round}: ${plural(c.people, "person", "people")}${c.bad ? ", one has withdrawn" : c.gen ? ", rebuilt" : ""}`;
+      return h("button", { class: c.bad ? "gone" : c.gen ? "again" : "", title: what, "aria-label": what,
+        "aria-pressed": String(!!p && p.shard === s.shard && p.round === c.round),
+        onclick: () => may("proof") && busy(null, "", async () => {
+          held.picked = await api("/api/batch", { shard: s.shard, round: c.round }); draw();
+          $("batch").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }) });
+    })));
+  const key = (color, text) => h("span", {}, h("i", { style: `background:var(--${color})` }), text);
+  return h("section", {}, h("h2", {}, "Every training step"),
+    muted("Each square is one step. Select one to see whose consent it used. Each person is in one part only, so a withdrawal leaves the other parts alone."),
+    h("div", { class: "parts" }, S.shards.map(part)),
+    h("div", { class: "legend small" }, key("live", "Consent live"), key("again", "Rebuilt"), key("gone", "Someone withdrew")), p && batchDetail(p));
+}
+function batchDetail(b) {
+  const all = b.parts.flatMap(p => p.people).sort((x, y) => y.withdrawn - x.withdrawn), ok = b.parts.every(p => p.confirmed);
+  return h("div", { id: "batch", style: "margin-top:26px" }, h("h2", {}, `Part ${b.shard + 1}, step ${b.round}`),
+    h("p", { class: ok ? "ok-t" : "muted" }, ok ? "✓ The auditor redid this step and got the same result" : "The auditor has not checked this step yet. It will before the next release."),
+    muted(`${plural(all.length, "person", "people")} from ${b.parts.map(p => p.receipt.provider).join(", ")}. Ran ${when(b.at)}.`),
+    h("div", { style: "max-height:340px;overflow-y:auto" }, consentTable(all)),
+    fold("proof", "Technical proof", h("dl", { class: "pair small" },
+      h("dt", {}, "Log entry"), h("dd", {}, b.index), h("dt", {}, "Model before"), h("dd", {}, h("code", {}, b.weightsIn)),
+      h("dt", {}, "Model after"), h("dd", {}, h("code", {}, b.weightsOut)),
+      b.parts.map(p => [h("dt", {}, `Batch at ${p.receipt.provider}`), h("dd", {}, h("code", {}, p.receipt.batchRoot), ` with withdrawal list ${p.receipt.headSeq}`)]))));
+}
+function consentTable(items) {
+  return table(["Consent", "Held by", "Status"], items.map(c => [link(`people/${c.consentId}`, h("code", { class: "keep" }, short(c.consentId))), h("span", { class: "keep" }, c.provider),
+    h("td", { class: c.withdrawn ? "bad-t" : "" }, c.withdrawn ? "✕ Withdrawn" : `Live until ${day(c.expiresAt)}`)]));
+}
+function groupName(key) {
+  const cut = key.indexOf(": "), name = key.slice(0, cut), value = key.slice(cut + 2), f = S.contract.features.find(x => x.name === name) || {};
+  const i = (f.values || []).map(String).indexOf(value);
+  return i >= 0 && f.shown ? f.shown[i] : `${f.meaning || name} ${value}`;
+}
+function quality() {
+  const p = S.contract.privacy, r = S.release, groups = Object.entries(r.groups), used = Math.min(100, 100 * S.epsilon / p.epsilonCap);
+  return h("div", { class: "three" },
+    h("section", {}, h("h2", {}, "Accuracy"), h("div", { class: "big" }, r.auc == null ? "–" : `${Math.round(100 * r.auc)}%`),
+      muted("Shown two people, one with the outcome and one without, the model gives the right one a higher risk this often. Guessing gets 50%."),
+      weak() && h("p", { class: "bad-t" }, "This is hardly better than guessing, so do not use it. More people, better fields or fewer model parts can help."),
+      S.before && S.before.auc != null && h("p", { class: "small" }, `Before the last rebuild it was ${Math.round(100 * S.before.auc)}%.`),
+      h("p", { class: "small muted" }, S.synthetic ? "Synthetic data is also ready to use." : "Synthetic data is out of use, because someone in it ended that use."),
+      boss() && !S.synthetic && S.shards.every(s => s.retired || s.inUse) && button("plain", "Make it again", "Making…", async () => {
+        await api("/api/rebuild", {}, {}); changed(); await reload(); draw(); say(S.synthetic ? "New synthetic data is ready." : "The privacy limit does not allow another set."); })),
+    h("section", {}, h("h2", {}, "Privacy limit"), h("div", { class: "big" }, `${Math.round(used)}% used`),
+      h("div", { class: "meter", role: "meter", "aria-valuenow": Math.round(used), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Privacy limit used" }, h("i", { style: `width:${used}%` })),
+      muted("Noise hides each person. Every rebuild uses more of the limit. At 100%, parts are dropped instead."),
+      fold("eps", "Exact numbers", h("p", { class: "small" }, `Epsilon ${S.epsilon.toFixed(2)} of ${p.epsilonCap}, delta ${p.delta}. For an auditor who also sees who was in each batch, epsilon is ${S.auditorEpsilon.toFixed(2)}. Give the full evidence only to auditors.`))),
+    h("section", {}, h("h2", {}, "Fairness"), h("div", { class: "big " + (r.fair ? "" : "bad-t") }, !groups.length ? "Not measured" : r.fair ? "✓ Similar" : "Needs a look"),
+      muted(!groups.length ? "No groups to compare were chosen, or they are too small to show safely." : r.fair ? "Accuracy is similar across the groups measured." : `Accuracy differs by more than ${Math.round(100 * S.contract.fairness.maxGap)} points between groups.`),
+      groups.map(([k, v]) => bar(groupName(k), v, 1, "", `${Math.round(100 * v)}%`))));
+}
+function programs() {
+  const all = [...S.parties, ...S.services], away = all.some(p => !p.online);
+  return h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Who is connected"), away && startButton()),
+    muted(S.separate ? "Each runs as its own program with its own keys. If one provider stops, training goes on with the others." : "All of them run inside one program in this mode."),
+    h("div", { class: "row", style: "gap:8px 24px" }, all.map(p => h("span", { class: p.online ? "" : "bad-t" },
+      p.online ? h("span", { class: "ok-t" }, "✓ ") : "✕ ", p.name, !p.online && " is offline"))));
+}
+function joined() {
+  if (!S.joined || !S.known || S.shards.some(s => !s.retired && !s.inUse)) return "";
+  return h("section", {}, h("div", { class: "row apart" }, h("h2", {}, `${plural(S.joined, "person", "people")} joined since the last full training`),
+      boss() && S.canStartOver && button("act", "Train again with them", "Training…", async () => {
+        await api("/api/rebuild", {}, { everyone: true }); changed(); await reload(); draw(); say("The new model is in use."); })),
+    muted(S.canStartOver ? "They count fully only after everyone is trained on again. That starts every part from zero, uses more of the privacy limit, and stops the model until it is done." :
+      "They count fully only after everyone is trained on again. The privacy limit does not allow another full training, so a new project is needed."));
+}
+// Below this, chance alone could explain the score.
+const weak = () => S.release.auc == null || S.release.auc < 0.6;
+function askModel() {
+  const a = held.answer, form = h("div", { class: "form" }, S.contract.features.map(f => h("label", {}, f.meaning || f.name, field(f, a ? a.values[f.name] : undefined))));
+  const ready = S.known && S.shards.some(s => s.inUse);
+  return h("section", {}, h("h2", {}, "Ask the model"),
+    muted(ready ? "Get an estimate for one person. Each answer is signed and names the model behind it, so it can be traced to the consents. Nothing you type is stored." :
+      "The model answers again once it is back in use."),
+    ready && fold("ask", "Enter the details", form, button("act", "Get the estimate", "Asking…", async () => {
+      held.answer = await api("/api/predict", {}, { values: readFields(form) }); draw(); })),
+    a && h("div", { class: "notice", style: "padding-bottom:18px", role: "status" }, h("div", { class: "big" }, `${Math.round(100 * a.score)}%`),
+      h("p", {}, `The model's estimate for: ${S.contract.label.meaning || S.contract.label.name}.`),
+      weak() && h("p", { class: "bad-t" }, "This model is hardly better than guessing. Do not rely on it."),
+      muted("This is an estimate from noisy training, not a decision. A person has to decide."),
+      button("plain", "Download the signed answer", "…", async () => save(new Blob([JSON.stringify(a)]), "answer.json"))));
+}
+function welcome() {
+  let hidden = false;
+  try { hidden = localStorage.getItem("welcome") === "hidden"; } catch { /* storage is off: show it */ }
+  if (hidden || !boss()) return "";
+  return h("section", { class: "notice", style: "padding-bottom:18px" }, h("h3", {}, "New here? Try these three things"),
+    h("ol", { class: "todo" }, S.origin.own ? [h("li", {}, "Open ", link("people", "People"), " and find someone by your own number for them."),
+        h("li", {}, "Make their ", h("b", {}, "personal link"), ", so they can see and withdraw their own consent.")] :
+      [h("li", {}, "Press ", h("b", {}, "Try a withdrawal"), " above. A made-up person leaves, and the part that learned from them stops."),
+        h("li", {}, "Press ", h("b", {}, "Rebuild without them"), ". The part is trained again without that person.")],
+    h("li", {}, "Open ", link("proof", "Proof"), " and let the independent checker confirm all of it.")),
+    h("div", { class: "row" }, link("guide", "What the pages and words mean"), S.canSetUp && link("setup", "Use your own data"),
+      h("button", { class: "plain", onclick: () => { try { localStorage.setItem("welcome", "hidden"); } catch { /* asked again next time */ } draw(); } }, "Hide this")));
+}
+const overview = () => [hero(), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
+  joined(), welcome(), journey(), quality(), boss() && askModel(), batchMap(), programs(),
+  h("p", { class: "small muted" }, S.origin.own ? `This project uses ${S.origin.rows}.` :
+    `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
+
+// ---- People
+async function search() {
+  held.found = await api("/api/consents", { q: held.query.trim().toLowerCase(), only: held.only });
+}
+const tabs = items => h("div", { class: "tabs" }, items.map(([to, name]) =>
+  h("a", { href: "#/" + to, "aria-current": to === (sub ? `${page}/${sub}` : page) && "page" }, name)));
+const peopleTabs = () => tabs([["people", "Find a person"], ["people/join", "Give consent"], ...(S.origin.own && boss() ? [["people/file", "Add from a file"]] : [])]);
+function people() {
+  const box = h("input", { type: "search", class: "find", placeholder: S.origin.own ? "Your number, or consent ID" : "Consent ID", value: held.query, "aria-label": "Consent ID", style: "flex:1;max-width:320px" });
+  const go = () => busy(null, "", async () => { held.query = box.value; await search(); draw(); });
+  box.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  const f = held.found;
+  return [peopleTabs(), h("section", {}, h("h2", {}, "Find a person"),
+    muted(S.origin.own ? "Type the number the person has in your own files, or a consent ID. Names are not stored." : "People are listed by consent ID. Their names are not stored."),
+    h("div", { class: "row", style: "margin:14px 0" }, box, h("button", { class: "act", onclick: go }, "Find"),
+      h("select", { "aria-label": "Show", onchange: e => { held.only = e.target.value; go(); } },
+        [["", "Everyone"], ["ending", `Ends within ${S.remindDays} days`], ["withdrawn", "Withdrawn"]].map(([k, v]) => h("option", { value: k, selected: held.only === k }, v)))),
+    f.total ? consentTable(f.items) : muted("No consent matches."),
+    f.total > f.items.length && h("p", { class: "muted small", style: "margin-top:12px" }, `Showing ${f.items.length} of ${n(f.total)}. Type more of the ID to narrow it down.`))];
+}
+function shown(f, v) {
+  if (v == null) return t("Not given");
+  if (f.shown) return t(f.shown[f.values.indexOf(v)]);
+  return f.values || f.min == null ? t(v ? "Yes" : "No") : n(v);
+}
+const fields = () => [...S.contract.features, S.contract.label];
+function personPage() {
+  const { receipt: r, access: own, check } = held.person, c = r.consent, gone = r.revokedAt != null, where = own.custody;
+  const live = r.uses.filter(u => u.inCurrentModel).length;
+  const ask = (kind, extra, done) => async () => {
+    const r = await api("/api/request", {}, { kind, id: c.consentId, ...extra() }); changed(); held.found = null;
+    await show(); say(done || r.answer);
+  };
+  const max = c.permission.maxUses, trained = r.uses.filter(u => u.receipt.type === "BatchReceipt").length;
+  const tongue = S.me ? held.lang : spoken(r.notice.language), words = S.languages[tongue];
+  const box = h("textarea", { "aria-label": "Your message", placeholder: t("Your complaint, or the name and contact of someone who may act for you") });
+  const state = gone ? "Withdrawn" : where.state === "in use" ? "Live" : "Ended";
+  return [!S.me && h("p", { style: "margin:22px 0 0" }, link("people", "← All people")),
+    own.breaches.map(b => h("section", { class: "ask" }, h("h2", {}, t("Notice of a data breach")), muted(when(b.at)), h("pre", {}, b.text))),
+    h("section", {}, h("div", { class: "row apart" }, h("div", {}, h("h2", {}, S.me ? t("Your consent") : `Consent ${short(c.consentId)}`),
+        h("p", { class: "muted", style: "margin:0" }, gone ? t("Withdrawn {0}", when(r.revokedAt)) : t("Until {0}", day(c.permission.expiresAt))),
+        h("p", { class: "muted small onpaper" }, t("Reference {0}", c.consentId))),
+      h("span", { class: "tag" + (state === "Live" ? "" : " gone") }, t(state))),
+    held.person.endsSoon && h("div", { class: "notice", style: "padding-bottom:18px", lang: tongue }, words.ends.replace("{date}", day(c.permission.expiresAt))),
+    !gone && (held.sure ? h("div", { class: "ask" }, h("b", {}, t("Withdraw this consent?")),
+        h("p", {}, t(live ? "The record leaves training now, and the model part that used it pauses until it is rebuilt." : "The record leaves training now.")),
+        h("ul", {}, willChange(held.person.preview).map(x => h("li", {}, x))),
+        h("div", { class: "row" }, button("danger", t("Yes, withdraw"), "…", ask("erasure", () => ({}), S.me && t("Withdrawn. The record is out of use."))),
+          h("button", { class: "plain", onclick: () => { held.sure = false; draw(); } }, t("Keep it")))) :
+      h("p", { style: "margin-top:14px" }, h("button", { class: "danger", onclick: () => { held.sure = true; draw(); } }, t("Withdraw consent")))),
+    held.renewal && fold("renew", t("Renew, or change what is allowed"), renewal(c)),
+    gone && live > 0 && h("div", { class: "ask" }, S.me ? t("The model part that used this record is paused until it is rebuilt.") : ["The model part that used this record is paused. ", link("overview", "Rebuild it without this person"), "."]),
+    h("h3", {}, t("How the data was used")),
+    h("dl", { class: "pair" }, h("dt", {}, t("Purpose")), h("dd", {}, S.me && held.lang !== "en" ? S.purpose[held.lang] : S.contract.purpose.text),
+      h("dt", {}, t("Training steps")), h("dd", {}, max ? h("b", {}, t("{0} of at most {1}", trained, max)) : t("{0}, no limit set", trained)),
+      h("dt", {}, t("Synthetic data")), h("dd", {}, t(c.permission.uses.includes("synthetic") ? "Allowed" : "Not allowed")),
+      h("dt", {}, t("In today's model")), h("dd", {}, t(live ? "Yes" : "No")),
+      h("dt", {}, t("Record now")), h("dd", {}, where.state === "in use" ? t("Encrypted at {0}", c.dataProvider) :
+        where.state === "sealed" ? t("Sealed until {0} because the law requires it, then deleted", day(where.until)) : t("Deleted")),
+      own.sharedWith.map(x => [h("dt", {}, t("Seen by {0}", x.who)), h("dd", {}, t(x.what))]),
+      h("dt", {}, t("Notice shown")), h("dd", { lang: r.notice.language }, r.notice.title)),
+    h("p", { class: check.ok ? "ok-t" : live && gone ? "muted" : "bad-t" }, check.ok ? t("✓ This person's receipt checks out") :
+      live && gone ? t("The receipt will check out after the rebuild") : "✕ " + check.checks.flatMap(x => x.problems)[0]),
+    h("div", { class: "row" }, button("plain", t("Download receipt"), "…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json")),
+      button("plain", t("Download in standard format"), "…", async () =>
+        save(new Blob([JSON.stringify(await api("/api/standard", { id: c.consentId }), null, 1)], { type: "application/ld+json" }), "consent-record.jsonld")),
+      h("button", { class: "plain", onclick: () => print() }, t("Print or save as PDF"))),
+    !S.me && fold("link", "Personal link", muted("Opens this person's page only, in their language, with nobody else's data. Making a new link stops the old one. " + (S.public ? "" : "It works on this computer until you host the program.")),
+      button("plain", "Make a personal link", "…", async () => { held.link = { id: c.consentId, url: `${location.origin}/#${(await api("/api/link", {}, { id: c.consentId })).token}` }; draw(); }),
+      held.link && held.link.id === c.consentId && h("input", { readonly: true, value: held.link.url, "aria-label": "Personal link", style: "width:100%;margin-top:12px", onfocus: e => e.target.select() }))),
+  gone && !live && removal(r),
+  own.record && h("section", {}, h("h2", {}, t("The record")),
+    h("dl", { class: "pair" }, fields().map(f => [h("dt", {}, t(f.meaning || f.name)), h("dd", {}, shown(f, own.record[f.name]))])),
+    fold("fix", t("Correct a mistake"), correction(ask))),
+  h("section", { class: own.requests.length ? "" : "noprint" }, h("h2", {}, t("Raise a grievance")), muted(t("You get an answer within {0} days. You can also name someone to act for you.", S.contract.rights.answerWithinDays)), box,
+    h("div", { class: "row", style: "margin-top:12px" },
+      button("act", t("Send grievance"), "…", ask("grievance", () => ({ text: box.value }), t("Grievance sent."))),
+      button("plain", t("Name this person"), "…", ask("nomination", () => ({ text: box.value }), t("Request sent.")))),
+    own.requests.length > 0 && [h("h3", {}, t("Requests so far")), requestList(own.requests)])];
+}
+function willChange(p) {
+  return [p.steps && t(p.dropped ? "The model part it trained is dropped, because the privacy limit allows no rebuild." :
+      "{0} training steps are repeated without this record. The rest of the model keeps working.", p.steps),
+    p.synthetic && t("Synthetic data made with it goes out of use."),
+    p.systems && t("Connected systems told to stop: {0}", p.systems)].filter(Boolean);
+}
+function removal(r) {
+  const p = r.removal, current = p && p.release === S.release.index;
+  return h("section", {}, h("h2", {}, t("Proof of removal")),
+    current ? [h("p", { class: "ok-t" }, t("✓ The auditor signed that this person is not in today's model")),
+        muted(t("It followed all {0} steps behind the model and read each list of people. Signed {1}. The proof is inside the receipt, so anyone can check it.", n(p.stepsChecked), when(p.at)))] :
+      [muted(t("The independent auditor follows every step behind today's model and signs that this person is in none of them.")),
+        button("act", t("Get proof of removal"), "…", async () => { await api("/api/removal", {}, { id: r.consent.consentId }); await show(); })]);
+}
+// The two choices a person has besides yes and no. `read` gives them back for the request.
+function choices(lang, max, synthetic) {
+  const words = S.languages[lang], tick = h("input", { type: "checkbox", checked: synthetic });
+  const pick = h("select", { "aria-label": "Use limit", style: "width:100%;max-width:320px" }, S.useLimits.map(k => h("option", { value: k, selected: max === k }, words.most.replace("{n}", k))),
+    h("option", { value: "", selected: !max }, words.any));
+  return { view: h("div", { lang }, h("label", { style: "display:grid;gap:6px;margin-top:14px" }, words.limit, pick), h("label", { class: "tick" }, tick, words.synthetic)),
+    read: () => ({ maxUses: pick.value ? Number(pick.value) : null, synthetic: tick.checked }) };
+}
+const noticeBox = (t, lang) => h("div", { class: "notice", lang }, h("h3", {}, t.title), h("p", {}, t.who), h("b", {}, t.itemsTitle), h("ul", {}, t.items.map(i => h("li", {}, i))),
+  h("p", {}, h("b", {}, t.useTitle), h("br"), t.use), [t.how, t.keep, t.none, t.rights, t.contact, t.board].map(x => h("p", {}, x)));
+function renewal(c) {
+  const lang = held.renewal.language, chosen = choices(lang, c.permission.maxUses, c.permission.uses.includes("synthetic"));
+  return [muted(t("This replaces the current consent with a new one for a year. Training already done stays, except synthetic data if you stop allowing it.")),
+    noticeBox(held.renewal, lang), chosen.view,
+    button("act", S.languages[lang].yes, "…", async () => {
+      const r = await api("/api/renew", {}, { id: c.consentId, language: lang, ...chosen.read() });
+      changed(); held.found = null; held.open.delete("renew"); if (!S.me) history.replaceState(null, "", `#/people/${r.consentId}`);
+      await show(); scrollTo(0, 0); say(t("Saved. The new choices apply from now on.")); })];
+}
+function field(f, value) {
+  const choices = f.values || (f.min == null ? [0, 1] : null);
+  const name = t(f.meaning || f.name);
+  return choices ? h("select", { "data-name": f.name, "aria-label": name }, value === undefined && h("option", { value: "" }, t("Choose…")),
+      choices.map((v, i) => h("option", { value: i, selected: v === value }, shown(f, v))))
+    : h("input", { "data-name": f.name, "aria-label": name, inputmode: "decimal", value: value ?? "" });
+}
+function readFields(box) {
+  return Object.fromEntries([...box.querySelectorAll("[data-name]")].map(el => {
+    const f = fields().find(x => x.name === el.dataset.name), choices = f.values || (f.min == null ? [0, 1] : null);
+    if (choices && el.value === "") throw asking(t("Please fill in: {0}", t(f.meaning || f.name)));
+    if (!choices && isNaN(Number(el.value))) throw asking(t("Please fill in: {0}", t(f.meaning || f.name)));
+    return [f.name, choices ? choices[Number(el.value)] : el.value.trim() === "" ? null : Number(el.value)];
+  }));
+}
+function correction(ask) {
+  const list = S.contract.features, pick = h("select", { "aria-label": "What is wrong" }, list.map(f => h("option", { value: f.name }, t(f.meaning || f.name))));
+  const box = h("span", {}), show = () => box.replaceChildren(field(list.find(f => f.name === pick.value), held.person.access.record[pick.value]));
+  pick.addEventListener("change", show); show();
+  return h("div", { class: "row" }, pick, box, button("act", t("Save"), "…", ask("correction", () => ({ changes: readFields(box) }), t("Corrected. New training uses the new value."))));
+}
+function requestList(items, desk) {
+  return items.map(r => {
+    const words = h("input", { placeholder: "Write an answer", "aria-label": "Answer", style: "flex:1 1 220px" });
+    return h("div", { class: "rule" }, h("div", { class: "row apart" }, h("b", {}, t(upper(r.kind))),
+        h("span", { class: "tag" + (r.answeredAt ? "" : r.late || r.escalated ? " gone" : " part") }, r.answeredAt ? t("Answered") : r.late ? t("Late since {0}", day(r.due)) : t("Answer by {0}", day(r.due)))),
+      h("div", { class: "muted small" }, t("Reference {0}", r.id), r.escalated && ". Passed to the Data Protection Officer, because little time is left"),
+      h("div", {}, r.text), desk && h("div", { class: "small" }, "From ", link(`people/${r.consentId}`, `consent ${short(r.consentId)}`)),
+      r.answer ? h("div", { class: "muted" }, t(r.answer)) : desk && h("div", { class: "row", style: "margin-top:8px" }, words,
+        button("act", "Answer", "Sending…", async () => { await api("/api/answer", {}, { id: r.id, text: words.value }); await reload(); await loadDuties(); draw(); say("Answer saved. The person sees it on their page."); })));
+  });
+}
+
+// ---- Give consent
+async function loadNotice() {
+  held.at = held.at || S.parties[0].name;
+  held.notice = await api("/api/notice", { provider: held.at, language: held.lang });
+}
+function join() { return inTheirWords(consentForm); }
+// Age comes first and "no" looks like "yes": see "Fair design" in docs/RELATED_WORK.md.
+function consentForm() {
+  const words = S.languages[held.lang];
+  const pick = (value, items, key, label) => h("label", {}, label, h("select", { "aria-label": label, onchange: e => busy(null, "", async () => { held[key] = e.target.value; await loadNotice(); draw(); }) },
+    items.map(([k, v]) => h("option", { value: k, selected: value === k }, v))));
+  const name = h("input", { autocomplete: "off" }), note = h("textarea", { placeholder: S.exampleNote && t("For example: {0}", S.exampleNote) });
+  const hasNote = fields().some(f => f.fromNote);
+  const chosen = choices(held.lang, S.useLimits[S.useLimits.length - 1], false);  // the careful choice comes first
+  const adult = h("input", { type: "checkbox" }), agree = h("input", { type: "checkbox" });
+  const form = h("div", { class: "form" }, h("label", {}, t("Name (only used to mask the note)"), name),
+    fields().filter(f => !f.fromNote).map(f => h("label", {}, t(f.meaning || f.name), field(f))), hasNote && h("label", { class: "wide" }, t("Note"), note));
+  const send = async yes => {
+    const values = inTheirWords(() => {
+      if (!yes) return {};
+      if (!adult.checked) throw asking(t("This is for adults only. Tick the first box if you are 18 or older."));
+      if (!name.value.trim()) throw asking(t("Please fill in your name."));
+      const given = readFields(form);
+      if (!agree.checked) throw asking(t("To agree, tick the last box. Or choose no."));
+      return given;
+    });
+    const r = await api("/api/enrol", {}, { provider: held.at, language: held.lang, agree: yes, adult: adult.checked,
+      name: yes ? name.value : "-", note: note.value, values, ...chosen.read() });
+    changed(); held.found = null; await reload();
+    if (yes) { location.hash = `#/people/${r.consentId}`; return; }
+    draw(); scrollTo(0, 0); say(inTheirWords(() => t("Your answer was recorded. Nothing about you was stored.")));
+  };
+  return [peopleTabs(), h("section", {}, h("h2", {}, "Give or refuse consent"), muted("This is what a person sees before deciding. Use made-up values here."),
+    h("div", { class: "form" }, pick(held.lang, Object.entries(S.languages).map(([k, v]) => [k, v.name]), "lang", "Language"),
+      pick(held.at, S.parties.map(p => [p.name, p.name]), "at", "Asked by")),
+    h("div", { lang: held.lang }, h("label", { class: "tick" }, adult, words.adult), noticeBox(held.notice, held.lang),
+      h("h3", {}, t("Your details")), form, chosen.view, h("label", { class: "tick" }, agree, words.agree),
+      h("div", { class: "equal" }, button("act", words.yes, "…", () => send(true)), button("act", words.no, "…", () => send(false)))))];
+}
+
+// ---- Duties
+const dutyTabs = () => tabs([["duties", "Requests"], ["duties/breach", "Data breach"], ["duties/team", "Staff and systems"], ["duties/records", "Who looked at what"]]);
+async function loadDuties() { held.duties = await api("/api/duties"); }
+function dutiesPage() {
+  const ask = { nature: "What happened, and when", extent: "How much data", place: "Where", consequences: "What it could mean for people",
+    measures: "What is being done", advice: "What people can do" };
+  const who = h("select", {}, S.parties.map(p => h("option", {}, p.name))), D = held.duties;
+  const boxes = Object.fromEntries(Object.keys(ask).map(k => [k, h("textarea", {})]));
+  const requests = [h("section", {}, h("h2", {}, "Requests from people"), D.requests.length ? requestList(D.requests, true) :
+      muted(`None yet. Each one must be answered within ${S.contract.rights.answerWithinDays} days.`)),
+    h("section", {}, h("h2", {}, "Consents ending soon"), S.endingSoon ?
+      [muted(`${plural(S.endingSoon, "consent")} will end within ${S.remindDays} days. Each person sees a reminder on their page. If they do nothing, their record leaves training on that day.`),
+        h("button", { class: "plain", onclick: () => { held.only = "ending"; held.found = null; location.hash = "#/people"; } }, "See who")] : muted(`None in the next ${S.remindDays} days.`)),
+  ];
+  if (!boss()) return requests;
+  const due = D.breaches.some(b => Object.values(b.duties).some(d => !d.doneAt));
+  if (sub === "team") return [dutyTabs(), staff(D), systems(D.systems)];
+  if (sub === "records") return [dutyTabs(), visits(D.visits), lawful(D.openings)];
+  if (sub !== "breach") return [dutyTabs(), due && h("section", { class: "ask" }, h("b", {}, "A data breach still has notices to send. "), link("duties/breach", "Open it")), ...requests];
+  return [dutyTabs(), D.breaches.map(breachCard),
+    h("section", {}, h("h2", {}, "Data breach"), muted("Finds who is affected, drafts each notice the law asks for, and tracks the deadlines. It shows the notice to people on their own pages, and sends nothing outside this program."),
+      fold("breach", "Report a breach", h("div", { class: "form" }, h("label", { class: "wide" }, "Where the data was held", who), Object.entries(ask).map(([k, t]) => h("label", {}, t, boxes[k]))),
+        button("act", "Prepare the notices", "Preparing…", async () => {
+          for (const [k, b] of Object.entries(boxes)) if (!b.value.trim()) throw new Error(`please fill in: ${ask[k]}`);
+          await api("/api/breach", {}, { provider: who.value, facts: Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, b.value])) });
+          held.open.delete("breach"); changed(); await reload(); await loadDuties(); draw(); scrollTo(0, 0); say("The notices are ready below. The first two are due now.");
+        })))];
+}
+function staff(D) {
+  const name = h("input", { autocomplete: "off" }), role = h("select", {}, Object.entries(D.roles).map(([k, v]) => h("option", { value: k }, v)));
+  const redraw = async () => { await loadDuties(); draw(); };
+  return h("section", {}, h("h2", {}, "People who work here"), muted("Give each colleague their own link. It opens only what their job needs, and the list below shows their name."),
+    D.staff.length > 0 && table(["Name", "Job", "Change"], D.staff.map(s => [s.name, D.roles[s.role],
+      button("plain", "Remove", "Removing…", async () => { await api("/api/staff-remove", {}, { id: s.id }); held.pass = null; await redraw(); say(`The link of ${s.name} no longer works.`); })])),
+    held.pass && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Link for ${held.pass.name}`), h("p", {}, "Copy it now. It is not shown again. Whoever has it can use it."),
+      h("input", { readonly: true, value: held.pass.url, "aria-label": "Link", style: "width:100%", onfocus: e => e.target.select() })),
+    fold("staff", "Add a colleague", h("div", { class: "form" }, h("label", {}, "Name", name), h("label", {}, "Job", role)),
+      button("act", "Create the link", "Creating…", async () => {
+        const made = await api("/api/staff", {}, { name: name.value, role: role.value });
+        held.pass = { name: made.name, url: `${location.origin}/#${made.token}` }; held.open.delete("staff"); await redraw(); })));
+}
+function systems(list) {
+  const ask = h("input", { type: "checkbox" });
+  const name = h("input", {}), url = h("input", { placeholder: "https://… (optional)" }), key = held.key;
+  const redraw = async () => { await loadDuties(); draw(); };
+  return h("section", {}, h("h2", {}, "Connected systems"), muted("Your other software can ask if a consent is still live. It is told of every withdrawal, change and end, of consents that end soon, and of answers and breach notices to pass on, until it confirms."),
+    list.length > 0 && table(["System", "Told", "Status", "Change"], list.map(s => [[s.name, s.url && h("div", { class: "small muted", style: "overflow-wrap:anywhere" }, s.url)], n(s.told),
+      h("td", { class: s.waiting ? "bad-t" : "ok-t" }, s.waiting ? `${plural(s.waiting, "message")} waiting since ${when(s.since)}` : "✓ Up to date"),
+      button("plain", "Remove", "Removing…", async () => { await api("/api/system-remove", {}, { id: s.id }); held.key = null; await redraw(); say(`${s.name} can no longer ask, and is no longer told.`); })])),
+    key && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Key for ${key.name}`), h("p", {}, "Copy it now. It is not shown again. The guide in docs/CONNECT.md shows how to use it."),
+      h("input", { readonly: true, value: key.key, "aria-label": "Key", style: "width:100%", onfocus: e => e.target.select() })),
+    fold("system", "Connect a system", h("div", { class: "form" }, h("label", {}, "System name", name), h("label", {}, "Address to send to", url)), h("label", { class: "tick" }, ask, "It may also ask the model for estimates"),
+      button("act", "Create its key", "Creating…", async () => {
+        held.key = { name: name.value, ...await api("/api/system", {}, { name: name.value, url: url.value, answers: ask.checked }) };
+        held.open.delete("system"); await redraw(); })));
+}
+function visits(list) {
+  return h("section", {}, h("h2", {}, "Who looked at what"), muted("Every time a record is opened or changed, it is written down here and kept for a year. These are the last 50."),
+    list.length ? h("details", {}, h("summary", {}, "Show the list"), table(["When", "Who", "What", "Consent"], list.map(v => [when(v.at), v.who, v.what,
+      v.consentId ? h("a", { href: `#/people/${v.consentId}` }, short(v.consentId)) : ""]))) : muted("Nothing yet."));
+}
+function lawful(openings) {
+  const id = h("input", {}), order = h("input", {}), reason = h("input", {});
+  return h("section", {}, h("h2", {}, "Lawful demands"), muted("A withdrawn record is sealed for a year in case the law demands it. Open one only for a written order. Every opening is logged."),
+    fold("lawful", "Open a sealed record", h("div", { class: "form" }, h("label", {}, "Full consent ID", id), h("label", {}, "Written order", order), h("label", {}, "Legal reason", reason)),
+      button("danger", "Open and log it", "Opening…", async () => {
+        const record = await api("/api/lawful", {}, { id: id.value.trim(), authority: order.value, reason: reason.value });
+        await loadDuties(); held.opened = record; draw(); }),
+      held.opened && h("dl", { class: "pair" }, fields().map(f => [h("dt", {}, f.meaning || f.name), h("dd", {}, shown(f, held.opened[f.name]))])),
+      held.opened && muted("The person is not told automatically. Check whether the order allows it. This disappears when you leave the page.")),
+    openings.length > 0 && table(["Opened", "Order", "Reason"], openings.map(o => [when(o.at), o.authority, o.reason])));
+}
+function breachCard(b) {
+  const later = { cause: "Why it happened", who: "Who caused it, if known", prevention: "How it will be prevented" };
+  const boxes = Object.fromEntries(Object.keys(later).map(k => [k, h("textarea", {}, b.facts[k] || "")]));
+  return h("section", {}, h("h2", {}, `Breach at ${b.provider}`), muted(`${plural(b.affected, "person", "people")} affected. Known since ${when(b.awareAt)}.`),
+    Object.entries(b.duties).map(([k, d]) => fold(b.id + k, h("span", {}, d.to, " ",
+        h("span", { class: "tag" + (d.doneAt ? "" : b.late.includes(k) ? " gone" : " part") }, d.doneAt ? `Sent ${when(d.doneAt)}` : b.late.includes(k) ? "Late" : d.within === "without delay" ? "Due now" : `Due ${when(d.due)}`)),
+      h("p", { class: "muted small" }, d.rule),
+      k === "boardFull" && !d.doneAt && [h("div", { class: "form" }, Object.entries(later).map(([f, t]) => h("label", {}, t, boxes[f]))),
+        button("plain", "Add to the report", "Saving…", async () => {
+          await api("/api/breach-facts", {}, { id: b.id, facts: Object.fromEntries(Object.entries(boxes).map(([f, x]) => [f, x.value])) }); await loadDuties(); draw(); say("Added to the full report."); })],
+      h("pre", {}, b.letters[k]),
+      h("div", { class: "row" }, button("plain", "Copy text", "Copying…", async () => { await navigator.clipboard.writeText(b.letters[k]); say("Copied."); }),
+        k === "people" && !d.doneAt && muted("This also shows the notice on each affected person's own page."),
+        !d.doneAt && button("act", k === "people" ? "Send to their pages" : "I have sent this", "Saving…", async () => {
+          await api("/api/duty", {}, { id: b.id, duty: k }); await reload(); await loadDuties(); draw(); })))));
+}
+
+// ---- Proof
+function save(blob, name) {
+  const a = h("a", { href: URL.createObjectURL(blob), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const download = (text, file, kind) => button(kind || "plain", text, "Preparing…", async () => save(await api("/api/export", { file }), file));
+const proofTabs = () => tabs([["proof", "Evidence"], ["proof/rules", "Rules"], ["proof/log", "History"]]);
+function evidence() {
+  const { report, drills } = held;
+  return [proofTabs(), h("section", {}, h("h2", {}, "Check the evidence"),
+      muted("A separate checker, which shares no code with the pipeline, traces every batch back to its consents. An auditor can run it on their own computer."),
+      button("act", "Check everything", "Checking…", async () => { held.report = await api("/api/check", {}, {}); draw(); }),
+      report && h("div", { style: "margin-top:18px" }, h("p", { class: report.ok ? "ok-t" : "bad-t" }, report.ok
+          ? `✓ All passed. ${n(report.traced)} uses of a record traced to a consent.` : "✕ The evidence does not hold"),
+        table(null, report.checks.map(c => [h("td", { class: c.problemCount ? "bad-t" : "ok-t", style: "width:28px" }, c.problemCount ? "✕" : "✓"),
+          [c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))]]))),
+      fold("files", "Files for an auditor", h("div", { class: "row" }, download("Download evidence", "audit.json.gz"), download("Download public keys", "trust.json")))),
+    h("section", {}, h("h2", {}, "Try to cheat"), muted("Tampers with a copy of the evidence in six ways to see if the checker notices. Your data is not changed."),
+      button("plain", "Run tamper tests", "Tampering…", async () => { held.drills = await api("/api/drill", {}, {}); draw(); }),
+      drills && h("div", { style: "margin-top:14px" }, table(null, drills.map(d => [d.title,
+        h("td", { class: d.caught ? "ok-t" : "bad-t", style: "white-space:nowrap;text-align:right" }, d.caught ? "✓ Caught" : d.caught === null ? "Skipped" : "✕ Missed")]))))];
+}
+function rulesPage() {
+  const built = held.rules.filter(r => r[2] === "Built in").length;
+  return [proofTabs(), h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Legal rules"), download("Download report", "compliance.md", "act")),
+    muted(`${built} of ${held.rules.length} rules are built in. The others also need something from you. This supports a review. It is not legal advice.`),
+    held.rules.map(([source, asks, status, text]) => h("div", { class: "rule" },
+      h("div", { class: "row apart", style: "flex-wrap:nowrap;align-items:flex-start" }, h("b", {}, asks), h("span", { class: "tag" + (status === "Built in" ? "" : " part") }, status === "Built in" ? "✓ Built in" : status)),
+      h("div", { class: "muted small" }, source), h("div", { style: "margin-top:6px;max-width:80ch" }, text))))];
+}
+const log = () => [proofTabs(), h("section", {}, h("h2", {}, "Recent events"), muted("From the signed log. Single training steps are left out."),
+  table(null, S.log.map(e => [upper(e.about), h("td", { class: "muted", style: "text-align:right" }, when(e.at))])))];
+
+// ---- Guide
+function guide() {
+  const words = [["Consent", "One person's signed yes to one purpose, for a limited time. They can end it whenever they like."],
+    ["Withdrawal", "The person ends their consent. Their record leaves training at once."],
+    ["Training step", "The model learns from a small random group of people at a time. Each square on the Overview is one such step, and lists its people."],
+    ["Part", "The model is made of parts, and each person is in only one. So one withdrawal never stops the other parts."],
+    ["Rebuild", "Training a paused part again without the person who left."],
+    ["Privacy limit", "Random noise hides each single person in the model. Every rebuild uses up some of this protection, so there is a limit."],
+    ["Auditor", "A separate program with its own key. It redoes every training step before a model may be used."],
+    ["Synthetic data", "Made-up rows that look like the real ones as a group, for testing software without real people."],
+    ["Sealed", "A withdrawn record that the law says must be kept for a while. It is locked away and cannot be used for training."]];
+  const pages = [["overview", "Is the model allowed to run right now, and how good is it?"], ["people", "Find one person, see how their data was used, withdraw or renew."],
+    ["duties", "Answer people, handle a data breach, give colleagues their links."], ["proof", "Check every claim yourself, and download the files for an auditor."]];
+  return [h("section", {}, h("h2", {}, "What this program does"),
+      h("p", {}, "It trains a model on people's data only while each of them agrees, and it can prove that to anyone. The data never leaves the organisation that holds it.")),
+    h("section", {}, h("h2", {}, "The pages"), h("dl", { class: "pair" }, pages.filter(([k]) => may(k)).map(([k, what]) => [h("dt", {}, link(k, PAGES[k])), h("dd", {}, what)]))),
+    S.canSetUp && boss() && h("section", {}, h("h2", {}, "Use your own data"), muted("You need CSV files from at least two organisations, or one file that names them. They must say who agreed and when."),
+      h("a", { class: "act", style: "display:inline-block;text-decoration:none", href: "#/setup" }, "Choose your files")),
+    h("section", {}, h("h2", {}, "The words"), h("dl", { class: "pair" }, words.map(([w, what]) => [h("dt", {}, h("b", {}, w)), h("dd", {}, what)])))];
+}
+
+// ---- Use your own data
+const USES = { outcome: "What to predict", learn: "Learn from it", organisation: "Who holds the record", identity: "Identifies a person", leave: "Leave out",
+  consent: "Did they agree?", consent_date: "Day they agreed", consent_expires: "Day the consent ends", adult: "Adult, yes or no", person_id: "Your number for them",
+  language: "Language of the notice", synthetic: "Agreed to synthetic data", max_steps: "Limit on training steps", note: "Free text, masked" };
+const blankWish = () => ({ use: {}, columns: {}, notices: {}, title: "", purpose: "", consumer: "", contact: "", benefit: "", sector: "", skip: false });
+let make = { status: null, look: null, wish: blankWish() };
+// The project set up here matters more than an example that is being trained at the same time.
+const current = () => { const { job, mine } = make.status; return mine && (!mine.done || mine.error || make.follow) ? mine : job; };
+async function loadSetup() {
+  make.status = await api("/api/setup");
+  if (!make.status.files.length) make.look = null;
+  else if (!make.look) make.look = await api("/api/setup/look", {}, make.wish);
+  if (current() && !current().done) later();
+}
+// The address may already say so, when there was nothing to show there yet.
+async function goTo(to) {
+  if (location.hash !== "#/" + to) history.pushState(null, "", "#/" + to);
+  await show(); scrollTo(0, 0);
+}
+const later = () => { clearTimeout(watch.timer); watch.timer = setTimeout(watch, 700); };
+// While something is built, ask how far it is. A form that is being filled in is left alone.
+async function watch() {
+  if (page !== "setup") return;
+  try { make.status = await api("/api/setup"); } catch { return; }
+  const { files, projects } = make.status, job = current();
+  if (job.done && !job.error && job.new) {
+    make = { status: null, look: null, wish: blankWish() };
+    sessionStorage.setItem("run", run = job.name); held = fresh(); await goTo("overview");
+    return say(`${job.title} is ready.`);
+  }
+  if (S.empty && projects && !files.length) return goTo("overview");
+  const shown = $("progress");
+  if (job.done && job.new) { make.follow = false; draw(); }
+  else if (shown) shown.replaceWith(job.done && !job.error ? "" : progress(job));
+  if (!job.done) later();
+}
+const progress = job => h("section", { id: "progress" }, h("h2", {}, job.error ? "That did not work" : job.done ? "Ready" : `Getting ready: ${job.title}`),
+  job.error ? h("p", { class: "bad-t", role: "alert" }, upper(job.error)) : [h("p", { class: "muted", role: "status" }, job.stage + "…"),
+    h("div", { class: "meter", role: "meter", "aria-label": "Progress", "aria-valuenow": Math.round(100 * job.share), "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: `width:${100 * job.share}%` })),
+    h("p", { class: "small muted" }, "The model trains here on this computer. This takes a minute or two, and only the first time.")]);
+async function readFile(file) {
+  if (/\.(xlsx?|ods)$/i.test(file.name)) throw asking(`${file.name} is an Excel file. Open it, choose “Save as”, then “CSV UTF-8”, and pick that file here.`);
+  const bytes = await file.arrayBuffer();
+  try { return { name: file.name, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; }
+  catch { return { name: file.name, text: new TextDecoder("windows-1252").decode(bytes) }; }  // how older Excel saves
+}
+const choose = files => busy(null, "", async () => {
+  const chosen = await Promise.all([...files].map(readFile));
+  if (!chosen.length) return;
+  make.wish = blankWish(); make.look = await api("/api/setup/files", {}, { files: chosen }); await loadSetup(); draw();
+});
+function pickFiles() {
+  const input = h("input", { type: "file", multiple: true, accept: ".csv,text/csv", class: "away", id: "files", onchange: e => choose(e.target.files) });
+  return h("section", { class: "drop", ondragover: e => { e.preventDefault(); }, ondrop: e => { e.preventDefault(); choose(e.dataTransfer.files); } },
+    h("h2", {}, "Use your own data"), h("p", {}, "Choose one CSV file per organisation, or one file with a column that names the organisation. One row is one person."),
+    h("p", { class: "muted" }, "The files must say who agreed (yes or no), on which day, and who is an adult (or their age). They must also hold one outcome to predict, such as “repaid” or “diabetes”."),
+    h("div", { class: "row" }, input, h("label", { for: "files", class: "act" }, "Choose files"),
+      button("plain", "No file at hand? Use a made-up example", "Loading…", async () => { make.wish = blankWish(); make.look = await api("/api/setup/example", {}, {}); await loadSetup(); draw(); })),
+    h("p", { class: "small muted", style: "margin:14px 0 0" }, "The files are read into memory and not copied to disk. The program keeps only the fields you choose, encrypted. Nothing goes to the internet."));
+}
+function setupPage() {
+  const job = current(), busyNow = job && (!job.done || job.error);
+  if (busyNow && job.new && !job.error) return progress(job);
+  return [busyNow && progress(job), make.look ? review(make.look) : pickFiles()];
+}
+const lookAgain = () => busy(null, "", async () => { make.look = await api("/api/setup/look", {}, make.wish); draw(); });
+function review(look) {
+  const { wish } = make, s = look.spec, rows = look.files.reduce((a, f) => a + f.rows, 0);
+  const typed = (key, label, usual, hint) => {
+    if (!wish[key] && usual) wish[key] = usual;
+    return h("label", {}, label, h("input", { value: wish[key], placeholder: hint, oninput: e => { wish[key] = e.target.value; } }));
+  };
+  const setUse = (name, use) => {
+    if (!["learn", "identity", "leave"].includes(use)) for (const k of Object.keys(wish.use)) if (wish.use[k] === use) delete wish.use[k];
+    wish.use[name] = use; lookAgain();
+  };
+  const kinds = [["What the model learns", ["outcome", "learn"]], ["Who holds the record, and what they agreed to", ["organisation", "consent", "consent_date", "consent_expires", "adult", "language", "synthetic", "max_steps", "person_id"]],
+    ["Not learned from", ["identity", "note", "leave"]], ["Not decided yet", [""]]];
+  const offered = Object.entries(USES).filter(([k]) => k !== "organisation" || look.files.length === 1);
+  const column = c => {
+    const own = wish.columns[c.name] = wish.columns[c.name] || {};
+    const limit = (end, label) => h("label", {}, label, h("input", { inputmode: "decimal", value: own[end] ?? c[end], "aria-label": `${label}, ${c.name}`, onchange: e => { own[end] = e.target.value; lookAgain(); } }));
+    return h("div", { class: "col" }, h("div", {}, h("b", {}, c.name), h("div", { class: "small muted" }, c.samples.join(", ") || "empty", c.why && `. Left out, because ${c.why}`)),
+      h("select", { "aria-label": `What ${c.name} is for`, onchange: e => setUse(c.name, e.target.value) }, !c.use && h("option", { value: "" }, "Choose…"),
+        offered.map(([k, v]) => h("option", { value: k, selected: k === c.use }, v))),
+      c.use === "learn" && h("div", { class: "limits" }, h("label", {}, "Shown to people as", h("input", { value: own.meaning ?? c.meaning, "aria-label": `Shown to people as, ${c.name}`, oninput: e => { own.meaning = e.target.value; } })),
+        c.min != null && [limit("min", "Lowest possible"), limit("max", "Highest possible")]));
+  };
+  const stop = look.ask || look.error, wrong = look.problemCount;
+  return [h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Check what was understood"),
+        button("plain", "Choose other files", "…", async () => { await api("/api/setup/forget", {}, {}); make.look = null; make.wish = blankWish(); await loadSetup(); draw(); })),
+      muted(`${look.files.map(f => `${f.name} (${plural(f.rows, "row")})`).join(", ")}.`),
+      look.ask && h("div", { class: "ask", role: "alert" }, h("b", {}, look.ask.role === "outcome" ? "Which column should the model learn to predict?" : "Which column names the organisation that holds each record?"),
+        h("div", { class: "row", style: "margin-top:10px" }, look.ask.choices.map(c => h("button", { class: "act", onclick: () => setUse(c, look.ask.role) }, c)))),
+      look.error && h("div", { class: "ask", role: "alert" }, h("b", {}, upper(look.error) + "."), h("div", { class: "small" }, "You can change what a column is for in the list below, or correct the file and choose it again.")),
+      s && !look.error && h("p", { class: "ok-t" }, `✓ ${plural(look.people, "person", "people")} of ${n(rows)} agreed. ${upper(s.providers.join(" and "))} hold the records.`),
+      wrong > 0 && h("div", { class: "ask" }, h("b", {}, `${plural(wrong, "row has", "rows have")} a mistake`), h("ul", { class: "small" }, look.problems.map(p => h("li", {}, p)), wrong > look.problems.length && h("li", {}, `and ${n(wrong - look.problems.length)} more`)),
+        h("label", { class: "tick" }, h("input", { type: "checkbox", checked: wish.skip, onchange: e => { wish.skip = e.target.checked; } }), "Leave these rows out and go on without them")),
+      s && h("label", { class: "row small" }, `“${s.outcome}” counts as yes when it is`, h("select", { "aria-label": "Counts as yes", onchange: e => { wish.yes = e.target.value; } },
+        [s.yes, s.no].map(v => h("option", { value: v, selected: v === (wish.yes || s.yes) }, v))))),
+    !look.ask && h("section", {}, h("h2", {}, "Your columns"), muted("Correct anything that is wrong. Remove fields the model does not need. For the lowest and highest value, write what is possible for anybody, not what is in your file."),
+      look.outside > 0 && h("p", { class: "bad-t" }, `${plural(look.outside, "value lies", "values lie")} outside the lowest and highest. They count as the limit itself.`),
+      kinds.map(([title, uses]) => { const mine = look.columns.filter(c => uses.includes(c.use)).sort((a, b) => uses.indexOf(a.use) - uses.indexOf(b.use)); return mine.length > 0 && [h("h3", {}, title), mine.map(column)]; })),
+    s && h("section", {}, h("h2", {}, "In your words"), h("div", { class: "form" }, typed("title", "Name of the project", s.title), typed("purpose", "What the model is for", s.purpose),
+        typed("consumer", "Who builds the model", "", "For example: city-health-lab"), typed("contact", "Where people can send questions", "", "An e-mail address or phone number"),
+        typed("benefit", "What this makes possible for people, and who decides", "", "For example: Earlier checks. A doctor always decides."),
+        h("label", {}, "Field of work", h("select", { onchange: e => { wish.sector = e.target.value; } }, [["", "Other"], ["health", "Health"], ["finance", "Finance"]].map(([k, v]) => h("option", { value: k, selected: k === wish.sector }, v))))),
+      s.languages.map(l => h("label", { style: "display:grid;gap:5px" }, `The exact text people agreed to${s.languages.length > 1 ? ` (language: ${l})` : ""}`,
+        h("textarea", { oninput: e => { wish.notices[l] = e.target.value; } }, wish.notices[l] || ""))),
+      h("p", { class: "small muted", style: "margin-top:12px" }, "These become part of a signed contract, so they cannot be changed later. A change needs a new project."),
+      button("act", "It is right, start training", "Checking…", async () => {
+        if (stop) throw asking(look.error ? upper(look.error) + "." : "First answer the question at the top.");
+        if (wrong && !wish.skip) throw asking("Some rows have a mistake. Correct the file, or tick the box to leave them out.");
+        make.status = await api("/api/setup/create", {}, wish); make.follow = true; draw(); scrollTo(0, 0); later();
+      }))];
+}
+function fromFile() {
+  const at = h("select", {}, S.parties.map(p => h("option", {}, p.name))), file = h("input", { type: "file", accept: ".csv,text/csv" });
+  return [peopleTabs(), h("section", {}, h("h2", {}, "Add people from a file"), muted("Choose a CSV file with only the new people and the same columns as before. They count from the next full training."),
+    h("div", { class: "form" }, h("label", {}, "Who holds these records", at), h("label", {}, "File", file)),
+    button("act", "Add them", "Adding…", async () => {
+      if (!file.files.length) throw asking("Please choose a file first.");
+      const r = await api("/api/add-file", {}, { provider: at.value, ...await readFile(file.files[0]) });
+      changed(); held.found = null; location.hash = "#/overview"; say(`${plural(r.taken, "person", "people")} let in, ${n(r.refused)} refused.`);
+    }))];
+}
+
+// ---- Moving between pages
+async function loadPerson(id) {
+    held.sure = false; held.person = await api("/api/person", { id });
+    const { consent: c, notice, revokedAt } = held.person.receipt;
+    if (S.me) held.lang = held.chosen || spoken(notice.language);
+    held.renewal = revokedAt == null && held.person.access.custody.state === "in use" ?
+      await api("/api/notice", { provider: c.dataProvider, language: S.me ? held.lang : spoken(notice.language) }) : null;
+}
+async function prepare() {
+  held.opened = held.key = held.pass = held.answer = null;
+  if (S.me) return loadPerson("");
+  if (page === "people" && !sub) { if (!held.found) await search(); }
+  else if (page === "people" && sub === "join") await loadNotice();
+  else if (page === "people" && sub !== "file") await loadPerson(sub);
+  if (page === "setup") await loadSetup();
+  if (page === "duties") await loadDuties();
+  if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
+}
+// Drawing replaces what had the focus. Give it back, or put it on the page's heading, so that a
+// keyboard or screen reader does not start from the top again.
+let focused = null;
+const mark = el => `${el.tagName} ${el.getAttribute("aria-label") || el.getAttribute("href") || el.textContent}`;
+view.addEventListener("focusin", e => { focused = e.target.matches("button, a, select, summary, h2") ? mark(e.target) : null; });
+view.addEventListener("pointerdown", () => { focused = null; });
+function refocus() {
+  if (!focused || document.activeElement !== document.body) return;
+  const same = [...view.querySelectorAll("button, a, select, summary")].find(el => mark(el) === focused);
+  const to = same || view.querySelector("h2");
+  if (!same && to) to.tabIndex = -1;
+  if (to) to.focus({ preventScroll: true });
+}
+function draw() {
+  render(); refocus();
+  document.title = (S.me ? t("Your consent") : PAGES[page]) + " – ConsentTrace";
+}
+function render() {
+  if (S.me) { view.replaceChildren(...[personPage()].flat(9).filter(Boolean)); return frame(); }
+  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : sub === "file" ? fromFile : personPage, guide, setup: setupPage, proof: { rules: rulesPage, log }[sub] || evidence };
+  view.replaceChildren(...[pages[page]()].flat(9).filter(Boolean)); frame();
+}
+function frame() {
+  if (S.me) {
+    document.documentElement.lang = held.lang; runBox.setAttribute("aria-label", "Language");
+    return runBox.replaceChildren(...Object.entries(S.languages).map(([k, v]) => h("option", { value: k, selected: k === held.lang }, v.name)));
+  }
+  runBox.hidden = S.empty;
+  if (S.empty) return $("nav").replaceChildren();
+  runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)),
+    ...(S.canSetUp && boss() ? [h("option", { value: "+" }, "+ Use your own data")] : []));
+  $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => k !== "setup" && may(k)).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
+    k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties))));
+}
+async function show() {
+  const [to, rest = ""] = location.hash.slice(2).split("/");
+  page = PAGES[to] ? to : "overview"; sub = rest;
+  try { await reload(); if (S.empty) { page = "setup"; sub = ""; } else if (!S.me && !may(page)) { page = "overview"; sub = ""; } await prepare(); } catch (e) {
+    if (e.status !== 503) throw e;
+    if (S) frame();
+    view.replaceChildren(h("section", { class: "hero bad" }, h("div", {}, h("h2", {}, "A program has stopped"), h("p", {}, upper(e.message) + ".")),
+      !token.startsWith("me-") && button("", "Start again", "Starting…", async () => { await api("/api/restart", {}, {}); await show(); })));
+    return;
+  }
+  draw();
+}
+addEventListener("hashchange", () => busy(null, "", async () => { await show(); scrollTo(0, 0); }));
+runBox.addEventListener("change", () => {
+  if (S.me) { held.chosen = runBox.value; return busy(null, "", show); }
+  if (runBox.value === "+") { runBox.value = run; location.hash = "#/setup"; return; }
+  run = runBox.value; sessionStorage.setItem("run", run); held = fresh();
+  if (sub && page === "people") location.hash = "#/people"; else busy(null, "", show);
+});
+busy(null, "", async () => { await show(); });
+</script>
+</body>
+</html>
