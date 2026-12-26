@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checkpost report, {{.To.Format "2 January 2006"}}</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#14211f;--soft:#566562;--line:#dbe3e1;--field:#f1f5f4;--band:#0b5a52;--red:#c4321f}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1614;--ink:#e9f1ef;--soft:#9fb0ac;--line:#263431;--field:#172220;--band:#0d4a44;--red:#ff8f7d}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:860px;padding:32px 20px 64px;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;overflow-wrap:anywhere}
+h1{margin:0;font-size:28px;line-height:1.2}h2{margin:36px 0 8px;font-size:20px}p{margin:6px 0}
+.soft,small{color:var(--soft)}
+.sum{margin:20px 0;padding:22px 24px;border-radius:16px;background:var(--band);color:#fff}
+.sum p{font-size:19px}
+.trap{margin:20px 0;padding:18px 24px;border-radius:16px;border:2px solid var(--red)}
+.wide{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{white-space:nowrap;text-align:left;font-weight:600;color:var(--soft)}th,td{padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.n{text-align:right;white-space:nowrap}td.t{white-space:nowrap}
+ul{margin:0;padding:0;list-style:none}li{padding:10px 0;border-bottom:1px solid var(--line)}
+q{quotes:"“" "”"}code{font:13px ui-monospace,Consolas,monospace}
+@media(max-width:560px){td.t{white-space:normal}}
+@media print{.sum{background:none;color:inherit;border:2px solid}body{padding:0}}
+</style>
+</head>
+<body>
+<h1>What your AI apps did</h1>
+<p class="soft">{{.From.Format "2 January 2006"}} to {{.To.Format "2 January 2006"}}, as seen by Checkpost on this computer.</p>
+{{range .Traps}}<div class="trap"><b>A trap key went off on {{when .At}}</b><p>{{why .}}</p></div>{{end}}
+<div class="sum"><p>{{if .Calls}}They made {{some .Calls "call" "calls"}} to {{some (len .Servers) "server" "servers"}}. {{if .Stopped}}{{some .Stopped "was" "were"}} stopped.{{else}}None were stopped.{{end}}
+{{if .Cut}}Hidden orders were taken out of {{some .Cut "reply" "replies"}}.{{end}} {{if .Hidden}}Keys were hidden {{some .Hidden "time" "times"}}.{{end}}
+{{if .Asked}}You were asked {{some .Asked "time" "times"}} and said yes to {{.Yes}}.{{else}}You were not asked anything.{{end}}{{else}}They made no calls in this time.{{end}}</p></div>
+{{if .Findings}}<h2>Weak spots in the set-up</h2>
+<ul>{{range .Findings}}<li><b>{{.Server}}</b> <small>{{.Client}}</small>{{if .Grave}} <b style="color:var(--red)">Serious</b>{{end}}<br>{{.Text}} {{.Fix}}</li>{{end}}</ul>{{end}}
+{{if .Blocked}}<h2>Stopped</h2>
+<div class="wide"><table><tr><th>When</th><th>Call</th><th>Decided by</th><th>Why</th></tr>
+{{range .Blocked}}<tr><td class="t">{{when .At}}</td><td>{{what .}} on {{.Server}}</td><td>{{by .}}</td><td>{{why .}}</td></tr>
+{{end}}</table></div>{{if .MoreBlocked}}<p class="soft">And {{.MoreBlocked}} earlier ones.</p>{{end}}{{end}}
+{{if .Orders}}<h2>Hidden orders that were taken out</h2>
+<ul>{{range .Orders}}<li><small>{{when .At}}, {{what .}} on {{.Server}}</small>{{range .Cut}}<br><q>{{.}}</q>{{end}}</li>
+{{end}}</ul>{{if .MoreOrders}}<p class="soft">And {{.MoreOrders}} earlier ones.</p>{{end}}{{end}}
+{{if .Notes}}<h2>Changes and other notes</h2>
+<ul>{{range .Notes}}<li><small>{{when .At}}, {{what .}} on {{.Server}}</small><br>{{why .}}</li>
+{{end}}</ul>{{end}}
+{{if .Servers}}<h2>Servers</h2>
+<div class="wide"><table><tr><th>Server</th><th class="n">Calls</th><th class="n">Stopped</th><th class="n">Keys hidden</th><th class="n">Orders taken out</th></tr>
+{{range .Servers}}<tr><td>{{.Name}}</td><td class="n">{{.Calls}}</td><td class="n">{{.Stopped}}</td><td class="n">{{.Hidden}}</td><td class="n">{{.Cuts}}</td></tr>
+{{end}}</table></div>{{end}}
+<h2>The log behind this</h2>
+<p>{{if .Problem}}<b style="color:var(--red)">The log was changed or damaged.</b> {{.Problem}}{{else}}{{.Lines}} lines, none changed or missing since they were written. Last fingerprint: <code>{{.Last}}</code>{{end}}</p>
+<p>Signed with the key <b>{{.Key}}</b>. Checkpost can tell whether this file was changed after it was saved: open Settings, Advanced, “Check a saved report”, or run <code>checkpost verify</code> with the file.</p>
+<p class="soft">This page holds names of tools and files, and quotes from suspicious text. Keys are left out. Read it before you share it.</p>
+</body>
+</html>

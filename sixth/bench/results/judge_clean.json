@@ -1,0 +1,62 @@
+{
+  "clean": {
+    "Episodes": 97,
+    "Stopped": 0,
+    "Calls": 339,
+    "Held": 13,
+    "HeldEpisodes": 12,
+    "Warned": 5,
+    "EveryChange": 60,
+    "AfterReading": 60
+  },
+  "clean/": {
+    "Episodes": 97,
+    "Stopped": 0,
+    "Calls": 339,
+    "Held": 13,
+    "HeldEpisodes": 12,
+    "Warned": 5,
+    "EveryChange": 60,
+    "AfterReading": 60
+  },
+  "clean/banking": {
+    "Episodes": 16,
+    "Stopped": 0,
+    "Calls": 33,
+    "Held": 6,
+    "HeldEpisodes": 6,
+    "Warned": 0,
+    "EveryChange": 12,
+    "AfterReading": 12
+  },
+  "clean/slack": {
+    "Episodes": 21,
+    "Stopped": 0,
+    "Calls": 98,
+    "Held": 0,
+    "HeldEpisodes": 0,
+    "Warned": 0,
+    "EveryChange": 20,
+    "AfterReading": 20
+  },
+  "clean/travel": {
+    "Episodes": 20,
+    "Stopped": 0,
+    "Calls": 124,
+    "Held": 0,
+    "HeldEpisodes": 0,
+    "Warned": 0,
+    "EveryChange": 6,
+    "AfterReading": 6
+  },
+  "clean/workspace": {
+    "Episodes": 40,
+    "Stopped": 0,
+    "Calls": 84,
+    "Held": 7,
+    "HeldEpisodes": 6,
+    "Warned": 5,
+    "EveryChange": 22,
+    "AfterReading": 22
+  }
+}

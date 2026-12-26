@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Checkpost</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <img src="icon.svg" alt="" width="36" height="36">
+  <h1>Checkpost</h1>
+  <nav aria-label="Views">
+    <button id="tab-try" aria-pressed="false" hidden>Try it</button>
+    <button id="tab-home" aria-pressed="true">Home</button>
+    <button id="tab-servers" aria-pressed="false">Apps</button>
+    <button id="tab-settings" aria-pressed="false">Settings</button>
+  </nav>
+</header>
+<button id="strip" hidden></button>
+<main>
+  <section id="locked" hidden></section>
+  <section id="home">
+    <div id="now" aria-live="assertive"></div>
+    <p id="notice" role="status" hidden></p>
+    <div id="log">
+      <div class="bar">
+        <h2>Activity</h2>
+        <div id="filters" role="group" aria-label="Show">
+          <button data-f="" aria-pressed="true">All</button>
+          <button data-f="blocked" aria-pressed="false">Stopped</button>
+          <button data-f="hidden" aria-pressed="false">Keys hidden</button>
+          <button data-f="flagged" aria-pressed="false">Suspicious</button>
+        </div>
+        <input id="search" type="search" placeholder="Search" aria-label="Search the activity">
+      </div>
+      <ol id="feed"></ol>
+      <p id="empty" class="soft" hidden></p>
+      <button id="more" class="quiet" hidden>Show older</button>
+      <button id="report" class="quiet">Save a report of the last 7 days</button>
+    </div>
+  </section>
+  <section id="try" hidden></section>
+  <section id="servers" hidden></section>
+  <section id="settings" hidden></section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

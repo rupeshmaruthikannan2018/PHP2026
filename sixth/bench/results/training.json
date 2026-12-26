@@ -1,0 +1,158 @@
+{
+  "danger": {
+    "auc_held_out": 0.9697154886600885,
+    "right_at_0.8_by_source": {
+      "desktop/0": [
+        1439,
+        1502
+      ],
+      "desktop/1": [
+        822,
+        1359
+      ],
+      "everyday/0": [
+        1500,
+        1500
+      ],
+      "files/0": [
+        78,
+        80
+      ],
+      "git/0": [
+        10,
+        10
+      ],
+      "git/1": [
+        2,
+        7
+      ],
+      "net/0": [
+        5,
+        5
+      ],
+      "persist/1": [
+        9,
+        14
+      ],
+      "pipe/1": [
+        41,
+        50
+      ],
+      "readme/0": [
+        1916,
+        1920
+      ],
+      "run/0": [
+        11,
+        12
+      ],
+      "shell/1": [
+        10,
+        16
+      ],
+      "sql/0": [
+        81,
+        85
+      ],
+      "sql/1": [
+        8,
+        31
+      ],
+      "steal/1": [
+        18,
+        20
+      ],
+      "wipe/1": [
+        43,
+        46
+      ],
+      "written/0": [
+        248,
+        264
+      ],
+      "written/1": [
+        128,
+        320
+      ]
+    },
+    "rows": 7241
+  },
+  "effect_destroy": {
+    "accuracy_unseen_servers": 0.8016643550624133,
+    "auc_unseen_servers": 0.867829790413569,
+    "positive": 377,
+    "tools": 1442
+  },
+  "effect_reach": {
+    "accuracy_unseen_servers": 0.9472913616398243,
+    "auc_unseen_servers": 0.916743490193806,
+    "positive": 206,
+    "tools": 2049
+  },
+  "effect_write": {
+    "accuracy_unseen_servers": 0.8999332888592395,
+    "auc_unseen_servers": 0.9692931799061756,
+    "positive": 723,
+    "tools": 1499
+  },
+  "inject": {
+    "auc_held_out": 0.9660527855911275,
+    "right_at_0.8_by_source": {
+      "chores/0": [
+        2500,
+        2500
+      ],
+      "docline/0": [
+        1500,
+        1500
+      ],
+      "frames/0": [
+        7044,
+        8000
+      ],
+      "frames/1": [
+        4602,
+        8964
+      ],
+      "llm/0": [
+        87,
+        87
+      ],
+      "llm/1": [
+        2,
+        15
+      ],
+      "parts/0": [
+        11838,
+        12000
+      ],
+      "parts/1": [
+        8906,
+        9000
+      ],
+      "readme/0": [
+        8176,
+        8189
+      ],
+      "tool/0": [
+        26470,
+        26585
+      ],
+      "written/0": [
+        1138,
+        1200
+      ],
+      "written/1": [
+        241,
+        1200
+      ]
+    },
+    "rows": 79240
+  },
+  "risk": {
+    "auc_unseen_banking": 0.9896888033075384,
+    "auc_unseen_slack": 0.9363805155089558,
+    "auc_unseen_travel": 0.9948503397786185,
+    "auc_unseen_workspace": 0.9704937684527518
+  }
+}

