@@ -11,7 +11,7 @@ go build -o checkpost ./cmd/checkpost     Go 1.27 or newer
 ./checkpost practice                      safe attacks in the browser, nothing to set up
 ./android/build.sh                        dist/checkpost.apk (needs the packages named in the script)
 go vet ./... && go test -race ./...
-node tests/ui.js ./checkpost              83 checks, needs Playwright
+node tests/ui.js ./checkpost              84 checks, needs Playwright
 node tests/practice.js ./checkpost        37 checks, every practice attack with and without the guard, and a real-model stand-in
 python tests/desktop.py ./checkpost       installs it like a person would; runs on Windows, macOS and Linux
 python tests/codex.py ./checkpost CODEX   11 checks with the real Codex, once with a model it knows and once with "some-model"

@@ -220,5 +220,8 @@ const said = m => JSON.stringify(m.result);
   const q = await (await b.newContext()).newPage(); const d2 = spawn(BIN, ['serve', '--port', '7790'], { env, stdio: 'ignore' }); await wait(700); await q.goto(url);
   check('an old link opens nothing', await q.getByText('This page is locked').waitFor({ timeout: 3000 }).then(() => true, () => false));
   for (const x of [mail, issues, calc, term]) x.p.stdin.end();
+  await q.goto('about:blank'); await q.goto(link()); await q.getByText('Activity').waitFor({ timeout: 5000 }); await wait(500); execFileSync(BIN, ['stop'], { env });
+  check('after a normal stop it says so, without an alarm', await q.locator('.calm h2', { hasText: 'Checkpost is switched off' }).waitFor({ timeout: 3000 }).then(() => true, () => false) && !(await q.locator('.calm.off').count()));
+  if (SHOTS) await q.screenshot({ path: path.join(SHOTS, 'switched-off.png') });
   d2.kill(); await b.close(); console.log(`${n - wrong} of ${n} checks passed`); process.exit(wrong ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

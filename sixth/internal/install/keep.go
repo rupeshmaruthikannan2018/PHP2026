@@ -13,7 +13,7 @@ import (
 )
 
 // Version of this program, as in 1.8.
-const Version = "1.8"
+const Version = "1.8.1"
 
 // Newer tells whether version a comes after b. An empty b is older than any.
 func Newer(a, b string) bool {

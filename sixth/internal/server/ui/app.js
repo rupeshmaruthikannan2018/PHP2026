@@ -31,7 +31,7 @@ function s(tag, props, ...kids) {
 
 let token = store.getItem('checkpost') || '';
 let canFence = false;
-let state = null, live = true, practice = false, view = 'home', filter = '', query = '', viewer = 0, limit = 40;
+let state = null, live = true, off = false, practice = false, view = 'home', filter = '', query = '', viewer = 0, limit = 40;
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, headers: { 'X-Checkpost-Token': token }, body: body ? JSON.stringify(body) : undefined });
@@ -133,6 +133,7 @@ function calm() {
   const n = v => today.filter(e => e.verdict === v).length, calls = today.length - n('flagged') - today.filter(e => e.verdict === 'hidden' && e.by === 'rule').length;
   const nums = h('div', { class: 'nums' }, [[calls, 'checked today'], [n('blocked'), 'stopped'], [n('hidden'), 'with keys hidden']].map(([v, l]) => h('div', null, h('b', null, v.toLocaleString()), h('span', null, l))));
   const go = (label, to, cls) => h('button', { class: cls || '', onclick: () => show(to) }, label);
+  if (!live && off) return h('div', { class: 'calm' }, h('h2', null, 'Checkpost is switched off'), h('p', null, 'You can close this page. Checkpost starts by itself when a guarded app needs it, and from your list of programs.'));
   if (!live) return h('div', { class: 'calm off' }, h('h2', null, 'Checkpost is not answering'), h('p', null, 'Guarded servers are stopped until it is back. This page keeps trying.'));
   if (popup) return h('div', { class: 'calm' }, h('h2', null, 'Nothing is waiting'), h('p', null, 'You can close this window.'));
   if (!state.servers.length && far) return h('div', { class: 'calm' }, h('h2', null, 'Connected'), h('p', null, 'No AI app uses Checkpost yet. Choose the apps on your computer.'), awake());
@@ -214,7 +215,7 @@ function drawNow() {
 function strip() {
   const e = $('#strip'), n = state ? state.cards.length : 0;
   e.hidden = view === 'home' || live && !n;
-  e.textContent = live ? `${some(n, 'question')} waiting. Answer now` : 'Checkpost is not answering';
+  e.textContent = live ? `${some(n, 'question')} waiting. Answer now` : off ? 'Checkpost is switched off' : 'Checkpost is not answering';
 }
 setInterval(() => {
   const c = state && state.cards.find(x => x.id === current), e = $('#left');
@@ -588,7 +589,8 @@ document.addEventListener('visibilitychange', seen);
 function take(n) {
   const put = (list, x, key) => { const i = list.findIndex(y => y[key] === x[key]); if (i < 0) list.push(x); else list[i] = x; };
   switch (n.kind) {
-    case 'state': state = n.data; viewer = n.viewer; canFence = !!n.fence; live = true; if (n.practice && !practice) { practice = true; view = 'try'; $('#tab-try').hidden = false; $('#tab-servers').textContent = 'Servers'; drawTry(); } drawn = ''; rows.clear(); $('#feed').replaceChildren(); seen(); show(view); look(); return;
+    case 'state': state = n.data; viewer = n.viewer; canFence = !!n.fence; live = true; off = false; if (n.practice && !practice) { practice = true; view = 'try'; $('#tab-try').hidden = false; $('#tab-servers').textContent = 'Servers'; drawTry(); } drawn = ''; rows.clear(); $('#feed').replaceChildren(); seen(); show(view); look(); return;
+    case 'stopped': off = true; return;
     case 'event': state.events.push(n.data); if (state.events.length > 2000) state.events.splice(0, 500); break;
     case 'card': if ((far || practice) && !n.data.late && !state.cards.some(c => c.id === n.data.id)) ring(); put(state.cards, n.data, 'id'); if (view === 'try') { asked = true; show('home'); } drawNow(); break;
     case 'closed': state.cards = state.cards.filter(c => c.id !== n.data); drawNow(); if (asked && !state.cards.length) { asked = false; if (view === 'home') { show('try'); $('.steps-now')?.scrollIntoView({ block: 'center' }); } } break;

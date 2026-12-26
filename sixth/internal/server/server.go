@@ -54,21 +54,22 @@ type Server struct {
 	log  *audit.Log
 	stop chan struct{}
 
-	mu      sync.Mutex
-	found   []install.Target // apps that were found by the shape of their settings
-	looked  time.Time
-	looking sync.Mutex              // held while the folders are searched
-	conns   map[string]*engine.Conn // stdio connections
-	remote  map[string]*remoteConn  // HTTP sessions
-	own     map[string]*ownConn     // built-in tools of apps
-	codes   map[string]time.Time    // one-time codes that open a dashboard
-	viewers map[int]bool            // dashboards, and whether each is visible
-	nextV   int
-	opened  time.Time
-	http    *http.Client
-	phone   phoneState
-	try     http.Handler // practice runs, or nil
-	quiet   time.Time    // since when nobody looks
+	mu       sync.Mutex
+	found    []install.Target // apps that were found by the shape of their settings
+	looked   time.Time
+	looking  sync.Mutex // held while the folders are searched
+	stopping sync.Once
+	conns    map[string]*engine.Conn // stdio connections
+	remote   map[string]*remoteConn  // HTTP sessions
+	own      map[string]*ownConn     // built-in tools of apps
+	codes    map[string]time.Time    // one-time codes that open a dashboard
+	viewers  map[int]bool            // dashboards, and whether each is visible
+	nextV    int
+	opened   time.Time
+	http     *http.Client
+	phone    phoneState
+	try      http.Handler // practice runs, or nil
+	quiet    time.Time    // since when nobody looks
 }
 
 func random(n int) string {
@@ -151,6 +152,7 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 				h.Close()
 				return
 			case <-s.stop:
+				time.Sleep(300 * time.Millisecond) // open pages are told first
 				h.Close()
 				return
 			}
@@ -312,7 +314,10 @@ func (s *Server) routes() http.Handler {
 		w.WriteHeader(204)
 	})
 	a("POST /api/code", func(w http.ResponseWriter, _ *http.Request) { reply(w, map[string]string{"code": s.code()}) })
-	a("POST /api/stop", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204); close(s.stop) })
+	a("POST /api/stop", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(204)
+		s.stopping.Do(func() { close(s.stop) })
+	})
 	a("GET /api/state", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.E.State()) })
 	a("GET /api/stream", s.stream)
 	a("POST /api/visible", func(w http.ResponseWriter, r *http.Request) {
@@ -537,6 +542,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			f.Flush()
+		case <-s.stop:
+			send(map[string]any{"kind": "stopped"})
+			return
 		case <-r.Context().Done():
 			return
 		}
