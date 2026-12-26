@@ -1,0 +1,5 @@
+aiohttp>=3.10
+pydantic>=2.7
+cryptography>=42
+pypdf>=5
+pytest>=8

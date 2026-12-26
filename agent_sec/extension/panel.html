@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Safe Web Agent</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Safe Web Agent</h1>
+      <p id="status" role="status" data-state="off">Not connected</p>
+      <button id="open-settings" class="quiet" type="button">Settings</button>
+    </header>
+
+    <main>
+      <p id="problem" class="problem" role="alert" hidden></p>
+
+      <section id="unfinished" aria-label="Unfinished action" hidden>
+        <h2>An action was cut off</h2>
+        <p id="unfinished-what"></p>
+        <p id="unfinished-hint" class="hint"></p>
+        <div class="answers">
+          <button id="dismiss" type="button">I checked it myself</button>
+          <button id="recheck" class="primary" type="button">Check what happened</button>
+        </div>
+      </section>
+
+      <section id="setup" aria-label="Setup" hidden>
+        <h2>One step, then you can start</h2>
+        <p>The agent thinks with an AI model from NVIDIA. It needs a key, which is free.</p>
+        <button id="get-key" type="button">Get a free key</button>
+        <form id="key-form">
+          <label for="key">Paste the key here</label>
+          <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-..." />
+          <p class="hint">It is encrypted on this device and sent only to NVIDIA.</p>
+          <button class="primary">Use this key</button>
+        </form>
+      </section>
+
+      <p id="welcome" class="hint" hidden>Ready. Type a task here, or open any website and press the icon of Safe Web Agent in the toolbar.</p>
+
+      <form id="task">
+        <label for="request">What should I do?</label>
+        <textarea id="request" rows="2" maxlength="1000" placeholder="Open flipkart and find the cheapest kettle"></textarea>
+        <button id="start" class="primary" disabled>Start</button>
+        <div id="ideas" role="group" aria-label="Examples">
+          <button type="button">What can you do?</button>
+          <button type="button">List everything here with its price</button>
+          <button type="button">What is this page about?</button>
+          <button type="button">What is in my cart?</button>
+          <button type="button">Fill in this form with my details</button>
+          <button type="button">Register an account with my details</button>
+        </div>
+        <div id="where-to-work" class="pair">
+          <div>
+            <label for="browser">Work in</label>
+            <select id="browser"></select>
+          </div>
+          <div id="address">
+            <label for="url">Website address</label>
+            <input id="url" type="url" placeholder="https://shop.example.com" />
+          </div>
+        </div>
+        <p id="where" class="hint"></p>
+      </form>
+
+      <section id="run" hidden aria-label="Current run">
+        <ol id="talk" aria-label="Earlier in this conversation"></ol>
+        <div class="run-head">
+          <div>
+            <p id="asked"></p>
+            <p id="meaning" class="hint" hidden></p>
+          </div>
+          <button id="stop" type="button">Stop</button>
+        </div>
+        <details id="log" open>
+          <summary>Steps</summary>
+          <ol id="steps"></ol>
+        </details>
+        <p id="working" class="hint" role="status"></p>
+        <div id="report" role="status" hidden>
+          <h2></h2>
+          <p></p>
+          <p id="portal-report" class="hint"></p>
+          <button id="retry" type="button" hidden>Try again</button>
+          <button id="save-list" type="button" hidden>Save as a spreadsheet file</button>
+          <p id="saved-file" class="hint" role="status"></p>
+        </div>
+        <form id="reply" hidden>
+          <label for="reply-text">Reply</label>
+          <textarea id="reply-text" rows="2" maxlength="1000"></textarea>
+          <div class="answers">
+            <button id="again" type="button">New task</button>
+            <button class="primary">Send</button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <section id="allow" role="alertdialog" aria-labelledby="allow-title" aria-describedby="allow-what" hidden>
+      <h2 id="allow-title">Allow this website?</h2>
+      <p id="allow-what"></p>
+      <div class="answers">
+        <button id="stop-allow" type="button">No</button>
+        <button id="allow-yes" class="primary" type="button">Allow</button>
+      </div>
+    </section>
+
+    <section id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-what" hidden>
+      <h2 id="confirm-title">Approve this action?</h2>
+      <p id="confirm-what"></p>
+      <ul id="confirm-warnings"></ul>
+      <p class="hint">Your approval covers this action once. If you say no, nothing is done and the task ends. <span id="confirm-time"></span></p>
+      <div class="answers">
+        <button id="no" type="button">Don't do it</button>
+        <button id="yes" class="primary" type="button">Approve once</button>
+      </div>
+    </section>
+
+    <dialog id="settings">
+      <h2>Settings</h2>
+      <button id="change-key" class="phone" type="button">Change the NVIDIA key</button>
+      <label class="tick"><input id="live" type="checkbox" checked /> Show me each step on the page</label>
+      <form id="pair" class="computer" method="dialog">
+        <label for="code">Pairing code</label>
+        <input id="code" autocomplete="off" spellcheck="false" />
+        <p class="hint">Filled in for you after <code>python -m agentsec install-host</code>. Otherwise copy it from the terminal that runs <code>python -m agentsec serve</code>.</p>
+        <button>Connect</button>
+      </form>
+      <form id="detail" method="dialog">
+        <h3>My details</h3>
+        <ul id="details"></ul>
+        <label for="detail-name">What it is</label>
+        <input id="detail-name" list="detail-names" maxlength="40" autocomplete="off" placeholder="Phone" />
+        <datalist id="detail-names">
+          <option>First name</option><option>Last name</option><option>Email</option><option>Phone</option><option>Address</option><option>City</option><option>State</option><option>PIN code</option><option>Date of birth</option>
+        </datalist>
+        <label for="detail-value">Value</label>
+        <input id="detail-value" maxlength="300" autocomplete="off" />
+        <p class="hint">Used when you say so, for example "with my details" or "to my address". Encrypted on this device. The AI model sees only the names, and you see the values before they are sent.</p>
+        <button>Save detail</button>
+      </form>
+      <form id="login" method="dialog">
+        <h3>Saved logins</h3>
+        <ul id="logins"></ul>
+        <label for="login-url">Website address</label>
+        <input id="login-url" type="url" placeholder="https://shop.example.com" />
+        <label for="login-user">User name</label>
+        <input id="login-user" autocomplete="off" />
+        <label for="login-pass">Password</label>
+        <input id="login-pass" type="password" autocomplete="off" />
+        <p class="hint">Encrypted on this device and used only to sign in to that address. The AI model never sees it. You can also say a login in your request, such as: log in with email: "…" and password: "…".</p>
+        <button>Save login</button>
+      </form>
+      <form id="options" class="computer" method="dialog">
+        <h3>Protection</h3>
+        <label for="promptshield">PromptShield folder</label>
+        <input id="promptshield" autocomplete="off" spellcheck="false" placeholder="Leave empty to turn it off" />
+        <p id="shield" class="hint" role="status" data-state="off">Off</p>
+        <p class="hint">Your trained detector reads every page as an extra check for hidden instructions. It runs on this computer.</p>
+        <label for="report-to">Also send reports to</label>
+        <input id="report-to" type="url" placeholder="https://shop.example.com" />
+        <p class="hint">Reports and the action log are always kept on this computer. Fill this in only if you have a service that accepts them.</p>
+        <button>Save</button>
+      </form>
+      <p id="settings-problem" class="problem" role="alert" hidden></p>
+      <button id="close-settings" class="quiet" type="button">Close</button>
+    </dialog>
+    <script src="panel.js"></script>
+  </body>
+</html>
