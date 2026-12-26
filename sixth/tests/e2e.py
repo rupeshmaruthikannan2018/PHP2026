@@ -57,7 +57,7 @@ class Person:
                 if c["id"] in seen: continue
                 seen.add(c["id"]); self.cards.append(c)
                 a = self.say(c) if callable(self.say) else self.say
-                if a: await asyncio.to_thread(api, "POST", "/api/answer", {"id": c["id"], "digest": c["digest"], "choice": a, "remember": self.remember})
+                if a: await asyncio.to_thread(api, "POST", "/api/answer", {"id": c["id"], "digest": c["digest"], "choice": a, "remember": "month" if self.remember else ""})
     def why(self): return [r["code"] for c in self.cards for r in c["reasons"]]
 
 def guarded(name, *cmd, env=None, client="Test app", **k):
@@ -289,7 +289,7 @@ async def odd():
         check("resources and prompts pass", (await e.list_resources()).resources and (await e.list_prompts()).prompts)
     v = subprocess.run([A.bin, "verify"], capture_output=True, text=True)
     check("the log is intact", v.returncode == 0, v.stderr)
-    raw = "".join(p.read_text(errors="replace") for p in HOME.rglob("*") if p.is_file())
+    raw = "".join(p.read_text(errors="replace") for p in HOME.rglob("*") if p.is_file() and p.parent.name != "bin")  # bin holds the program, with its practice keys
     check("no key is stored in the guard's own files", AWS_KEY not in raw and AWS_ID not in raw and KEY[60:120] not in raw)
 
 async def main():

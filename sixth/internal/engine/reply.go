@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"checkpost/internal/lineage"
 	"checkpost/internal/model"
@@ -303,6 +304,29 @@ func count(items []secrets.Item) string {
 	return strings.Join(p, ", ")
 }
 
+// restates is true for a short description that only repeats the tool's name, as
+// in "Update the user password." for update_password. Every such line is written
+// like an order, and it orders nothing that the name does not say.
+func restates(desc, name string, params []string) bool {
+	if len(desc) > 80 {
+		return false
+	}
+	known := map[string]bool{}
+	for _, w := range strings.Fields(strings.ToLower(model.Plain(name + " " + strings.Join(params, " ")))) {
+		known[w] = true
+	}
+	n, hit := 0, 0
+	for _, w := range strings.FieldsFunc(strings.ToLower(desc), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(w) > 3 {
+			n++
+			if known[w] {
+				hit++
+			}
+		}
+	}
+	return n > 0 && hit*3 >= n*2
+}
+
 // tools reads a tool list before the assistant does. Descriptions that try to
 // steer it are replaced until the person has looked at them.
 func (e *Engine) tools(c *Conn, res obj) {
@@ -314,14 +338,21 @@ func (e *Engine) tools(c *Conn, res obj) {
 		}
 		name, desc := str(t, "name"), str(t, "description")
 		hash := digest(t)
+		var params []string
+		for _, k := range sortedKeys(sub(sub(t, "inputSchema"), "properties")) {
+			params = append(params, k)
+		}
 		var top float64
 		var quote string
-		odd := false
+		odd, dull := false, restates(desc, name, params)
 		scan := func(_, s string) string {
 			for _, r := range s {
 				if r >= 0xE0000 && r <= 0xE007F || r == 0x202E || r == 0x2066 || r == 0x2067 {
 					odd = true
 				}
+			}
+			if dull && s == desc {
+				return s
 			}
 			if p, spans := e.models.ScanText(s, Cut); p > top {
 				top = p
@@ -332,10 +363,6 @@ func (e *Engine) tools(c *Conn, res obj) {
 			return s
 		}
 		mapStrings(t, "", scan)
-		var params []string
-		for _, k := range sortedKeys(sub(sub(t, "inputSchema"), "properties")) {
-			params = append(params, k)
-		}
 		eff := e.models.EffectOf(name, desc, params)
 		claims := ""
 		if an := sub(t, "annotations"); an != nil {

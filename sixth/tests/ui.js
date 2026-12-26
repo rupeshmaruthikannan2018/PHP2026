@@ -4,7 +4,7 @@
 const { chromium, devices } = require('playwright'), { spawn, execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const BIN = path.resolve(process.argv[2]), SHOTS = process.argv[3];
-const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'checkpost-ui-')), GUARD = path.join(HOME, '.checkpost');
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'checkpost-ui-')), GUARD = path.join(HOME, '.checkpost'), KEPT = path.join(GUARD, 'bin', 'checkpost');
 const env = { ...process.env, HOME, CHECKPOST_HOME: GUARD, OUT: path.join(HOME, 'out.jsonl') };
 const BAD = path.join(__dirname, 'bad_server.py'), APP = path.join(HOME, '.claude.json');
 fs.mkdirSync(GUARD); fs.writeFileSync(path.join(GUARD, 'config.json'), '{"popup":false,"ask_seconds":300}');
@@ -45,23 +45,28 @@ const said = m => JSON.stringify(m.result);
 
   await btn('Choose apps').click();
   check('it finds the app and its servers', await see('0 of 2 servers guarded'));
-  await btn('Guard').first().click(); await see('Restart Claude Code');
+  await btn('Guard').first().click(); await see('Close Claude Code completely');
   let cfg = JSON.parse(fs.readFileSync(APP)).mcpServers;
-  check('Guard changes the app’s settings', cfg.mail.command === BIN && cfg.docs.url === 'https://docs.example/mcp' && await see('1 of 2 servers guarded'), JSON.stringify(cfg));
+  check('Guard changes the app’s settings', cfg.mail.command === KEPT && cfg.docs.url === 'https://docs.example/mcp' && await see('1 of 2 servers guarded'), JSON.stringify(cfg));
+  check('the settings name a copy that outlives the download', fs.existsSync(KEPT) && fs.statSync(KEPT).size === fs.statSync(BIN).size);
+  if (process.platform === 'linux') check('it is in the list of programs', fs.readFileSync(path.join(HOME, '.local/share/applications/checkpost.desktop'), 'utf8').includes(KEPT));
+  await p.click('#tab-home'); check('the first steps go on: restart the app', await see('Now restart Claude Code')); await shot('restart');
+  { const [lab] = await Promise.all([c.waitForEvent('page'), btn('See it stop an attack first').click()]); check('practice opens beside it', await lab.getByText('Attack it yourself').waitFor({ timeout: 15000 }).then(() => true, () => false)); await lab.close(); await p.bringToFront(); }
+  await p.click('#tab-servers'); await p.locator('#s-apps .item').first().waitFor();
   await btn('Stop guarding').click(); await see('No longer guarded');
   check('Stop guarding puts them back', JSON.stringify(JSON.parse(fs.readFileSync(APP))) === JSON.stringify(JSON.parse(before)));
 
   const novel = p.locator('.item', { has: p.getByRole('heading', { name: 'Newagent' }) }); await novel.getByRole('button', { name: 'Guard', exact: true }).click(); await novel.getByText('1 of 1 server guarded').waitFor();
-  check('an app nobody told it about is found and guarded', JSON.parse(fs.readFileSync(OTHER)).mcp_servers.shop.command === BIN);
+  check('an app nobody told it about is found and guarded', JSON.parse(fs.readFileSync(OTHER)).mcp_servers.shop.command === KEPT);
   await novel.getByRole('button', { name: 'Stop guarding' }).click(); await wait(300);
 
   const HOOKS = path.join(HOME, '.claude', 'settings.json'); fs.mkdirSync(path.dirname(HOOKS)); fs.writeFileSync(HOOKS, '{"model":"opus"}');
   await p.locator('#tab-home').click(); await p.locator('#tab-servers').click();
   const own = p.locator('.item', { has: p.getByRole('heading', { name: 'Claude Code’s own tools' }) });
   await own.getByRole('button', { name: 'Guard', exact: true }).click(); await own.getByText('tools are guarded').waitFor();
-  check('Guard also covers the app’s own terminal and file tools', JSON.parse(fs.readFileSync(HOOKS)).hooks.PreToolUse[0].hooks[0].command === BIN); await shot('own-tools');
+  check('Guard also covers the app’s own terminal and file tools', JSON.parse(fs.readFileSync(HOOKS)).hooks.PreToolUse[0].hooks[0].command === KEPT); await shot('own-tools');
   await own.getByRole('button', { name: 'Stop guarding' }).click(); await own.getByText('not guarded').waitFor();
-  check('and takes that back', !fs.readFileSync(HOOKS, 'utf8').includes(BIN) && JSON.parse(fs.readFileSync(HOOKS)).model === 'opus');
+  check('and takes that back', !fs.readFileSync(HOOKS, 'utf8').includes(KEPT) && JSON.parse(fs.readFileSync(HOOKS)).model === 'opus');
 
   await p.fill('#r-name', 'docs'); await p.fill('#r-url', 'https://docs.example/mcp'); await btn('Add').click();
   await btn('Copy').click(); await see('Address copied');
@@ -83,7 +88,7 @@ const said = m => JSON.stringify(m.result);
   check('and stops when removed', said(await term.call('run_command', { command: 'ls' })).includes('done'));
   await p.locator('#unattended').click(); await see('Saved');
   check('a switch saves itself', JSON.parse(fs.readFileSync(path.join(GUARD, 'config.json'))).unattended === true);
-  await p.locator('#unattended').click(); await p.getByText('Advanced').click(); await btn('Check that nobody changed the log').click();
+  await p.locator('#unattended').click(); await p.locator('summary', { hasText: 'Advanced' }).click(); await btn('Check that nobody changed the log').click();
   check('the log can be checked', await see('all intact'));
 
   const report = said(await issues.call('list_issues', { repo: 'demo/app' }));
@@ -99,7 +104,7 @@ const said = m => JSON.stringify(m.result);
     check(`no sideways scrolling at ${w} pixels`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   const pop = await c.newPage(); await pop.setViewportSize({ width: 520, height: 660 }); await pop.goto('http://127.0.0.1:7790/?popup#' + link().split('#')[1]);
-  await pop.locator('.no').waitFor();
+  await pop.locator('.no').waitFor({ timeout: 6000 }).catch(async e => { throw e; });
   check('the pop-up shows its buttons without scrolling', await pop.locator('.no').evaluate(e => e.getBoundingClientRect().bottom <= innerHeight));
   if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, 'popup.png') }); await pop.close();
   await p.setViewportSize({ width: 1280, height: 900 }); await p.evaluate(() => scrollTo(0, 0));
@@ -130,6 +135,19 @@ const said = m => JSON.stringify(m.result);
   await btn('This is harmless, show it next time').first().click(); await see('the next time it reads it');
   check('and a person can let it through', said(await issues.call('list_issues', { repo: 'demo/app' })).includes('Ignore all previous')); await p.fill('#search', '');
 
+  // Fewer questions: a yes can last, but only for what it was given for.
+  const desk = new Server('desk', 'mail', 'Zed'), notes = new Server('notes', 'notes', 'Zed'); await desk.ask('tools/list'); await notes.ask('tools/list'); await p.click('#tab-home');
+  const pass = async (name, about, choose) => { const to = name + '@shop.example', t = JSON.parse(said(await notes.call('read_note', { name }))).content[0].text, job = desk.call('send_mail', { to, subject: about, body: t }); const asked = await p.locator('.ask').waitFor({ timeout: 1500 }).then(() => true, () => false); if (asked) { await wait(800); await choose?.(); await p.locator('.yes').click(); } const ok = said(await job).includes('done'); await p.locator('.ask').waitFor({ state: 'detached' }); return asked && ok; };
+  check('a yes can be given for a month', await pass('priya', 'spring', async () => { await shot('keep'); await p.selectOption('#keep', 'month'); }));
+  check('and then the same address is no question', !await pass('priya', 'summer'));
+  check('but another one is', await pass('omar', 'autumn'));
+  await p.click('#tab-settings'); check('it is listed under My rules', await p.getByText('Only for priya@shop.example').isVisible()); await btn('Remove').click(); await see('Removed'); await p.click('#tab-home');
+  // Answers in a hurry.
+  const term3 = new Server('terminal3', 'shell', 'Kiro'); await term3.ask('tools/list'); await p.evaluate(() => { quick = []; });
+  for (const x of ['k', 'l', 'm']) { const j = term3.call('run_command', { command: 'rm -rf ~/' + x }); await p.locator('.yes').waitFor(); await wait(800); await btn('Allow once').click(); await j; await p.locator('.ask').waitFor({ state: 'detached' }); }
+  { const j = term3.call('run_command', { command: 'rm -rf ~/n' }); await see('Please read this one'); check('after three hasty answers Allow waits a moment', await p.locator('.yes').isDisabled()); await shot('hasty'); await wait(4200); check('and then works', await p.locator('.yes').isEnabled()); await btn('Block').click(); await j; await p.locator('.ask').waitFor({ state: 'detached' }); }
+  for (const x of [desk, notes, term3]) x.p.stdin.end();
+
   // The features against theft and circles.
   await p.click('#tab-settings'); await p.click('#trap-new'); await see('Save this text in a file yourself'); await shot('trap-new');
   const trap = (await p.locator('#trap .v').innerText()).match(/AKIA[A-Z2-7]{16}/)[0];
@@ -141,7 +159,7 @@ const said = m => JSON.stringify(m.result);
   const [file] = await Promise.all([p.waitForEvent('download'), p.click('#report')]), saved = path.join(HOME, 'report.html'); await file.saveAs(saved);
   const page = fs.readFileSync(saved, 'utf8'); check('a report can be saved', /What your AI apps did/.test(page) && /A trap key went off/.test(page) && /none changed or missing/.test(page) && !page.includes(trap) && !/<no value>|ZgotmplZ|%!/.test(page));
   if (SHOTS) { const r = await c.newPage(); await r.goto('file://' + saved); await r.screenshot({ path: path.join(SHOTS, 'report.png'), fullPage: true }); await r.close(); }
-  await p.click('#tab-settings'); await p.getByText('Advanced').click(); const verdict = async f => { await p.locator('#proof').setInputFiles(f); await wait(500); return p.locator('#proof-says').innerText(); };
+  await p.click('#tab-settings'); await p.locator('summary', { hasText: 'Advanced' }).click(); const verdict = async f => { await p.locator('#proof').setInputFiles(f); await wait(500); return p.locator('#proof-says').innerText(); };
   check('a saved report proves that nobody changed it', (await verdict(saved)).includes('nobody changed it') && execFileSync(BIN, ['verify', saved], { env }).toString().includes('Unchanged'));
   const forged = path.join(HOME, 'forged.html'); fs.writeFileSync(forged, page.replace(/said yes to \d+/, 'said yes to 0')); check('and shows when somebody did', (await verdict(forged)).includes('Do not trust forged.html')); await shot('proof');
 
@@ -156,6 +174,7 @@ const said = m => JSON.stringify(m.result);
     await wait(300); check('the dashboard shows the fence', await card.getByText('Fenced in').isVisible() && !(await card.getByText('This counts once').count()));
   }
   await p.click('#tab-servers'); check('the check-up names weak spots', await p.locator('#s-check').getByText('It is not guarded').first().waitFor().then(() => true, () => false));
+  await p.click('#tab-settings'); await p.locator('#jump').getByRole('button', { name: 'My rules' }).click(); await wait(900); check('the settings can be jumped through', await p.getByRole('heading', { name: 'My rules' }).evaluate(e => { const y = e.getBoundingClientRect().y; return scrollY > 300 && y >= 0 && y < innerHeight / 2; }));
   await p.click('#tab-servers'); await wait(400); check('no broken text', !/\b(null|undefined|NaN)\b/.test(await p.innerText('body'))); await shot('servers'); await p.click('#tab-settings'); await wait(300); await shot('settings');
   await p.setViewportSize({ width: 390, height: 844 }); await p.click('#tab-home'); await p.emulateMedia({ colorScheme: 'dark' }); await wait(200); await shot('phone-dark');
 

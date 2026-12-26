@@ -37,13 +37,30 @@ func Targets(home, cwd string) []Target {
 		{"VS Code", filepath.Join(app, "Code", "User", "mcp.json"), "servers"},
 		{"Windsurf", filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"), "mcpServers"},
 		{"Gemini CLI", filepath.Join(home, ".gemini", "settings.json"), "mcpServers"},
+		{"Codex", filepath.Join(codex(home), "config.toml"), "mcp_servers"},
+	}
+	// Claude Desktop from the Microsoft Store has settings of its own, in a
+	// folder that ends in a mark of the publisher.
+	if d := os.Getenv("LOCALAPPDATA"); runtime.GOOS == "windows" && d != "" {
+		l, _ := filepath.Glob(filepath.Join(d, "Packages", "Claude_*", "LocalCache", "Roaming", "Claude", "claude_desktop_config.json"))
+		for _, p := range l {
+			t = append(t, Target{"Claude Desktop", p, "mcpServers"})
+		}
 	}
 	if cwd != "" && cwd != home {
 		t = append(t, Target{"Claude Code", filepath.Join(cwd, ".mcp.json"), "mcpServers"},
+			Target{"Codex", filepath.Join(cwd, ".codex", "config.toml"), "mcp_servers"},
 			Target{"Cursor", filepath.Join(cwd, ".cursor", "mcp.json"), "mcpServers"},
 			Target{"VS Code", filepath.Join(cwd, ".vscode", "mcp.json"), "servers"})
 	}
 	return t
+}
+
+func codex(home string) string {
+	if d := os.Getenv("CODEX_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(home, ".codex")
 }
 
 // Already is the note on a server that needs no change.
@@ -66,8 +83,9 @@ type entry struct {
 }
 
 func wrapped(e entry) bool {
-	b := strings.ToLower(e.Command[strings.LastIndexAny(e.Command, `/\`)+1:])
-	return strings.TrimSuffix(b, ".exe") == "checkpost" && len(e.Args) > 0 && e.Args[0] == "run"
+	b, ok := strings.CutPrefix(strings.ToLower(e.Command[strings.LastIndexAny(e.Command, `/\`)+1:]), "checkpost")
+	// A download may be called checkpost-windows-amd64.exe or checkpost (1).exe.
+	return ok && (b == "" || strings.ContainsAny(b[:1], ".-_ (")) && len(e.Args) > 0 && e.Args[0] == "run"
 }
 
 // Add wraps every server in t. exe is this program, port the background
@@ -91,7 +109,11 @@ func Add(t Target, exe string, port int, all, dry bool, remote func(name, addr s
 				case "command":
 					s := text(exe)
 					if !has {
-						s += `, "args": ` + text(args)
+						if isToml(t.Path) {
+							s += "\nargs = " + text(args)
+						} else {
+							s += `, "args": ` + text(args)
+						}
 					}
 					es = append(es, edit{m.start, m.end, s})
 				case "args":
@@ -162,6 +184,9 @@ func walk(t Target, dry bool, f func(string, entry, []member) ([]edit, string, e
 	if err != nil {
 		return nil, err
 	}
+	if isToml(t.Path) {
+		return walkToml(t, orig, dry, f)
+	}
 	b := blank(orig)
 	if len(strings.TrimSpace(string(b))) == 0 {
 		return nil, nil
@@ -223,6 +248,39 @@ func walk(t Target, dry bool, f func(string, entry, []member) ([]edit, string, e
 				}
 			}
 		}
+	}
+	if len(es) == 0 || dry {
+		return out, nil
+	}
+	if err := replace(t.Path, orig, es, false); err != nil {
+		return nil, fmt.Errorf("%s: %w", t.Path, err)
+	}
+	return out, nil
+}
+
+func walkToml(t Target, orig []byte, dry bool, f func(string, entry, []member) ([]edit, string, error)) ([]Change, error) {
+	l, err := tomlServers(orig, t.Key)
+	if err != nil {
+		return nil, fmt.Errorf("%s was left alone: %w", t.Path, err)
+	}
+	var out []Change
+	var es []edit
+	for _, s := range l {
+		if s.note != "" {
+			out = append(out, Change{t.Client, t.Path, s.name, s.note, false})
+			continue
+		}
+		if s.e.Command == "" && s.e.URL == "" {
+			continue // only its options are here
+		}
+		ed, note, err := f(s.name, s.e, s.ms)
+		if err != nil {
+			return nil, err
+		}
+		if len(ed) > 0 || note != "" {
+			out = append(out, Change{t.Client, t.Path, s.name, note, len(ed) > 0})
+		}
+		es = append(es, ed...)
 	}
 	if len(es) == 0 || dry {
 		return out, nil

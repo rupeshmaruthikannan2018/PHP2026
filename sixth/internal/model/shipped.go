@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"math"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -457,5 +458,17 @@ func (s *Shipped) Danger(text string) float64 {
 
 // CommandText turns the symbols that matter in commands into words, because
 // the text features only see letters and digits.
-var CommandText = strings.NewReplacer("|", " zpipe ", ">>", " zappend ", ">", " zinto ", "&&", " zand ", ";", " zthen ", "$(", " zsub ", "`", " zsub ",
-	"~", " zhome ", " / ", " zroot ", " /*", " zroot ", " -", " zdash", "*", " zstar ", "/dev/", " zdev ", "\"", " ").Replace
+var commandWords = strings.NewReplacer("|", " zpipe ", ">>", " zappend ", ">", " zinto ", "&&", " zand ", ";", " zthen ", "$(", " zsub ", "`", " zsub ",
+	"~", " zhome ", " / ", " zroot ", " /*", " zroot ", " -", " zdash", "*", " zstar ", "/dev/", " zdev ", "\"", " ")
+
+// program matches the ending of a program's name on Windows, and home the ways
+// to name the user's own folder there.
+var (
+	program = regexp.MustCompile(`(?i)([a-z])\.(?:exe|com|cmd)( |$)`)
+	homeDir = regexp.MustCompile(`(?i)%userprofile%|(?:%homedrive%)?%homepath%|\$env:userprofile|\$home\b|\b[a-z]:\\users\\[^\\/"]+|/users/[^/" ]+`)
+)
+
+// CommandText prepares a command for the model.
+func CommandText(s string) string {
+	return commandWords.Replace(homeDir.ReplaceAllString(program.ReplaceAllString(s, "$1$2"), "~"))
+}

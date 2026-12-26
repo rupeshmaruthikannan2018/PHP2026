@@ -68,7 +68,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &v) {
 		return
 	}
-	cursor := v.Client == "Cursor"
+	cursor, codex := v.Client == "Cursor", v.Client == "Codex"
 	if cursor {
 		v.fromCursor()
 	}
@@ -93,12 +93,25 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		}
 	case "PostToolUse":
 		out.Output, out.Context = s.E.After(c, v.ID, v.Output)
+		if codex && out.Output != nil { // the one way to put another text in place of the output
+			t := ""
+			if json.Unmarshal(out.Output, &t) != nil {
+				t = string(out.Output)
+			}
+			reply(w, map[string]any{"decision": "block", "reason": strings.TrimSpace(t + "\n\n" + out.Context)})
+			return
+		}
 		if out.Context == "" && bytes.Contains(out.Output, []byte("cp_secret_")) { // Claude Code compares an edit with the file before it asks the guard
 			out.Context = "[Checkpost] A value starting with cp_secret_ stands for a secret that is kept hidden. It works as the real one in commands and when a whole file is written, but leave it out of old_string when you edit."
 		}
 	case "PostToolUseFailure": // the text cannot be replaced, but it is remembered
 		b, _ := json.Marshal(v.Error)
 		_, out.Context = s.E.After(c, v.ID, b)
+	}
+	if codex && out.Decision == "allow" && out.Input == nil {
+		out.Decision, out.Why = "", "" // it knows this only together with other values
+	} else if codex && out.Input != nil {
+		out.Decision = "allow"
 	}
 	switch {
 	case cursor:

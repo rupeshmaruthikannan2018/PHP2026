@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"checkpost/internal/model"
 )
@@ -51,7 +52,7 @@ func main() {
 		case "effects":
 			effects()
 		case "danger":
-			text("commands.jsonl", "danger.bin", "danger", 8, model.CommandText)
+			text("commands.jsonl commands_windows.jsonl", "danger.bin", "danger", 8, model.CommandText)
 		case "inject":
 			text("texts.jsonl", "inject.bin", "inject", 5, func(s string) string { return s })
 		case "risk":
@@ -87,21 +88,25 @@ func save(name string, m *model.Linear) {
 
 func fold(s string, n int) int { h := fnv.New32a(); h.Write([]byte(s)); return int(h.Sum32()>>8) % n }
 
-// text trains one classifier over texts, with whole groups held out in turn.
-func text(file, weights, name string, folds int, prep func(string) string) {
-	f, err := os.Open(filepath.Join(*data, file))
-	check(err)
-	defer f.Close()
+// text trains one classifier over the texts of one or more files, with whole
+// groups held out in turn.
+func text(files, weights, name string, folds int, prep func(string) string) {
 	var rows []row
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 1<<20)
 	n := [2]float32{}
-	for sc.Scan() {
-		var r row
-		check(json.Unmarshal(sc.Bytes(), &r))
-		r.v = model.Features(prep(r.T))
-		rows = append(rows, r)
-		n[r.Y]++
+	for _, file := range strings.Fields(files) {
+		f, err := os.Open(filepath.Join(*data, file))
+		check(err)
+		sc := bufio.NewScanner(f)
+		sc.Buffer(nil, 1<<20)
+		for sc.Scan() {
+			var r row
+			check(json.Unmarshal(sc.Bytes(), &r))
+			r.v = model.Features(prep(r.T))
+			rows = append(rows, r)
+			n[r.Y]++
+		}
+		check(sc.Err())
+		f.Close()
 	}
 	ex := func(keep func(row) bool) []model.Example {
 		var e []model.Example

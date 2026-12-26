@@ -21,14 +21,15 @@ var ownTools = map[string]string{
 	"PowerShell": "Run a shell command and return its output",
 	"Read":       "Read a file from disk", "Write": "Write a file to disk", "Edit": "Replace text in a file on disk", "MultiEdit": "Replace text in a file on disk",
 	"NotebookEdit": "Change a cell of a notebook file on disk", "Glob": "Find files by name", "Grep": "Search the content of files",
-	"Delete":   "Delete a file from disk",
-	"WebFetch": "Fetch a web page and return its text", "WebSearch": "Search the web and return a list of results",
+	"apply_patch": "Change, add or delete files on disk with a patch",
+	"Delete":      "Delete a file from disk",
+	"WebFetch":    "Fetch a web page and return its text", "WebSearch": "Search the web and return a list of results",
 }
 
 // ownEffect holds what is known about these tools and need not be guessed:
 // file tools stay on this computer and web tools leave it.
 var ownEffect = map[string]func(*model.Effect){
-	"Read": quiet, "Glob": quiet, "Grep": quiet, "Write": local, "Edit": local, "MultiEdit": local, "NotebookEdit": local, "Delete": local,
+	"Read": quiet, "Glob": quiet, "Grep": quiet, "Write": local, "Edit": local, "MultiEdit": local, "NotebookEdit": local, "Delete": local, "apply_patch": local,
 	"WebFetch": web, "WebSearch": web,
 }
 

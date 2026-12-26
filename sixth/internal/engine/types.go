@@ -38,6 +38,8 @@ type Rule struct {
 	Action string    `json:"action"`          // allow, ask, block
 	Until  time.Time `json:"until,omitzero"`  // zero means no end
 	Note   string    `json:"note,omitempty"`
+	Quick  bool      `json:"quick,omitempty"` // saved from a question: does not hold when something looks worse than it did then
+	Day    bool      `json:"day,omitempty"`   // given for something hard to undo, so never for longer than a day
 }
 
 // Judge settings: any OpenAI-compatible endpoint, local by preference.

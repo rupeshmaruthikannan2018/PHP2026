@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"checkpost/internal/lineage"
 	"checkpost/internal/model"
@@ -217,6 +218,9 @@ func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by 
 	rm := e.models.Risk
 	cfg := e.Config()
 	switch ruleFor(cfg.Rules, c.Server, ev.Tool, f) {
+	case "again": // a yes that was given for quiet times
+		ev.Reasons = append(ev.Reasons, Reason{"again", "You said not to ask about this, but something has changed since.", ByRule})
+		return true, ""
 	case "ask":
 		ev.Reasons = append(ev.Reasons, Reason{"your_rule", "One of your rules says to ask.", ByRule})
 		return true, ""
@@ -269,7 +273,7 @@ func ruleFor(rules []Rule, server, tool string, f *finding) string {
 		if !r.Until.IsZero() && time.Now().After(r.Until) || !glob(r.Server, server) || !glob(strings.ReplaceAll(r.Tool, "/", "|"), strings.ReplaceAll(tool, "/", "|")) {
 			continue
 		}
-		if r.Match != "" && !matchAll(r.Match, f) {
+		if r.Match != "" && !matchAll(r.Match, f) || r.Quick && r.Match == "" && len(f.dest)+len(f.paths) > 0 {
 			continue
 		}
 		switch { // block beats ask, ask beats allow
@@ -277,7 +281,11 @@ func ruleFor(rules []Rule, server, tool string, f *finding) string {
 			return "block"
 		case r.Action == "ask":
 			action = "ask"
-		case action == "":
+		case r.Quick && (f.grave() || f.final != "" && !r.Day):
+			if action == "" {
+				action = "again"
+			}
+		case action == "" || action == "again":
 			action = "allow"
 		}
 	}
@@ -301,18 +309,41 @@ func matchAll(pats string, f *finding) bool {
 	return true
 }
 
+// grave is true for a call that needs a fresh answer whatever was said before:
+// it cannot be undone, carries something private, or planted text may be behind it.
+func (f *finding) grave() bool {
+	return f.hard || f.wreck || f.final != "" && !f.message() || f.sly != "" || f.factors["tainted"] > .2 || f.factors["value_from_taint"] > 0 || f.factors["copied_sensitive"] > 0 || f.factors["instr_args"] > .2
+}
+
+// message is true if the call only writes to people or places with an address. A
+// yes to one address can last for the day; payments and deletions are asked for
+// every time.
+func (f *finding) message() bool {
+	for _, d := range f.dest {
+		if !strings.ContainsAny(d, "@.") || strings.IndexFunc(d, unicode.IsLetter) < 0 {
+			return false
+		}
+	}
+	return len(f.dest) > 0 && len(f.paths) == 0 && f.effect.Destroy < .3
+}
+
+// suggest is what the person can stop being asked about, or nil.
 func suggest(server, tool string, f *finding) *Rule {
-	r := &Rule{Server: server, Tool: tool, Action: "allow"}
+	if f.grave() {
+		return nil
+	}
+	r := &Rule{Server: server, Tool: tool, Action: "allow", Quick: true, Day: f.final != ""}
 	m := append([]string{}, f.dest...)
 	for _, p := range f.paths {
 		if i := strings.LastIndex(p, "/"); i > 0 {
 			m = append(m, p[:i]+"/**")
 		}
 	}
-	if len(m) == 0 || len(m) > 5 {
-		return nil // a rule with no limits would be too broad to offer
+	if len(m) > 5 {
+		return nil
 	}
-	r.Match = strings.Join(m, ", ")
+	slices.Sort(m)
+	r.Match = strings.Join(slices.Compact(m), ", ")
 	return r
 }
 
@@ -476,7 +507,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	for _, d := range tr.Dests {
 		name := maskPersonal(d.Dest, false) // a card number is not written into settings
 		f.dest = append(f.dest, name)
-		mine := given(asked, d.Dest)
+		mine := given(asked, d.Dest) || !d.Tainted && fa["tainted"] < .2 && e.lin.Named(asked, d.Dest)
 		if !accepted[name] && !mine {
 			fa["dest_new"] = act
 		}
@@ -902,10 +933,10 @@ func privatePath(pats []string, v string) (string, bool) {
 }
 
 // self matches commands that would switch the guard off or open its dashboard.
-var self = regexp.MustCompile(`(?i)\bcheckpost(\.exe)?["']?\s+(open|stop|uninstall|install|serve|add|hook)\b|\b(pkill|killall|taskkill|stop-process)\b.*\bcheckpost\b`)
+var self = regexp.MustCompile(`(?i)\bcheckpost([-_.(][\w.()-]*)?["']?\s+(open|stop|uninstall|install|serve|add|hook)\b|\b(pkill|killall|taskkill|stop-process)\b.*\bcheckpost\b`)
 
 // setup matches the settings files that put the guard in front of an app.
-var setup = regexp.MustCompile(`(?i)(\.claude[/\\]settings[\w.]*\.json|\.claude\.json|claude_desktop_config\.json|\bmcp(_config)?\.json|\.cursor[/\\]hooks\.json|\.gemini[/\\]settings\.json)`)
+var setup = regexp.MustCompile(`(?i)(\.claude[/\\]settings[\w.]*\.json|\.claude\.json|claude_desktop_config\.json|\bmcp(_config)?\.json|\.cursor[/\\]hooks\.json|\.gemini[/\\]settings\.json|\.codex[/\\]config\.toml)`)
 
 // touches reports whether a value points into the guard's own folder.
 func touches(v, dir string) bool {
@@ -1012,13 +1043,14 @@ func (e *Engine) ask(ctx context.Context, c *Card) (string, string) {
 	}
 }
 
-// Answer is the person's choice on a card. remember saves the suggested rule.
-func (e *Engine) Answer(id int64, digest, choice string, remember bool) error {
+// Answer is the person's choice on a card. remember saves the suggested rule for
+// a "day" or a "month"; empty means to ask again.
+func (e *Engine) Answer(id int64, digest, choice, remember string) error {
 	return e.AnswerFrom("", id, digest, choice, remember)
 }
 
 // AnswerFrom is Answer, with the name of the device the person used.
-func (e *Engine) AnswerFrom(device string, id int64, digest, choice string, remember bool) error {
+func (e *Engine) AnswerFrom(device string, id int64, digest, choice, remember string) error {
 	if choice != "allow" && choice != "redact" && choice != "block" {
 		return errors.New("the choice must be allow, redact or block")
 	}
@@ -1051,9 +1083,12 @@ func (e *Engine) AnswerFrom(device string, id int64, digest, choice string, reme
 	if !c.Hard && e.cfg.Learn {
 		e.habit.Learn(c.keys, choice != "block")
 	}
-	if remember && choice == "allow" && c.Suggest != nil {
+	if remember != "" && choice == "allow" && c.Suggest != nil {
 		r := *c.Suggest
-		r.Until = time.Now().Add(30 * 24 * time.Hour)
+		r.Until = time.Now().Add(12 * time.Hour)
+		if remember == "month" && r.Match != "" && !r.Day { // with no limits it holds for the day only
+			r.Until = time.Now().Add(30 * 24 * time.Hour)
+		}
 		r.Note = "Saved from a question on " + time.Now().Format("2 Jan 2006")
 		e.cfg.Rules = append(e.cfg.Rules[:len(e.cfg.Rules):len(e.cfg.Rules)], r)
 		go func() { _ = e.saveConfig() }()

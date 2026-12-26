@@ -206,7 +206,7 @@ func (s *Server) phoneRoutes(port int) http.Handler {
 			Digest, Choice string
 		}
 		if body(w, r, &v) {
-			done(w, s.E.AnswerFrom(x.Name, v.ID, v.Digest, v.Choice, false))
+			done(w, s.E.AnswerFrom(x.Name, v.ID, v.Digest, v.Choice, ""))
 		}
 	})
 	a("POST /api/pause", func(w http.ResponseWriter, r *http.Request, _ *phone) {

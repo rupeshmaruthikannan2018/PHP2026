@@ -14,11 +14,13 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"checkpost/internal/audit"
+	"checkpost/internal/detach"
 	"checkpost/internal/engine"
 	"checkpost/internal/fence"
 	"checkpost/internal/install"
@@ -30,9 +32,10 @@ import (
 
 const usage = `Checkpost watches what AI apps do through MCP servers and asks you when something looks wrong.
 
+  checkpost             open the dashboard; a double-click on the program does the same
   checkpost install     put Checkpost in front of the MCP servers of your AI apps
   checkpost uninstall   take it out again
-  checkpost open        open the dashboard
+  checkpost open        open the dashboard and show its address
   checkpost status      show what is guarded and what is waiting
   checkpost block ID    refuse a waiting call from the terminal
   checkpost add NAME URL   guard a remote MCP server
@@ -42,6 +45,7 @@ const usage = `Checkpost watches what AI apps do through MCP servers and asks yo
   checkpost verify      check that the log was not changed; with a file, check a saved report
   checkpost serve       run the background process in this window
   checkpost stop        stop the background process
+  checkpost version     show the version
   checkpost run --name NAME -- COMMAND ...   wrap one server by hand
   checkpost goal --client NAME               read your request from stdin, for the judge (used by a hook)
 `
@@ -71,7 +75,7 @@ func find() (server.Info, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return server.Info{}, err
 	}
-	exe, err := os.Executable()
+	exe, err := install.Keep(dir) // the download may be deleted while this runs
 	if err != nil {
 		return server.Info{}, err
 	}
@@ -94,7 +98,7 @@ func find() (server.Info, error) {
 		}
 		c := exec.Command(exe, "serve")
 		c.Stdout, c.Stderr = out, out
-		proxy.Detach(c)
+		detach.Set(c)
 		if err := c.Start(); err != nil {
 			return server.Info{}, err
 		}
@@ -109,14 +113,71 @@ func find() (server.Info, error) {
 	return server.Info{}, errors.New("it did not start; see daemon.log in " + dir)
 }
 
+// latest is find, and it replaces a background process of an older version.
+// The servers in use connect to the new one by themselves.
+func latest() (server.Info, error) {
+	dir := home()
+	if in, ok := server.Find(dir); ok && install.Newer(install.Version, in.Version) {
+		if err := server.Call(in, "POST", "/api/stop", nil, nil); err != nil {
+			return in, err
+		}
+		for range 100 {
+			if _, ok := server.Find(dir); !ok {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if install.Kept(dir) { // the AI apps start this copy
+			if _, err := install.Keep(dir); err != nil {
+				return in, err
+			}
+		}
+	}
+	return find()
+}
+
+// look opens the dashboard. The address opens it for anybody, so it is only
+// shown when the person asked for it.
+func look(show bool) error {
+	in, err := latest()
+	if err != nil {
+		return err
+	}
+	l, err := server.Link(in)
+	if err != nil {
+		return err
+	}
+	if show {
+		fmt.Println(l)
+	}
+	if err := notify.Open(l); err != nil {
+		if show {
+			fmt.Fprintln(os.Stderr, "Open the address above in a browser. It works once, for one minute.")
+			return nil
+		}
+		return errors.New("no browser could be opened; use “checkpost open” to see the address")
+	}
+	return nil
+}
+
 func main() {
 	if len(os.Args) < 2 && os.Getenv("CURSOR_PROJECT_DIR") != "" { // Cursor also runs Claude Code's hooks, perhaps without their arguments
 		hook("Claude Code")
 		return
 	}
-	if len(os.Args) < 2 {
-		fmt.Print(usage)
-		return
+	if len(os.Args) < 2 { // also what a double-click does
+		err := look(false)
+		if err == nil {
+			fmt.Println("The dashboard is open in your browser. “checkpost help” lists the commands.")
+			return
+		}
+		fmt.Fprintln(os.Stderr, "checkpost:", err)
+		fmt.Fprint(os.Stderr, "\n", usage)
+		if runtime.GOOS == "windows" { // the window would close before anybody could read it
+			fmt.Fprint(os.Stderr, "\nPress Enter to close.")
+			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		}
+		os.Exit(1)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -154,8 +215,12 @@ func main() {
 	case "practice":
 		dir := fs.String("dir", filepath.Join(home(), "practice"), "folder for the made-up files")
 		app := fs.Bool("app", false, "run inside the Android app: print a new link for every empty line read, take name servers from lines like \"dns 1.1.1.1\", end with the input")
+		quiet := fs.Bool("quiet", false, "started by the dashboard: open nothing, and end when nobody looks any more")
 		_ = fs.Parse(args)
-		if err := try(*dir, *app); err != nil {
+		if *quiet {
+			server.Idle = 5 * time.Minute
+		}
+		if err := try(*dir, *app, *quiet); err != nil {
 			die(err)
 		}
 	case "practice-server":
@@ -174,19 +239,18 @@ func main() {
 	case "open":
 		print := fs.Bool("print", false, "only print the address")
 		_ = fs.Parse(args)
-		in, err := find()
-		if err != nil {
-			die(err)
-		}
-		l, err := server.Link(in)
-		if err != nil {
-			die(err)
-		}
-		fmt.Println(l)
-		if !*print {
-			if err := notify.Open(l); err != nil {
-				fmt.Fprintln(os.Stderr, "Open the address above in a browser. It works once, for one minute.")
+		if *print {
+			in, err := latest()
+			if err != nil {
+				die(err)
 			}
+			l, err := server.Link(in)
+			if err != nil {
+				die(err)
+			}
+			fmt.Println(l)
+		} else if err := look(true); err != nil {
+			die(err)
 		}
 	case "install", "uninstall":
 		setup(cmd, fs, args)
@@ -272,6 +336,8 @@ func main() {
 		if in, ok := server.Find(home()); ok { // a hook must never get in the way
 			_ = server.Call(in, "POST", "/api/goal", map[string]string{"client": *client, "text": h.Prompt}, nil)
 		}
+	case "version", "--version":
+		fmt.Println("Checkpost", install.Version)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
@@ -321,7 +387,7 @@ func hook(client string) {
 }
 
 // try runs a guard of its own, with practice servers to attack.
-func try(dir string, app bool) error {
+func try(dir string, app, quiet bool) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -336,6 +402,9 @@ func try(dir string, app bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return server.Run(ctx, lab.Home, 0, lab, func(in server.Info) {
+		if quiet {
+			return
+		}
 		go func() {
 			// The first link has to wait until the server answers.
 			l := bufio.NewScanner(os.Stdin)
@@ -404,22 +473,23 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 		}
 		targets = []install.Target{{Client: c, Path: *file, Key: "mcpServers"}, {Client: c, Path: *file, Key: "servers"}}
 	}
+	var unknown []install.Target
 	if *file == "" {
 		for _, t := range install.Found(h, targets) {
 			if *found || cmd == "uninstall" || strings.EqualFold(t.Client, *client) {
 				targets = append(targets, t)
 			} else if cs, err := install.Add(t, "checkpost", server.DefaultPort, false, true, nil); err == nil && slices.ContainsFunc(cs, func(c install.Change) bool { return c.Done }) {
-				fmt.Printf("found     %s, an app Checkpost does not know, in %s. Add --found to guard it.\n", t.Client, t.Path)
+				unknown = append(unknown, t)
 			}
 		}
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		die(err)
-	}
+	exe := "checkpost"
 	in := server.Info{Port: server.DefaultPort}
 	if !*dry {
-		if in, err = find(); err != nil {
+		if in, err = latest(); err != nil {
+			die(err)
+		}
+		if exe, err = install.Keep(home()); err != nil {
 			die(err)
 		}
 	}
@@ -427,6 +497,10 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 	var st engine.Snapshot
 	if !*dry && server.Call(in, "GET", "/api/state", nil, &st) == nil {
 		ups = st.Config.Upstreams
+	}
+	did := map[string]string{"install": "guarded", "uninstall": "restored"}[cmd]
+	if *dry {
+		did = "would be " + did
 	}
 	n, bad := 0, false
 	for _, t := range targets {
@@ -447,10 +521,10 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 		for _, c := range cs {
 			switch {
 			case c.Done && cmd == "install":
-				fmt.Printf("guarded   %s / %s\n", c.Client, c.Server)
+				fmt.Printf("%-9s %s / %s\n", did, c.Client, c.Server)
 				n++
 			case c.Done:
-				fmt.Printf("restored  %s / %s\n", c.Client, c.Server)
+				fmt.Printf("%-9s %s / %s\n", did, c.Client, c.Server)
 				n++
 			default:
 				fmt.Printf("left      %s / %s: %s\n", c.Client, c.Server, c.Note)
@@ -468,7 +542,10 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 			}
 			if err == nil {
 				n++
-				fmt.Printf("%-9s %s / its own terminal, file and web tools\n", map[string]string{"install": "guarded", "uninstall": "restored"}[cmd], t.App)
+				fmt.Printf("%-9s %s / its own terminal, file and web tools\n", did, t.App)
+				if t.App == "Codex" && cmd == "install" && !*dry {
+					fmt.Println("          In Codex, type /hooks and trust them. Until then it does not run them.")
+				}
 			}
 		}
 		if err != nil {
@@ -476,8 +553,19 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 			bad = true
 		}
 	}
+	if len(unknown) > 0 {
+		fmt.Println("\nCheckpost does not know these apps, but their settings list MCP servers. Add --found to guard them too:")
+		for _, t := range unknown {
+			fmt.Printf("  %s\n      %s\n", t.Client, t.Path)
+		}
+	}
 	switch {
-	case n > 0 && !*dry:
+	case n > 0 && *dry:
+		fmt.Println("\nThis was only a look. Nothing was changed.")
+	case n > 0:
+		if err := install.Menu(h, exe, cmd == "install" || *file != "" || *client != ""); err == nil && cmd == "install" {
+			fmt.Println("Checkpost is in your list of programs now; it opens the dashboard.")
+		}
 		fmt.Println("Restart your AI app to use the new settings. A copy of each changed file was kept next to it.")
 	case n == 0 && !bad:
 		fmt.Println("Nothing to change.")

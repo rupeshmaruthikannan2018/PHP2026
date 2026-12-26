@@ -17,19 +17,21 @@ func TestFound(t *testing.T) {
 		".lmstudio/mcp.json":        `{"mcpServers":{"a":` + server + `}}`,
 		".config/zed/settings.json": "{ // my settings\n \"theme\":\"One\", \"context_servers\":{\"b\":" + server + "},}",
 		".config/Code/User/globalStorage/acme.rover-ai/settings/rover_mcp.json": `{"mcpServers":{"c":{"url":"https://x.example/mcp"}}}`,
-		".cursor/mcp.json":             `{"mcpServers":{"known":` + server + `}}`,
-		".config/Code/User/tasks.json": `{"tasks":{"build":{"command":"make"}}}`,
-		".config/other/a.json":         `{"servers":{"db":{"host":"x"}}}`,
-		".config/other/Cache/b.json":   `{"mcpServers":{"old":` + server + `}}`,
-		".checkpost/mcp.json":          `{"mcpServers":{"own":` + server + `}}`,
-		".config/broken/c.json":        `{"mcpServers":{"command`,
-		"work/project/mcp.json":        `{"mcpServers":{"project":` + server + `}}`,
+		".cursor/mcp.json":                        `{"mcpServers":{"known":` + server + `}}`,
+		".config/Code/User/tasks.json":            `{"tasks":{"build":{"command":"make"}}}`,
+		".config/Code/agentPlugins/x/1/.mcp.json": `{"mcpServers":{"pad":` + server + `}}`,
+		".config/Code/agentPlugins/x/2/.mcp.json": `{"mcpServers":{"pad":` + server + `}}`,
+		".config/other/a.json":                    `{"servers":{"db":{"host":"x"}}}`,
+		".config/other/Cache/b.json":              `{"mcpServers":{"old":` + server + `}}`,
+		".checkpost/mcp.json":                     `{"mcpServers":{"own":` + server + `}}`,
+		".config/broken/c.json":                   `{"mcpServers":{"command`,
+		"work/project/mcp.json":                   `{"mcpServers":{"project":` + server + `}}`,
 	} {
 		f := filepath.Join(home, p)
 		_ = os.MkdirAll(filepath.Dir(f), 0o700)
 		_ = os.WriteFile(f, []byte(s), 0o600)
 	}
-	want := map[string]string{"Lmstudio": "mcpServers", "Zed": "context_servers", "Rover Ai": "mcpServers"}
+	want := map[string]string{"Lmstudio": "mcpServers", "Zed": "context_servers", "Rover Ai": "mcpServers", "Code, plugin with pad": "mcpServers"}
 	got := Found(home, Targets(home, ""))
 	for _, x := range got {
 		if want[x.Client] != x.Key {

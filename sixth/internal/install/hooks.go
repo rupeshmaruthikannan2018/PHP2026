@@ -28,6 +28,7 @@ func HookTargets(home string) []Hooks {
 	for _, t := range []Hooks{
 		{"Claude Code", filepath.Join(claude, "settings.json"), []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"}, claudeHook},
 		{"Cursor", filepath.Join(cursor, "hooks.json"), []string{"beforeSubmitPrompt", "preToolUse", "postToolUse"}, cursorHook},
+		{"Codex", filepath.Join(codex(home), "hooks.json"), []string{"UserPromptSubmit", "PreToolUse", "PostToolUse"}, codexHook},
 	} {
 		if _, err := os.Stat(filepath.Dir(t.Path)); err == nil {
 			out = append(out, t)
@@ -52,8 +53,26 @@ func claudeHook(event, exe string) map[string]any {
 	return g
 }
 
+func quoted(exe string) string { return "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'" }
+
+// Codex asks the person once, under /hooks, whether it may run these.
+func codexHook(event, exe string) map[string]any {
+	h := map[string]any{"type": "command", "command": quoted(exe) + " hook --client Codex"}
+	if runtime.GOOS == "windows" {
+		h["command"] = `"` + exe + `" hook --client Codex`
+	}
+	g := map[string]any{"hooks": []any{h}}
+	if event != "UserPromptSubmit" {
+		g["matcher"] = "Bash|apply_patch|mcp__.*"
+	}
+	if event == "PreToolUse" {
+		h["timeout"] = patience
+	}
+	return g
+}
+
 func cursorHook(event, exe string) map[string]any {
-	run := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
+	run := quoted(exe)
 	if runtime.GOOS == "windows" { // there Cursor hands the line to PowerShell
 		run = "& '" + strings.ReplaceAll(exe, "'", "''") + "'"
 	}
@@ -67,7 +86,7 @@ func cursorHook(event, exe string) map[string]any {
 	return h
 }
 
-var ours = regexp.MustCompile(`(?i)(^|[/\\'"])checkpost(\.exe)?['"]?( hook\b|$)`)
+var ours = regexp.MustCompile(`(?i)(^|[/\\'"])checkpost([-_. (][\w. ()-]*)?['"]?( hook\b|$)`)
 
 func isOurs(raw json.RawMessage) bool {
 	type hook struct {
@@ -129,7 +148,7 @@ func (t Hooks) Set(exe string, on bool) error {
 			return nil
 		}
 		orig = []byte("{}\n")
-		if strings.HasSuffix(path, "hooks.json") {
+		if t.App == "Cursor" {
 			orig = []byte("{\n  \"version\": 1\n}\n")
 		}
 	}
@@ -218,7 +237,11 @@ var errBroken = errors.New("the change would have broken the file, so it was lef
 func replace(path string, orig []byte, es []edit, fresh bool) error {
 	sortEdits(es)
 	next := apply(append([]byte(nil), orig...), es)
-	if !json.Valid(blank(next)) {
+	if isToml(path) {
+		if _, err := tomlServers(next, "mcp_servers"); err != nil {
+			return errBroken
+		}
+	} else if !json.Valid(blank(next)) {
 		return errBroken
 	}
 	mode := os.FileMode(0o600)

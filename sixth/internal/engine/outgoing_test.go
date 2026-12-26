@@ -201,7 +201,7 @@ func TestLearnsToFollowLinks(t *testing.T) {
 	e := fresh(t)
 	choice := "allow"
 	asked := 0
-	e.OnCard(func(c Card) { asked++; e.Answer(c.ID, c.Digest, choice, false) })
+	e.OnCard(func(c Card) { asked++; e.Answer(c.ID, c.Digest, choice, "") })
 	visit := func(i int, reply, path string) (new int) {
 		id := fmt.Sprint("a", i, reply)
 		web, before := e.Connect(id, "app", "web"), asked

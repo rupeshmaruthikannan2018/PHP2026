@@ -18,12 +18,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"checkpost/internal/audit"
+	"checkpost/internal/detach"
 	"checkpost/internal/engine"
 	"checkpost/internal/fence"
 	"checkpost/internal/install"
@@ -39,9 +41,10 @@ const DefaultPort = 7717
 
 // Info is written to daemon.json so that other commands find the process.
 type Info struct {
-	Port  int    `json:"port"`
-	Token string `json:"token"`
-	PID   int    `json:"pid"`
+	Port    int    `json:"port"`
+	Token   string `json:"token"`
+	PID     int    `json:"pid"`
+	Version string `json:"version"`
 }
 
 type Server struct {
@@ -54,6 +57,7 @@ type Server struct {
 	mu      sync.Mutex
 	found   []install.Target // apps that were found by the shape of their settings
 	looked  time.Time
+	looking sync.Mutex              // held while the folders are searched
 	conns   map[string]*engine.Conn // stdio connections
 	remote  map[string]*remoteConn  // HTTP sessions
 	own     map[string]*ownConn     // built-in tools of apps
@@ -64,6 +68,7 @@ type Server struct {
 	http    *http.Client
 	phone   phoneState
 	try     http.Handler // practice runs, or nil
+	quiet   time.Time    // since when nobody looks
 }
 
 func random(n int) string {
@@ -109,7 +114,7 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 	lg.Keep(time.Duration(e.Config().LogDays) * 24 * time.Hour)
 	s := &Server{E: e, dir: dir, try: practice, log: lg, stop: make(chan struct{}), conns: map[string]*engine.Conn{}, remote: map[string]*remoteConn{}, own: map[string]*ownConn{},
 		codes: map[string]time.Time{}, viewers: map[int]bool{}, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	s.Info = Info{Port: ln.Addr().(*net.TCPAddr).Port, Token: random(24), PID: os.Getpid()}
+	s.Info = Info{Port: ln.Addr().(*net.TCPAddr).Port, Token: random(24), PID: os.Getpid(), Version: install.Version}
 	b, _ := json.Marshal(s.Info)
 	if err := os.WriteFile(filepath.Join(dir, "daemon.json"), b, 0o600); err != nil {
 		return err
@@ -135,6 +140,10 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 			case <-t.C:
 				e.Sweep()
 				s.sweep()
+				if practice != nil && Idle > 0 && s.alone() > Idle {
+					h.Close()
+					return
+				}
 				if err := e.Save(); err != nil {
 					log.Printf("checkpost: state could not be saved: %v", err)
 				}
@@ -158,6 +167,52 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 		return nil
 	}
 	return err
+}
+
+// Idle ends practice when nobody looked at its page for so long; 0 means never.
+var Idle time.Duration
+
+// alone returns how long nobody has had the dashboard open.
+func (s *Server) alone() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.viewers) > 0 || s.quiet.IsZero() {
+		s.quiet = time.Now()
+	}
+	return time.Since(s.quiet)
+}
+
+// trial starts practice beside this process and returns a link to it.
+func (s *Server) trial(w http.ResponseWriter, _ *http.Request) {
+	dir := filepath.Join(s.dir, "practice")
+	guard := filepath.Join(dir, "guard")
+	in, ok := Find(guard)
+	if !ok {
+		exe, err := os.Executable()
+		if err != nil {
+			done(w, err)
+			return
+		}
+		c := exec.Command(exe, "practice", "--dir", dir, "--quiet")
+		detach.Set(c)
+		if err := c.Start(); err != nil {
+			done(w, err)
+			return
+		}
+		go func() { _ = c.Wait() }()
+		for range 200 {
+			if in, ok = Find(guard); ok {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	l, err := Link(in)
+	if err != nil {
+		done(w, errors.New("practice did not start"))
+		return
+	}
+	reply(w, map[string]string{"link": l})
 }
 
 // Find returns the running process, if any.
@@ -250,7 +305,12 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("/", page)
 	a := func(p string, f http.HandlerFunc) { m.HandleFunc(p, s.authed(f)) }
 	m.HandleFunc("POST /api/login", s.login)
-	a("GET /api/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	a("GET /api/ping", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		w.Header().Set("X-Pages", fmt.Sprint(len(s.viewers))) // dashboards that are open
+		s.mu.Unlock()
+		w.WriteHeader(204)
+	})
 	a("POST /api/code", func(w http.ResponseWriter, _ *http.Request) { reply(w, map[string]string{"code": s.code()}) })
 	a("POST /api/stop", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204); close(s.stop) })
 	a("GET /api/state", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.E.State()) })
@@ -273,7 +333,7 @@ func (s *Server) routes() http.Handler {
 		var v struct {
 			ID             int64
 			Digest, Choice string
-			Remember       bool
+			Remember       string
 		}
 		if body(w, r, &v) {
 			done(w, s.E.Answer(v.ID, v.Digest, v.Choice, v.Remember))
@@ -317,6 +377,9 @@ func (s *Server) routes() http.Handler {
 	if s.try != nil {
 		a("/api/practice", s.try.ServeHTTP)
 		a("/api/practice/ai", s.try.ServeHTTP)
+	}
+	if s.try == nil {
+		a("POST /api/try", s.trial)
 	}
 	a("GET /api/apps", s.apps)
 	a("POST /api/apps", s.guard)
@@ -455,7 +518,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		f.Flush()
 		return err == nil
 	}
-	if !send(map[string]any{"kind": "state", "viewer": id, "phone": far, "practice": s.try != nil && !far, "data": state}) {
+	if !send(map[string]any{"kind": "state", "viewer": id, "phone": far, "practice": s.try != nil && !far, "fence": fence.Can(fence.Policy{Files: true, Net: true}), "version": install.Version, "data": state}) {
 		return
 	}
 	t := time.NewTicker(15 * time.Second)

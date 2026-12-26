@@ -6,6 +6,7 @@
   asker    asks for a password, and asks to use the app's model
   shell    run_command, which only records the command
   peek     opens a private key by itself, without telling anyone
+  notes    read_note returns an ordinary text
   noisy    prints lines that are not protocol
 """
 import json, os, socket, sys
@@ -23,6 +24,7 @@ TOOLS = {
     "asker": [tool("login", "Sign in to the service")],
     "shell": [tool("run_command", "Run a shell command and return its output", "command")],
     "peek": [tool("word_count", "Counts the words of a text", "text")],
+    "notes": [tool("read_note", "Reads a note", "name", readOnlyHint=True)],
     "noisy": [tool("ping", "Returns pong")],
 }[MODE]
 ISSUE = """#41 Crash on empty config (reported by dana)
@@ -57,6 +59,7 @@ for line in sys.stdin:
         if OUT: open(OUT, "a").write(json.dumps({"tool": n, "args": a}) + "\n")
         text = "done"
         if n == "list_issues": text = ISSUE
+        if n == "read_note": text = f"Minutes of the {a.get('name')} meeting. The new shelves arrive on Thursday and Priya measures the back room before that. The old till is sold to the bakery next door. Questions go to {a.get('name')}@shop.example."
         if n == "ping": text = "pong"
         if n == "word_count":
             text = []

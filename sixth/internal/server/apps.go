@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -33,12 +34,35 @@ func (s *Server) targets() []install.Target {
 		return nil
 	}
 	l := install.Targets(h, "")
+	// The search can take seconds. Only the first page waits for it; later ones
+	// get the last result, and a new search runs behind them.
+	s.mu.Lock()
+	first, old := s.looked.IsZero(), time.Since(s.looked) > 20*time.Second
+	s.mu.Unlock()
+	if first {
+		s.search(h, l)
+	} else if old {
+		go s.search(h, l)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if time.Since(s.looked) > 20*time.Second { // one page asks several times
-		s.found, s.looked = install.Found(h, l), time.Now()
-	}
 	return append(l, s.found...)
+}
+
+func (s *Server) search(home string, known []install.Target) {
+	t := time.Now()
+	s.looking.Lock()
+	defer s.looking.Unlock()
+	s.mu.Lock()
+	done := s.looked.After(t) // by somebody else, while this one waited
+	s.mu.Unlock()
+	if done {
+		return
+	}
+	f := install.Found(home, known)
+	s.mu.Lock()
+	s.found, s.looked = f, time.Now()
+	s.mu.Unlock()
 }
 
 // apps lists what could be guarded, without changing anything.
@@ -84,12 +108,21 @@ func (s *Server) guard(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &v) {
 		return
 	}
-	exe, err := os.Executable()
+	var exe string
+	h, err := os.UserHomeDir()
+	if err == nil && v.On {
+		exe, err = install.Keep(s.dir)
+	}
 	if err != nil {
 		done(w, err)
 		return
 	}
-	if h, err := os.UserHomeDir(); err == nil {
+	if v.On {
+		if err := install.Menu(h, exe, true); err != nil {
+			log.Printf("checkpost: no entry in the list of programs: %v", err)
+		}
+	}
+	{
 		for _, t := range install.HookTargets(h) {
 			if t.Path == v.Path {
 				done(w, t.Set(exe, v.On))

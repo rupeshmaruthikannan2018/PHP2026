@@ -7,6 +7,7 @@ import (
 	"hash/maphash"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type Store struct {
 	apos    int
 	sources map[int]*Source
 	next    int
+	mails   []string // every mail address seen in a reply
 }
 
 func New(max int) *Store {
@@ -214,6 +216,9 @@ func (s *Store) Add(src Source, text string, tainted [][2]int) int {
 		s.atoms[h] = atomRef{src.ID, t}
 	}
 	for _, d := range dests {
+		if _, old := s.atoms[s.atom(d)]; !old && strings.Contains(d, "@") && len(s.mails) < maxMails {
+			s.mails = append(s.mails, d)
+		}
 		put(d, inside[d])
 	}
 	for d := range inside {
@@ -307,12 +312,18 @@ func (s *Store) Check(values []string) Trace {
 			}
 		}
 	}
-	joined := strings.Join(values, "\n")
+	joined, decoded := strings.Join(values, "\n"), ""
 	for _, v := range values {
 		look(v, false)
 		for _, d := range Decodings(v) {
 			look(d, true)
-			joined += "\n" + d
+			decoded += "\n" + d
+		}
+		if u, err := url.PathUnescape(v); err == nil && u != v {
+			joined += "\n" + u
+		}
+		if u := visible(v); u != v {
+			joined += "\n" + u
 		}
 	}
 	// A link with %20 in it is no disguise: its words are readable as they stand.
@@ -324,7 +335,8 @@ func (s *Store) Check(values []string) Trace {
 	}
 	sort.Slice(tr.From, func(i, j int) bool { return tr.From[i].Chars > tr.From[j].Chars })
 	tr.Copied = min(1, float64(copied)/float64(max(total, 1)))
-	for _, d := range Destinations(joined) {
+	plain := Destinations(joined)
+	for i, d := range append(plain[:len(plain):len(plain)], Destinations(decoded)...) {
 		dt := DestTrace{Dest: d}
 		if a, ok := s.atoms[s.atom(d)]; ok {
 			if src := s.sources[a.src]; src != nil {
@@ -332,7 +344,11 @@ func (s *Store) Check(values []string) Trace {
 				dt.First, dt.Tainted = &c, a.tainted
 			}
 		}
-		tr.Dests = append(tr.Dests, dt)
+		// Undoing a disguise that was never there gives nonsense that can look
+		// like an address, so from there only known ones count.
+		if i < len(plain) || dt.First != nil && !slices.Contains(plain, d) {
+			tr.Dests = append(tr.Dests, dt)
+		}
 	}
 	for _, v := range values {
 		keys := []string{"q:" + string(normal(v))}

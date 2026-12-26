@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 )
 
@@ -20,7 +22,7 @@ func Found(home string, known []Target) (out []Target) {
 		dir  string
 		deep int
 	}
-	var todo []place
+	var todo, next []place
 	roots := []string{filepath.Join(home, ".config")}
 	switch runtime.GOOS {
 	case "windows":
@@ -42,34 +44,95 @@ func Found(home string, known []Target) (out []Target) {
 	for _, r := range roots {
 		todo = append(todo, place{r, 6}) // extensions of an editor sit this deep
 	}
-	left := 40000
-	for ; len(todo) > 0 && left > 0; todo = todo[1:] {
-		l, _ := os.ReadDir(todo[0].dir)
-		left -= len(l)
-		for _, x := range l {
-			p := filepath.Join(todo[0].dir, x.Name())
-			if x.IsDir() {
-				if todo[0].deep > 1 && !store(x.Name()) {
-					todo = append(todo, place{p, todo[0].deep - 1})
+	// Level by level, many folders at a time: a virus scanner may look at every
+	// file that is opened.
+	newest := map[string]time.Time{}
+	for left := 40000; len(todo) > 0 && left > 0; todo, next = next, nil {
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, 16)
+		for _, d := range todo {
+			wg.Add(1)
+			slots <- struct{}{}
+			go func() {
+				defer func() { <-slots; wg.Done() }()
+				l, _ := os.ReadDir(d.dir)
+				mu.Lock()
+				left -= len(l)
+				mu.Unlock()
+				for _, x := range l {
+					p := filepath.Join(d.dir, x.Name())
+					if x.IsDir() {
+						if d.deep > 1 && !store(x.Name()) {
+							mu.Lock()
+							next = append(next, place{p, d.deep - 1})
+							mu.Unlock()
+						}
+						continue
+					}
+					if e := strings.ToLower(filepath.Ext(p)); e != ".json" && e != ".jsonc" || !x.Type().IsRegular() || slices.ContainsFunc(known, func(t Target) bool { return t.Path == p }) {
+						continue
+					}
+					st, err := x.Info()
+					if err != nil || st.Size() > 1<<20 {
+						continue
+					}
+					b, err := os.ReadFile(p)
+					if err != nil || !bytes.Contains(b, []byte(`"command"`)) && !bytes.Contains(b, []byte(`rl"`)) {
+						continue
+					}
+					for _, k := range lists(b) {
+						t := Target{Client: called(home, p), Path: p, Key: k}
+						mu.Lock()
+						if names := plugin(p, b, k); names == "" {
+							out = append(out, t)
+						} else {
+							// An app keeps old versions of its plugins. The newest counts.
+							t.Client += ", plugin with " + names
+							i := slices.IndexFunc(out, func(o Target) bool { return o.Client == t.Client })
+							if i < 0 {
+								out = append(out, t)
+							} else if st.ModTime().After(newest[t.Client]) {
+								out[i] = t
+							}
+							if st.ModTime().After(newest[t.Client]) {
+								newest[t.Client] = st.ModTime()
+							}
+						}
+						mu.Unlock()
+					}
 				}
-				continue
-			}
-			if e := strings.ToLower(filepath.Ext(p)); e != ".json" && e != ".jsonc" || !x.Type().IsRegular() || slices.ContainsFunc(known, func(t Target) bool { return t.Path == p }) {
-				continue
-			}
-			if st, err := x.Info(); err != nil || st.Size() > 1<<20 {
-				continue
-			}
-			b, err := os.ReadFile(p)
-			if err != nil || !bytes.Contains(b, []byte(`"command"`)) && !bytes.Contains(b, []byte(`rl"`)) {
-				continue
-			}
-			for _, k := range lists(b) {
-				out = append(out, Target{Client: called(home, p), Path: p, Key: k})
+			}()
+		}
+		wg.Wait()
+		slices.SortFunc(next, func(a, b place) int { return strings.Compare(a.dir, b.dir) })
+	}
+	slices.SortFunc(out, func(a, b Target) int { return strings.Compare(a.Client+a.Path, b.Client+b.Path) })
+	return out
+}
+
+// plugin names the servers in the file of an app's plugin, or nothing if the
+// file belongs to no plugin.
+func plugin(path string, b []byte, key string) string {
+	if !strings.Contains(strings.ToLower(filepath.ToSlash(filepath.Dir(path))), "plugin") {
+		return ""
+	}
+	b = blank(b)
+	top, _ := members(b, 0)
+	var names []string
+	for _, m := range top {
+		if m.key == key {
+			ms, _ := members(b, m.start)
+			for _, s := range ms {
+				names = append(names, s.key)
 			}
 		}
 	}
-	return out
+	slices.Sort(names)
+	if len(names) > 3 {
+		names = append(names[:3], "more")
+	}
+	return strings.Join(names, ", ")
 }
 
 // store is true for folders that hold downloads and copies, not settings.

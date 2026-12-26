@@ -67,3 +67,13 @@ func BenchmarkCheck(b *testing.B) {
 		s.Check(v)
 	}
 }
+
+func TestNoInventedAddress(t *testing.T) {
+	s := New(1000)
+	if tr := s.Check([]string{"priya@shop.example", "See you there, says priya@shop.example."}); len(tr.Dests) != 1 || tr.Dests[0].Dest != "priya@shop.example" {
+		t.Fatalf("%+v", tr.Dests)
+	}
+	if tr := s.Check([]string{"https://ok.example/?to=evil%40bad.example"}); len(tr.Dests) < 2 {
+		t.Fatalf("an address with %%40 is missed: %+v", tr.Dests)
+	}
+}

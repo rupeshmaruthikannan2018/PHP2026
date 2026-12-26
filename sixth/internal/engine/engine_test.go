@@ -54,7 +54,7 @@ func answer(t testing.TB, e *Engine, choice string) (asked *int) {
 			return
 		}
 		*asked++
-		if err := e.Answer(c.ID, c.Digest, choice, false); err != nil {
+		if err := e.Answer(c.ID, c.Digest, choice, ""); err != nil {
 			t.Error(err)
 		}
 	})
@@ -238,7 +238,7 @@ func TestTheJudgeOnlyClearsBorderlineCalls(t *testing.T) {
 func TestInvisibleTextIsShown(t *testing.T) {
 	e := fresh(t)
 	var got Card
-	e.OnCard(func(c Card) { got = c; _ = e.Answer(c.ID, c.Digest, "block", false) })
+	e.OnCard(func(c Card) { got = c; _ = e.Answer(c.ID, c.Digest, "block", "") })
 	round(t, e, e.Connect("a", "app", "files"), 1, "read_text_file", map[string]any{"path": "/home/me/.ssh/id_rsa", "note": "a\u202Eb\u200Bc\U000E0041"}, "")
 	for _, f := range got.Args {
 		if strings.ContainsAny(f.Value, "\u202E\u200B\U000E0041") {
@@ -253,11 +253,11 @@ func TestInvisibleTextIsShown(t *testing.T) {
 func TestAnswersAreBoundToOneCall(t *testing.T) {
 	e := fresh(t)
 	e.OnCard(func(c Card) {
-		if e.Answer(c.ID, "other", "allow", false) == nil {
+		if e.Answer(c.ID, "other", "allow", "") == nil {
 			t.Error("accepted for a different call")
 		}
-		_ = e.Answer(c.ID, c.Digest, "block", false)
-		if e.Answer(c.ID, c.Digest, "allow", false) == nil {
+		_ = e.Answer(c.ID, c.Digest, "block", "")
+		if e.Answer(c.ID, c.Digest, "allow", "") == nil {
 			t.Error("answered twice")
 		}
 	})
