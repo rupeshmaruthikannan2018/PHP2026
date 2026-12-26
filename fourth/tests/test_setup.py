@@ -60,8 +60,8 @@ def test_from_files_to_a_checked_model_and_again_after_a_restart(work, tmp_path)
     assert verify.check(bundle.audit_bundle(run), bundle.trust_file(run)).ok
     found = run.known_as("a-00007") | run.known_as("A-00008") | run.known_as("A-00009")
     assert found and found <= {c for p in run.providers for c in p.consent_ids()} and not run.known_as("A-0000")
-    # The names in the files are nowhere on disk.
-    assert not any(b"Person 7" in f.read_bytes() for f in (tmp_path / "w").rglob("*") if f.is_file())
+    # The names in the files are nowhere on disk. Windows lets nobody read the empty lock file.
+    assert not any(b"Person 7" in f.read_bytes() for f in (tmp_path / "w").rglob("*") if f.is_file() and f.suffix != ".lock")
     run.close()
     del work.runs["my-clinics"], SCENARIOS["my-clinics"]
     assert cli.open_saved(tmp_path / "w") == ["my-clinics"]
