@@ -24,10 +24,11 @@ class Setup:
         return not self.problems
 
 
-def check_setup(harness: Harness, tasks: list, model, replays: int = 60) -> Setup:
+def check_setup(harness: Harness, tasks: list, model, replays: int = 60, each: Callable[[], None] | None = None) -> Setup:
     """Record a few runs, repeat each without the model, and explain whatever does not hold.
 
     ``replays`` is how many a typical failure needs, used for the estimate of what a diagnosis costs.
+    ``each`` is called after every task, for example to show progress.
     """
     out = Setup()
 
@@ -36,6 +37,8 @@ def check_setup(harness: Harness, tasks: list, model, replays: int = 60) -> Setu
             out.problems.append(text)
 
     for number, task in enumerate(tasks):
+        if number and each:
+            each()
         try:
             if _state(harness.world(task)) != _state(harness.world(task)):
                 problem("Two fresh sandboxes for the same task are different. Make world(task) build the same one every time, "
@@ -112,6 +115,13 @@ class Comparison:
         if self.p_value > 0.05:
             return "No clear difference. Luck could explain it; more tasks may settle it."
         return "The new version is better." if len(self.better) > len(self.worse) else "The new version is worse."
+
+    def to_dict(self, change: str = "") -> dict:
+        """What a page needs to show it. ``change`` says in words what is new."""
+        side = lambda runs: {"passed": sum(r.passed for r in runs), "total": len(runs), "likely": self.interval(runs)}
+        return {"change": change, "before": side(self.before), "after": side(self.after), "verdict": self.verdict,
+                "p_value": self.p_value, "better": [self.after[i].id for i in self.better],
+                "worse": [{"id": self.after[i].id, "reason": self.after[i].reason} for i in self.worse]}
 
     def interval(self, runs: list[Run]) -> tuple[float, float]:
         return wilson(sum(r.passed for r in runs), len(runs))

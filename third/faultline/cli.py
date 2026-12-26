@@ -2,20 +2,64 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import importlib
 import json
 import os
 import sqlite3
 import sys
+import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import importers, lessons as lessons_mod, rules as rules_mod
+from . import importers, lessons as lessons_mod, rules as rules_mod, setup
 from .check import check_setup, compare
 from .diagnose import EXPLAIN, Settings, diagnose, model_helper
 from .model import ModelError, OpenAIModel
 from .replay import CheckError, record
 from .store import Store
+
+
+GUIDE = """Faultline finds the decision that broke an AI agent run, and proves it.
+
+New here?
+  faultline demo                 see everything work in your browser: no model, key or setup needed
+  faultline init                 set it up for your own agent, once
+  faultline check                can your agent be replayed, and what will it cost?
+
+Then, in this order:
+  faultline record               run the agent on tasks and save every run
+  faultline diagnose --save      find and prove the step that broke each failed run
+  faultline ui                   look at the results in the browser
+  faultline rules --out rules.json                learn rules that stop the mistakes
+  faultline compare --to-rules rules.json         see whether they help on new tasks
+
+faultline --help lists every command, faultline COMMAND --help explains one."""
+
+
+def next_step(*lines: str) -> None:
+    print("\nNext:  " + "\n       ".join(lines))
+
+
+class Progress:
+    """A counter on the error stream, shown only to a person watching a terminal."""
+
+    def __init__(self, what: str, total: int):
+        self.what, self.total, self.done = what, total, 0
+        self.shown = sys.stderr.isatty()
+        self._lock = threading.Lock()
+        self.step(0)
+
+    def step(self, n: int = 1) -> None:
+        with self._lock:
+            self.done += n
+            if self.shown:
+                print(f"\r{self.what} {self.done} of {self.total}", end="", file=sys.stderr, flush=True)
+
+    def clear(self) -> None:
+        if self.shown:
+            print("\r\033[K", end="", file=sys.stderr, flush=True)
 
 
 def load_object(spec: str):
@@ -43,7 +87,7 @@ def extras(args) -> dict:
 def make_model(args):
     """--model is either a model name on --url, or module:object for your own callable."""
     if not args.model:
-        raise SystemExit("choose a model with --model")
+        raise SystemExit("choose a model with --model, or save one with `faultline init`")
     if args.url:
         return OpenAIModel(args.url, args.model, args.key_env, args.temperature, args.max_tokens, extra=extras(args))
     model = load_object(args.model)
@@ -72,7 +116,10 @@ def load_tasks(args) -> list:
 
 
 def cmd_check(args) -> int:
-    result = check_setup(load_object(args.harness), load_tasks(args), make_model(args))
+    harness, tasks, model = load_object(args.harness), load_tasks(args), make_model(args)
+    progress = Progress("Task", len(tasks))
+    result = check_setup(harness, tasks, model, each=progress.step)
+    progress.clear()
     for text in result.problems:
         print(f"PROBLEM  {text}")
     for text in result.notes:
@@ -81,6 +128,7 @@ def cmd_check(args) -> int:
         print(f"Ready. {sum(r.passed for r in result.runs)} of {len(result.runs)} runs passed, and all of them can be repeated exactly.")
         tokens = f" and {result.tokens_per_failure:,} written tokens" if result.tokens_per_failure else ""
         print(f"Finding the cause of one failure will take roughly {result.calls_per_failure} model calls{tokens}.")
+        next_step("faultline record       runs the agent on more tasks and saves the runs")
     return 0 if result.ready else 1
 
 
@@ -93,7 +141,18 @@ def cmd_compare(args) -> int:
     before = load_object(args.harness), with_rules(make_model(args), args.rules)
     after = load_object(args.to_harness or args.harness), with_rules(make_model(new), args.to_rules or args.rules)
     tasks = load_tasks(args)
-    result = compare(before, after, tasks, args.workers, args.seed, Store(args.db).add)
+    store, progress = Store(args.db), Progress("Run", 2 * len(tasks))
+
+    def each(run):
+        store.add(run)
+        progress.step()
+
+    result = compare(before, after, tasks, args.workers, args.seed, each)
+    progress.clear()
+    changes = [f"{name} {value}" for name, value in (
+        ("agent", args.to_harness), ("model", args.to_model), ("address", args.to_url), ("rules from", args.to_rules),
+        ("temperature", args.to_temperature), ("setting", ", ".join(args.to_param or []))) if value not in (None, "")]
+    store.save_comparison(result.to_dict(" and ".join(changes)))
     for name, runs in (("before", result.before), ("after", result.after)):
         low, high = result.interval(runs)
         print(f"{name:7}{sum(r.passed for r in runs)} of {len(runs)} passed (likely between {low:.0%} and {high:.0%})")
@@ -101,6 +160,8 @@ def cmd_compare(args) -> int:
     for i in result.worse:
         print(f"  newly fails: task {i + 1}, run {result.after[i].id}  {result.after[i].reason}")
     print(result.verdict)
+    if result.worse or result.better:
+        next_step("faultline ui           shows this under Comparisons, with a link to every task that newly fails")
     return 1 if len(result.worse) > len(result.better) and result.p_value <= 0.05 else 0
 
 
@@ -108,19 +169,26 @@ def cmd_record(args) -> int:
     harness, store = load_object(args.harness), Store(args.db)
     model = with_rules(make_model(args), args.rules)
     tasks = load_tasks(args)
+    progress = Progress("Run", len(tasks))
 
     def one(item):
         number, task = item
         run = record(harness, task, model, seed=args.seed + number)
         store.add(run)  # saved straight away, so an outage later loses nothing
+        progress.step()
         return run
 
     with ThreadPoolExecutor(args.workers) as pool:
         runs = list(pool.map(one, enumerate(tasks)))
+    progress.clear()
     print(f"{sum(r.passed for r in runs)} of {len(runs)} runs passed")
     for run in runs:
         if not run.passed:
             print(f"  {run.id}  {run.reason}")
+    if all(r.passed for r in runs):
+        next_step("Nothing failed. Give it harder tasks, or more of them with --count.")
+    else:
+        next_step("faultline diagnose --save     finds and proves the step that broke each failed run")
     return 0
 
 
@@ -130,7 +198,10 @@ def cmd_diagnose(args) -> int:
     ids = args.runs or [r["id"] for r in store.list(verdict="none", limit=args.count)]
     if not ids:
         print("no failed runs are waiting to be diagnosed")
+    progress, proven = Progress("Looking into failure", len(ids)), 0
     for run_id in ids:
+        progress.clear()
+        progress.step()
         run = store.get(run_id)
         if run is None:
             raise SystemExit(f"no run {run_id}")
@@ -139,6 +210,8 @@ def cmd_diagnose(args) -> int:
             continue
         result = diagnose(harness, run, model, settings, make_helper(args))
         store.save_diagnosis(result)
+        progress.clear()
+        proven += result.confirmed
         if result.confirmed and args.save:
             store.save_lesson(lessons_mod.make_lesson(run, result.proof))
         print(f"{run_id}  {EXPLAIN[result.verdict]} ({result.replays} replays)")
@@ -147,6 +220,11 @@ def cmd_diagnose(args) -> int:
         if result.proof:
             p = result.proof
             print(f"    fixed: {p.fixed_passes}/{p.fixed_runs} succeed, unchanged: {p.kept_passes}/{p.kept_runs}")
+    if ids:
+        print(f"{proven} of {len(ids)} causes proven" + ("" if args.save or not proven else ", not saved as tests (add --save to do that)"))
+        next_step("faultline ui           shows where each run broke",
+                  "faultline patterns     groups what keeps going wrong",
+                  "faultline rules --out rules.json     learns rules that stop it")
     return 0
 
 
@@ -204,6 +282,8 @@ def cmd_rules(args) -> int:
         kept = [{**p.rule.to_dict(), "explain": args.explain} for p in proofs if p.accepted]
         Path(args.out).write_text(json.dumps(kept, indent=1, ensure_ascii=False), encoding="utf-8")
         print(f"wrote {len(kept)} rules to {args.out}")
+        if kept:
+            next_step(f"faultline compare --start 100000 --to-rules {args.out}     shows whether they help on tasks they have not seen")
     return 0
 
 
@@ -238,7 +318,67 @@ def cmd_ui(args) -> int:
     from .server import serve
     harness = load_object(args.harness) if args.harness else None
     model = make_model(args) if args.model else None
-    serve(Store(args.db), harness, model, make_helper(args), args.port, args.workers)
+    if model is None or harness is None:
+        print("Only looking: to replay runs from the page, set up an agent and a model with `faultline init`.")
+    serve(Store(args.db), harness, model, make_helper(args), args.port, args.workers, args.open)
+    return 0
+
+
+def cmd_demo(args) -> int:
+    from . import demo
+    from .server import serve
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        store = Store(args.db or Path(folder) / "demo.db")
+        print("This demo uses a small scripted stand-in instead of an AI model. It needs no key and costs nothing.\n")
+        runs = [record(demo.harness, demo.make_task(n), demo.model, seed=n) for n in range(150)]
+        store.add(*runs)
+        failed = [r for r in runs if not r.passed]
+        print(f"1. Recorded {len(runs)} runs of a returns desk. {len(failed)} failed.")
+        for run in failed:
+            found = diagnose(demo.harness, run, demo.model)
+            store.save_diagnosis(found)
+            if found.confirmed:
+                store.save_lesson(lessons_mod.make_lesson(run, found.proof))
+        print(f"2. Replayed them and proved which step broke {len(store.lessons())}. In the other {len(failed) - len(store.lessons())} no restart ever succeeds.")
+        kept = [p.rule for p in rules_mod.learn(demo.harness, demo.model, store) if p.accepted]
+        print(f"3. Learned from them: {' '.join(r.text for r in kept) or 'no rule was good enough to keep.'}")
+        fresh = [demo.make_task(n) for n in range(1000, 1100)]
+        result = compare((demo.harness, demo.model), (demo.harness, rules_mod.Guarded(demo.model, kept)), fresh, each=store.add)
+        store.save_comparison(result.to_dict("the learned rules"))
+        print(f"4. On 100 new tasks: {sum(r.passed for r in result.before)} passed before, {sum(r.passed for r in result.after)} with the rules.")
+        print("   Their failures have not been looked into. That is left for you to try.")
+        if args.page:
+            next_step("look around in the browser. Press Ctrl+C here to stop. Then `faultline init` sets it up for your own agent.")
+            serve(store, demo.harness, demo.model, port=args.port, open_page=args.open)
+        store.close()
+    return 0
+
+
+def cmd_init(args) -> int:
+    ask = sys.stdin.isatty() and not args.yes
+    if (Path(setup.FILE)).exists():
+        setup.write(".", {})  # explains what to do
+    settings = {k: getattr(args, k) for k in ("harness", "tasks", "url", "model", "key_env")}
+    if ask:
+        print("Press Enter to take what is in [brackets].")
+        for key, question, usual in (
+                ("url", "Address of an OpenAI-compatible model service", "http://127.0.0.1:8080/v1"),
+                ("model", "Name of the model", "my-model"),
+                ("key_env", "Name of the environment variable that holds the key, not the key itself", "none")):
+            if not settings[key]:
+                answer = input(f"{question} [{usual}]: ").strip() or usual
+                settings[key] = None if answer == "none" else answer
+    own = ":" in (settings["model"] or "") and not settings["url"]  # a model written in Python has no address
+    settings["url"] = settings["url"] or (None if own else "http://127.0.0.1:8080/v1")
+    settings["model"] = settings["model"] or "my-model"
+    if settings["key_env"]:
+        setup.key_name(settings["key_env"])
+    for name in setup.write(".", settings):
+        print(f"wrote {name}")
+    lines = ["faultline check        tries the agent and says what to change"]
+    if not args.harness:
+        lines.insert(0, "my_agent.py            works as it is; put your own agent in place of the example")
+    next_step(*lines)
     return 0
 
 
@@ -249,9 +389,25 @@ def cmd_report(args) -> int:
     return 0
 
 
-def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(prog="faultline", description="Find the decision that broke an AI agent run, and prove it.")
-    commands = top.add_subparsers(dest="command", required=True)
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        """Say what was probably meant, and where a missing setting can be kept."""
+        for action in self._actions:
+            if isinstance(action, argparse._SubParsersAction) and "invalid choice" in message:
+                word = message.split("'")[1]
+                near = difflib.get_close_matches(word, action.choices, 1)
+                message = f"there is no command {word!r}." + (f" Did you mean `faultline {near[0]}`?" if near else " Run `faultline` to see them.")
+        if "required" in message and "--" in message:
+            message += f"\n`faultline init` saves these in {setup.FILE}, so you type them once."
+        self.exit(2, f"{self.prog}: {message}\n")
+
+
+def parser(saved: dict | None = None) -> argparse.ArgumentParser:
+    """``saved`` settings stand in for flags that are not given."""
+    saved = saved or {}
+    top = Parser(prog="faultline", description="Find the decision that broke an AI agent run, and prove it.",
+                 epilog=f"Settings can be kept in {setup.FILE} (see `faultline init`). A flag wins over the file.")
+    commands = top.add_subparsers(dest="command", metavar="COMMAND")
 
     def add(name, run, help_text, model=False):
         p = commands.add_parser(name, help=help_text)
@@ -278,6 +434,25 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--tasks", required=True, help="JSON Lines file, or module:function called with a number")
         p.add_argument("--count", type=int, default=count)
         p.add_argument("--start", type=int, default=0)
+
+    def add_page(p):
+        p.add_argument("--port", type=int, default=8321)
+        p.add_argument("--no-open", dest="open", action="store_false", help="do not open the browser")
+
+    p = commands.add_parser("demo", help="try everything on a made-up agent: no model, key or setup needed")
+    p.set_defaults(run=cmd_demo)
+    p.add_argument("--db", help="keep the demo's runs in this file")
+    p.add_argument("--no-page", dest="page", action="store_false", help="only print what happens")
+    add_page(p)
+
+    p = commands.add_parser("init", help=f"write {setup.FILE} and a starter agent, so that flags are not needed again")
+    p.set_defaults(run=cmd_init)
+    p.add_argument("--harness", help="module:object describing your agent; without it a starter file is written")
+    p.add_argument("--tasks", help="JSON Lines file, or module:function called with a number")
+    p.add_argument("--url", help="OpenAI-compatible address")
+    p.add_argument("--model")
+    p.add_argument("--key-env", help="name of the environment variable that holds the API key, not the key itself")
+    p.add_argument("--yes", action="store_true", help="ask nothing")
 
     p = add("check", cmd_check, "see whether your agent can be replayed, and what a diagnosis will cost", model=True)
     add_tasks(p, 5)
@@ -335,24 +510,38 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("files", nargs="+")
 
     p = add("ui", cmd_ui, "open the local web page", model=True)
-    p.add_argument("--port", type=int, default=8321)
+    add_page(p)
     add_helper(p)
 
     p = add("report", cmd_report, "save the page with its data as one HTML file")
     p.add_argument("out")
     p.add_argument("--count", type=int, default=200)
+
+    for name, p in commands.choices.items():
+        if name in ("demo", "init"):
+            continue
+        for action in p._actions:
+            # How many tasks to run is asked of the commands that run tasks, not of a report or a diagnosis.
+            if action.dest in saved and (action.dest != "count" or name in ("record", "compare")):
+                action.default, action.required = saved[action.dest], False
     return top
 
 
 def main(argv=None) -> int:
-    args = parser().parse_args(argv)
+    args = parser(setup.load()).parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # an old Windows console cannot print every character
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if args.command is None:
+        print(GUIDE)
+        return 0
     try:
         return args.run(args)
+    except KeyboardInterrupt:
+        print("\nStopped. Everything finished so far is saved.", file=sys.stderr)
+        return 130
     except ModelError as err:
-        print(f"The model could not be reached: {err}", file=sys.stderr)
+        print(f"The model could not be reached: {err}\nIs the model service running, and is its address right (--url, or \"url\" in {setup.FILE})?", file=sys.stderr)
         return 2
     except (CheckError, FileNotFoundError, sqlite3.DatabaseError) as err:
         print(f"Stopped: {err}", file=sys.stderr)

@@ -34,6 +34,7 @@ CREATE INDEX IF NOT EXISTS diagnoses_by_verdict ON diagnoses(verdict);
 CREATE TABLE IF NOT EXISTS lessons(
   run_id TEXT, step INTEGER, created REAL, body TEXT, PRIMARY KEY(run_id, step));
 CREATE TABLE IF NOT EXISTS rules(n INTEGER PRIMARY KEY, body TEXT);
+CREATE TABLE IF NOT EXISTS comparisons(n INTEGER PRIMARY KEY, created REAL, body TEXT);
 """
 
 
@@ -47,12 +48,27 @@ def dump(value) -> str:
     return text
 
 
+def title(task) -> str:
+    """The one line a run is listed under."""
+    if isinstance(task, dict):
+        # The longest text in a task is nearly always the request itself.
+        task = max((v for v in task.values() if isinstance(v, str)), key=len, default=json.dumps(task, ensure_ascii=False))
+    return str(task)[:160]
+
+
+def _found(task: str, reason: str, run_id: str, search: str) -> bool:
+    """Whether every word of a search is in what the list shows of a run, or it is the run's id."""
+    shown = f"{title(json.loads(task))} {reason}".casefold()
+    return search == run_id or all(word in shown for word in search.casefold().split())
+
+
 class Store:
     def __init__(self, path: str | Path = "faultline.db"):
         self.path = str(path)
         self._lock = threading.RLock()
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        self._db.create_function("found", 4, _found, deterministic=True)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
@@ -121,7 +137,7 @@ class Store:
             return run
 
     def list(self, status: str | None = None, verdict: str | None = None,
-             limit: int = 50, offset: int = 0) -> list[dict]:
+             limit: int = 50, offset: int = 0, search: str | None = None) -> list[dict]:
         where, args = [], []
         if status:
             where.append("r.status=?")
@@ -131,6 +147,9 @@ class Store:
         elif verdict:
             where.append("d.verdict=?")
             args.append(verdict)
+        if search and search.strip():  # last, so that it only reads what the other conditions leave
+            where.append("found(r.task, r.reason, r.id, ?)")
+            args.append(search.strip())
         clause = "WHERE " + " AND ".join(where) if where else ""
         with self._lock:
             rows = self._db.execute(
@@ -145,7 +164,12 @@ class Store:
             status = dict(self._db.execute("SELECT status, COUNT(*) FROM runs GROUP BY status").fetchall())
             verdicts = dict(self._db.execute("SELECT verdict, COUNT(*) FROM diagnoses GROUP BY verdict").fetchall())
             lessons = self._db.execute("SELECT COUNT(*) FROM lessons").fetchone()[0]
-        return {"runs": sum(status.values()), "status": status, "verdicts": verdicts, "lessons": lessons}
+            unsaved = self._db.execute("SELECT COUNT(*) FROM diagnoses d WHERE verdict='confirmed' "
+                                       "AND NOT EXISTS(SELECT 1 FROM lessons l WHERE l.run_id=d.run_id)").fetchone()[0]
+            waiting = self._db.execute("SELECT COUNT(*) FROM runs r WHERE status='failed' "
+                                       "AND NOT EXISTS(SELECT 1 FROM diagnoses d WHERE d.run_id=r.id)").fetchone()[0]
+        return {"runs": sum(status.values()), "status": status, "verdicts": verdicts, "lessons": lessons,
+                "unsaved": unsaved, "waiting": waiting}
 
     def save_diagnosis(self, diagnosis: Diagnosis) -> None:
         with self._lock, self._db:
@@ -186,3 +210,13 @@ class Store:
         with self._lock:
             rows = self._db.execute("SELECT body FROM rules ORDER BY n").fetchall()
         return [json.loads(r["body"]) for r in rows]
+
+    def save_comparison(self, comparison: dict) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO comparisons(created, body) VALUES(?,?)", (time.time(), dump(comparison)))
+
+    def comparisons(self) -> list[dict]:
+        """Newest first."""
+        with self._lock:
+            rows = self._db.execute("SELECT created, body FROM comparisons ORDER BY n DESC LIMIT 100").fetchall()
+        return [{**json.loads(r["body"]), "created": r["created"]} for r in rows]

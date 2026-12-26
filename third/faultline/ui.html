@@ -31,7 +31,9 @@ nav button[aria-current=page]{color:var(--ink);box-shadow:inset 0 -2px var(--ink
 .split{display:grid;grid-template-columns:minmax(270px,350px) 1fr;min-height:calc(100vh - 71px)}
 .list{border-right:1px solid var(--line);max-height:calc(100vh - 71px);overflow:auto;position:sticky;top:0}
 .tools{padding:12px 16px;border-bottom:1px solid var(--line)}
-.tools select{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.tools{display:grid;gap:8px}
+select,input[type=search]{width:100%;min-height:40px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.row select{width:auto;max-width:100%}
 .item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:12px 16px 12px 13px;border-left:3px solid transparent}
 .item[aria-current=true]{background:var(--panel);border-left-color:var(--ink)}
 .item b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500}
@@ -53,12 +55,24 @@ code,.mono{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
 .bar{height:10px;background:var(--line);border-radius:2px;overflow:hidden}.bar i{display:block;height:100%;background:var(--soft)}
 .bar.mend i{background:var(--mend)}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.pager{display:flex;gap:8px;margin-bottom:14px}.pager .gap{flex:1}
 .back{display:none}
+a{color:inherit;text-underline-offset:3px}
+/* every step at a glance, for finding the way in a long run */
+.map{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 16px;padding:0;list-style:none}
+.map button{min-width:38px;padding:4px 6px;font-size:13px;font-variant-numeric:tabular-nums;border-bottom:4px solid var(--line)}
+.map .up button{border-bottom-color:var(--mend)}
+.map .broke button{background:var(--break-wash);border-color:var(--break);font-weight:600}
+.start{padding-left:22px}.start li{margin:0 0 14px}
+#job{display:none;align-items:center;gap:12px;padding:8px 22px;background:var(--mend-wash)}#job.on{display:flex}
+#job .gap{flex:1}
+pre{overflow:auto;background:var(--panel);border:1px solid var(--line);padding:10px 12px;margin:6px 0;font-size:13px}
 /* the run: one row per decision, with the chance of recovery running down the side */
 .run{list-style:none;margin:0;padding:0}
 .step{display:grid;grid-template-columns:116px 1fr;column-gap:18px}
 .gauge{position:relative;border-right:1px solid var(--line)}
 .gauge i{position:absolute;right:0;top:0;bottom:0;background:var(--mend);opacity:.28}
+.step{scroll-margin-top:16px}.step:focus{outline:2px solid var(--focus);outline-offset:-2px}
 .gauge span{position:absolute;top:12px;right:8px;font-variant-numeric:tabular-nums;font-size:13px}
 .step.lost .gauge i{background:var(--break)}
 .body{padding:12px 12px 16px;border-bottom:1px solid var(--line);min-width:0}
@@ -84,16 +98,12 @@ details summary{cursor:pointer;color:var(--soft);padding:4px 0}
 @media (max-width:760px){
   .split{grid-template-columns:1fr}.list{position:static;border:0;max-height:none}
   .split.open .list{display:none}.split:not(.open) main{display:none}
-  .back{display:inline-block;margin-bottom:14px}
+  .back{display:inline-block}
   #counts{margin:0;width:100%}
-  .step{grid-template-columns:58px 1fr;column-gap:10px}.groups{list-style:none;padding:0;margin:0}
-.groups summary{display:grid;grid-template-columns:1fr auto;gap:4px 12px;color:var(--ink);padding:10px 0}
-.groups .bar{grid-column:1/-1;height:6px}.groups .bar i{background:var(--break)}
-.links{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 12px}
-.rule{background:var(--panel);border-top:3px solid var(--mend);padding:14px 18px;margin:14px 0}
-.rule.off{border-color:var(--line);background:none}.rule.off b{font-weight:500}
-.end{padding-left:68px}
-  header{padding:12px 16px}
+  .step{grid-template-columns:58px 1fr;column-gap:10px}
+  .end{padding-left:68px}
+  header{padding:12px 16px}#job{padding:8px 16px}
+  nav{width:100%;justify-content:space-between}nav button{padding:8px 6px;min-height:44px}
 }
 @media (prefers-reduced-motion:no-preference){.bar i,.gauge i{transition:width .3s}}
 </style>
@@ -103,11 +113,13 @@ details summary{cursor:pointer;color:var(--soft);padding:4px 0}
   <h1>Faultline</h1>
   <nav aria-label="Sections">
     <button data-tab="runs" aria-current="page">Runs</button>
-    <button data-tab="rules">Patterns and rules</button>
-    <button data-tab="lessons">Tests and training</button>
+    <button data-tab="rules">Rules</button>
+    <button data-tab="tests">Tests</button>
+    <button data-tab="comparisons">Comparisons</button>
   </nav>
   <span id="counts"></span>
 </header>
+<div id="job" role="status"></div>
 <div id="view"></div>
 <script>
 const DATA = /*DATA*/null;
@@ -124,9 +136,18 @@ const el = (tag, props = {}, ...kids) => {
 const many = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
 const counts = s => `${many(s.runs, "run")}, ${s.status.failed || 0} failed, ${many(s.verdicts.confirmed || 0, "cause")} proven`;
 const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
-const state = {tab: "runs", filter: "failed", run: null, summary: null, more: true, rows: []};
-const FILTERS = [["failed", "Failed runs"], ["v:none", "Not looked at yet"], ["v:confirmed", "Cause proven"],
-  ["v:no_single_step", "No single cause"], ["v:beyond_agent", "Beyond the agent"], ["passed", "Passed runs"], ["", "All runs"]];
+const state = {filter: "failed", search: "", summary: null, more: true, rows: [], list: null, scroll: 0, at: ""};
+const FILTERS = [["failed", "Failed runs", s => s.status.failed], ["v:none", "Not looked into yet", s => s.waiting],
+  ["v:confirmed", "Cause proven", s => s.verdicts.confirmed], ["v:no_single_step", "No single cause", s => s.verdicts.no_single_step],
+  ["v:beyond_agent", "Agent never succeeds", s => s.verdicts.beyond_agent], ["passed", "Passed runs", s => s.status.passed], ["", "All runs", s => s.runs]];
+// What a person can do next after each outcome.
+const ADVICE = {
+  no_single_step: "Several small mistakes may add up. If you suspect a step, open it below and test a different decision there.",
+  beyond_agent: "Open a step below and test a decision of your own, or start Faultline with a stronger model as --helper. If neither works, teach the agent this kind of task.",
+  not_replayable: "Run `faultline check`. It says what changes between two repeats and how to fix that.",
+  unstable: "Run `faultline check`. Something outside the sandbox decides whether this run passes.",
+  out_of_budget: "Give it more room: `faultline diagnose` with a higher --max-replays.",
+};
 
 async function get(path) {
   if (DATA) {
@@ -134,9 +155,10 @@ async function get(path) {
     if (parts[1] === "summary") return {...DATA.summary, explain: DATA.explain, can_replay: false};
     if (parts[1] === "lessons") return DATA.lessons;
     if (parts[1] === "rules") return DATA.rules;
+    if (parts[1] === "comparisons") return DATA.comparisons;
     if (parts[2]) return DATA.details[parts[2]];
-    const v = q.get("verdict"), s = q.get("status"), at = +q.get("offset") || 0;
-    return DATA.runs.filter(r => (!s || r.status === s) &&
+    const v = q.get("verdict"), s = q.get("status"), at = +q.get("offset") || 0, words = (q.get("q") || "").toLowerCase().split(/\s+/).filter(Boolean);
+    return DATA.runs.filter(r => (!s || r.status === s) && words.every(w => (r.title + " " + r.reason).toLowerCase().includes(w) || r.id === w) &&
       (!v || (v === "none" ? !r.verdict && r.status === "failed" : r.verdict === v))).slice(at, at + 50);
   }
   const r = await fetch(path), body = await r.json();
@@ -146,88 +168,167 @@ async function post(path, body = {}) {
   const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const out = await r.json(); if (!r.ok) throw Error(out.error); return out;
 }
-async function job(path, body) {
-  let j = await post(path, body);
-  while (j.state === "waiting" || j.state === "running") {
-    await new Promise(r => setTimeout(r, 900)); j = await get("/api/jobs/" + j.id);
-  }
+const hasRun = id => !DATA || id in DATA.details;
+async function job(path, body) { return follow(await post(path, body)); }
+/** Show a running job at the top of every tab until it ends. */
+async function follow(j) {
+  const bar = $("#job"), text = el("span"), stop = el("button", {onclick: () => { stop.disabled = true; stop.textContent = "Stopping after this one"; post(`/api/jobs/${j.id}/stop`); }}, "Stop");
+  bar.replaceChildren(text, el("span", {class: "gap"})); bar.classList.add("on");
+  try {
+    while (j.state === "waiting" || j.state === "running") {
+      text.textContent = j.what + (j.total ? `: ${j.done + 1} of ${j.total}` : j.state === "waiting" ? ", waiting for its turn" : "…");
+      if (j.total > 1 && !stop.isConnected) bar.append(stop);
+      await new Promise(r => setTimeout(r, 700)); j = await get("/api/jobs/" + j.id);
+    }
+  } finally { bar.classList.remove("on"); }
   if (j.state === "failed") throw Error(j.error); return j.result;
 }
 const say = (text, bad) => el("div", {class: "note" + (bad ? " bad" : ""), role: "status"}, text);
+const go = hash => { if (location.hash === hash) route(); else location.hash = hash; };
 
-async function start() {
+/* Every view has an address, so Back works and a run or step can be linked to. */
+async function route() {
+  const [tab, id, step] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent), here = state.at = location.hash;
   state.summary = await get("/api/summary");
+  if (here !== state.at) return;
   $("#counts").textContent = counts(state.summary);
-  ({runs: showRuns, rules: showRules, lessons: showLessons})[state.tab]();
+  const on = ["rules", "tests", "comparisons"].includes(tab) ? tab : "runs";
+  document.querySelectorAll("nav button").forEach(b => b.dataset.tab === on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  if (on !== "runs") { scrollTo(0, 0); return ({rules: showRules, tests: showLessons, comparisons: showComparisons})[on](); }
+  if (!state.summary.runs) return welcome();
+  await showRuns(id, step);
 }
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
-  state.tab = b.dataset.tab;
-  document.querySelectorAll("nav button").forEach(o => o.toggleAttribute("aria-current", false));
-  b.setAttribute("aria-current", "page"); start();
-});
+const fail = err => $("#view").replaceChildren(el("main", {}, say(err.message, true), el("button", {onclick: () => route().catch(fail)}, "Try again")));
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => go("#/" + b.dataset.tab));
+addEventListener("hashchange", () => route().catch(fail));
+
+function welcome() {
+  const live = state.summary.can_replay, step = (title, text, code) => el("li", {}, el("b", {}, title), el("p", {}, text), code && el("pre", {}, code));
+  $("#view").replaceChildren(el("main", {}, el("h2", {}, "No runs recorded yet"),
+    el("p", {}, "Faultline replays failed runs of an AI agent, proves which step broke them, and turns that into rules, tests and training examples."),
+    el("ol", {class: "start"},
+      step("See it work first", "A made-up agent, with no model or key needed.", "faultline demo"),
+      !live && step("Set up your own agent", "Writes a small starter agent and a settings file, so you type things once.", "faultline init\nfaultline check"),
+      step("Record some runs", "Runs the agent on your tasks and saves each run. They appear here.", "faultline record"),
+      step("Find what broke", "From this page, or for all failures at once:", "faultline diagnose --save")),
+    el("button", {class: "main", onclick: () => route().catch(fail)}, "Look again")));
+}
 
 async function load(reset) {
   if (reset) state.rows = [];
   const f = state.filter, q = new URLSearchParams({offset: state.rows.length});
   if (f.startsWith("v:")) q.set("verdict", f.slice(2)); else if (f) q.set("status", f);
+  if (state.search.trim()) q.set("q", state.search.trim());
   const page = await get("/api/runs?" + q); state.rows.push(...page); state.more = page.length === 50;
 }
-async function showRuns() {
-  await load(true);
-  const list = el("div", {class: "list"}), main = el("main");
-  const split = el("div", {class: "split" + (state.run ? " open" : "")}, list, main);
-  $("#view").replaceChildren(split); drawList(list);
-  const wide = matchMedia("(min-width:761px)").matches;
-  if (state.run || (wide && state.rows[0])) openRun(state.run || state.rows[0].id, !state.run);
-  else if (!state.rows.length) main.append(el("h2", {}, "No runs here"), el("p", {class: "muted"}, "Record some with ", el("code", {}, "faultline record"), ", or choose another filter."));
+async function showRuns(id, step) {
+  if (!$(".split")) {
+    await load(true); $("#view").replaceChildren(el("div", {class: "split"}, el("div", {class: "list"}), el("main")));
+    drawTools(); drawList();
+  }
+  const split = $(".split"), wide = matchMedia("(min-width:761px)").matches, was = split.classList.contains("open");
+  if (id && !was) state.scroll = scrollY;
+  split.classList.toggle("open", !!id);
+  if (id) return openRun(id, step);
+  if (was && !wide) scrollTo(0, state.scroll); // back in the list where the person left it
+  if (wide && state.rows[0]) return openRun(state.rows[0].id);
+  mark(null);
+  $("main").replaceChildren(...(state.rows.length ? [] : [el("h2", {}, "No runs match"), el("p", {class: "muted"}, "Choose another list, or clear the search.")]));
 }
-function drawList(list) {
-  const pick = el("select", {"aria-label": "Which runs to show", onchange: async e => {
-    state.filter = e.target.value; state.run = null; showRuns();
-  }}, FILTERS.map(([v, t]) => el("option", {value: v, selected: v === state.filter}, t)));
-  list.replaceChildren(el("div", {class: "tools"}, pick), ...state.rows.map(r =>
-    el("button", {class: "item", "data-id": r.id, "aria-current": String(r.id === state.run), onclick: () => openRun(r.id)},
-      el("b", {}, r.title), el("small", {}, status(r)))));
-  if (state.more) list.append(el("button", {class: "item", onclick: async () => {await load(); drawList(list);}}, "Show more"));
+function drawTools() {
+  let timer, turn = 0;
+  const again = async () => {
+    const mine = ++turn, keep = state.rows; await load(true);
+    if (mine !== turn) return;
+    drawList(); if (location.hash.length > 7) go("#/runs"); else showRuns();
+  };
+  const pick = el("select", {"aria-label": "Which runs to show", onchange: e => { state.filter = e.target.value; again().catch(fail); }});
+  const find = el("input", {type: "search", placeholder: "Search requests and reasons", "aria-label": "Search runs", value: state.search,
+    oninput: e => { state.search = e.target.value; clearTimeout(timer); timer = setTimeout(() => again().catch(fail), 250); }});
+  const msg = el("div");
+  $(".list").replaceChildren(el("div", {class: "tools"}, find, pick,
+    state.summary.can_replay && el("button", {class: "all", onclick: e => act(e.target, msg, "", () => job("/api/diagnose", {count: 20}), out => {
+      msg.replaceChildren(say(`Looked into ${many(out.looked, "failure")}. ${many(out.proven, "cause")} proven and saved as ${out.proven === 1 ? "a test" : "tests"}.`));
+    })}), msg), el("div", {class: "items"}));
+  drawFilters();
 }
+function drawFilters() {
+  $(".tools select")?.replaceChildren(...FILTERS.map(([v, t, n]) => el("option", {value: v, selected: v === state.filter}, `${t} (${n(state.summary) || 0})`)));
+  const button = $(".tools .all"), n = Math.min(20, state.summary.waiting);
+  if (button) { button.hidden = !n; button.textContent = `Find the cause of ${state.summary.waiting > n ? "the next " + n : n === 1 ? "1 failure" : "all " + n} ${n === 1 ? "" : "failures"}`; }
+}
+function drawList() {
+  const now = $(".item[aria-current=true]")?.dataset.id;
+  $(".items").replaceChildren(...state.rows.map(r =>
+    el("button", {class: "item", "data-id": r.id, onclick: () => go("#/runs/" + r.id)}, el("b", {}, r.title), el("small", {}, status(r)))));
+  if (!state.rows.length) $(".items").append(el("p", {class: "muted", style: "padding:14px 16px"}, "No runs match."));
+  if (state.more) $(".items").append(el("button", {class: "item", onclick: async () => { await load(); drawList(); }}, "Show more"));
+  mark(now);
+}
+function mark(id) { document.querySelectorAll(".item").forEach(i => i.setAttribute("aria-current", String(i.dataset.id === id))); }
 function status(r) {
   if (r.status === "passed") return el("span", {class: "good"}, `Passed in ${many(r.steps, "step")}`);
   if (r.verdict === "confirmed") return el("span", {class: "bad"}, `Broke at step ${r.broken_step + 1} of ${r.steps}`);
-  return {no_single_step: "Failed, no single cause", beyond_agent: "Failed, beyond the agent", not_replayable: "Failed, cannot be replayed",
-    unstable: "Failed, unstable check", out_of_budget: "Failed, search ran out"}[r.verdict] || "Failed, not looked at yet";
+  return {no_single_step: "Failed, no single cause", beyond_agent: "Failed, agent never succeeds", not_replayable: "Failed, cannot be repeated",
+    unstable: "Failed, unstable check", out_of_budget: "Failed, search ran out"}[r.verdict] || "Failed, not looked into yet";
 }
-async function openRun(id, quiet) {
-  state.run = quiet ? null : id;
-  document.querySelectorAll(".item").forEach(i => i.setAttribute("aria-current", String(i.dataset.id === id)));
-  if (!quiet) $(".split").classList.add("open");
-  const r = await get("/api/runs/" + id), main = $("main"), d = r.diagnosis, live = state.summary.can_replay;
+async function openRun(id, step) {
+  mark(id);
+  const here = state.at, main = $("main");
+  if (!hasRun(id)) return main.replaceChildren(el("h2", {}, "This run is not in this file"), el("p", {class: "muted"}, "The report holds only the newest runs. Save it with a higher --count to include more."),
+    el("button", {onclick: () => go("#/runs")}, "All runs"));
+  const r = await get("/api/runs/" + id), d = r.diagnosis, live = state.summary.can_replay;
+  if (here !== state.at || !main.isConnected) return;
   const task = r.steps[0]?.added.filter(m => m.role === "user").at(-1)?.content || "Run " + r.id;
   const good = d?.proofs.findIndex(p => p.confirmed) ?? -1, proof = d?.proofs[good];
+  const n = state.rows.findIndex(x => x.id === id), turn = (label, to) => el("button", {disabled: !to, onclick: () => go("#/runs/" + to.id)}, label);
+  const again = () => location.hash.includes(id) || here === location.hash ? openRun(id) : null;
   main.replaceChildren(
-    el("button", {class: "back", onclick: () => {state.run = null; $(".split").classList.remove("open"); scrollTo(0, 0);}}, "All runs"),
+    el("div", {class: "pager"}, el("button", {class: "back", onclick: () => go("#/runs")}, "All runs"), el("span", {class: "gap"}),
+      n >= 0 && turn("Previous", state.rows[n - 1]), n >= 0 && turn("Next", state.rows[n + 1])),
     el("h2", {}, task),
-    el("p", {class: "muted"}, r.status === "passed" ? "Passed: " : "Failed: ", r.reason));
-  if (!quiet) scrollTo(0, 0);
+    el("p", {class: "muted"}, r.status === "passed" ? "Passed" : "Failed", r.reason && r.reason !== "ok" ? ": " + r.reason : "",
+      `. ${many(r.steps.length, "step")}, ${new Date(r.created * 1000).toLocaleString()}`));
+  if (step === undefined && location.hash.length > 7) scrollTo(0, 0);
   if (r.status !== "passed") {
     const box = el("section", {class: "finding " + (d?.verdict || ""), "aria-label": "Finding"}), msg = el("div");
     if (!d) box.append(el("p", {}, live ? "Replay this run from each step to find the decision that broke it." :
-      "Nobody has looked for the cause yet. Start the page with --harness and --model to replay runs."));
+      DATA ? "Nobody has looked into this run yet." : "Nobody has looked into this run yet. To replay runs from here, set up an agent with `faultline init` and start the page again."));
     else {
       box.append(el("b", {}, state.summary.explain[d.verdict]));
       if (proof) box.append(...evidence(r, proof));
-      else box.append(el("p", {class: "muted"}, d.detail || `${d.replays} replays were tried.`));
+      else box.append(el("p", {class: "muted"}, d.detail || `${d.replays} replays were tried.`), live && ADVICE[d.verdict] && el("p", {}, ADVICE[d.verdict]) || "");
     }
     const row = el("div", {class: "row"});
     if (live) row.append(el("button", {class: d ? "" : "main", onclick: e => act(e.target, msg, "Replaying…",
-      () => job(`/api/runs/${id}/diagnose`), () => openRun(id))}, d ? "Look again" : "Find the failing step"));
+      () => job(`/api/runs/${id}/diagnose`), again)}, d ? "Look again" : "Find the failing step"));
+    if (proof) row.append(el("button", {onclick: () => showStep(proof.step)}, `Go to step ${proof.step + 1}`));
     if (proof && !DATA) row.append(r.saved.includes(proof.step)
-      ? el("button", {onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/forget`, {step: proof.step}), () => openRun(id))}, "Remove from tests and training")
-      : el("button", {class: "main", onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/save`, {proof: good}), () => openRun(id))}, "Save as test and training example"));
+      ? el("button", {onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/forget`, {step: proof.step}), again)}, "Remove from tests")
+      : el("button", {class: "main", onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/save`, {proof: good}), again)}, "Save as test and training example"));
     box.append(row, msg); main.append(box);
   }
   main.append(el("h3", {}, "What the agent did"));
   if (d?.curve.length) main.append(el("p", {class: "muted"}, "The bar shows how often the agent succeeds when it restarts from just before that step."));
+  if (r.steps.length > 6) main.append(map(r, d), d?.curve.length ? el("p", {class: "muted"}, "Green line: a restart from here can still succeed." + (d.verdict === "confirmed" ? " Orange: where it broke." : "")) : "");
   main.append(timeline(r, d, live));
+  if (step !== undefined) showStep(+step - 1);
+}
+function showStep(i) {
+  const row = document.querySelectorAll(".step")[i];
+  if (row) { row.scrollIntoView({block: "start"}); row.focus({preventScroll: true}); }
+}
+function map(r, d) {
+  const at = Object.fromEntries((d?.curve || []).map(c => [c.step, c]));
+  return el("ol", {class: "map", "aria-label": "All steps"}, r.steps.map((s, i) => el("li", {class: d?.verdict === "confirmed" && i === d.step ? "broke" : at[i]?.passes ? "up" : ""},
+    el("button", {title: s.does.slice(0, 120), "aria-label": `Go to step ${i + 1}`, onclick: () => showStep(i)}, String(i + 1)))));
+}
+/** Long texts start folded, so that the next step stays in sight. */
+function long(text, cls) {
+  if (text.length < 700) return el("div", {class: cls}, text);
+  const box = el("div", {class: cls}, text.slice(0, 500) + "… ");
+  box.append(el("button", {onclick: () => box.replaceChildren(text)}, `Show all ${text.length.toLocaleString()} characters`));
+  return box;
 }
 function evidence(r, p) {
   const arm = (label, a, n, cls) => el("div", {class: "arm"}, el("span", {}, label), el("span", {class: "count"}, `${a} of ${n} succeed`), el("div", {class: "bar " + cls}, el("i", {style: `width:${100 * a / n}%`})));
@@ -245,60 +346,71 @@ function timeline(r, d, live) {
     if (c) gauge.append(el("i", {style: `width:${100 * c.passes / c.runs}%`}), el("span", {title: `${c.passes} of ${c.runs} restarts succeeded`}, pct(c.passes, c.runs)));
     const body = el("div", {class: "body"},
       el("div", {class: "n"}, `Step ${i + 1}` + (i === broke ? ", where it broke" : "")),
-      s.added.filter(m => m.role !== "system" && i > 0).map(m => el("p", {class: "told"}, m.content)),
+      s.added.filter(m => m.role !== "system" && i > 0).map(m => long(m.content, "told")),
       el("div", {class: "does"}, s.does),
-      s.results.map(x => el("div", {class: "got" + (x.error ? " error" : "")}, x.result)));
+      s.results.map(x => long(x.result, "got" + (x.error ? " error" : ""))));
     if (live && d && r.status !== "passed") body.append(editor(r, i, s));
-    return el("li", {class: "step" + (i === broke ? " broke" : "") + (broke !== null && i > broke ? " lost" : "")}, gauge, body);
+    return el("li", {tabindex: -1, class: "step" + (i === broke ? " broke" : "") + (broke !== null && i > broke ? " lost" : "")}, gauge, body);
   });
   const rules = r.steps[0]?.added.find(m => m.role === "system");
   return el("div", {}, rules && el("details", {}, el("summary", {}, "Instructions the agent was given"), el("p", {class: "told"}, rules.content)),
     el("ol", {class: "run"}, rows), el("p", {class: "end muted"}, r.status === "passed" ? "The run passed." : "The run failed: " + r.reason));
 }
 function editor(r, i, s) {
-  const call = s.calls[0]?.function, msg = el("div");
-  const tool = el("input", {value: call?.name || "", "aria-label": "Tool"}), args = el("textarea", {rows: 2, "aria-label": "Arguments as JSON"});
-  args.value = call?.arguments || "{}";
+  const call = s.calls[0]?.function, msg = el("div"), SAY = "";
+  const names = [...new Set([...(r.tools || []), ...(call ? [call.name] : [])])];
+  const tool = el("select", {onchange: () => { swap(); }}, names.map(n => el("option", {value: n, selected: n === call?.name}, n)), el("option", {value: SAY, selected: !call}, "No tool, answer in words"));
+  const args = el("textarea", {rows: 2}), text = el("textarea", {rows: 2}), argsRow = el("label", {}, "Details, as JSON", args), textRow = el("label", {}, "Answer", text);
+  const swap = () => { argsRow.hidden = tool.value === SAY; textRow.hidden = tool.value !== SAY; };
+  args.value = call?.arguments || "{}"; text.value = s.says || ""; swap();
   return el("details", {}, el("summary", {}, "Try a different decision here"),
-    el("div", {class: "edit"}, el("label", {}, "Tool", tool), el("label", {}, "Arguments", args),
+    el("div", {class: "edit"}, el("label", {}, "What the agent does", tool), argsRow, textRow,
       el("div", {}, el("button", {onclick: e => {
-        let a; try { a = JSON.parse(args.value); } catch { return msg.replaceChildren(say("The arguments are not valid JSON.", true)); }
-        act(e.target, msg, "Replaying with and without your change…", () => job(`/api/runs/${r.id}/try`, {step: i, tool: tool.value, arguments: a}), out => {
-          if (out.confirmed) return openRun(r.id);
+        const body = {step: i};
+        if (tool.value === SAY) body.text = text.value;
+        else { body.tool = tool.value; try { body.arguments = JSON.parse(args.value); } catch { return msg.replaceChildren(say('The details are not valid JSON. They should look like {"name": "value"}.', true)); } }
+        const here = location.hash;
+        act(e.target, msg, "Replaying with and without your change…", () => job(`/api/runs/${r.id}/try`, body), out => {
+          if (out.confirmed) return here === location.hash && openRun(r.id);
           msg.replaceChildren(say(`Not proven: ${out.fixed[0]} of ${out.fixed[1]} succeed with your change, ${out.kept[0]} of ${out.kept[1]} without it.`, true));
         });
       }}, "Test this decision")), msg));
 }
 async function act(button, msg, waiting, work, then) {
   button.disabled = true; if (waiting) msg.replaceChildren(say(waiting));
-  try { const out = await work(); msg.replaceChildren(); await then(out); refreshRow(); }
+  try { const out = await work(); msg.replaceChildren(); await then(out); await refresh(); }
   catch (err) { msg.replaceChildren(say(err.message, true)); }
   button.disabled = false;
 }
-async function refreshRow() {
+async function refresh() {
   state.summary = await get("/api/summary");
   $("#counts").textContent = counts(state.summary);
-  if ($(".list")) { const n = state.rows.length; state.rows = []; while (state.rows.length < n) { const was = state.rows.length; await load(); if (state.rows.length === was) break; } drawList($(".list")); }
+  if (!$(".items")) return;
+  const n = state.rows.length; state.rows = [];
+  do { const was = state.rows.length; await load(); if (state.rows.length === was) break; } while (state.rows.length < n);
+  drawFilters(); drawList();
 }
 async function showRules() {
-  const {patterns, rules} = await get("/api/rules"), main = el("main"), msg = el("div");
+  const here = state.at, {patterns, rules} = await get("/api/rules"), main = el("main"), msg = el("div"), s = state.summary;
+  if (here !== state.at) return;
   $("#view").replaceChildren(main);
   main.append(el("h2", {}, "What keeps going wrong"));
-  if (!patterns.length) return main.append(el("p", {class: "muted"}, "Prove and save a few failures first. They are grouped here by what went wrong."));
-  const top = patterns[0].count, line = p => el("li", {}, el("details", {},
-    el("summary", {}, el("span", {}, p.title), el("span", {class: "count"}, String(p.count)), el("div", {class: "bar"}, el("i", {style: `width:${100 * p.count / top}%`}))),
-    el("div", {class: "links"}, p.runs.map((r, i) => el("button", {onclick: () => {
-      state.tab = "runs"; state.filter = "v:confirmed"; state.run = r.run_id;
-      document.querySelectorAll("nav button").forEach(b => b.dataset.tab === "runs" ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-      showRuns();
-    }}, `Run ${i + 1}, step ${r.step + 1}`)))));
-  main.append(el("p", {class: "muted"}, "Proven failures of the same kind. Open one to see its runs."), el("ul", {class: "groups"}, patterns.slice(0, 8).map(line)));
-  if (patterns.length > 8) main.append(el("details", {}, el("summary", {}, `${patterns.length - 8} rarer kinds`), el("ul", {class: "groups"}, patterns.slice(8).map(line))));
+  if (!patterns.length) main.append(el("p", {class: "muted"}, "Proven causes are grouped here by what went wrong. None are saved yet."),
+    el("div", {class: "row"}, el("button", {class: "main", onclick: () => go("#/runs")}, "Go to the failed runs"), s.unsaved > 0 && !DATA && saveAll(msg, showRules)), msg);
+  else {
+    const top = patterns[0].count, line = p => el("li", {}, el("details", {},
+      el("summary", {}, el("span", {}, p.title), el("span", {class: "count"}, String(p.count)), el("div", {class: "bar"}, el("i", {style: `width:${100 * p.count / top}%`}))),
+      el("div", {class: "links"}, p.runs.filter(r => hasRun(r.run_id)).map((r, i) => el("button", {onclick: () => go(`#/runs/${r.run_id}/${r.step + 1}`)}, `Run ${i + 1}, step ${r.step + 1}`)))));
+    main.append(el("p", {class: "muted"}, "Proven causes of the same kind. Open one to see its runs."), el("ul", {class: "groups"}, patterns.slice(0, 8).map(line)));
+    if (patterns.length > 8) main.append(el("details", {}, el("summary", {}, `${patterns.length - 8} rarer kinds`), el("ul", {class: "groups"}, patterns.slice(8).map(line))));
+  }
+  if (!patterns.length && !rules.length && !s.can_replay) return;
   main.append(el("h3", {}, "Rules that stop it"),
-    el("p", {class: "muted"}, "Each rule was suggested by proven failures, then replayed on real runs with it on and off. It is kept only if it saves failed runs that a plain retry does not, without spoiling runs that passed. A blocked decision is asked for again."));
-  if (state.summary.can_replay) main.append(el("div", {class: "row"}, el("button", {class: rules.length ? "" : "main", onclick: e =>
-    act(e.target, msg, "Replaying runs with and without each rule…", () => job("/api/rules/learn"), () => showRules())}, rules.length ? "Learn again" : "Learn rules")), msg);
+    el("p", {class: "muted"}, "A rule checks each decision before it happens and has the agent decide again if it breaks the rule. Each one here was tried on recorded runs, with it on and off. It is kept only if it saves clearly more failed runs than a plain retry does, and at least four of them for every good run it spoils."));
+  if (s.can_replay) main.append(el("div", {class: "row"}, el("button", {class: rules.length ? "" : "main", onclick: e =>
+    act(e.target, msg, "Replaying runs with and without each rule…", () => job("/api/rules/learn"), n => here === location.hash && (n ? showRules() : msg.replaceChildren(say("The recorded runs do not suggest any rule yet. More proven causes and more passed runs help."))))}, rules.length ? "Learn again" : "Learn rules")), msg);
   else if (!rules.length) main.append(el("p", {}, "No rules have been learned yet."));
+  if (rules.some(r => r.accepted) && !DATA) main.append(el("p", {class: "muted", style: "margin-top:14px"}, "To use the kept rules in your agent, save them with ", el("code", {}, "faultline rules --out rules.json"), " and wrap your model in ", el("code", {}, "Guarded"), ". The README shows how."));
   const row = (label, on, off, n, plain) => n > 0 && [el("dt", {}, label), el("dd", {}, `${on} of ${n} with the rule, ${off} of ${n} ${plain}`)];
   main.append(...rules.sort((a, b) => b.accepted - a.accepted).map(p => el("article", {class: "rule" + (p.accepted ? "" : " off")},
     el("b", {}, p.rule.text), el("dl", {class: "swap"},
@@ -306,28 +418,57 @@ async function showRules() {
       row("Replays of good runs that stayed good", p.kept_on, p.kept_off, p.passing, "without it")),
     el("p", {class: "muted"}, (p.accepted ? "Kept. " : "Rejected. ") + p.reason))));
 }
+const saveAll = (msg, then) => { const here = location.hash; return el("button", {onclick: e => act(e.target, msg, "", () => post("/api/lessons/save-all"), () => here === location.hash && then())}, `Save all ${state.summary.unsaved} proven causes as tests`); };
+const FORMATS = [["repaired", "Whole runs, repaired (recommended)"], ["dpo", "Better and worse decision side by side (DPO)"], ["sft", "Better decision only (SFT)"], ["openai-dpo", "Side by side, for OpenAI fine-tuning"]];
 async function showLessons() {
-  const rows = await get("/api/lessons"), main = el("main"), msg = el("div"), marks = {};
+  const here = state.at, rows = await get("/api/lessons"), main = el("main"), msg = el("div"), marks = {}, s = state.summary;
+  if (here !== state.at) return;
   $("#view").replaceChildren(main);
-  main.append(el("h2", {}, rows.length ? many(rows.length, "proven failure") + " to learn from" : "Nothing saved yet"),
-    el("p", {class: "muted"}, "Only causes that replay confirmed can be saved here. Each one is a test that puts the agent back in front of the decision it got wrong, and a training example: the whole run repaired, or the better decision beside the bad one."));
-  if (!rows.length) return;
-  const save = fmt => el("button", {onclick: () => {
-    if (!DATA) return location.assign("/api/export?format=" + fmt);
-    const a = el("a", {href: URL.createObjectURL(new Blob([DATA.exports[fmt]])), download: `faultline-${fmt}.jsonl`}); a.click();
-  }}, {repaired: "Download repaired runs", dpo: "Download pairs (DPO)", sft: "Download examples (SFT)", "openai-dpo": "Download for OpenAI"}[fmt]);
-  main.append(el("div", {class: "row"}, state.summary.can_replay && el("button", {class: "main", onclick: e =>
-    act(e.target, msg, "Running every test 10 times…", () => job("/api/lessons/test"), out => {
-      out.forEach(o => marks[o.run_id + o.step].textContent = `Now ${o.passes} of ${o.samples} succeed. The old mistake came back ${many(o.repeated_mistake, "time")}.`);
-      const ok = out.filter(o => o.passes / o.samples >= .8).length;
-      msg.replaceChildren(say(`${ok} of ${out.length} tests pass.`, ok < out.length));
-    })}, "Run all tests"), save("repaired"), save("dpo"), save("sft"), save("openai-dpo")), msg,
-    ...rows.map(l => el("article", {class: "lesson"},
+  main.append(el("h2", {}, rows.length ? many(rows.length, "test") + " from proven failures" : "No tests saved yet"),
+    el("p", {class: "muted"}, "Each one puts the agent back in front of a decision it got wrong and counts how often it now succeeds. The same failures can be downloaded as training examples."));
+  if (!rows.length) return main.append(el("p", {}, "Open a run whose cause is proven and choose “Save as test and training example”."),
+    el("div", {class: "row"}, el("button", {class: "main", onclick: () => { state.filter = s.verdicts.confirmed ? "v:confirmed" : "failed"; go("#/runs"); }}, "Go to the runs"), s.unsaved > 0 && !DATA && saveAll(msg, showLessons)), msg);
+  const format = el("select", {"aria-label": "Kind of training file"}, FORMATS.map(([v, t]) => el("option", {value: v}, t)));
+  main.append(el("div", {class: "row"}, s.can_replay && el("button", {class: "main", onclick: e =>
+      act(e.target, msg, "Running every test 10 times…", () => job("/api/lessons/test"), out => {
+        out.forEach(o => marks[o.run_id + o.step]?.replaceChildren(`Now ${o.passes} of ${o.samples} succeed. The old mistake came back ${many(o.repeated_mistake, "time")}.`));
+        const ok = out.filter(o => o.passes / o.samples >= .8).length;
+        msg.replaceChildren(say(`${ok} of ${many(out.length, "test")} pass. A test passes when at least 8 of 10 attempts succeed.`, ok < out.length));
+      })}, "Run all tests"), s.unsaved > 0 && !DATA && saveAll(msg, showLessons)), msg,
+    el("h3", {}, "Training file"),
+    el("div", {class: "row"}, format, el("button", {onclick: () => {
+      if (!DATA) return location.assign("/api/export?format=" + format.value);
+      el("a", {href: URL.createObjectURL(new Blob([DATA.exports[format.value]])), download: `faultline-${format.value}.jsonl`}).click();
+    }}, "Download")));
+  const box = el("div"), line = l => el("article", {class: "lesson"},
       el("dl", {class: "swap"}, el("dt", {}, `Step ${l.step + 1} was`), el("dd", {class: "mono"}, l.bad), el("dt", {}, "What works"), el("dd", {class: "mono"}, l.good)),
       el("p", {class: "muted"}, `${l.evidence.fixed[0]} of ${l.evidence.fixed[1]} succeed with the change, ${l.evidence.kept[0]} of ${l.evidence.kept[1]} without it. The run failed because ${l.reason}.`),
-      marks[l.run_id + l.step] = el("p", {}))));
+      marks[l.run_id + l.step] ??= el("p", {}), hasRun(l.run_id) && el("button", {onclick: () => go(`#/runs/${l.run_id}/${l.step + 1}`)}, "Open the run"));
+  let shown = 0;
+  const more = el("button", {onclick: () => add()}), add = () => { box.append(...rows.slice(shown, shown += 25).map(line)); more.hidden = shown >= rows.length; more.textContent = `Show more (${rows.length - shown} left)`; };
+  rows.forEach(l => marks[l.run_id + l.step] = el("p", {}));
+  main.append(el("h3", {}, "The tests"), box, more); add();
 }
-start().catch(err => $("#view").replaceChildren(el("main", {}, say(err.message, true))));
+async function showComparisons() {
+  const here = state.at, rows = await get("/api/comparisons"), main = el("main");
+  if (here !== state.at) return;
+  $("#view").replaceChildren(main);
+  main.append(el("h2", {}, rows.length ? "Did the change help?" : "No comparisons yet"),
+    el("p", {class: "muted"}, "Two versions of the agent on the same tasks, so luck with the tasks cannot decide. Useful for a new prompt, a new model or learned rules."));
+  if (!rows.length) return main.append(el("pre", {}, "faultline compare --to-rules rules.json\nfaultline compare --to-model another-model\nfaultline compare --to-harness my_new_agent:harness"));
+  const arm = (label, v, cls) => el("div", {class: "arm"}, el("span", {}, label), el("span", {class: "count"}, `${v.passed} of ${v.total} pass`), el("div", {class: "bar " + cls}, el("i", {style: `width:${100 * v.passed / v.total}%`})));
+  const links = (label, ids) => ids.length > 0 && el("details", {}, el("summary", {}, label), el("div", {class: "links"}, ids.map((r, i) => hasRun(r.id) ? el("button", {title: r.reason, onclick: () => go("#/runs/" + r.id)}, r.reason || `Run ${i + 1}`) : el("span", {class: "muted"}, r.reason || `Run ${i + 1}`))));
+  main.append(...rows.map(c => el("section", {class: "finding"}, el("b", {}, c.verdict),
+    el("p", {class: "muted"}, `What is new: ${c.change || "not noted"}. ${new Date(c.created * 1000).toLocaleString()}`),
+    el("div", {class: "arms"}, arm("Before", c.before, ""), arm("After", c.after, "mend")),
+    el("p", {}, `${many(c.better.length, "task")} newly pass${c.better.length === 1 ? "es" : ""}, ${c.worse.length} newly fail${c.worse.length === 1 ? "s" : ""}. `,
+      el("span", {class: "muted"}, `A difference this big happens by luck ${c.p_value < .001 ? "less than once in 1,000 tries" : `in about ${(100 * c.p_value).toPrecision(2)}% of tries`}.`)),
+    links("Tasks that newly fail", c.worse), links("Tasks that newly pass", c.better.map(id => ({id}))))));
+}
+route().then(() => {
+  const j = state.summary.job; // the page was reloaded while something was running
+  if (j) follow(j).then(refresh, () => {});
+}, fail);
 </script>
 </body>
 </html>

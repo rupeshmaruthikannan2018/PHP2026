@@ -294,24 +294,36 @@ TAMIL = {"desk lamp": "\u0bae\u0bc7\u0b9a\u0bc8 \u0bb5\u0bbf\u0bb3\u0b95\u0bcd\u
          "days ago": "\u0ba8\u0bbe\u0b9f\u0bcd\u0b95\u0bb3\u0bcd \u0bae\u0bc1\u0ba9\u0bcd\u0baa\u0bc1", "total": "\u0bae\u0bca\u0ba4\u0bcd\u0ba4\u0bae\u0bcd", "delivered": "\u0bb5\u0ba8\u0bcd\u0ba4\u0ba4\u0bc1", "status": "\u0ba8\u0bbf\u0bb2\u0bc8"}
 
 
-def in_other_clothes(messages, tamil, numeric):
-    """The same conversation with plain numbers as order codes, or with its key words in Tamil."""
+# Whole tickets in languages that put no spaces between words. The two word lists say the same.
+ENGLISH = ("desk lamp|phone stand|running shoes|water bottle|coffee grinder|rain jacket|yoga mat|headphones|backpack|keyboard|"
+           "I want a refund for the|I have opened it|it is unopened|days ago|total|delivered|status|address|Order").split("|")
+CHINESE = ("\u53f0\u706f|\u624b\u673a\u652f\u67b6|\u8dd1\u6b65\u978b|\u6c34\u74f6|\u5496\u5561\u78e8\u8c46\u673a|\u96e8\u8863|\u745c\u4f3d\u57ab|\u8033\u673a|\u80cc\u5305|\u952e\u76d8|"
+           "\u6211\u60f3\u9000\u6b3e|\u6211\u5df2\u7ecf\u62c6\u5c01|\u5168\u65b0\u672a\u52a8|\u5929\u524d|\u603b\u8ba1|\u9001\u8fbe|\u72b6\u6001|\u5730\u5740|\u8ba2\u5355").split("|")
+THAI = ("\u0e42\u0e04\u0e21\u0e44\u0e1f|\u0e17\u0e35\u0e48\u0e27\u0e32\u0e07\u0e21\u0e37\u0e2d\u0e16\u0e37\u0e2d|\u0e23\u0e2d\u0e07\u0e40\u0e17\u0e49\u0e32|\u0e02\u0e27\u0e14\u0e19\u0e49\u0e33|\u0e40\u0e04\u0e23\u0e37\u0e48\u0e2d\u0e07\u0e1a\u0e14\u0e01\u0e32\u0e41\u0e1f|\u0e40\u0e2a\u0e37\u0e49\u0e2d\u0e01\u0e31\u0e19\u0e1d\u0e19|\u0e40\u0e2a\u0e37\u0e48\u0e2d\u0e42\u0e22\u0e04\u0e30|\u0e2b\u0e39\u0e1f\u0e31\u0e07|\u0e40\u0e1b\u0e49|\u0e04\u0e35\u0e22\u0e4c\u0e1a\u0e2d\u0e23\u0e4c\u0e14|"
+        "\u0e02\u0e2d\u0e04\u0e37\u0e19\u0e40\u0e07\u0e34\u0e19\u0e04\u0e48\u0e32|\u0e40\u0e1b\u0e34\u0e14\u0e43\u0e0a\u0e49\u0e41\u0e25\u0e49\u0e27|\u0e22\u0e31\u0e07\u0e44\u0e21\u0e48\u0e41\u0e01\u0e30|\u0e27\u0e31\u0e19\u0e01\u0e48\u0e2d\u0e19|\u0e23\u0e27\u0e21|\u0e2a\u0e48\u0e07\u0e41\u0e25\u0e49\u0e27|\u0e2a\u0e16\u0e32\u0e19\u0e30|\u0e17\u0e35\u0e48\u0e2d\u0e22\u0e39\u0e48|\u0e04\u0e33\u0e2a\u0e31\u0e48\u0e07\u0e0b\u0e37\u0e49\u0e2d").split("|")
+SPACED, JOINED = {"tamil": TAMIL}, {"chinese": dict(zip(ENGLISH, CHINESE)), "thai": dict(zip(ENGLISH, THAI))}
+
+
+def in_other_clothes(messages, language, numeric):
+    """The same conversation with plain numbers as order codes, or with its key words in another language."""
     text = json.dumps(messages, ensure_ascii=False)
     if numeric:
         text = re.sub(r"A(\d{4})\b", r"\1", text)
         text = re.sub(r'\\"order_id\\": \\"(\d{4})\\"', r'\\"order_id\\": \1', text)  # a number, not text
-    for word in sorted(TAMIL, key=len, reverse=True) if tamil else ():
-        text = re.sub(rf"\b{word}\b", TAMIL[word], text)
+    for words, around in ((SPACED.get(language, {}), ""), (JOINED.get(language, {}), " ?")):
+        for word in sorted(words, key=len, reverse=True):
+            text = re.sub(f"{around}(?<![A-Za-z]){word}(?![A-Za-z]){around}", words[word], text)
     return json.loads(text)
 
 
-@pytest.mark.parametrize("tamil,numeric", [(False, False), (False, True), (True, False), (True, True)])
-def test_the_same_policy_is_found_in_any_language_and_with_any_codes(tamil, numeric):
+@pytest.mark.parametrize("language,numeric", [("english", False), ("english", True), ("tamil", False), ("tamil", True),
+                                              ("chinese", False), ("chinese", True), ("thai", False)])
+def test_the_same_policy_is_found_in_any_language_and_with_any_codes(language, numeric):
     runs, lessons = [], []
     for task in map(make_task, range(300)):
         run = record(harness, task, Expert(task))
         for step in run.steps:
-            *step.messages, step.response = in_other_clothes([*step.messages, step.response], tamil, numeric)
+            *step.messages, step.response = in_other_clothes([*step.messages, step.response], language, numeric)
         runs.append(run)
         for i, step in enumerate(run.steps):
             made = step.response["tool_calls"][0]["function"]
@@ -354,3 +366,13 @@ def test_an_agent_that_only_promises_is_made_to_act(tmp_path):
     proofs = {p.rule.kind: p for p in learn(room_desk.harness, Promiser(), store, explain=True)}
     proof = proofs["not_just_say"]
     assert proof.hits >= 30 and proof.accepted
+
+
+def test_codes_and_words_are_told_apart_without_spaces():
+    text = "\u8ba2\u5355A8626\uff1a\u53f0\u706f\uff0c46\u5929\u524d\u9001\u8fbe\uff0c\u603b\u8ba1$108"
+    talk = chat("\u6211\u60f3\u9000\u6b3e\u53f0\u706f\u3002", (call("find"), "A8626\uff1a\u53f0\u706f\nB1111\uff1a\u952e\u76d8"), (call("look", id="A8626"), text))
+    assert Facts.read(talk).topics() == {"A8626"}
+    late = Rule("number_range", "refund", ("\u5929\u524d", 1, 30))
+    assert broken_rules([late], talk, call("refund", id="A8626")) == [late]
+    promise = Rule("not_just_say", "", ("\u4f1a\u9884\u8ba2",))
+    assert broken_rules([promise], talk, {"role": "assistant", "content": "\u6211\u4f1a\u9884\u8ba2\u84dd\u8272\u623f\u95f4\u3002"}) == [promise]

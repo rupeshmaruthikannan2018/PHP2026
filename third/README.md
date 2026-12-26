@@ -6,43 +6,44 @@ An agent that fails at step 7 often went wrong at step 2. Faultline restarts the
 
 ![The page showing where a run broke and the proof](docs/finding.png)
 
-## Try it
+## Try it in a minute
 
 Python 3.10 or newer, no other packages needed.
 
 ```bash
 cd third
 pip install -e .
-
-# 0. can the agent be replayed, and what will a diagnosis cost?
-faultline check --harness examples.shop_desk:harness --tasks examples.shop_desk:make_task \
-  --url http://127.0.0.1:8080/v1 --model my-model
-
-# 1. record runs of the example agent on any OpenAI-compatible model
-faultline record --harness examples.shop_desk:harness --tasks examples.shop_desk:make_task --count 20 \
-  --url http://127.0.0.1:8080/v1 --model my-model
-
-# 2. find and prove the causes, and keep the proven ones
-faultline diagnose --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model --save
-
-# 3. look at them in the browser
-faultline ui --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model
-
-# 4. see what keeps going wrong, and learn rules that stop it (no training needed)
-faultline patterns
-faultline rules --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model --out rules.json
-
-# 5. use the proven failures as tests or training data
-faultline export --out train.jsonl       # whole repaired runs; or --format dpo, sft, openai-dpo
-faultline export --tests cases/
-faultline test cases/ --harness examples.shop_desk:harness --url http://127.0.0.1:8080/v1 --model my-model
-
-# 6. did a change really help? same tasks, same seeds, old against new
-faultline compare --harness examples.shop_desk:harness --tasks examples.shop_desk:make_task --count 100 \
-  --url http://127.0.0.1:8080/v1 --model my-model --to-rules rules.json   # or --to-model, --to-harness, ...
+faultline demo
 ```
 
-For a hosted model add `--key-env NAME`, where `NAME` is the environment variable that holds the key. The key is never stored. Rate limits are waited out. Extra settings go in `--param`, for example `--param reasoning_effort=low`.
+The demo needs no model, key or network. A scripted stand-in plays a careless returns desk; everything after that is the real tool: it records 150 runs, proves what broke them, learns a rule, checks it on 100 new tasks and opens the page, where you can replay runs yourself.
+
+## Set it up for your agent
+
+```bash
+faultline init        # writes faultline.json and a small starter agent, my_agent.py, that works as it is
+faultline check       # can the agent be replayed, and what will a diagnosis cost?
+```
+
+The model can be any OpenAI-compatible service. Settings live in `faultline.json`, so no flag has to be typed twice, and a flag still wins over the file. Then, in this order (each command says what comes next):
+
+```bash
+faultline record                              # run the agent on tasks and save every run
+faultline diagnose --save                     # find and prove what broke the failed ones, keep the proven causes
+faultline ui                                  # look at them in the browser, also possible at any other point
+faultline patterns                            # what keeps going wrong
+faultline rules --out rules.json              # learn rules that stop it, no training needed
+faultline compare --start 100000 --to-rules rules.json     # did it help on new tasks? also --to-model, --to-harness ...
+faultline export --out train.jsonl            # training file: whole repaired runs; or --format dpo, sft, openai-dpo
+faultline export --tests cases/               # regression tests ...
+faultline test cases/                         # ... and running them
+```
+
+To see it on a bigger example, use `--harness examples.shop_desk:harness --tasks examples.shop_desk:make_task`.
+
+The page has four parts. **Runs** lists and searches the runs; a run shows where it broke, the proof, and a box at every step to try a decision of your own. **Rules** shows what keeps going wrong and the rules that were kept or rejected. **Tests** holds the saved failures and the training files. **Comparisons** shows whether a change helped. Every run and step has its own address, so the Back button and links work. `faultline report page.html` saves it all as one file that also opens on a phone.
+
+For a hosted model, `key_env` (or `--key-env`) is the name of the environment variable that holds the key. The key itself is never stored. Rate limits are waited out. Extra settings go in `--param`, for example `--param reasoning_effort=low`.
 
 For a general model that was not fine-tuned for the job, add `--explain` to `faultline rules`. A blocked decision is then asked for again together with the rule it broke.
 
@@ -97,7 +98,7 @@ A blocked decision is asked for again, up to 6 times. Then it goes through, so r
 3. **Search.** The agent is restarted 8 times from several steps. The success rate falls at the damaging decision. Long runs are narrowed down in rounds.
 4. **Find a better decision.** Restarts that succeeded contain one. If the agent never finds one, an optional stronger model (`--helper`) or you, in the browser, can suggest one.
 5. **Prove it.** 6 to 36 fresh replays with the decision replaced, and as many with it kept. The difference must be at least 20 points and pass a one-sided Fisher exact test at 5%, shared across all suspects and looks at the data. Clear cases stop after 6.
-6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 13 fixed templates by contrasting proven mistakes with good decisions, with no model involved. Two kinds need no proven mistake and are suggested as guesses. One is "look before you act", for a tool the agent has but does not use first. Whether a tool only looks is found by trying it in a sandbox and comparing the sandbox before and after, not by its name. The other is "do not just say it, do it", built from the words failed runs end with much more often than good ones. Nothing in the rules is tied to the examples or to English: the tests find the same shop policy with the key words in Tamil and with plain numbers as order codes. Each rule is then replayed on the runs where it would have stepped in, with it on and off, once each and then three more times if that is promising but not enough. It is kept only if it saves failed runs that a plain retry does not (one-sided sign test at 5%, shared across all rules and looks), and at least four of them for every good run it spoils.
+6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 13 fixed templates by contrasting proven mistakes with good decisions, with no model involved. Two kinds need no proven mistake and are suggested as guesses. One is "look before you act", for a tool the agent has but does not use first. Whether a tool only looks is found by trying it in a sandbox and comparing the sandbox before and after, not by its name. The other is "do not just say it, do it", built from the words failed runs end with much more often than good ones. Nothing in the rules is tied to the examples or to English: the tests find the same shop policy with the key words in Tamil, in Chinese and Thai written without spaces, and with plain numbers as order codes. Each rule is then replayed on the runs where it would have stepped in, with it on and off, once each and then three more times if that is promising but not enough. It is kept only if it saves failed runs that a plain retry does not (one-sided sign test at 5%, shared across all rules and looks), and at least four of them for every good run it spoils.
 7. **Learn.** A proven cause becomes a test (put the agent back in that spot and count) and a training example: the whole repaired run, or a chosen/rejected pair.
 
 It can also answer "no single decision can be proven", "the agent cannot do this task yet", "the check is unstable" or "this run cannot be repeated".
@@ -194,14 +195,14 @@ What others have and Faultline does not: hosted monitoring of live traffic, aler
 - The agent must be repeatable in a sandbox and success must be checkable by code.
 - Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above, before the early stop was added.
 - Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task. Large hosted models have not been tried.
-- Rules can only say what the 13 templates can say. They need words separated by spaces, so Chinese, Japanese or Thai text is not read well.
+- Rules can only say what the 13 templates can say. In languages written without spaces, such as Chinese, Japanese and Thai, groups of 2 to 4 characters stand in for words, so a rule may quote part of a word. That was tested on translated tickets, not on a real agent in those languages.
 - Agents that call the model from several threads can be replayed, but not if the threads change shared things in an order that matters, or send word-for-word identical requests at once. Faultline then says the run is not replayable.
 - A proven fix is what would have worked. It can be a lucky guess the agent had no way of knowing, such as booking the other room without looking. Read a lesson before you train on it.
 - When the agent fails from every starting point, there is nothing to compare; a helper model or a person has to suggest the better decision.
 
 ## Folders
 
-- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`
+- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`, `setup.py` (settings and starter agent), `demo.py`
 - `examples/` three example agents with checkable tasks: `shop_desk.py`, `expense_desk.py` and `room_desk.py`
 - `bench/` the scripts and raw results behind the numbers above
 - `tests/` run with `pytest`

@@ -72,7 +72,7 @@ class Facts:
         request, calls, by_id = "", [], {}
         for m in messages:
             if m.get("role") == "user" and not calls:
-                request += text_of(m) + "\n"
+                request += _spaced(text_of(m)) + "\n"
             elif m.get("role") == "assistant":
                 for c in m.get("tool_calls") or []:
                     args = _arguments(c["function"].get("arguments"))
@@ -81,7 +81,7 @@ class Facts:
                     by_id[c.get("id")] = call
             elif m.get("role") == "tool" and m.get("tool_call_id") in by_id:
                 call = by_id[m["tool_call_id"]]
-                call.result, call.lines = _readable(text_of(m))
+                call.result, call.lines = _readable(_spaced(text_of(m)))
         return cls(request, calls)
 
     def about(self, tool: str, args: dict) -> str:
@@ -142,11 +142,11 @@ class Facts:
         return None if not topics else "all" if topics <= used else "some" if topics & used else "none"
 
 
-def _chars(*kinds: str) -> str:
-    """A regular expression character set with every character of these Unicode kinds."""
+def _chars(*kinds: str, scripts: tuple = ("",)) -> str:
+    """A regular expression character set with every character of these Unicode kinds, and scripts if given."""
     spans: list[list[int]] = []
     for n in range(sys.maxunicode + 1):
-        if unicodedata.category(chr(n)).startswith(kinds):
+        if unicodedata.category(chr(n)).startswith(kinds) and unicodedata.name(chr(n), "").startswith(scripts):
             if spans and spans[-1][1] == n - 1:
                 spans[-1][1] = n
             else:
@@ -156,14 +156,30 @@ def _chars(*kinds: str) -> str:
 
 # Letters of any language, with the marks that Tamil, Hindi, Arabic and others put on them.
 LETTER = f"[{_chars('L', 'M')}]"
+# Writing systems that put no spaces between words. There, neighbouring characters stand in for words.
+UNSPACED = f"[{_chars('L', 'M', scripts=('CJK', 'HIRAGANA', 'KATAKANA', 'THAI', 'LAO', 'KHMER', 'MYANMAR'))}]"
 MONEY = f"[{_chars('Sc')}]"
 WORD = re.compile(f"{LETTER}+")
-SENTENCE = re.compile(r"[.!?\n]+(?:\s|$)|[\u0964\u0965\u3002\uff01\uff1f\u061f\u06d4]")
+JOINED = re.compile(f"{UNSPACED}+")
+EDGE = re.compile(rf"(?<={UNSPACED})(?=[A-Za-z0-9]|{MONEY})|(?<=[A-Za-z0-9])(?={UNSPACED})")
+SENTENCE = re.compile(rf"[.!?\n]+(?:\s|$|(?={UNSPACED}))|[\u0964\u0965\u3002\uff01\uff1f\u061f\u06d4]")
 EMAIL = re.compile(r"\S+@\S+")
 CODE = re.compile(r"\b(?=[^\W\d_-]*[\w-]*\d)(?=[\d-]*[^\W\d_])[\w-]{4,}\b")
 NUMBER = re.compile(rf"(?<![\w.,-])(?<!{MONEY})\d{{3,}}(?![\w-]|[.,]\d)")
 UNIT_AFTER = re.compile(rf"(?<![\w.])(?<!{MONEY})(\d+(?:\.\d+)?) ({LETTER}+(?: {LETTER}+)?)")
 NAME_BEFORE = re.compile(rf"""((?:{LETTER}|_)+)["']?[\s:=]+{MONEY}?(\d+(?:\.\d+)?)\b""")
+JOINED_AFTER = re.compile(rf"(?<![\w.])(?<!{MONEY})(\d+(?:\.\d+)?) ?({UNSPACED}+)")
+JOINED_BEFORE = re.compile(rf"""({UNSPACED}+)["']?[\s:=\uff1a]*{MONEY}?(\d+(?:\.\d+)?)\b""")
+
+
+def _spaced(text: str) -> str:
+    """Split codes and numbers from the words around them where a language would not: "\u8ba2\u5355A8626" is a word and a code."""
+    return EDGE.sub(" ", text)
+
+
+def _pieces(run: str, shortest: int = 2, longest: int = 4) -> set[str]:
+    """Every stretch of 2 to 4 neighbouring characters."""
+    return {run[i:i + n] for n in range(shortest, longest + 1) for i in range(len(run) - n + 1)} or {run}
 
 
 def _names(args: dict) -> set[str]:
@@ -186,26 +202,36 @@ def _went_wrong(result: str) -> bool:
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in WORD.findall(text.lower()) if len(w) > 2}
+    text = text.lower()
+    joined = {pair for run in JOINED.findall(text) for pair in _pieces(run, longest=2)}
+    return joined | {w for w in WORD.findall(JOINED.sub(" ", text)) if len(w) > 2}
 
 
 def _phrases(text: str) -> set[str]:
     """Pairs of neighbouring words within one clause, such as "status shipped"."""
     out = set()
-    for clause in re.split(r"[,.;:\n]", text.lower()):
-        words = clause.split()
+    for clause in re.split(r"[,.;:\n\u060c\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]", text.lower()):
+        for run in JOINED.findall(clause):
+            out |= _pieces(run)
+        words = JOINED.sub(" . ", clause).split()
         out |= {f"{a} {b}" for a, b in zip(words, words[1:]) if WORD.fullmatch(a) and WORD.fullmatch(b)}
     return out
 
 
 def _numbers(text: str) -> dict[str, float]:
     """Numbers with a unit after them, such as {"days ago": 12}."""
-    return {unit.lower(): float(n) for n, unit in UNIT_AFTER.findall(text)}
+    out = {unit.lower(): float(n) for n, unit in UNIT_AFTER.findall(text) if not JOINED.match(unit)}
+    for n, run in JOINED_AFTER.findall(text):
+        out |= {run[:size]: float(n) for size in range(min(2, len(run)), min(4, len(run)) + 1)}
+    return out
 
 
 def _labelled(text: str) -> dict[str, float]:
     """Numbers with a name before them, such as {"total": 84} from "total $84" or '"total": 84'."""
-    return {label.lower(): float(n) for label, n in NAME_BEFORE.findall(text)}
+    out = {label.lower(): float(n) for label, n in NAME_BEFORE.findall(text) if not JOINED.search(label)}
+    for run, n in JOINED_BEFORE.findall(text):
+        out |= {run[-size:]: float(n) for size in range(min(2, len(run)), min(4, len(run)) + 1)}
+    return out
 
 
 def _measures(text: str) -> dict[str, float]:
@@ -394,15 +420,6 @@ def suggest(lessons: list[dict], passed: list[Run], min_hits: int = 3, max_false
             covered |= item["hits"]
             kept.append({**item, "hits": len(item["hits"]), "mistakes": len(bad)})
     return kept + _empty_words(passed, failed, min_hits) + (_untried_checks(harness, passed, failed, min_hits) if harness else [])
-
-
-LOOKS = frozenset("get list find search check status read show view look lookup fetch query".split())
-
-
-def _only_looks(tool: str) -> bool:
-    """Judged by name, so that a rule never tells an agent to cancel something as a precaution."""
-    words = re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", "_", tool).lower())
-    return bool(words) and (words[0] in LOOKS or words[-1] in ("status", "lookup", "search"))
 
 
 def _empty_words(passed: list[Run], failed: list[Run], min_hits: int) -> list[dict]:

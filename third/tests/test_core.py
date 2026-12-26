@@ -217,7 +217,8 @@ def test_store_round_trip(tmp_path):
     assert store.diagnosis(run.id) == d
     store.save_lesson(make_lesson(run, d.proof))
     assert store.list(verdict=CONFIRMED)[0]["saved"] == 1
-    assert store.summary() == {"runs": 1, "status": {"failed": 1}, "verdicts": {CONFIRMED: 1}, "lessons": 1}
+    assert store.summary() == {"runs": 1, "status": {"failed": 1}, "verdicts": {CONFIRMED: 1}, "lessons": 1,
+                               "unsaved": 0, "waiting": 0}
     assert Run.from_dict(json.loads(json.dumps(run.to_dict()))) == run
 
 
