@@ -1,0 +1,54 @@
+{
+ "length": [
+  {
+   "steps": 5,
+   "right": 10,
+   "of": 10,
+   "replays": 54.0,
+   "model_calls": 135.6
+  },
+  {
+   "steps": 10,
+   "right": 10,
+   "of": 10,
+   "replays": 74.8,
+   "model_calls": 386.0
+  },
+  {
+   "steps": 25,
+   "right": 10,
+   "of": 10,
+   "replays": 90.8,
+   "model_calls": 1293.6
+  },
+  {
+   "steps": 50,
+   "right": 10,
+   "of": 10,
+   "replays": 118.0,
+   "model_calls": 3407.2
+  },
+  {
+   "steps": 100,
+   "right": 10,
+   "of": 10,
+   "replays": 126.8,
+   "model_calls": 6820.4
+  },
+  {
+   "steps": 200,
+   "right": 10,
+   "of": 10,
+   "replays": 142.8,
+   "model_calls": 14209.2
+  }
+ ],
+ "storage": {
+  "runs": 20000,
+  "record_and_save_seconds": 21.494752168655396,
+  "list_page_ms": 0.4155278205871582,
+  "open_run_ms": 0.36334991455078125,
+  "bytes_per_run": 3307.9296,
+  "bytes_per_run_as_plain_json": 20282.36
+ }
+}

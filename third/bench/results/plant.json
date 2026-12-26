@@ -1,0 +1,553 @@
+{
+ "planted": 60,
+ "rows": [
+  {
+   "truth": 4,
+   "steps": 5,
+   "found": 4,
+   "verdict": "confirmed",
+   "replays": 54,
+   "model_calls": 126,
+   "one_retry": 4
+  },
+  {
+   "truth": 5,
+   "steps": 6,
+   "found": 5,
+   "verdict": "confirmed",
+   "replays": 62,
+   "model_calls": 168,
+   "one_retry": null
+  },
+  {
+   "truth": 5,
+   "steps": 6,
+   "found": 5,
+   "verdict": "confirmed",
+   "replays": 62,
+   "model_calls": 167,
+   "one_retry": null
+  },
+  {
+   "truth": 6,
+   "steps": 7,
+   "found": 6,
+   "verdict": "confirmed",
+   "replays": 70,
+   "model_calls": 198,
+   "one_retry": 6
+  },
+  {
+   "truth": 1,
+   "steps": 5,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 66,
+   "model_calls": 188,
+   "one_retry": null
+  },
+  {
+   "truth": 0,
+   "steps": 1,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 34,
+   "model_calls": 108,
+   "one_retry": 0
+  },
+  {
+   "truth": 1,
+   "steps": 4,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 105,
+   "one_retry": 1
+  },
+  {
+   "truth": 0,
+   "steps": 12,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 138,
+   "model_calls": 798,
+   "one_retry": null
+  },
+  {
+   "truth": 2,
+   "steps": 3,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 38,
+   "model_calls": 48,
+   "one_retry": 2
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 88,
+   "one_retry": 3
+  },
+  {
+   "truth": 1,
+   "steps": 4,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 106,
+   "model_calls": 239,
+   "one_retry": 1
+  },
+  {
+   "truth": 2,
+   "steps": 9,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 90,
+   "model_calls": 560,
+   "one_retry": null
+  },
+  {
+   "truth": 0,
+   "steps": 2,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 42,
+   "model_calls": 70,
+   "one_retry": 0
+  },
+  {
+   "truth": 1,
+   "steps": 5,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 66,
+   "model_calls": 192,
+   "one_retry": 1
+  },
+  {
+   "truth": 0,
+   "steps": 10,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 82,
+   "model_calls": 451,
+   "one_retry": null
+  },
+  {
+   "truth": 1,
+   "steps": 4,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 58,
+   "model_calls": 128,
+   "one_retry": null
+  },
+  {
+   "truth": 2,
+   "steps": 6,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 74,
+   "model_calls": 242,
+   "one_retry": 2
+  },
+  {
+   "truth": 4,
+   "steps": 6,
+   "found": 4,
+   "verdict": "confirmed",
+   "replays": 74,
+   "model_calls": 191,
+   "one_retry": 4
+  },
+  {
+   "truth": 1,
+   "steps": 9,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 90,
+   "model_calls": 332,
+   "one_retry": 1
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 58,
+   "model_calls": 166,
+   "one_retry": 3
+  },
+  {
+   "truth": 0,
+   "steps": 3,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 50,
+   "model_calls": 94,
+   "one_retry": 0
+  },
+  {
+   "truth": 2,
+   "steps": 3,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 38,
+   "model_calls": 49,
+   "one_retry": 2
+  },
+  {
+   "truth": 0,
+   "steps": 1,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 34,
+   "model_calls": 96,
+   "one_retry": 0
+  },
+  {
+   "truth": 1,
+   "steps": 3,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 50,
+   "model_calls": 72,
+   "one_retry": 1
+  },
+  {
+   "truth": 2,
+   "steps": 4,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 106,
+   "model_calls": 152,
+   "one_retry": 2
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 85,
+   "one_retry": 3
+  },
+  {
+   "truth": 0,
+   "steps": 1,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 22,
+   "model_calls": 36,
+   "one_retry": 0
+  },
+  {
+   "truth": 1,
+   "steps": 3,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 50,
+   "model_calls": 72,
+   "one_retry": 1
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 80,
+   "one_retry": 3
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 80,
+   "one_retry": 3
+  },
+  {
+   "truth": 3,
+   "steps": 6,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 74,
+   "model_calls": 208,
+   "one_retry": null
+  },
+  {
+   "truth": 0,
+   "steps": 5,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 114,
+   "model_calls": 407,
+   "one_retry": 0
+  },
+  {
+   "truth": 2,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 101,
+   "one_retry": null
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 58,
+   "model_calls": 168,
+   "one_retry": 3
+  },
+  {
+   "truth": 2,
+   "steps": 6,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 74,
+   "model_calls": 205,
+   "one_retry": 2
+  },
+  {
+   "truth": 1,
+   "steps": 4,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 58,
+   "model_calls": 106,
+   "one_retry": 1
+  },
+  {
+   "truth": 0,
+   "steps": 2,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 30,
+   "model_calls": 47,
+   "one_retry": 0
+  },
+  {
+   "truth": 2,
+   "steps": 7,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 82,
+   "model_calls": 269,
+   "one_retry": 2
+  },
+  {
+   "truth": 1,
+   "steps": 3,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 38,
+   "model_calls": 87,
+   "one_retry": 1
+  },
+  {
+   "truth": 5,
+   "steps": 6,
+   "found": 5,
+   "verdict": "confirmed",
+   "replays": 62,
+   "model_calls": 174,
+   "one_retry": 5
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 86,
+   "one_retry": 3
+  },
+  {
+   "truth": 0,
+   "steps": 1,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 82,
+   "model_calls": 199,
+   "one_retry": null
+  },
+  {
+   "truth": 6,
+   "steps": 7,
+   "found": 6,
+   "verdict": "confirmed",
+   "replays": 70,
+   "model_calls": 184,
+   "one_retry": 6
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 95,
+   "one_retry": 3
+  },
+  {
+   "truth": 0,
+   "steps": 2,
+   "found": 0,
+   "verdict": "confirmed",
+   "replays": 42,
+   "model_calls": 104,
+   "one_retry": null
+  },
+  {
+   "truth": 1,
+   "steps": 3,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 38,
+   "model_calls": 60,
+   "one_retry": 1
+  },
+  {
+   "truth": 1,
+   "steps": 6,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 62,
+   "model_calls": 195,
+   "one_retry": 1
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 80,
+   "one_retry": 3
+  },
+  {
+   "truth": 1,
+   "steps": 6,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 122,
+   "model_calls": 428,
+   "one_retry": null
+  },
+  {
+   "truth": 3,
+   "steps": 5,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 54,
+   "model_calls": 133,
+   "one_retry": null
+  },
+  {
+   "truth": 1,
+   "steps": 5,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 66,
+   "model_calls": 193,
+   "one_retry": 1
+  },
+  {
+   "truth": 4,
+   "steps": 6,
+   "found": 4,
+   "verdict": "confirmed",
+   "replays": 62,
+   "model_calls": 200,
+   "one_retry": null
+  },
+  {
+   "truth": 3,
+   "steps": 4,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 63,
+   "one_retry": null
+  },
+  {
+   "truth": 1,
+   "steps": 5,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 66,
+   "model_calls": 166,
+   "one_retry": 1
+  },
+  {
+   "truth": 5,
+   "steps": 6,
+   "found": 5,
+   "verdict": "confirmed",
+   "replays": 62,
+   "model_calls": 168,
+   "one_retry": 5
+  },
+  {
+   "truth": 2,
+   "steps": 4,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 97,
+   "one_retry": 2
+  },
+  {
+   "truth": 1,
+   "steps": 3,
+   "found": 1,
+   "verdict": "confirmed",
+   "replays": 38,
+   "model_calls": 60,
+   "one_retry": 1
+  },
+  {
+   "truth": 2,
+   "steps": 6,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 74,
+   "model_calls": 240,
+   "one_retry": null
+  },
+  {
+   "truth": 2,
+   "steps": 4,
+   "found": 2,
+   "verdict": "confirmed",
+   "replays": 46,
+   "model_calls": 97,
+   "one_retry": null
+  },
+  {
+   "truth": 2,
+   "steps": 6,
+   "found": 3,
+   "verdict": "confirmed",
+   "replays": 62,
+   "model_calls": 127,
+   "one_retry": 2
+  }
+ ],
+ "faultline_right": 58,
+ "faultline_silent": 0,
+ "faultline_wrong": 2,
+ "one_retry_right": 43,
+ "always_first_right": 11,
+ "always_last_right": 23,
+ "random_expected": 17.067460317460316,
+ "mean_replays": 60.93333333333333
+}
