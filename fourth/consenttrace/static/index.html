@@ -117,6 +117,13 @@ pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--b
 #message { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 3; width: max-content; max-width: min(620px, calc(100vw - 28px));
   margin: 0; padding: 13px 20px; background: var(--ink); color: var(--bg); border: 0; box-shadow: 0 6px 24px #0004; }
 #message.bad { background: var(--hero-bad); color: #fff; }
+.todo { margin: 0 0 14px; padding-left: 22px; } .todo li { margin: 5px 0; }
+.equal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; margin-top: 16px; max-width: 620px; }
+.away { position: absolute; width: 1px; height: 1px; opacity: 0; } .away:focus-visible + label { outline: 3px solid var(--again); outline-offset: 2px; }
+.drop label.act { cursor: pointer; }
+.col { display: grid; grid-template-columns: 1fr 230px; gap: 8px 18px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; overflow-wrap: anywhere; }
+.limits { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.limits label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); align-content: end; } .limits input { width: 100%; min-width: 0; }
 @media (max-width: 640px) {
   main, .bar-top { padding-inline: 14px; }
   .bar-top { padding-top: 10px; justify-content: space-between; }
@@ -132,13 +139,6 @@ pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--b
   .bar { grid-template-columns: 116px 1fr 46px; }
   .col { grid-template-columns: 1fr; } .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); } .limits label:first-child { grid-column: 1 / -1; }
 }
-.todo { margin: 0 0 14px; padding-left: 22px; } .todo li { margin: 5px 0; }
-.equal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; margin-top: 16px; max-width: 620px; }
-.away { position: absolute; width: 1px; height: 1px; opacity: 0; } .away:focus-visible + label { outline: 3px solid var(--again); outline-offset: 2px; }
-.drop label.act { cursor: pointer; }
-.col { display: grid; grid-template-columns: 1fr 230px; gap: 8px 18px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; overflow-wrap: anywhere; }
-.limits { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-.limits label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); align-content: end; } .limits input { width: 100%; min-width: 0; }
 .onpaper { display: none; } .ask ul { padding-left: 20px; }
 h2:focus { outline: none; }
 @media print {
