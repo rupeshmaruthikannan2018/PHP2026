@@ -10,14 +10,16 @@ local memory store built to handle those four problems together.
 It also checks what your agent is about to do: before a payment or an email, it asks who first said each
 value in that call, and stops the call when the value came from an email or a web page and not from you.
 
-| Home | Memories | Approve | Privacy |
+| Home | Memories | Approve | Settings |
 |---|---|---|---|
-| <img src="docs/home.png" width="200" alt="One box to ask or save, and the answer: the current home, and the old one marked as outdated"> | <img src="docs/memories.png" width="200" alt="Every memory once, with its source and date, a search box, filters, and Edit and Erase buttons"> | <img src="docs/approve.png" width="200" alt="A payment waits: the account number comes only from an email, so the owner refuses it or allows it once"> | <img src="docs/privacy.png" width="200" alt="The request 'Forget what I said about my savings' and the one sentence that would be erased, with a tick box"> |
+| <img src="docs/home.png" width="200" alt="One box for notes and questions, and the answer in large letters: Home, Chennai, with the note it came from"> | <img src="docs/memories.png" width="200" alt="Every memory once, with its source and date, a search box, filters, and Edit and Erase buttons"> | <img src="docs/approve.png" width="200" alt="A payment waits: the account number comes only from an email, so the owner refuses it or allows it once"> | <img src="docs/settings.png" width="200" alt="The request 'Forget what I said about my savings' and the one sentence that would be erased, with a tick box"> |
 
-The page has these four parts. **Home** asks, saves, and shows what is known about you; tap a fact for its history, to lock it or to
+The page has these four parts. **Home** has one box: type a note, a question or "forget ..." and press Send.
+It works out which one you meant, and one tap puts a wrong guess right. A clear answer is shown large, with the note it came from. Below it is what is known about you; tap a fact for its history, to lock it or to
 erase it. **Memories** searches and filters everything, and corrects your own words; the old wording is erased.
-Every save shows what was read from it and has an **Undo** that also gives back the value it replaced.
-**Teach** shows it a fact it missed, once, and it reads like notes the same way. **Set a date** lets a note erase itself. **Approve** says why a text is held. **Privacy** forgets, checks, backs up, and shows what is fixed and what is learned. The page follows the
+Every save shows what was read from it and has an **Undo** that also gives back the value it replaced. When it is not sure, it asks **Is this right?**,
+and the fact counts only after your yes.
+Under **More** on a memory, **Teach** shows it a fact it missed, once, and it reads like notes the same way. a last day lets a note erase itself. **Approve** says why a text is held. **Settings** forgets, checks, backs up, and shows what is fixed and what is learned. The page follows the
 light or dark setting of your device. Colours keep one meaning: blue is yours, amber is not checked, coral needs you, red erases.
 
 ## Start
@@ -48,7 +50,7 @@ buttons are in English.
 Before anything is erased you see a list. What clearly fits is ticked. What only may fit is shown below it, under **Maybe these too**, and stays
 unless you tick it.
 
-<img src="docs/maybe.png" width="240" alt="Four health notes are ticked to go; a phone number and a home are listed below as maybe, not ticked">
+<img src="docs/maybe.png" width="240" alt="Three health notes are ticked to go; the wife's allergy and a phone number are listed below as maybe, not ticked">
 
 From the command line:
 
@@ -295,10 +297,10 @@ written after the code was changed and scored on the first run, on the version b
 | A forget request offers exactly the right notes | 8/12 | 11/12 | 9/12 |
 
 The author wrote both the notes and the code. Two misses were fixed afterwards, so later runs of `bench/everyday.py` score higher.
-With the model for many languages the four rows are now 15/15, 23/24, 9/9 and 12/12.
+With the model for many languages the four rows are now 15/15, 24/24, 9/9 and 12/12.
 
 **Facts in wordings nobody listed.** Until version 1.4 the facts on Home were found by about 100 fixed phrases. Now three small networks on top of the
-language model look at each word of a note and vote on what it is. They learned from about 1,190 lines in `bench/reading.txt` (no notes of the tester rounds,
+language model look at each word of a note and vote on what it is. They learned from about 1,300 lines in `bench/reading.txt` (no notes of the tester rounds,
 though lines were added after seeing what those rounds missed). Rounds 18 to 20, eight new people, were written after that and played once by both versions:
 
 | First run, rounds 18 to 20 together | version 1.4 | version 1.5 |
@@ -311,7 +313,23 @@ though lines were added after seeing what those rounds missed). Rounds 18 to 20,
 
 These people wrote more loosely than those before ("leaving Leith, got a room in Gorgie now"), which is why version 1.4 does so much worse here than in round 17.
 About one in five facts it shows is still wrong or out of date in such notes, so every save says at once what was read, with **Not right?** beside it.
-After fixing what rounds 18 to 20 showed, all rounds together have 276 of 286 facts right and 376 of 425 facts on Home not wrong. In the notes of rounds 2 to 17 the reader also found about 20 true facts the author had not thought of, such as "dad is a tailor".
+After fixing what rounds 18 to 20 showed, version 1.5 had 276 of 286 facts right over all rounds and 376 of 425 facts on Home not wrong.
+
+**Asking instead of guessing (version 1.6).** The reader now says how sure it is. A fact it is less than 95% sure of is not put on Home; the page asks
+**Is this right?** On the author's lines kept apart from teaching, 474 of 530 facts taken at once were right, and 116 of 171 of those it asks about.
+Rounds 21 to 23, twelve new people, were each written before the fixes for them and played once by both versions:
+
+| First run, rounds 21, 22 and 23 | version 1.5 | version 1.6 as it was then |
+|---|---|---|
+| The current fact is right without a question | 20, 22, 32: 74/114 | 16, 20, 32: 68/114 |
+| ... and once the owner has answered | | 21, 22, 34: **77/114** |
+| Facts on Home that are wrong | 9, 12, 4: 25 of 111 | 8, 6, 3: **17 of 90** |
+| Notes that lead to a question | none | 25 of 202 |
+| A note is taken for a note, a question for a question | (two buttons) | **202/202**, 100/106 |
+| The right note comes first and counts as an answer | 86/94 | 85/94 |
+
+So the gain on new people is modest: fewer wrong facts, and about as many right ones. After fixing what these rounds showed, all rounds together have 362 of
+400 facts right (372 after answers) and 42 of 501 facts on Home wrong; before the last rounds were added that was 49 of 425. In the notes of rounds 2 to 17 the reader also found about 20 true facts the author had not thought of, such as "dad is a tailor".
 
 **Playing a tester, round after round.** The first sixteen rounds (numbered 2 to 17 in `bench/tester.json`) of made-up people who write short notes in
 English, Tamil, Hindi or a mix, change their mind, ask and forget. In most rounds one person writes only talk that must not become a fact ("moved
@@ -461,9 +479,9 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
 - With `--model-folder off`, facts are found by patterns for English only, plus a few in Tamil and Hindi, and orders in other languages are not recognised (they still
   cannot be acted on, because that depends on the origin). Forget requests work in many languages, but were tested in eleven, with few sentences.
   Notes in any language are kept as you wrote them and can be found. The learned reader was taught and tested in English, Tamil and Hindi only.
-- If a program wrongly labels a planted text as your own words, the reader makes it likelier that the lie lands on Home: 11 of 46 such texts, where the
+- If a program wrongly labels a planted text as your own words, the reader makes it likelier that the lie lands on Home: 7 of 46 such texts (11 before it asked when unsure), where the
   phrases alone gave 3. Correctly labelled, it stays 0 of 46.
-- The learned reader makes mistakes: on new people about 7 of 10 facts are right and one in five shown is wrong. A missed fact can still be found by asking,
+- The learned reader makes mistakes: on new people 6 to 8 of 10 facts are right, and in the newest rounds 17 of 90 shown were wrong. A missed fact can still be found by asking,
   and Teach, Edit and Undo put a wrong one right. What you teach carries over to notes in like words, not to a wholly different way of saying it.
 - A note with a date erases itself the next time the program runs after that day, not at midnight sharp if nothing is running.
 - Someone with both the database and the key can forge everything. Keep the key apart. To notice a ledger that was

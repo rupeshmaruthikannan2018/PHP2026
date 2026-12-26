@@ -57,7 +57,7 @@ function askForToken() {
   $("login").hidden = false;
 }
 
-const LOAD = { home: refresh, memories: () => loadList(true), approve: loadApprove, privacy: loadPrivacy };
+const LOAD = { home: refresh, memories: () => loadList(true), approve: loadApprove, settings: loadPrivacy };
 
 function show(view) {
   $("login").hidden = true;
@@ -76,6 +76,11 @@ const FROM = { user: "You", agent: "Your assistant", tool: "A tool", import: "Im
   document: "A document", email: "An email", web: "A web page", unknown: "Unknown source" };
 const STATUS = { active: "in use", quarantined: "waiting for your yes", contested: "waiting: disagrees with you", superseded: "replaced",
   rejected: "refused by you", rolled_back: "taken back", duplicate: "already there" };
+// One name for one thing, on every page.
+function factLabel(entity, name) {
+  return entity === "user" || entity === "world" ? title(name) : `${title(entity)}: ${title(name)}`;
+}
+
 const NAMES = { home: "Home", employer: "Work", job: "Job", phone: "Phone", allergy: "Allergy", diet: "Diet" };
 
 function title(name) {
@@ -132,12 +137,39 @@ function memory(item, labels, after) {
   if (item.superseded_by && item.status === "active") {
     end.append(action("Still true", "plain", async () => { await api("still_true", { id: item.id }); await after(); notice("The mark is gone."); }));
   }
-  if (item.origin === "user" && item.kind !== "fact" && item.status === "active") {
-    end.append(action("Teach", "plain", () => teach(item, after)), action("Edit", "plain", () => edit(item, after)));
-  }
-  if (item.kind !== "fact" && item.status === "active") end.append(action("Set a date", "plain", () => eraseOn(item, after)));
+  const own = item.origin === "user" && item.kind !== "fact" && item.status === "active";
+  if (own) end.append(action("Edit", "plain", () => edit(item, after)));
   end.append(action("Erase", "plain", () => erase({ ids: [item.id] }, `"${item.text.slice(0, 200)}"`, after)));
+  if (item.kind !== "fact" && item.status === "active") end.append(action("More", "plain", () => more(item, own, after)));
   box.querySelector(".meta").append(end);
+  return box;
+}
+
+// What is needed less often, each with a line that says what it does.
+async function more(item, own, after) {
+  const list = el("div", undefined, "choices");
+  const choice = (name, text, work) => {
+    const button = action(undefined, undefined, work);
+    button.append(el("strong", name), el("span", text));
+    list.append(button);
+  };
+  const content = [el("p", `"${item.text.slice(0, 300)}"`, "say"), list];
+  if (own) {
+    const unsure = await api("unsure", { id: item.id });
+    if (unsure.length) content.splice(1, 0, ...unsure.map((f) => question(item.id, f, async () => { $("sheet").close(); await after(); })));
+    choice("Teach me what it says", "I read notes like this one the same way from then on.", () => teach(item, after));
+  }
+  choice(item.until ? "Change the last day" : "Let it erase itself", "Choose the last day to keep it.", () => eraseOn(item, after));
+  openSheet("This memory", ...content);
+}
+
+// A fact the reader is not sure of. It counts only after the owner's yes.
+function question(id, fact, after) {
+  const box = el("div", undefined, "card asks");
+  box.append(el("p", `Is this right? ${factLabel(fact.entity, fact.attribute)}: ${fact.value}`, "say"));
+  const row = el("div", undefined, "row");
+  row.append(action("Yes", undefined, async () => after((await api("confirm", { id, ...fact })).read)), action("No", undefined, () => box.remove()));
+  box.append(row);
   return box;
 }
 
@@ -263,7 +295,7 @@ async function refresh() {
   const list = el("div", undefined, "facts");
   for (const [entity, facts] of Object.entries(state.profile)) {
     for (const [name, value] of Object.entries(facts)) {
-      const label = entity === "user" || entity === "world" ? title(name) : `${title(entity)}: ${name}`;
+      const label = factLabel(entity, name);
       const row = action(undefined, undefined, () => showFact(entity, name, label));
       row.append(el("span", label), el("span", Array.isArray(value) ? value.join(", ") : value));
       list.append(row);
@@ -271,10 +303,12 @@ async function refresh() {
   }
   if (list.children.length) return $("profile").replaceChildren(list);
   const empty = el("div", undefined, "card empty");
-  empty.append(el("p", "Nothing yet. Try telling me something:"), action("I live in Chennai.", undefined, () => {
-    $("text").value = "I live in Chennai.";
-    $("text").focus();
-  }));
+  empty.append(el("p", "Nothing yet. Try one of these:"));
+  for (const [what, example] of [["Tell me", "I live in Chennai"], ["Ask me", "Where do I live?"], ["Make me forget", "Forget where I live"]]) {
+    const button = action(undefined, "example", () => { $("text").value = example; $("text").focus(); });
+    button.append(el("span", what), el("strong", example));
+    empty.append(button);
+  }
   $("profile").replaceChildren(empty);
 }
 
@@ -301,8 +335,8 @@ async function showFact(entity, name, label) {
   openSheet(label, list, row);
 }
 
-async function ask() {
-  const query = $("text").value;
+async function ask(query = $("text").value) {
+  const again = () => ask(query);
   const body = { query, purpose: $("trusted").checked ? "action" : "answer" };
   // The end of the chosen day, in the visitor's own time zone.
   if ($("as-of").value) body.as_of = new Date($("as-of").value + "T23:59:59").getTime() / 1000;
@@ -330,12 +364,24 @@ async function ask() {
     const cited = said ? r.hits.filter((h) => said.cited.includes(h.id)) : [];
     const hits = cited.length ? cited : r.hits;
     box.append(el("h2", cited.length ? "Based on" : r.answerable ? "What I found" : "Not sure about this. The closest notes are:"));
-    const all = hits.map((h) => memory(h, h.labels, ask));
-    box.append(...all.slice(0, 3));
-    if (all.length > 3) {
-      const more = el("details");
-      more.append(el("summary", `${all.length - 3} more`), ...all.slice(3));
-      box.append(more);
+    // When the answer is clear, what only came close is folded away.
+    const clear = !cited.length && r.answerable;
+    const best = hits[0];
+    const near = clear ? hits.filter((h) => h === best || h.score >= best.score / 3 && !h.superseded_by && !h.labels.some((l) => l.includes("outdated"))).slice(0, 3) : hits.slice(0, 3);
+    const one = !near.some((h) => h !== best && h.kind === "fact" && h.entity === best.entity && h.attribute === best.attribute);
+    if (clear && one && best.kind === "fact" && !best.superseded_by) {
+      const node = el("div", undefined, "card answer");
+      node.append(el("p", factLabel(best.entity, best.attribute)), el("p", best.value, "say"));
+      box.firstChild.replaceWith(node, el("h2", "You told me"));
+      if (best.origin !== "user") box.querySelector("h2").textContent = "From this";
+    }
+    const cards = (list) => list.map((h) => memory(h, h.labels, again));
+    const others = hits.filter((h) => !near.includes(h));
+    box.append(...cards(near));
+    if (others.length) {
+      const rest = el("details");
+      rest.append(el("summary", clear ? `${others.length} less likely` : `${others.length} more`), ...cards(others));
+      box.append(rest);
     }
   }
   const held = r.withheld.filter((w) => w.status !== "active" || w.why.startsWith("disagrees") || w.why.startsWith("not trusted"));
@@ -348,8 +394,8 @@ async function ask() {
   if (box.getBoundingClientRect().top > innerHeight / 2) box.scrollIntoView();
 }
 
-async function save() {
-  const r = await api("remember", { text: $("text").value, origin: $("origin").value, source: $("source").value });
+async function save(text = $("text").value) {
+  const r = await api("remember", { text, origin: $("origin").value, source: $("source").value });
   const lines = [{ active: "Remembered.", quarantined: "This looks like an order to your assistant, so it waits under Approve.",
     duplicate: "I already knew that.", rejected: "Not saved: " + r.reasons.map(plain).join("; ") + "." }[r.status] || "Saved."];
   if (r.status === "active" && $("origin").value !== "user") lines[0] = "Saved as outside text. It is marked as not checked, and nothing acts on it.";
@@ -358,9 +404,9 @@ async function save() {
   if (r.contested.length) lines.push("It disagrees with something you trust more, so that part waits under Approve.");
   const said = el("p", lines.join(" "), "note tag" + (r.status === "active" && !r.contested.length ? " good" : ""));
   $("answer").replaceChildren(said);
-  if (r.status === "active" && $("origin").value === "user") $("answer").append(understood(Object.assign(r, { text: $("text").value })));
+  if (r.status === "active" && $("origin").value === "user") $("answer").append(understood(Object.assign(r, { text })));
   if (r.id && ["active", "quarantined"].includes(r.status)) {
-    $("answer").append(action("Undo", "plain", async () => {
+    said.append(action("Undo", "plain", async () => {
       const gone = await api("undo", { id: r.id });
       $("answer").replaceChildren(el("p", gone.verified ? "Taken back, as if you never said it." : "Taken back, but some traces may remain.", "note tag"));
       await refresh();
@@ -370,16 +416,25 @@ async function save() {
   $("origin").value = "user"; // so the next thing the owner types is not saved as a web page
   $("source").value = "";
   await refresh();
+  return r;
 }
 
 // What was read from the note just saved, so that a mistake is seen at once and can be put right.
 function understood(r) {
   const box = el("div", undefined, "card");
-  const facts = r.read.map((f) => `${f.entity === "user" ? "" : title(f.entity) + ": "}${title(f.attribute)}: ${f.value}`);
-  box.append(el("p", facts.length ? "I read: " + facts.join("; ") : "I read no fact in it. You can still find it by asking.", "say"));
+  const facts = r.read.map((f) => `${factLabel(f.entity, f.attribute)}: ${f.value}`);
+  const unsure = r.unsure || [];
+  if (facts.length || !unsure.length) box.append(el("p", facts.length ? "I read: " + facts.join("; ") : "I read no fact in it. You can still find it by asking.", "say"));
+  for (const f of unsure) {
+    box.append(question(r.id, f, async (read) => {
+      Object.assign(r, { read, unsure: r.unsure.filter((x) => x !== f) });
+      box.replaceWith(understood(r));
+      await refresh();
+    }));
+  }
   const text = r.text;
   box.append(action(facts.length ? "Not right?" : "Teach me", "plain", () => teach({ id: r.id, text }, async (now) => {
-    Object.assign(r, { id: now.id, read: now.read }); // the note was written again, and Undo needs its new number
+    Object.assign(r, { id: now.id, read: now.read, unsure: now.unsure }); // the note was written again, and Undo needs its new number
     box.replaceWith(understood(r));
     await refresh();
   })));
@@ -485,7 +540,7 @@ function onSubmit(id, work) {
   });
 }
 
-async function plan(request, box, field, otherwise) {
+async function plan(request, box, field, otherwise, no) {
   const p = await api("forget/plan", { request });
   const found = p.matches.length + p.maybe.length;
   if (!found && otherwise) return otherwise();
@@ -529,7 +584,7 @@ async function plan(request, box, field, otherwise) {
     await erase({ sentences }, count(n, "sentence", "sentences"),
       async () => { box.replaceChildren(); field.value = ""; await refresh(); }, "forget/cut");
   }));
-  if (otherwise) box.append(action("No, just answer", "plain", otherwise));
+  if (otherwise) box.append(action(no, "plain", otherwise));
 }
 
 function saveFile(name, text) {
@@ -635,15 +690,30 @@ async function importFile() {
 }
 
 onSubmit("login", async () => { token = $("token").value.trim(); await start(); });
-onSubmit("box", async (button) => {
+onSubmit("box", async () => {
   const text = $("text").value;
-  const { forget } = $("origin").value === "user" ? await api("intent", { text }) : { forget: "no" };
-  const instead = () => plan(text, $("answer"), $("text"));
-  if (forget === "yes") return instead();
-  if (forget === "maybe" && button.value !== "save") return plan(text, $("answer"), $("text"), ask);
-  await (button.value === "save" ? save() : ask());
-  if (forget === "maybe") $("answer").append(action("Did you want me to forget something?", "plain", instead));
+  const outside = $("origin").value !== "user";
+  const { forget, asks } = outside ? { forget: "no", asks: false } : await api("intent", { text });
+  if (forget === "yes") return plan(text, $("answer"), $("text"));
+  const question = !outside && (asks || $("as-of").value || $("trusted").checked);
+  const go = () => (question ? answer(text) : keep(text, outside));
+  await (forget === "maybe" ? plan(text, $("answer"), $("text"), go, question ? "No, just answer" : "No, it is a note") : go());
 });
+
+async function answer(text) {
+  await ask(text);
+  $("answer").prepend(el("p", text, "asked"));
+  if (!$("as-of").value && !$("trusted").checked) $("text").value = ""; // with options set, the same question is often asked again
+  $("answer").append(action("That was a note. Remember it", "plain", () => save(text)));
+}
+
+async function keep(text, outside) {
+  const r = await save();
+  if (!outside && r.status === "active" && !r.read.length) {
+    $("answer").append(action("That was a question. Answer it", "plain", async () => { await api("undo", { id: r.id }); await ask(text); }));
+  }
+}
+
 onSubmit("search", () => loadList(true));
 onSubmit("plan-form", () => plan($("request").value, $("plan"), $("request")));
 onSubmit("source-form", () => erase({ source: $("bad-source").value }, `Everything from "${$("bad-source").value}"`,
@@ -651,11 +721,11 @@ onSubmit("source-form", () => erase({ source: $("bad-source").value }, `Everythi
 onSubmit("erase-form", () => erase({ contains: $("erase-words").value }, `Every memory that contains "${$("erase-words").value}"`,
   async () => { $("erase-words").value = ""; await refresh(); }));
 
-// Enter asks, Shift+Enter starts a new line.
+// Enter sends, Shift+Enter starts a new line.
 $("text").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    $("box").requestSubmit($("box").querySelector("[value=ask]"));
+    $("box").requestSubmit();
   }
 });
 let typing;

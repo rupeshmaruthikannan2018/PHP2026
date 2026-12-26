@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from itertools import zip_longest
 from typing import Any
 
-from .extract import attribute_name
+from .extract import SURE, attribute_name
 from .memory import SLOT_WORDS, Item, Memory
 from .shorthand import asks
 from .text import content_tokens, is_relative, meaning_tokens, normalise, own_parts, relative, sentences, stem, words
@@ -134,6 +134,16 @@ def forget_intent(memory: Memory, text: str) -> str:
     found = memory.mind.judge("forget", text)
     # A question or a plain statement needs a much clearer sign: it is seldom a request to erase.
     return "maybe" if found.yes and (found.score >= 0.6 or not (asks(text) or memory.mind.read_facts(text))) else "no"
+
+
+def is_question(memory: Memory, text: str) -> bool:
+    """Does the owner want an answer, or are they telling something? The last sentence decides."""
+    parts = sentences(normalise(text)) or [text]
+    if asks(parts[-1]):
+        return True
+    # "my locker pin" asks and "my locker pin is 5521" tells. Without a clear sign it is a note, and can be taken back.
+    return bool(memory.mind and len(parts) == 1 and memory.mind.judge("asks", text).score >= 0.7
+                and not any(r.sure >= SURE for r in memory.mind.read_facts(text)))
 
 
 def _months(request: str) -> list[tuple[str, int]]:

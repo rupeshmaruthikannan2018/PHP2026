@@ -40,6 +40,13 @@ _LABEL = re.compile(r"^(?:(?:my|en|ennoda|mera) )?(?P<what>(?:[a-z]+ ){0,2}(?:no
 _NUMBER = re.compile(r"^(?:(?:my|en|ennoda|mera|meri) )?(?!i |we |he |she |it |the )(?P<what>[a-z]+(?: [a-z]+)?)"
                      r"(?<! is)(?<! was)(?<! are)(?<! at)(?<! in)(?<! on)(?<! to) "
                      r"(?P<value>[^\s\w]?\d[\d.,/]*(?:k|l|lakhs?| ?kg| ?cm)?)(?: now)?$", re.I)
+# "rent now 455" is about the rent, not about a "rent now".
+_BY_NOW = re.compile(r"(?<=\w) (?:now|this month|this time|ippo|ipo|ippodhu|indha maasam|indha murai|ab|is baar|"
+                     r"is mahine|इस बार|इस महीने|இந்த மாதம்|இப்போ|இப்போது|अब) (?=[^\s\w]?\d)")
+_ALLERGY = re.compile(r"^(?:(?:mujhe|mujhko|enaku|enakku) |मुझे |எனக்கு )(?P<value>\S+?(?: \S+?)??) (?:(?:se|से) )?"
+                      r"(?:allergy|allergic|एलर्जी|அலர்ஜி|ஒவ்வாமை)", re.I)
+# "phone 91520 33476"
+_PHONE = re.compile(r"^(?:(?:my|en|mera|new) )*(?:phone|mobile|cell)(?: (?:no|number))?:? (?P<value>\+?\d[\d -]{6,})$", re.I)
 _TURN = (r"(?:changed|updated|switched|raised|hiked|increased|reduced|decreased|cut|dropped|extended|postponed|moved|shifted|set|"
          r"revised|rose|fell|(?:went|came|gone|come|brought|goes) (?:up|down))")
 _TURNED = re.compile(rf"\b{_TURN}\b", re.I)
@@ -70,10 +77,11 @@ _NATIVE = [(re.compile(p.replace("{v}", r"(?P<value>[^,;.!?\n]{1,60}?)") + r"[.!
 # "en appa peru Selvam"
 _RELATIVE = re.compile(r"^(?:en|ennoda|enoda) (?P<who>[a-z]+) (?:peru|per|peyar) "
                        r"(?P<value>[^,;.!?\s]{2,30}(?: [^,;.!?\s]{2,30})?)[.!]?$", re.I)
-_ASKED = re.compile(r"[?？]|எங்கே|எங்கு|எப்போது|என்ன|யார்|कहाँ|कहां|क्या|कब|कौन|\b(?:enga|enna|yaar|eppo|kahan?|kya|kab|kaun)\b", re.I)
+_ASKED = re.compile(r"[?？]|எங்கே|எங்கு|எப்போது|என்ன|யார்|எவ்வளவு|எத்தனை|कहाँ|कहां|क्या|कब|कौन|कितन|किस |"
+                    r"\b(?:enga|enna|yaar|eppo|kahan?|kya|kab|kaun(?:s[aei])?|kitn[aei]|kis|evvalavu|evlo)\b", re.I)
 # "Do I live in Leeds", typed without its mark.
 TURNED_ROUND = re.compile(r"(?:do|does|did|am|is|are|was|were|can|could|will|would|should|have|has) "
-                          r"(?:i|we|you|he|she|they|it|my|our)\b",
+                          r"(?:i|we|you|he|she|they|it|my|our)\b|(?:does|did|is|are|was|were|has) (?:the|this|that|there)\b",
                           re.I)
 _ASKING = re.compile(r"(?:what|who|where|when|which|how|why)\b", re.I)
 # "சென்னையில்" is "in Chennai" and "சேலத்துக்கு" is "to Salem". The value is the place itself.
@@ -108,9 +116,14 @@ def after_name(sentence: str) -> str:
 def find(sentence: str, known: Known, name_of: Callable[[str], str],
          judge: Callable[[str, str], bool] | None = None) -> list[Found]:
     """What a short note says about its writer. ``judge`` answers a question from ``understand.py`` about a text."""
+    sentence = _BY_NOW.sub(" ", sentence)
     s = sentence.strip().rstrip(".! ")
     if _ASKED.search(s):
         return []
+    if (m := _ALLERGY.match(s)) and not negated(s):
+        return [("user", "allergy", m["value"], False)]
+    if m := _PHONE.match(s):
+        return [("user", "phone", m["value"], False)]
     native = _FILLER.sub("", sentence.strip())
     if (m := _RELATIVE.match(native)) and not negated(sentence):
         return [(m["who"], "name", m["value"], False)]

@@ -50,8 +50,9 @@ def say(m, text):
     ("en manaivi school la velai paakura", "manaivi", "employer", "school"),
 ])
 def test_facts_in_wordings_nobody_listed(m, note, who, what, value):
-    say(m, note)
-    assert m.profile("a")[who][what] == value
+    r = m.remember("a", note, origin="user")
+    asked = {(x["entity"], x["attribute"]): x["value"] for x in r.unsure}  # what is less sure is asked, not believed
+    assert m.profile("a").get(who, {}).get(what, asked.get((who, what))) == value
 
 
 @real

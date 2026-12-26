@@ -14,7 +14,7 @@ from pathlib import Path
 
 from second_memory import Memory
 from second_memory.dense import SmallModel
-from second_memory.forgetting import forget_intent, plan
+from second_memory.forgetting import forget_intent, is_question, plan
 
 
 def main() -> None:
@@ -41,16 +41,33 @@ def main() -> None:
 
         for person in people:
             with Memory(key=b"k" * 32, embedder=model) as m:
+                unsure = []
                 for note in person["notes"]:
-                    m.remember("a", note, origin="user")
-                home = {f"{who}.{what}": value if isinstance(value, str) else ", ".join(value)
-                        for who, facts in m.profile("a").items() for what, value in facts.items()}
+                    r = m.remember("a", note, origin="user")
+                    unsure += [(r.id, x) for x in r.unsure]
+
+                def on_home(m: Memory = m) -> dict[str, str]:
+                    return {f"{who}.{what}": value if isinstance(value, str) else ", ".join(value)
+                            for who, facts in m.profile("a").items() for what, value in facts.items()}
+
+                home = on_home()
                 for what, value in person["facts"].items():
                     score("current facts right", home.get(what, "").lower() == value.lower(), what, value, home.get(what))
                 for what, value in home.items():
                     score("no wrong fact", person["facts"].get(what, "").lower() == value.lower()
                           or what in person.get("fine", []),
                           what, value)
+                for id, x in unsure:  # the owner says yes to what is right
+                    if id and person["facts"].get(f"{x['entity']}.{x['attribute']}", "").lower() == x["value"].lower():
+                        m.confirm("a", id, **x)
+                answered = on_home()
+                for what, value in person["facts"].items():
+                    score("current facts right after the owner's answers", answered.get(what, "").lower() == value.lower(), what)
+                for text in person["notes"]:
+                    score("asked nothing about it", not any(m.get("a", id).text == text for id, _ in unsure if id), text)
+                    score("a note is taken for a note", not is_question(m, text), text)
+                for text in person["ask"]:
+                    score("a question is taken for a question", is_question(m, text), text)
                 for text in [*person["ask"], *person["notes"]]:
                     # The page shows a list to erase when it takes a text for a request.
                     score("not taken for a forget request", forget_intent(m, text) == "no", text)

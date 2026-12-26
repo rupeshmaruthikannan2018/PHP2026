@@ -151,7 +151,7 @@ def test_routes(smart):
     api.review(smart, owner, {"id": w.id, "approve": False})
     learned = api.learned(smart, owner, {})
     assert learned["on"] and learned["lessons"][0]["steers"] is True
-    assert api.intent(smart, owner, {"text": "I live in Pune."}) == {"forget": "no"}
+    assert api.intent(smart, owner, {"text": "I live in Pune."}) == {"forget": "no", "asks": False}
     assert all(api.routes[r][1] for r in (("GET", "/api/why"), ("GET", "/api/learned"), ("POST", "/api/intent")))
 
 

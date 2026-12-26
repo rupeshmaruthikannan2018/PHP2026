@@ -224,13 +224,19 @@ def estimate_tokens(text: str) -> int:
 _RELATIVES = {word: names[0] for names in (
     ("mother", "mom", "mum", "mummy", "amma", "maa", "அம்மா", "माँ", "मां"),
     ("father", "dad", "daddy", "appa", "papa", "அப்பா", "पापा", "पिता"),
-    ("wife", "manaivi", "pondatti", "மனைவி", "பொண்டாட்டி", "बीवी", "पत्नी", "biwi", "patni"),
-    ("husband", "purushan", "கணவர்", "पति", "pati"),
-    ("daughter", "magal", "ponnu", "மகள்", "பொண்ணு", "बेटी", "beti"), ("son", "magan", "paiyan", "மகன்", "பையன்", "बेटा", "beta"),
-    ("sister", "sis", "akka", "thangachi", "அக்கா", "தங்கை", "बहन", "behen"),
+    ("wife", "manaivi", "pondatti", "மனைவி", "பொண்டாட்டி", "बीवी", "पत्नी", "biwi", "patni", "begum", "बेगम"),
+    ("husband", "purushan", "கணவர்", "पति", "pati", "shauhar", "शौहर"),
+    ("daughter", "magal", "ponnu", "மகள்", "பொண்ணு", "बेटी", "beti"),
+    ("son", "magan", "paiyan", "payyan", "மகன்", "பையன்", "बेटा", "beta"),
+    ("sister", "sis", "akka", "thangachi", "thangai", "அக்கா", "தங்கை", "बहन", "behen"),
     ("brother", "anna", "thambi", "அண்ணன்", "தம்பி", "भाई", "bhai"),
     ("friend", "nanban", "thozhi", "நண்பன்", "நண்பர்", "தோழி", "dost", "saheli", "दोस्त", "सहेली"),
-    ("girlfriend", "gf"), ("boyfriend", "bf")) for word in names}
+    ("girlfriend", "gf"), ("boyfriend", "bf"),
+    ("grandson", "peran", "பேரன்", "पोता", "pota"), ("granddaughter", "pethi", "பேத்தி", "पोती", "poti"),
+    ("grandmother", "grandma", "gran", "nan", "granny", "paati", "பாட்டி", "दादी", "नानी", "dadi", "nani"),
+    ("grandfather", "grandpa", "grandad", "granddad", "thatha", "தாத்தா", "दादा", "नाना", "dada", "nana"),
+    ("partner",), ("fiance", "fiancee", "fiancé", "fiancée", "mangetar", "मंगेतर"),
+    ("nephew",), ("niece",), ("cousin",)) for word in names}
 
 
 def _owner(word: str) -> str:

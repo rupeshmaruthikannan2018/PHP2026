@@ -24,6 +24,7 @@ class Fact:
     text: str
     multi: bool = False  # several values can be true at once, such as allergies
     ends: bool = False  # the sentence says the value stopped being true
+    sure: float = 1.0  # the learned reader is not always; see SURE
 
 
 # Nouns whose value changes and has one current answer. "My dog is asleep" must not become a fact.
@@ -52,7 +53,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str, bool]] = [
         (rf"\bI(?:'m| am)? {_ADV}(?:work|working|employed) (?:at|for) {_VALUE}", "employer", False),
         (rf"\bI(?:'ve| have)? {_ADV}(?:joined|started (?:working )?at|got a job at) {_VALUE}", "employer", False),
         (rf"\bI {_ADV}work as (?:an? )?{_VALUE}", "job", False),
-        (rf"\bI(?:'m| am) {_ADV}allergic to {_VALUE}", "allergy", True),
+        (rf"(?:\bI(?:'m| am) |^){_ADV}allergic to {_VALUE}", "allergy", True),
         (rf"\bI(?:'m| am) {_ADV}(?P<value>(?:a )?(?:vegan|vegetarian|pescatarian)\b)", "diet", False),
         (rf"\bI own an? {_VALUE}", "owns", True),
     ]
@@ -105,6 +106,8 @@ _SAME = {
     "wi-fi password": "wifi password", "birthday": "birthday", "title": "job", "role": "job",
     "job title": "job", "location": "home", "home city": "home",
 }
+SURE = 0.95  # below this the owner is asked whether a fact is right, and it does not count until then
+ASK = 0.9
 LEAST, REPLACE = 0.65, 0.7  # how sure the reader must be of a new fact, and of one that takes the place of another
 _NO = re.compile(r"\bno\b\.?(?=:? (?:is |[A-Z]{0,5} ?\d))", re.I)  # "roll no 7" denies nothing
 _CUT = re.compile(
@@ -125,6 +128,8 @@ def _tidy(value: str, attribute: str) -> str:
         value = _CUT.sub("", value)
     if attribute in ("employer", "home"):
         value = re.sub(r"\s+as (?:an?|the) .*$", "", value, flags=re.I | re.S)
+    if attribute == "home":
+        value = re.sub(r"(?<=\w) from .*$", "", value, flags=re.I | re.S)  # "moved to Rotterdam from Kiel"
     if attribute == "home" and (town := shorthand.TOWN.search(value)):  # "a flat in Indore"
         value = town[1]
     value = re.sub(r"^(?:called|named) (?=[A-Z])", "", value)
@@ -143,12 +148,17 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
     """
     facts: list[Fact] = []
 
-    def add(entity: str, attribute: str, value: str, sentence: str, multi: bool, ends: bool = False) -> None:
+    def add(entity: str, attribute: str, value: str, sentence: str, multi: bool, ends: bool = False, sure: float = 1.0) -> None:
         attribute = attribute_name(attribute)
         value = _tidy(value, attribute)
         if not value or len(value.split()) > (14 if attribute == "address" else 8):
             return
-        fact = Fact(entity.lower(), attribute, value, sentence, multi, ends)
+        name = (known or {}).get(("user", "name"), "") if (entity, attribute) == ("user", "name") else ""
+        titled = entity == "user" and attribute == "name" and re.match(r"(?:mr|mrs|ms|miss|dr|prof)\b", value, re.I)
+        if (name and name.lower() != value.lower() or titled) and not re.search(
+                "name|call" if name else r"name|call|\bi'?m\b|\bi am\b", sentence, re.I):
+            sure = min(sure, ASK)  # "it's Mr Quayle now" is seldom a new name for the owner
+        fact = Fact(entity.lower(), attribute, value, sentence, multi, ends, sure)
         if not any((f.entity, f.attribute, f.value.lower()) == (fact.entity, attribute, value.lower())
                    for f in facts):
             facts.append(fact)
@@ -160,6 +170,9 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
         found = {(f.entity, f.attribute) for f in facts if f.text == sentence}  # the phrases below were surer of these
         for r in read(shorthand.greeted(sentence)):
             who, what, value = r.who, r.what, r.value
+            first, _, rest = value.partition(" ")
+            if who == "user" and what in ("home", "employer") and rest and r.sure < SURE and is_relative(first):
+                who, value = first, rest  # "manaivi school" is the school of the wife
             if found and (what not in SLOTS or any(value.lower() in f.value.lower() for f in facts if f.text == sentence)):
                 continue
             if near := [n for n, w in enumerate(who.split()) if is_relative(w)]:
@@ -169,31 +182,49 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
             elif who != "user" and what in SLOTS and what != "name" and who.isalpha() and who.title() in sentence.split():
                 pass  # "Tariq is based in Salford" is about Tariq
             elif who != "user":
-                if what != "name":
+                if found or what in SLOTS and what != "name":
                     continue
-                if found:
+                if what == "name":
+                    who, what = "user", who  # "my dentist is Dr Rao"
+                elif re.search(rf"\b{re.escape(who)} {re.escape(what)}\b", sentence):
+                    who, what = "user", f"{who} {what}"  # "shop rent 1150"; with a capital it may be a person
+                else:
                     continue
-                who, what = "user", who  # "my dentist is Dr Rao"
             what = attribute_name(re.sub(r"['’]s$| (?:is|was|now|ippo|ipo|ab)$", "", what))
             if (english := attribute_name(shorthand.english(what))) in _SAME.values():
                 what = english
             what = shorthand.meant(what, known) or what
-            value = re.sub(r"^(?:now|ippo|ipo|ab) (?=\S)", "", value, flags=re.I)
+            value = re.sub(r"^(?:(?i:now|ippo|ipo)|ab) (?=\S)", "", value)  # but not in "AB positive"
+            sure = r.sure
+            if (who, what) == ("user", "name") and value.lower() != known.get((who, what), "").lower():
+                # "Dr Anwar retired, I see Dr Fenn now" names who the dentist was. Whether that is the change, the owner can say.
+                took = [n for (w, n), v in known.items() if w == "user" and n != "name" and len(v) > 2 and v in sentence]
+                if any(known[who, n] == value for n in took):
+                    continue
+                if len(took) == 1:
+                    what, sure = took[0], ASK
             old = (who, what) in known
+            if old and what not in SLOTS and sure == r.sure >= REPLACE:
+                sure = 1.0  # a new figure for something already known: the label fits, so there is less to doubt
+            elif what not in SLOTS and who == "user" and sure == r.sure >= 0.8 and judge and judge(
+                    "figures", f"{shorthand.english(what)} {value}"):
+                sure = 1.0  # a second judgement agrees that this label goes with a figure
             least = 0.5 if old and what not in SLOTS else LEAST
             if (who, what) in found or r.sure < least or old and (who, what) == ("user", "name"):
                 continue
             if old and what in SLOTS and r.sure < REPLACE and not r.ended:
                 continue
             if r.what not in SLOTS and who == "user" and not old and not r.ended and lasting and not lasting(sentence):
-                continue  # "Rice is 60 rupees" is no fact about the owner
+                if sure < SURE:
+                    continue  # "Rice is 60 rupees" is no fact about the owner
+                sure = ASK
             if (who, what) == ("user", "job") and judge and not judge("trades", sentence):
                 continue  # "a hopeless cook" is no trade
             if r.ended:
                 if now := known.get((who, what)):
-                    add(who, what, now, sentence, False, ends=True)
+                    add(who, what, now, sentence, False, ends=True, sure=r.sure)
             else:
-                add(who, what, shorthand.place(value) if what in ("home", "employer") else value, sentence, False)
+                add(who, what, shorthand.place(value) if what in ("home", "employer") else value, sentence, False, sure=sure)
 
     for sentence in sentences(normalise_lines(text)):
         if sentence.endswith("?") or shorthand.TURNED_ROUND.match(sentence) or HEDGES.search(sentence):
@@ -208,10 +239,10 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
         if known is not None:
             short = shorthand.find(sentence, known, attribute_name, judge)
             for who, what, value, over in short:
-                add(who, what, value, sentence, False, ends=over)
+                add(who, what, value, sentence, what == "allergy", ends=over)
             rest = shorthand.after_name(sentence) if short else ""
             for who, what, value, over in shorthand.find(rest, known, attribute_name, judge) if rest else ():
-                add(who, what, value, sentence, False, ends=over)
+                add(who, what, value, sentence, what == "allergy", ends=over)
             if short and not rest:
                 if not any(f.ends for f in facts):
                     learned(said)

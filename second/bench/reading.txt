@@ -739,6 +739,86 @@ our house is in {home}
 pudhu number {figure}
 new number {figure}
 {label} increment aagi {figure} aachu
+{who}'s in {home}
+my {who}'s in {home}
+{who} is in {home} now
+{who}'s over in {home}
+{who}'s a {job}
+{who}'s at {employer}
+my {who}'s place is in {home}
+{who} {person} is a {job}
+{who} {person} is a {job} in {home}
+{who} {person} is in {home}
+{who} {person} works at {employer}
+{who} {person} moved to {home}
+{who} {person} turned {age}
+{who}'s called {person}
+new {role}: {titled}
+new {role}: {name}
+{role} now: {titled}
+{role}: {titled}
+{titled} left, I see {titled} for my {role} now
+my old {role} left, now it's {titled}
+{label}'s {figure} all in
+{label}'s {figure} a month
+{label} goes to {figure} from {date}
+{label} going up to {figure}
+{label} was {figure} this time
+{label} {figure} for the lot
+{label} {figure} this quarter
+{label} {figure}, paid in cash
+{label} came to {figure}
+{label} ippo {figure} aayiduchu
+{label} ippo {figure}
+{label} {figure} aagiduchu
+{label} {figure} maasam
+{label} {figure} varushathuku
+moved to {home} for college
+moved to {home} for a year
+moved out to {home} for my studies
+{age}, studying at college
+{age}, doing a course in design
+{age} and still a student
+en {who} {person} {employer} la velai
+{who} {person} {employer} la velai seiraar
+en {who} {person} {employer} la velai paakuraru
+en {who} {person} {home} la irukaanga
+मेरी {who} {person} {home} में रहती है
+एक {employer} में काम करता हूँ
+एक {employer} में नौकरी करती हूँ
+{employer} में नौकरी है
+flatshare in {home}
+houseshare in {home}
+flat in {home} with friends
+studio in {home}, very small
+small house in {home}
+{label} combo {figure}
+{label} combination is {figure}
+{label} for the tank {figure}
+{who} {person}, {job}
+{who} {person} is a {job} by trade
+{name} speaking
+hiya, {name} speaking
+hello, {name} speaking here
+{name} here, {age}
+{who} {home} la irukaanga
+{who} {home} la irukaaru
+{who} {home} la dhaan irukaanga
+{who} {home} mein rehti hai
+{who} {home} mein rehte hain
+{who} {person} {employer} mein hai
+{who} {employer} mein hai
+{who} {employer} mein kaam karta hai
+{label} due {figure} maasam
+{label} {figure} maasam due
+{label} {figure} irundhuchu
+{label} ippo {figure}
+{label} peru {name}
+{role} peru {titled}
+my {role} is called {titled}
+{who} {person} is {age}
+{label} is baar {figure} aaya
+
 == none
 {age} now
 {age}
@@ -1197,6 +1277,31 @@ gave {figure} to {person}
 {code} lock is broken
 {person} bhai ko {figure} diye
 {person} ko {figure} diye
+{employer} la account iruku
+{employer} la loan iruku
+{employer} la oru velai iruku, ponum
+account at {employer}
+opened an account with {employer}
+{employer} में खाता है
+{who}'s in a bad mood
+{who}'s in the garden
+{who}'s at the shops
+{who}'s in hospital
+{titled} was late today
+{person} left early
+{person} retired last week
+doing a jigsaw with the kids
+kal shaadi mein jaana hai
+kal mandir jaana hai
+aaj office mein party hai
+parso mele mein gaye the
+naalaiku kalyanam la iruppen
+inniku kovil la koottam
+kal hospital mein tha
+at a wedding tomorrow
+कल शादी में जाना है
+கல்யாணத்தில் இருந்தேன்
+
 == lists
 titled en: Dr Rao | Dr Meena | Ms Clark | Mr Thomas | Mrs Devi | Prof Iyer | Dr Hassan | Miss Lee | Coach Dan
 what en: gym | bank | favourite food | favourite colour | diet | operator | brand of tea | flour supplier | phone model | insurance company | blood group | plan
@@ -1204,31 +1309,31 @@ thing en: Talwalkars | Axis | HDFC | poha | dark green | vegan | Airtel | Red La
 role en: GP | vet | physio | CA | piano teacher | driving instructor | supervisor | accountant | mentor | doctor | dentist | supplier | trainer | union leader | manager | guide | lawyer | tutor | landlord | helper | coach
 date all: 4 June | 19 april | March 2 | 14 march | Oct 5 | 21 Dec | ஜூலை 9 | 11 मई | August 30
 exam en: exam | interview | driving test | anatomy test | surgery | visa appointment
-person en: Kala | Selvi | Harini | Hana | Farida | Kavin | Priya | Sam | Rekha | Omar | Julia | Bala | Anil | Rosa | Dinesh | Mina | Hugo | Shalini | Yusuf
+person en: Amir | Beth | Emeka | Farah | Gopal | Hannah | Kiran | Leila | Mukesh | Nadia | Pooja | Ritu | Tariq | Uma | Venkat | Wendy | Chitra | Devika | Ganesh | Janaki | Kannan | Murugan | Nithya | Raghu | Vignesh | Agnes | Bruno | Diego | Isla | Olga | Moira | Lewis | Janani | Revathi | Nuno | Stella | Kala | Selvi | Harini | Hana | Farida | Kavin | Priya | Sam | Rekha | Omar | Julia | Bala | Anil | Rosa | Dinesh | Mina | Hugo | Shalini | Yusuf
 person ta: குமார் | லதா | மணி
 person hi: सुनील | नेहा | रमेश
-home en: Salem | Madurai | Pune | Kochi | Leeds | Bristol | Nairobi | Lisbon | New Delhi | Navi Mumbai | Porto | Austin | Trivandrum | Thanjavur | Mysore | Glasgow | Lagos | Jaipur | Dharwad | San Diego | Cuddalore | Hyderabad | Osaka | Berlin | Kanyakumari | Surat | Green Park | Tambaram
-home ta: சேலம் | மதுரை | சென்னை | கோவை | திருச்சி | தஞ்சாவூர் | வேலூர் | பெங்களூர்
-home hi: जयपुर | पुणे | दिल्ली | भोपाल | पटना | सूरत | वाराणसी | नागपुर
-name en: Divya | Karan | Ines | Marta | Yusuf | Balaji | Suresh | Kamala | Imran | Rohit | Swathi | Elena | George | Mei | Chandru | Jaya | Asha | Ravi | Tom | Priya | Daniel | Fatima | Meenakshi | Oliver | Sundar | Zoya | Grace | Arun | Karthika | Liam | Noor | Vikram | Sofia | Mani | Ayesha | Peter | Lakshmi Narayan | Anna Bell | Joseph | Deepa
-name ta: குமார் | லதா | தேவி | சரவணன் | பிரியா | கார்த்திக் | சுந்தரி | கவிதா | முருகன் | ராஜா | செல்வி | அருண் | மீனா | பாலு
-name hi: राधा | सविता | रोहन | अनीता | प्रिया | मनोज | कमला | सुरेश | आशा | विजय | किरण | संजय | मीना | अंजलि | दीपक | राहुल | सीता | मोहन | पूजा | अमित | गीता | फातिमा
-job en: nurse | plumber | software developer | school teacher | bus conductor | chef | civil engineer | dental assistant | beekeeper | journalist | security guard | tailor | data analyst | farmer | hairdresser | lecturer | crane operator | shop manager | bank teller | midwife | graphic designer | courier | welder | team lead
-job ta: ஆசிரியர் | ஓட்டுநர் | விவசாயி | செவிலியர் | மெக்கானிக் | சமையல்காரர்
-job hi: शिक्षक | डॉक्टर | किसान | दर्जी | इंजीनियर | नर्स | दुकानदार | बढ़ई
-employer en: Infosys | Zoho | Apollo Hospital | Tata Motors | City Library | Green Leaf Cafe | Siemens | the post office | St Mary's School | HDFC Bank | Northwind | Lakeside Clinic | Reliance | the metro | Bluebird Travels | TVS
-employer ta: இன்ஃபோசிஸ் | அரசு மருத்துவமனை | தபால் நிலையம் | வங்கி | பள்ளி
-employer hi: अस्पताल | रेलवे | डाकघर | टाटा मोटर्स | बैंक | स्कूल
-age all: 18 | 19 | 21 | 23 | 24 | 26 | 28 | 31 | 33 | 36 | 39 | 42 | 47 | 52 | 58 | 63 | 71 | 84
-label en: rent | salary | weight | shop rent | car loan emi | roll number | phone number | passport number | blood pressure | gym fee | wifi password | locker code | milk bill | electricity bill | height | school fees | bus pass number | daily wage | council tax | tractor loan | email | pin code | sugar level | hostel rent | pension | library card number | monthly saving | order number | room number | insurance premium | bike emi | employee id
-label ro: vadagai | sambalam | kiraya | tankhwah | bijli bill | vandi emi | kadai vadagai | weight | roll number | paal bill | dukaan ka kiraya | school fees | sakkarai alavu | phone number | loan ki kist | vayasu sandhaa
+home en: Erode | Tiruppur | Karur | Dindigul | Kanpur | Lucknow | Patna | Ranchi | Mangalore | Guntur | Warangal | Nashik | Udaipur | Kolkata | Guwahati | Dundee | Oldham | Swansea | Belfast | Galway | Perth | Ottawa | Denver | Boston | San Jose | Cape Town | Accra | Mombasa | Doha | Sharjah | Colombo | Kandy | Penang | Seville | Faro | Lyon | Graz | Oslo | Malmo | Anna Nagar | Gandhi Road | West End | North Beach | Port Glasgow | East Ham | Coonoor | Ooty | Leith | Bury St Edmunds | Salem | Madurai | Pune | Kochi | Leeds | Bristol | Nairobi | Lisbon | New Delhi | Navi Mumbai | Porto | Austin | Trivandrum | Thanjavur | Mysore | Glasgow | Lagos | Jaipur | Dharwad | San Diego | Cuddalore | Hyderabad | Osaka | Berlin | Kanyakumari | Surat | Green Park | Tambaram
+home ta: ஈரோடு | கரூர் | நாமக்கல் | திண்டுக்கல் | கடலூர் | புதுச்சேரி | காஞ்சிபுரம் | நாகர்கோவில் | ஓசூர் | சேலம் | மதுரை | சென்னை | கோவை | திருச்சி | தஞ்சாவூர் | வேலூர் | பெங்களூர்
+home hi: कानपुर | लखनऊ | इंदौर | आगरा | रांची | मुंबई | चंडीगढ़ | गुवाहाटी | उदयपुर | देहरादून | मेरठ | जयपुर | पुणे | दिल्ली | भोपाल | पटना | सूरत | वाराणसी | नागपुर
+name en: Amir | Beth | Chen | Dolores | Emeka | Farah | Gopal | Hannah | Ibrahim | Jasper | Kiran | Leila | Mukesh | Nadia | Omkar | Pooja | Quentin | Ritu | Salma | Tariq | Uma | Venkat | Wendy | Xavier | Yamini | Zainab | Bhavani | Chitra | Devika | Eshwar | Ganesh | Hari | Indira | Jeeva | Kannan | Latha | Murugan | Nithya | Pandian | Raghu | Saraswathi | Thomas | Vignesh | Agnes | Bruno | Carmen | Diego | Erin | Fergus | Gwen | Hector | Isla | Marek | Olga | Sanjay Kumar | Mary Ann | Abdul Rahman | Craig Bell | Divya | Karan | Ines | Marta | Yusuf | Balaji | Suresh | Kamala | Imran | Rohit | Swathi | Elena | George | Mei | Chandru | Jaya | Asha | Ravi | Tom | Priya | Daniel | Fatima | Meenakshi | Oliver | Sundar | Zoya | Grace | Arun | Karthika | Liam | Noor | Vikram | Sofia | Mani | Ayesha | Peter | Lakshmi Narayan | Anna Bell | Joseph | Deepa
+name ta: ரேவதி | செல்வி | பழனி | மீனா | ராஜா | வசந்தி | கண்ணன் | அமுதா | ஹரி | நித்யா | பாலு | ஜெயா | அன்பு | மாலதி | குமார் | லதா | தேவி | சரவணன் | பிரியா | கார்த்திக் | சுந்தரி | கவிதா | முருகன் | ராஜா | செல்வி | அருண் | மீனா | பாலு
+name hi: दीपक | पूजा | आरती | सीमा | गीता | राजेश | अमित | ललिता | मीना | विकास | सपना | उषा | मोहन | कविता | शांति | ज्योति | इमरान | फ़ातिमा | आकाश | लक्ष्मी | राधा | सविता | रोहन | अनीता | प्रिया | मनोज | कमला | सुरेश | आशा | विजय | किरण | संजय | मीना | अंजलि | दीपक | राहुल | सीता | मोहन | पूजा | अमित | गीता | फातिमा
+job en: postman | cashier | taxi driver | train driver | pharmacist | dental hygienist | social worker | paramedic | carpenter | electrician | mason | cook | baker | barista | accountant | bookkeeper | librarian | receptionist | sales executive | store keeper | physiotherapist | lab technician | web designer | project manager | HR manager | call centre agent | delivery rider | gardener | painter | photographer | fitness trainer | music teacher | police constable | firefighter | translator | architect | vet | optician | machine operator | quality inspector | student nurse | house keeper | fisherman | potter | weaver | nurse | plumber | software developer | school teacher | bus conductor | chef | civil engineer | dental assistant | beekeeper | journalist | security guard | tailor | data analyst | farmer | hairdresser | lecturer | crane operator | shop manager | bank teller | midwife | graphic designer | courier | welder | team lead
+job ta: தையல்காரர் | வங்கி ஊழியர் | காவலர் | மீனவர் | எலக்ட்ரீஷியன் | வழக்கறிஞர் | பொறியாளர் | கடைக்காரர் | ஆசிரியர் | ஓட்டுநர் | விவசாயி | செவிலியர் | மெக்கானிக் | சமையல்காரர்
+job hi: पुलिस | वकील | ड्राइवर | बिजली मिस्त्री | दाई | रसोइया | पत्रकार | माली | लेखाकार | शिक्षिका | प्लंबर | शिक्षक | डॉक्टर | किसान | दर्जी | इंजीनियर | नर्स | दुकानदार | बढ़ई
+employer en: Wipro | Accenture | TCS | Cognizant | Amazon | Flipkart | Ford | Bosch | L&T | Ashok Leyland | Aravind Eye Hospital | Fortis | Greggs | Tesco | the council | the railway | a bank | a school | Moffat Coaches | Hillside Primary School | Oakwood Dental | Sri Balaji Stores | Canara Bank | SBI | Decathlon | Lufthansa | the airport | a call centre | Fopp | Riverside Bakery | the university | Delhi Public School | KPMG | Infosys | Zoho | Apollo Hospital | Tata Motors | City Library | Green Leaf Cafe | Siemens | the post office | St Mary's School | HDFC Bank | Northwind | Lakeside Clinic | Reliance | the metro | Bluebird Travels | TVS
+employer ta: கல்லூரி | துணிக்கடை | ரயில்வே | டிசிஎஸ் | அஞ்சலகம் | தொழிற்சாலை | இன்ஃபோசிஸ் | அரசு மருத்துவமனை | தபால் நிலையம் | வங்கி | பள்ளி
+employer hi: कॉलेज | थाना | कारख़ाना | होटल | पोस्ट ऑफिस | नगर निगम | विप्रो | कॉल सेंटर | अस्पताल | रेलवे | डाकघर | टाटा मोटर्स | बैंक | स्कूल
+age all: 20 | 22 | 25 | 27 | 30 | 35 | 40 | 44 | 50 | 55 | 60 | 66 | 18 | 19 | 21 | 23 | 24 | 26 | 28 | 31 | 33 | 36 | 39 | 42 | 47 | 52 | 58 | 63 | 71 | 84
+label en: house rent | shop rent | council tax | water bill | internet bill | mortgage | home loan | medical insurance | cholesterol | sugar | bp | pulse | waist | shoe size | shirt size | lab coat size | allotment plot number | flat number | gate code | alarm code | upi pin | atm pin | student no | consumer number | meter number | pf number | account number | loan amount | monthly budget | pocket money | stipend | increment | maintenance fee | parking fee | bus fare | rent | salary | weight | shop rent | car loan emi | roll number | phone number | passport number | blood pressure | gym fee | wifi password | locker code | milk bill | electricity bill | height | school fees | bus pass number | daily wage | council tax | tractor loan | email | pin code | sugar level | hostel rent | pension | library card number | monthly saving | order number | room number | insurance premium | bike emi | employee id
+label ro: makaan ka kiraya | bijli ka bill | dudh ka bill | karz | bachat | khata number | gaadi number | kadan | thanni bill | kadai vaadagai | EB bill | current bill | veetu vadagai | auto kiraya | scooty number | van number | vadagai | sambalam | kiraya | tankhwah | bijli bill | vandi emi | kadai vadagai | weight | roll number | paal bill | dukaan ka kiraya | school fees | sakkarai alavu | phone number | loan ki kist | vayasu sandhaa
 label ta: வாடகை | சம்பளம் | எடை | தொலைபேசி எண் | பால் கட்டணம் | கடை வாடகை
 label hi: किराया | तनख्वाह | वज़न | फ़ोन नंबर | बिजली का बिल | दुकान का किराया | वेतन | किस्त
 figure all: 45000 | 12,500 | 9000 | 62 | 72 kg | 55k | 140/90 | 4471 | TN 38 AB 1200 | 98400 11223 | 21BCS045 | 7.4 | $900 | 640 | 1.2 lakh | ₹8500 | B12 | 3300 | 118 | M4417209 | mango#88 | 5 ft 7 | £72 | 20
-who en: wife | husband | sister | brother | mum | dad | son | daughter | boss | elder brother | best friend | aunt | cousin | roommate | grandmother | landlord | younger sister | teacher | uncle | girlfriend | neighbour | nephew
-who ro: amma | appa | akka | thambi | manaivi | ponnu | paiyan | nanban | bhai | behen | beti | beta | papa | mummy | dost | biwi | mama | chitti | thatha
-who ta: அம்மா | அப்பா | அக்கா | தம்பி | மனைவி | மகள் | மகன் | நண்பன் | கணவர்
-who hi: माँ | पिता | बहन | भाई | पत्नी | बेटी | बेटा | पति | दोस्त | चाचा
+who en: elder sister | little brother | father | mother | wife | husband | grandson | granddaughter | mother in law | brother in law | niece | partner | flatmate | fiance | grandfather | wife | husband | sister | brother | mum | dad | son | daughter | boss | elder brother | best friend | aunt | cousin | roommate | grandmother | landlord | younger sister | teacher | uncle | girlfriend | neighbour | nephew
+who ro: chhoti behen | bada bhai | chhota bhai | periya akka | chinna thambi | shauhar | mama ponnu | dadi | paati | amma | appa | akka | thambi | manaivi | ponnu | paiyan | nanban | bhai | behen | beti | beta | papa | mummy | dost | biwi | mama | chitti | thatha
+who ta: பாட்டி | தாத்தா | அண்ணன் | தங்கை | மாமா | அத்தை | சித்தி | மருமகள் | தோழி | அம்மா | அப்பா | அக்கா | தம்பி | மனைவி | மகள் | மகன் | நண்பன் | கணவர்
+who hi: दादी | नानी | चाची | ससुर | सास | भतीजा | मामा | पड़ोसी | दीदी | सहेली | माँ | पिता | बहन | भाई | पत्नी | बेटी | बेटा | पति | दोस्त | चाचा
 gone all: bike | scooter | old car | gym membership | netflix subscription | guitar | tablet | shop | cow | fish tank | camera | tractor
 number en: phone | mobile | cell | phone no | mobile number | roll no | gst no | bike no | auto no | van no | locker no | employee id | ration card no | library card no | pan | upi pin | alarm code | bus pass | seat no | flat no | meter number | account number
 number ro: phone number | mobile number | bike number | roll number | gaadi number | vandi number | phone no

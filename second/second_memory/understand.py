@@ -32,7 +32,8 @@ MAX_WORDS = 60  # of one sentence
 _QUESTIONS = {"steers": ("steers", ("informs",)), "forget": ("forget", ("tells", "informs", "asks")),
               "lasting": ("lasting", ("passing",)), "whole": ("whole", ("single",)),
               "introduces": ("introduces", ("feels",)), "figures": ("figures", ("counts",)),
-              "settles": ("settles", ("shifts",)), "trades": ("trades", ("traits",))}
+              "settles": ("settles", ("shifts",)), "trades": ("trades", ("traits",)),
+              "asks": ("looks up", ("states", "tells", "informs", "lasting"))}
 
 
 _COMMON: WeakKeyDictionary[Any, dict[str, Any]] = WeakKeyDictionary()

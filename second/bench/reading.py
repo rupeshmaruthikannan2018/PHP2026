@@ -18,6 +18,7 @@ import numpy as np
 
 from second_memory import reading
 from second_memory.dense import SmallModel
+from second_memory.extract import LEAST, SURE
 from second_memory.text import normalise
 
 HERE = Path(__file__).parent
@@ -163,15 +164,23 @@ def main() -> None:
     ready = reading.unpack(made)
     reading._weights = lambda: ready
     test = examples(apart, lists, 4, 2)
-    right = 0
+    right = clear = clear_right = unclear = unclear_right = 0
     for (words, tags), seen in zip(test, model.words([normalise(" ".join(w)) for w, _ in test]), strict=True):
         want = np.eye(len(reading.TAGS))[tags]
-        found = {(r.who, r.what, r.value) for r in reading.facts(words, reading.shares(reading.features(words, seen)))}
+        read = reading.facts(words, reading.shares(reading.features(words, seen)))
+        found = {(r.who, r.what, r.value) for r in read}
         should = {(r.who, r.what, r.value) for r in reading.facts(words, want)}
         right += found == should
+        for r in read:
+            ok = (r.who, r.what, r.value) in should
+            if r.sure >= SURE:
+                clear, clear_right = clear + 1, clear_right + ok
+            elif r.sure >= LEAST:
+                unclear, unclear_right = unclear + 1, unclear_right + ok
         if found != should:
             print(" ".join(words), "|", sorted(found - should), "| missed", sorted(should - found))
     print(f"{right}/{len(test)} sentences read exactly right")
+    print(f"facts taken at once: {clear_right}/{clear} right; facts asked about: {unclear_right}/{unclear} right")
 
 
 if __name__ == "__main__":

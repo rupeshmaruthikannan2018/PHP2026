@@ -70,7 +70,9 @@ class Api:
             ("POST", "/api/verify"): (self.verify, True), ("POST", "/api/rollback"): (self.rollback, True),
             ("GET", "/api/export"): (self.export, True),
             ("GET", "/api/notes"): (self.notes, True), ("POST", "/api/correct"): (self.correct, True),
-            ("POST", "/api/teach"): (self.teach, True), ("POST", "/api/erase_on"): (self.erase_on, True),
+            ("POST", "/api/teach"): (self.teach, True),
+            ("POST", "/api/confirm"): (self.confirm, True),
+            ("POST", "/api/unsure"): (self.unsure, True), ("POST", "/api/erase_on"): (self.erase_on, True),
             ("POST", "/api/observe"): (self.observe, True), ("POST", "/api/check"): (self.check, False),
             ("GET", "/api/calls"): (self.calls, True), ("POST", "/api/decide"): (self.decide, True),
             ("POST", "/api/forget/plan"): (self.plan, True), ("POST", "/api/forget/cut"): (self.cut, True),
@@ -146,8 +148,9 @@ class Api:
         return asdict(found) if found else {}
 
     def intent(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
-        """Is the owner asking to forget something? The page then offers the forget plan instead of a search."""
-        return {"forget": forgetting.forget_intent(m, _text(b, "text"))}
+        """Does the owner want something forgotten, an answer, or a note kept? One box takes all three."""
+        text = _text(b, "text")
+        return {"forget": forgetting.forget_intent(m, text), "asks": forgetting.is_question(m, text)}
 
     def learned(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
         """What the owner's decisions have taught, as the memories they were about."""
@@ -161,7 +164,14 @@ class Api:
 
     def teach(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         item = m.teach(a.space, _text(b, "id"), _text(b, "what"), _text(b, "value", ""))
-        return {**item.to_dict(), "read": self.read(m, a, item.id)}
+        return {**item.to_dict(), "read": self.read(m, a, item.id), "unsure": m.unsure(a.space, item.id)}
+
+    def unsure(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return m.unsure(a.space, _text(b, "id"))
+
+    def confirm(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        m.confirm(a.space, _text(b, "id"), _text(b, "entity"), _text(b, "attribute"), _text(b, "value"))
+        return {"read": self.read(m, a, _text(b, "id"))}
 
     @staticmethod
     def read(m: Memory, a: Access, item_id: str) -> list[dict[str, str]]:

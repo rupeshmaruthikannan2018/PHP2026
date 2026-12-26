@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from . import text as tx
-from .extract import Fact, attribute_name, check_proposal, extract, normalise_lines
+from .extract import SURE, Fact, attribute_name, check_proposal, extract, normalise_lines
 from .ledger import Event, Ledger, canonical, load_key
 from .locked import OPERATIONAL, connect
 from .meaning import writing
@@ -81,6 +81,7 @@ class WriteResult:
     facts: list[str] = field(default_factory=list)
     superseded: list[str] = field(default_factory=list)
     contested: list[str] = field(default_factory=list)
+    unsure: list[dict[str, str]] = field(default_factory=list)  # facts that count only once the owner says they are right
 
 
 @dataclass
@@ -604,6 +605,31 @@ class Memory:
             item.taught = kept + new
             return self.get(space, self._write_again(space, item, item.text, {item_id}))
 
+    def unsure(self, space: str, item_id: str) -> list[dict[str, str]]:
+        """What one of the owner's notes may say. Worked out anew, never stored."""
+        item = self.get(space, item_id)
+        if item.origin != Origin.USER or item.kind in ("fact", "procedure", "summary") or item.status != "active":
+            return []
+        known = {(f.entity, f.attribute, f.value) for f in self.read_from(space, item_id)}
+        subject = self._subject(Origin.USER, item.speaker, item.source)
+        return [{"entity": f.entity, "attribute": f.attribute, "value": f.value}
+                for f in self._facts_in(space, item.text, Origin.USER, item.trust, subject)
+                if f.sure < SURE and not f.ends and (f.entity, f.attribute, f.value) not in known]
+
+    def confirm(self, space: str, item_id: str, entity: str, attribute: str, value: str) -> WriteResult:
+        """The owner says that an unsure reading of their note is right."""
+        with self._tx():
+            item = self.get(space, item_id)
+            theirs = item.origin == Origin.USER and item.kind == "note" and item.status == "active"
+            # Later notes can change how this one is read, so words that stand in the note are enough.
+            if not theirs or value.lower() not in item.text.lower() and (
+                    {"entity": entity, "attribute": attribute, "value": value} not in self.unsure(space, item_id)):
+                raise ValueError("this note does not say that")
+            result = WriteResult(item_id, "active", item.trust)
+            self._add_fact(space, item_id, Fact(entity, attribute, value, item.text), Origin.USER, item.trust, item.valid_from,
+                           item.session, item.source, item.pinned, result)
+            return result
+
     def read_from(self, space: str, item_id: str) -> list[Item]:
         """The facts in use that were read from one memory."""
         with self._lock:
@@ -705,6 +731,13 @@ class Memory:
 
     def _add_facts(self, space: str, parent: str, text: str, origin: Origin, trust: float, when: float, session: str,
                    source: str, subject: str, pinned: bool, result: WriteResult) -> None:
+        for fact in self._facts_in(space, text, origin, trust, subject):
+            if fact.sure >= SURE:
+                self._add_fact(space, parent, fact, origin, trust, when, session, source, pinned, result)
+            elif not fact.ends:
+                result.unsure.append({"entity": fact.entity, "attribute": fact.attribute, "value": fact.value})
+
+    def _facts_in(self, space: str, text: str, origin: Origin, trust: float, subject: str) -> list[Fact]:
         lasting = judge = None
         if self.mind and not self.policy.untrusted(trust):
             mind = self.mind
@@ -726,8 +759,12 @@ class Memory:
                     return [Reading(x.who, x.what, x.value, 1.0) for x in exact if x.what]
                 return self.mind.as_shown(sentence, lessons) if self.mind else None
         read = self.mind.read_facts if self.mind and known is not None else None
-        for fact in extract(text, subject, lasting, known, judge, read, shown):
-            self._add_fact(space, parent, fact, origin, trust, when, session, source, pinned, result)
+        found = extract(text, subject, lasting, known, judge, read, shown)
+        best: dict[tuple[str, str], float] = {}
+        for f in found:
+            best[f.entity, f.attribute] = max(f.sure, best.get((f.entity, f.attribute), 0.0))
+        # Of two unsure readings of one thing, only the likelier is worth a question.
+        return [f for f in found if f.sure >= SURE or f.sure == best[f.entity, f.attribute]]
 
     def _add_fact(self, space: str, parent: str, fact: Fact, origin: Origin, trust: float, when: float, session: str,
                   source: str, pinned: bool, result: WriteResult) -> None:

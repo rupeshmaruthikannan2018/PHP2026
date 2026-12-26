@@ -68,7 +68,7 @@ summary { cursor: pointer; min-height: 2.75rem; padding-top: .6rem; font-weight:
 .tag.you { background: var(--soft); color: var(--on-soft); }
 .tag.good { background: var(--good); color: var(--on-good); }
 .tag.call { background: var(--call); color: var(--on-call); }
-.note { display: block; border-radius: .8rem; padding: .6rem .9rem; margin: .75rem 0 0; }
+.note { border-radius: .8rem; padding: .6rem .9rem; margin: .75rem 0 0; }
 
 .facts { background: var(--card); border-radius: 1rem; overflow: hidden; }
 .facts button { display: grid; grid-template-columns: minmax(5.5rem, 30%) 1fr auto; gap: .8rem; align-items: center; width: 100%; min-height: 3.4rem; padding: .6rem 1.1rem; border-radius: 0; background: none; color: var(--ink); text-align: left; font-weight: 600; }
@@ -112,3 +112,9 @@ dialog h2 { margin-top: 0; font-size: 1.3rem; } dialog::backdrop { background: #
 }
 #opening { min-height: 60vh; display: grid; place-content: center; padding: 1.5rem; text-align: center; color: var(--quiet); }
 .row > button { margin-block: 0; }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; } .note button { margin-left: auto; color: inherit; text-decoration: underline; }
+.choices { display: grid; gap: .5rem; }
+.choices button { display: grid; text-align: left; border-radius: .9rem; padding: .7rem 1rem; } .choices span { font-weight: 400; }
+.asks { background: var(--warn); color: var(--on-warn); margin-inline: 0; } .asks .row { margin-top: .4rem; } .asks .row button { flex: 1; background: var(--bg); color: var(--ink); }
+.example { display: grid; width: 100%; margin-top: .5rem; border-radius: .9rem; } .example span { font-weight: 400; font-size: .9rem; }
+.asked { color: var(--quiet); margin: .4rem 0 0; }

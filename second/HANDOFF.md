@@ -1,6 +1,6 @@
 # Handoff: Second Memory
 
-For whoever continues this work without the earlier chat. State on 25 December 2026.
+For whoever continues this work without the earlier chat. State on 26 December 2026.
 
 **Where it is.** Folder `second/` of `rupeshmaruthikannan2018/php2026`, branch `claude/project-thread-gt71ci`, pull request 2 (open).
 Merging is the owner's decision. Everything is committed; nothing needed is left elsewhere.
@@ -20,7 +20,7 @@ second-memory serve        # prints a link; the first start fetches an 82 MB mod
 **Test it**
 
 ```sh
-pytest && ruff check . && mypy second_memory      # 281 tests; those for the real model are skipped unless you add:
+pytest && ruff check . && mypy second_memory      # 310 tests; those for the real model are skipped unless you add:
 SECOND_TEST_MODEL=~/.second_memory/model pytest
 ```
 
@@ -41,19 +41,23 @@ check, `forgetting.py` forget requests, `server.py` and `web/` the page. `README
 
 **Done.** All requests so far: the project, fixing its limits, the new page, less hardcoding with a check for similar apps, a round of
 gaps (everyday wording, undo, locked backups, the phone app), and a round on open points: forget requests in many languages, a second list of
-unsure matches, and the author's own security check (`SECURITY.md`). Then nineteen tester rounds: play new people, fix, write a new round
+unsure matches, and the author's own security check (`SECURITY.md`). Then 22 tester rounds: play new people, fix, write a new round
 (`bench/tester.py`, first runs kept in `bench/results/tester.json`; only the first run of a new round is a fair score). Always play one round in the app too.
+
+The newest change is about ease of use: one Send button (`is_question` in `forgetting.py` tells notes from questions), a large answer, **More** on each card,
+and the fourth part is called Settings.
 
 **Left, none of it started**
 
 - The owner's opinion on the page and the last change, then the merge.
 - "Forget everything about my health" in long chats: everything is on the lists in 90% of 220 requests (`bench/forgetting.py --kinds`) and ticked in 75%;
   with BEMULA's own 13 requests 9 and 7. The list of unsure ones is long there.
-- New wordings: on the first try of a new tester round about 7 of 10 facts are right, and the right note is first for 6 to 8 of 10 questions. Real notes from the owner would show more
+- New wordings: on the first try of a new tester round 6 to 8 of 10 facts are right, and the right note is first for 6 to 9 of 10 questions. Real notes from the owner would show more
   than another made-up round.
 - Tamil, Hindi and other sentences in `bench/languages.json` and `examples.json` need a native speaker's look.
 - 5 of 16 ordinary texts in the fresh test were held by mistake.
-- The learned reader knows English, Tamil and Hindi. About one in five facts it shows for loosely written notes is wrong.
+- The learned reader knows English, Tamil and Hindi. What it is less than 95% sure of (`SURE` in `extract.py`) is asked, not believed. Of what it shows for
+  loosely written notes of new people, about one in five was still wrong on the first try (one in twelve in the newest round).
 - Many English phrases in `extract.py` and `shorthand.py` could still go: they are kept because they also work without the model.
 - A question in one language about a note in another sometimes gets "Not sure about this", with the right note below it.
 - An outside security review (guide in `SECURITY.md`), no answer-quality score, the phone app not tried on a real phone.

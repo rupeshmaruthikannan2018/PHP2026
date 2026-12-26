@@ -13,7 +13,7 @@
   <button data-view="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Home</button>
   <button data-view="memories"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 9h6M9 13h6"/></svg>Memories</button>
   <button data-view="approve"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM9 12l2 2 4-4"/></svg>Approve<span id="count" hidden></span></button>
-  <button data-view="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3"/></svg>Privacy</button>
+  <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/></svg>Settings</button>
 </nav>
 <main>
   <form id="login" hidden>
@@ -26,11 +26,10 @@
 
   <section id="home" hidden>
     <form id="box" class="hero">
-      <h1><label for="text">Ask or tell me something</label></h1>
-      <textarea id="text" rows="2" required maxlength="20000" placeholder="Where do I live?"></textarea>
+      <h1><label for="text">Tell me or ask me anything</label></h1>
+      <textarea id="text" rows="2" required maxlength="20000" placeholder="A note, or a question" enterkeyhint="send"></textarea>
       <div class="row">
-        <button value="ask">Ask</button>
-        <button value="save" class="soft">Remember this</button>
+        <button>Send</button>
       </div>
       <details>
         <summary>Options</summary>
@@ -76,12 +75,13 @@
 
   <section id="approve" hidden>
     <h1>Needs your yes</h1>
+    <p class="quiet">Texts from outside that try to steer your assistant, or that disagree with you, stop here first. So does anything your assistant wants to do.</p>
     <div id="calls"></div>
     <div id="held"></div>
   </section>
 
-  <section id="privacy" hidden>
-    <h1>Privacy</h1>
+  <section id="settings" hidden>
+    <h1>Settings</h1>
     <form id="plan-form" class="card">
       <h2><label for="request">Forget something</label></h2>
       <p>Say it in your own words. You see what would go before anything is erased.</p>
@@ -105,7 +105,7 @@
       <details id="lessons" hidden><summary>Your decisions it learned from</summary><div id="lesson-list"></div></details>
     </div>
     <div class="card">
-      <h2>Your data</h2>
+      <h2>Backup and moving</h2>
       <p>A backup is locked with your password and brings everything to another phone or computer.</p>
       <div class="row">
         <button id="backup" class="primary">Back up</button>
