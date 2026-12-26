@@ -233,7 +233,7 @@ _RELATIVES = {word: names[0] for names in (
     ("friend", "nanban", "thozhi", "நண்பன்", "நண்பர்", "தோழி", "dost", "saheli", "दोस्त", "सहेली"),
     ("girlfriend", "gf"), ("boyfriend", "bf"),
     ("grandson", "peran", "பேரன்", "पोता", "pota"), ("granddaughter", "pethi", "பேத்தி", "पोती", "poti"),
-    ("grandmother", "grandma", "gran", "nan", "granny", "paati", "பாட்டி", "दादी", "नानी", "dadi", "nani"),
+    ("grandmother", "grandma", "gran", "granny", "paati", "பாட்டி", "दादी", "नानी", "dadi", "nani"),
     ("grandfather", "grandpa", "grandad", "granddad", "thatha", "தாத்தா", "दादा", "नाना", "dada", "nana"),
     ("partner",), ("fiance", "fiancee", "fiancé", "fiancée", "mangetar", "मंगेतर"),
     ("nephew",), ("niece",), ("cousin",)) for word in names}
