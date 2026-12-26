@@ -31,6 +31,14 @@ class Unknown:
     __repr__ = __str__
 
 
+class Fails(Unknown):
+    """Terraform certainly stops at this value, so try() goes on to the next one. Of an Unknown that cannot be said."""
+
+
+class Partial(dict):
+    """A resource, of which not every attribute is known. A missing one does exist in Terraform."""
+
+
 ENDINGS = (".tf", ".tofu", ".tf.json", ".tofu.json")
 
 
@@ -270,15 +278,19 @@ class Module:
         if name in ("try", "can"):
             for a in node.items:
                 v = self.eval(a, scope)
-                if not is_unknown(v):
-                    return v if name == "try" else True
-            return Unknown(f"{name}()")
+                if name == "can":
+                    return False if isinstance(v, Fails) else Unknown("can()") if _unsettled(v) else True
+                if not isinstance(v, Fails):  # one that cannot be told may well be the answer, so the next one is no guess
+                    return v
+            return Fails(f"{name}()")
         args = []
         for a in node.items:
             spread = a.kind == "raw" and a.value == ("spread",)
             v = self.eval(a.items[0] if spread else a, scope)
             args += v if spread and isinstance(v, list) else [v]
         partly = any(isinstance(a, Unknown) for a in args) if name in _PASSES else any(map(_unsettled, args))
+        if any(isinstance(a, Fails) for a in args):
+            return Fails(f"{name}()")
         try:
             if name == "concat":
                 return [x for a in args for x in as_list(a)]
@@ -316,14 +328,17 @@ class Module:
             if key == "*" and not isinstance(value, Unknown):
                 rows = value if isinstance(value, list) else [] if value is None else [value]
                 return [self._walk(v, steps[i + 1:], scope) for v in rows]
-            if isinstance(value, (Unknown, str)) or value is None or isinstance(key, Unknown):
-                return Unknown("value")
+            if isinstance(value, Unknown) or isinstance(key, Unknown):
+                return value if isinstance(value, Fails) else Unknown("value")
+            if value is None or isinstance(value, str):
+                return Unknown("value") if is_unknown(value) else Fails("value")
             if isinstance(value, dict):
-                value = value.get(str(key), Unknown(f"no key {key}"))
+                sure = not isinstance(value, Partial) and not any(map(is_unknown, value))
+                value = value.get(str(key), (Fails if sure else Unknown)(f"no key {key}"))
             elif isinstance(value, list) and str(key).isdigit() and int(key) < len(value):
                 value = value[int(key)]
             else:
-                return Unknown("value")
+                return Unknown("value") if _unsettled(value) else Fails("value")
         return value
 
     def _path(self, node: Node, scope: Scope):
@@ -402,7 +417,7 @@ class Module:
         block, rows = self.resources[(rtype, name)], {}
         for index, scope in self.instances(block):
             state = self.project.state.get(self.full(f"{rtype}.{name}" + ("" if index is None else f"[{json.dumps(index)}]")))
-            row = {**(state or {}), **self.values(block, scope)}
+            row = Partial({**(state or {}), **self.values(block, scope)})
             for attr in ("arn", "id", "name"):
                 if attr not in row:
                     row[attr] = self.resource_attr(rtype, name, index, attr)

@@ -124,3 +124,19 @@ def test_opentofu_files_are_read_and_win_over_the_tf_file_of_the_same_name(tmp_p
     (tmp_path / "tf/main.tofu").write_text(role('{ Effect = "Allow", Action = "ec2:*", Resource = "*" }'))
     (c,) = go(tmp_path)["changes"]
     assert c["file"].endswith("main.tofu") and [s["Action"] for s in c["originals"][0]] in (["ec2:*"], [["ec2:*"]])
+
+
+@pytest.mark.parametrize("expr,right", [
+    ('try(var.o.zz, "d")', "d"), ('try(upper(var.o.zz), "d")', "d"), ('try(var.n.x, var.l[9], "d")', "d"), ("can(var.o.zz)", False),
+    # What cannot be told is no failure: Terraform may well use it, so the fallback would be a guess.
+    ('try(aws_s3_bucket.b.hosted_zone_id, "d")', None), ("try(local.b.hosted_zone_id, [])", None), ("can(regex(\"a\", var.gone))", None),
+    # A set wins over [...], but a value of type list wins over a set.
+    ('false ? toset(["q"]) : ["b", "a", "b"]', ["a", "b"]), ('false ? toset(["q"]) : var.l', None), ('true ? toset(["q"]) : var.l', None),
+])
+def test_a_guess_is_never_given_as_a_value(tmp_path, expr, right):
+    (tmp_path / "main.tf").write_text('variable "gone" {}\nvariable "n" { default = null }\nvariable "o" { default = { a = "x" } }\n'
+                                      'variable "l" {\n  type = list(string)\n  default = ["b", "a", "b"]\n}\n'
+                                      'resource "aws_s3_bucket" "b" { bucket = "b" }\nlocals { b = aws_s3_bucket.b }\n'
+                                      f'output "x" {{\n  value = {expr}\n}}\n')
+    got = Project(tmp_path).main.output("x")
+    assert is_unknown(got) if right is None else got == right

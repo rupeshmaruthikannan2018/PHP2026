@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trimguard"
-version = "0.8.0"
+version = "0.9.0"
 description = "Finds unused cloud permissions, proves the fix is safe, and opens the Terraform pull request."
 requires-python = ">=3.11"
 dependencies = ["networkx>=3.2", "PyYAML>=6.0", "z3-solver>=4.13"]
@@ -21,7 +21,7 @@ trimguard = "trimguard.cli:main"
 packages = ["trimguard"]
 
 [tool.setuptools.package-data]
-trimguard = ["data/*.gz", "data/*.yaml", "policies/*.rego", "report.html"]
+trimguard = ["data/*.gz", "data/*.yaml", "demo/**/*", "policies/*.rego", "report.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

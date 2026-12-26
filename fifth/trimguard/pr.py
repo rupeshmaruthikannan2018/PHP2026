@@ -110,7 +110,10 @@ def body(result, base: Path | None = None) -> str:
             "- **It would have held up.** The same analysis on the first 80% of the log was tested on the rest.",
             "- **Blind spots are kept.** A permission the logs could not have shown is left in place and listed.", "",
             "This covers what the logs recorded. Work that runs less often than the log goes back can still need a "
-            "removed permission. To undo, revert this pull request and apply again.", ""]
+            "removed permission.", "",
+            "### If something breaks", "",
+            "Get fresh logs and run the same command with `--restore` and the report folder: it gives back only the calls "
+            "that were refused. To take everything back, revert this pull request and apply again.", ""]
     held = [x for x in result.skipped if x.kind != "nothing-to-do"]
     if held:
         out += ["<details><summary>Left alone</summary>", ""]

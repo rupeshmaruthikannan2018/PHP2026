@@ -98,6 +98,7 @@ class Change:
     replayed: int = 0
     backtest: dict = field(default_factory=dict)
     lives_in: str = ""  # Terraform address of the role that holds the permissions now
+    chosen: bool = True  # False when the user left it out with --only or --skip
 
     def count(self, verdict: str) -> int:
         return len({d.action for d in self.decisions if d.verdict == verdict})

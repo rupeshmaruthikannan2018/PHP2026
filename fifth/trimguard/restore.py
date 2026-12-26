@@ -40,7 +40,8 @@ class Removed:
 def read_reports(path: Path) -> list[Removed]:
     """One report.json, or a folder that keeps the report of every run."""
     path = Path(path)
-    files = sorted(f for f in path.rglob("*.json") if f.name not in ("timing.json", "advice.json")) if path.is_dir() else [path]
+    files = sorted(f for f in path.rglob("*.json") if f.name not in ("timing.json", "advice.json") and
+                   f.parent.name != "applied") if path.is_dir() else [path]
     if not files:
         raise ValueError(f"{path} holds no report.json")
     return [r for f in files for r in _read_report(f)]

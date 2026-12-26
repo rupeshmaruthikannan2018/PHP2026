@@ -40,9 +40,7 @@ def operate(parts: list, value, branch=None):
                         sides = sides[::-1]
                     side = lambda some: operate(some, value, look) if len(some) > 1 else look(some[0])
                     chosen = side(sides[0])
-                    if type(chosen) is list and isinstance(_quiet(side, sides[1]), Set):
-                        return as_set(chosen)  # both sides get the same type, and a set wins over a list
-                    return chosen
+                    return _same_type(chosen, _quiet(side, sides[1]), *sides)
                 depth -= 1
         raise ValueError("condition without an else")
     for ops in _ORDER:
@@ -140,6 +138,17 @@ def _formatlist(spec, *args):
 
 def _flat(v):
     return [y for x in v for y in (_flat(x) if isinstance(x, list) else [x])]
+
+
+def _same_type(chosen, other, *sides):
+    """Both sides of a condition get one type. A set wins over [...], but a value of type list wins over a set, and
+    which of the two a function or variable gives is not followed here."""
+    for v, w, parts in ((chosen, other, sides[0]), (other, chosen, sides[1])):
+        if type(v) is list and isinstance(w, Set):
+            if len(parts) > 1 or not (parts[0].kind == "tup" or parts[0].kind == "raw" and parts[0].value[:1] == ("for",)):
+                raise ValueError("a list or a set")
+            return as_set(chosen)
+    return chosen
 
 
 def _unique(v):

@@ -19,7 +19,7 @@ def _rel(f, base) -> str:
 def data(result, base: Path, patch: str, plan=None) -> dict:
     still = {(p["start"], p["goal"]) for p in result.paths_after}
     changes = []
-    for c in result.changes:
+    for number, c in enumerate(result.changes, 1):
         diff = "" if c.blocked else _own_diff(result, c)
         order = {"used": 0, "blind": 1, "keep": 2, "assumed": 3, "unused": 4, "restored": 5}
         rows = {}
@@ -30,7 +30,8 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
             "owners": _owners(c), "principals": c.principals,
             "cloud": c.cloud, "originals": [] if c.kind in ("rbac", "harden") else [[s.to_json() for s in old] for old, _ in c.pairs],
             **({"rules": c.before} if c.kind == "rbac" else {}),
-            "title": c.title, "tier": c.tier, "kind": c.kind, "file": _rel(c.file, base), "line": c.line,
+            "number": number, "chosen": c.chosen, "title": c.title, "tier": c.tier, "kind": c.kind,
+            "file": _rel(c.file, base), "line": c.line,
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
             "review": c.review, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
             "broken": len(c.broken), "backtest": c.backtest, "verdicts": Counter(r["verdict"] for r in rows.values()),

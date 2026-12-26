@@ -5,13 +5,48 @@ It works on AWS, Google Cloud, Azure and Kubernetes. It reads your Terraform and
 your real access logs, edits the files you already have, and proves each change before you see it.
 It runs offline and needs no cloud account.
 
+**[Start](#start-in-three-commands) · [Your own code](#check-your-own-code) · [The report](#reading-the-report) ·
+[Undo](#if-something-breaks) · [Real AWS test](#try-it-on-your-own-aws-account) · [How it differs](#what-is-different) ·
+[Limits](#limits)**
+
+## Start in three commands
+
+You need Python 3.11 or newer.
+
 ```
-trimguard --terraform infra --logs logs                   # every cloud it finds in the folder
-trimguard --cloud gcp --terraform infra --logs logs       # one cloud, or a list such as aws,azure
+pip install "git+https://github.com/rupeshmaruthikannan2018/php2026@claude/project-thread-h58on3#subdirectory=fifth"
+trimguard --setup          # fetches one extra program, Open Policy Agent, and checks its checksum
+trimguard --demo --open    # runs on a built-in example and opens the report
 ```
 
-You get `report.html`, `report.json`, `report.sarif`, `changes.patch` and the pull request text. Your files change only
-with `--apply`; `--open-pr OWNER/REPO` pushes a branch and opens a draft pull request.
+The example has code and logs for all four clouds. Nothing leaves your machine and no cloud account is needed.
+
+## Check your own code
+
+1. Put your access logs in a folder beside your code. `trimguard --logs-help` prints the commands that fetch them.
+2. Run `trimguard FOLDER`. It looks inside the files to tell Terraform, Kubernetes YAML, logs and settings apart, and says what
+   it found. If the folder holds several Terraform projects, it lists the command for each.
+3. Follow the numbered steps it prints. Your files change only with `--apply`.
+
+```
+trimguard .                            # look, change nothing
+trimguard . --only 1,4-6 --apply       # write the changes with these numbers
+trimguard . --verified-only --apply    # write everything that passed every check
+trimguard . --open-pr OWNER/REPO       # or open a draft pull request
+```
+
+## Reading the report
+
+`trimguard-out/report.html` opens in any browser, also on a phone, and needs no network. The menu at the top jumps between
+changes, risky settings, attack routes and what was left alone, and the search box filters all of them. Each change says in one
+sentence who loses what. Tick the ones you want, and the command that makes exactly those appears at the bottom.
+Beside it are `report.json`, `report.sarif` (for GitHub code scanning), `changes.patch` and `pull-request.md`.
+
+## If something breaks
+
+* `trimguard --undo trimguard-out` puts the files back as they were before the last `--apply`.
+* `trimguard . --restore trimguard-out`, with fresh logs in the folder, finds the calls that are refused since and gives
+  back only those permissions. See [Rare jobs](#rare-jobs).
 
 ## Results in the lab
 
@@ -137,15 +172,13 @@ they are ahead.
 
 ## Install
 
-Python 3.11 or newer, plus the [`opa`](https://www.openpolicyagent.org/docs/latest/#running-opa) and
-[`terraform`](https://developer.hashicorp.com/terraform/install) (or `tofu`) programs on your PATH.
-`TRIMGUARD_OPA` and `TRIMGUARD_TERRAFORM` can point at them instead.
-
-```
-pip install ./fifth
-```
+The three commands are [at the top](#start-in-three-commands). From a copy of this repository, `pip install ./fifth` does the same.
+Already have [`opa`](https://www.openpolicyagent.org/docs/latest/#running-opa)? If it is on your PATH, skip `--setup`; `TRIMGUARD_OPA` can
+point at it too. `--terraform-plan` also needs [`terraform`](https://developer.hashicorp.com/terraform/install) or `tofu`.
 
 ## What to feed it
+
+`trimguard FOLDER` finds these by itself. Name them one by one when they live in different places.
 
 | Option | Where it comes from |
 |---|---|

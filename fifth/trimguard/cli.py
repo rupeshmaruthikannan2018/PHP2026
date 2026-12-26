@@ -5,11 +5,12 @@ import argparse
 import json
 import os
 import sys
+import webbrowser
 from pathlib import Path
 
 import yaml
 
-from . import __version__, advice, logs, pr, report, restore, textfile
+from . import __version__, advice, logs, opa, pr, report, restore, start, textfile
 from .engine import CLOUDS, Inputs, run
 from .refine import Settings
 from .tfmodel import ENDINGS
@@ -17,8 +18,21 @@ from .tfverify import tidy
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="trimguard", description="Remove cloud permissions nobody uses, with proof.")
+    p = argparse.ArgumentParser(
+        prog="trimguard", description="Remove cloud permissions nobody uses, with proof.", usage="trimguard FOLDER [options]",
+        formatter_class=argparse.RawDescriptionHelpFormatter, epilog="""examples:
+  trimguard --demo                          try it on a built-in example
+  trimguard .                               check the code and logs in this folder
+  trimguard . --only 1,4 --apply            write changes 1 and 4 into your files
+  trimguard . --verified-only --apply       write only what passed every check
+  trimguard --undo trimguard-out            take the last --apply back""")
     p.add_argument("--version", action="version", version=__version__)
+    g = p.add_argument_group("start here")
+    g.add_argument("folder", nargs="*", type=Path, metavar="FOLDER", help="code, logs and settings in any mix. TrimGuard "
+                   "looks inside the files to tell what they are; the options below name them one by one instead")
+    g.add_argument("--demo", action="store_true", help="copy a small example to ./trimguard-demo and check that")
+    g.add_argument("--setup", action="store_true", help="fetch the one extra program needed, Open Policy Agent")
+    g.add_argument("--logs-help", action="store_true", help="show how to get the logs out of each cloud")
     g = p.add_argument_group("what to read")
     g.add_argument("--cloud", default="auto", metavar="NAME", help="aws, gcp, azure, kubernetes, all, or several with "
                    "commas. The default, auto, takes every cloud there are logs for")
@@ -57,6 +71,11 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--terraform-plan", action="store_true", help="also check the result with `terraform plan`")
     g.add_argument("--fix", action="append", default=[], metavar="RULE", help="also repair misconfigurations: rule names "
                    "from the report with commas, or all. Each one names what may stop working and needs your judgement")
+    g.add_argument("--open", action="store_true", help="open the report in the browser")
+    g.add_argument("--only", action="append", default=[], metavar="N,N", help="make only these changes: numbers from the "
+                   "report such as 1,4-6, or a part of a name")
+    g.add_argument("--skip", action="append", default=[], metavar="N,N", help="make all changes but these")
+    g.add_argument("--undo", type=Path, metavar="OUT", help="take back the last --apply. OUT is the folder of its report")
     g.add_argument("--apply", action="store_true", help="write the changes into your files")
     g.add_argument("--restore", type=Path, metavar="REPORT_JSON", help="after a merge: find calls refused since that "
                    "report (or a folder of them) was made, and give back only those permissions")
@@ -112,9 +131,36 @@ def _route(args, clouds, say) -> dict:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = _parser().parse_args(argv)
+    say = lambda m: print(m, file=sys.stderr)
+    try:
+        if args.logs_help:
+            print(start.logs_help())
+            return 0
+        if args.undo:
+            back = start.undo(args.undo)
+            say(f"Put back as before the last --apply: {', '.join(back)}")
+            say("If the change was already live, run `terraform apply` or `kubectl apply` again.")
+            return 0
+        if args.setup:
+            start.setup(say)
+            if not (args.demo or args.folder):
+                return 0
+        if args.demo:
+            opa.binary()  # say first what is missing, before anything is written
+            args.folder = [start.demo(Path("trimguard-demo"))]
+            argv = [str(args.folder[0]), *(a for a in argv if a not in ("--demo", "--setup"))]
+            say(f"The example is in {args.folder[0]}. Look around and change it as you like.")
+        if args.folder:
+            _fill(args, say)
+    except (RuntimeError, ValueError, OSError) as err:
+        print(f"Stopped: {err}", file=sys.stderr)
+        return 1
+    args.argv = argv
     if not args.terraform and not args.k8s:
-        print("Give at least --terraform or --k8s. See trimguard --help.", file=sys.stderr)
+        print(start.WELCOME if not argv else "There is no Terraform code or Kubernetes YAML to check. Give a folder: "
+              "trimguard FOLDER", file=sys.stderr)
         return 2
     if args.restore and not (args.cloudtrail or args.logs or args.k8s_audit):
         print("--restore needs the code and logs.", file=sys.stderr)
@@ -141,6 +187,21 @@ def main(argv=None) -> int:
     except (RuntimeError, ValueError, OSError) as err:
         print(f"Stopped: {err}", file=sys.stderr)
         return 1
+
+
+def _fill(args, say):
+    """Turn the folders given into options. An option that was given by hand wins."""
+    if missing := [f for f in args.folder if not f.exists()]:
+        raise ValueError(f"{missing[0]} does not exist")
+    found = start.look(args.folder)
+    if args.cloudtrail or args.k8s_audit or args.logs:
+        found.pop("logs", None)
+    for name in [n for n in found if getattr(args, n)]:
+        found.pop(name)
+    for name, value in found.items():
+        setattr(args, name, value)
+    if found:
+        say(start.told(found))
 
 
 def _nothing_in(folder: Path, endings: tuple, deep: bool) -> str:
@@ -177,7 +238,8 @@ def _work(args) -> int:
     clouds = _clouds(args)
     files = _route(args, clouds, say)
     if not any(files.values()):
-        say("No logs were given, so no permission can be judged. Only misconfigurations are checked")
+        say("No logs were given, so no permission can be judged. Only misconfigurations are checked. "
+            "To get the logs: trimguard --logs-help")
     inputs = Inputs(
         terraform=args.terraform, cloudtrail=files.get("aws"), manifests=args.k8s, k8s_audit=files.get("kubernetes"),
         gcp_logs=files.get("gcp"), azure_logs=files.get("azure"), clouds=clouds, evidence=args.evidence,
@@ -185,7 +247,8 @@ def _work(args) -> int:
         state=args.state, trail=args.trail, history=args.history, audit_policy=args.audit_policy,
         last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
         workers=args.workers, settings=_settings(args), verified_only=args.verified_only,
-        fix=[x.strip() for f in args.fix for x in f.split(",") if x.strip()])
+        fix=[x.strip() for f in args.fix for x in f.split(",") if x.strip()],
+        only=start.numbers(",".join(args.only)), leave=start.numbers(",".join(args.skip)))
     result = restore.run(inputs, args.restore, say) if args.restore else run(inputs, say)
     tidy(result)
     base = pr.repo_root(result.root)
@@ -206,16 +269,21 @@ def _work(args) -> int:
     if args.restore:
         say(f"What to give back: {args.out / 'pull-request.md'}")
     else:
-        (args.out / "report.html").write_text(report.html(data, _advice(args, data, say)), encoding="utf-8")
+        # Only the page repeats the command, to build others from it. The rest stays the same however it was typed.
+        page = report.html(data | {"command": start.command(args.argv)}, _advice(args, data, say))
+        (args.out / "report.html").write_text(page, encoding="utf-8")
         (args.out / "report.sarif").write_text(json.dumps(report.sarif(data, __version__), indent=1), encoding="utf-8")
-        say(f"Report: {args.out / 'report.html'}")
+        if args.open:
+            webbrowser.open((args.out / "report.html").resolve().as_uri())
     if plan and not plan["ok"]:
-        say("Nothing was applied or pushed.")
+        say("Nothing was applied or pushed." + ("" if args.restore else f" See {args.out / 'report.html'}"))
         return 1
     if args.apply:
-        for f, text in result.files.items():
-            textfile.write(f, text)
-        say(f"Updated {len(result.files)} files")
+        if result.files:
+            start.apply(result.files, args.out)
+        say(f"Updated {len(result.files)} files" + (f". To take it back: {start.undo_command(args.out)}" if result.files else ""))
+    if not args.restore:
+        say(start.summary(data, args.argv, args.out, args.apply))
     if args.open_pr:
         if not result.files:
             say("Nothing to change, so no pull request was opened")

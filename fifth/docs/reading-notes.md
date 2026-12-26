@@ -126,3 +126,19 @@ What that changed in the code:
 * A fixed list of answers stops invented names, not bad judgement. For a job that only reads an organisation, the model
   picked closing the account. A job that only looks at a service is no longer matched with permissions that change it.
 * A fixed rule beat the model clearly, so the rule is always on and the model has to earn its place each time.
+
+## What stops people from using tools like this (December 2026)
+
+Read: [Sonrai on why unused access stays](https://sonraisecurity.com/blog/why-iam-access-analyzer-tells-you-about-unused-permissions-but-wont-remove-them/),
+[AWS on remediation through the pipeline](https://aws.amazon.com/blogs/security/operationalizing-least-privilege-automate-iam-remediation-through-your-ci-cd-pipeline/) and
+[Mamede et al., ASE 2025](https://www.clairelegoues.com/assets/papers/mamede2025ase.pdf), a study with 25 participants on how security findings should be shown.
+Sonrai sells a competing product.
+
+| What people struggle with | What TrimGuard does |
+|---|---|
+| No fast way back after a wrong removal | `--undo` for the last `--apply`, `--restore` for a single job |
+| Rare jobs look unused | "Ask the owner first" list, `--history`, `--restore` |
+| Thousands of findings and no order | the few that need a person come first; filters, search, `--only` |
+| Reports full of jargon that say no next step | one plain sentence per change, a "What to do next" box, words explained under Help |
+| Detail that buries the point | short line first, evidence and the exact edit when opened |
+| Finding who owns a permission | not solved: it names the identity and the file, not the team |

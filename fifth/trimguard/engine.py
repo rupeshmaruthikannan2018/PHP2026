@@ -53,6 +53,8 @@ class Inputs:
     evidence: list = field(default_factory=list)  # JSON files with what a cloud itself knows about usage
     gcp_project: str = ""
     fix: list = field(default_factory=list)  # rule ids to repair, or "all"
+    only: set = field(default_factory=set)  # changes to make, by number or a part of their name. Empty means all
+    leave: set = field(default_factory=set)  # changes not to make
 
 
 @dataclass
@@ -243,9 +245,10 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         changes += extra
         skipped += held
     warnings = _gate(changes, fresh, inputs.policy_dirs)
+    _choose(changes, inputs.only, inputs.leave)
     if inputs.verified_only:
         for c in changes:
-            if c.tier == "review":
+            if c.tier == "review" and not c.blocked:
                 c.blocked = "left out because it needs a person's judgement: " + c.review[0]
     if any(c.blocked for c in changes):
         after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg))
@@ -255,8 +258,6 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
                                            and getattr(c.source, "kind", "") == "repair")
 
     files = apply_edits(texts, [e for c in changes if not c.blocked for e in c.edits])
-    log(f"{sum(not c.blocked for c in changes)} changes ready, {sum(bool(c.blocked) for c in changes)} blocked, "
-        f"{len(skipped)} policies left alone")
     root = Path(inputs.terraform or inputs.manifests).resolve()
     return Result(root, changes, skipped, findings, warnings, notes, files, {f: texts[f] for f in files},
                   before, after, _stats(changes, usage, audit, before, after, project, parts),
@@ -280,6 +281,20 @@ def _same(a: list, b: list) -> bool:
         return sorted((s.effect, sorted(x.lower() for x in s.actions), sorted(s.not_actions), sorted(s.resources),
                        sorted(s.not_resources), s.condition) for s in statements)
     return norm(a) == norm(b)
+
+
+def _choose(changes, only: set, leave: set):
+    """Leave out what the user did not choose. The numbers are those of the report."""
+    def hit(i, c, wanted):
+        return {w for w in wanted if w == str(i) or not w.isdigit() and w.lower() in c.title.lower()}
+    known = set()
+    for i, c in enumerate(changes, 1):
+        yes, no = hit(i, c, only), hit(i, c, leave)
+        known |= yes | no
+        if not c.blocked and (only and not yes or no):
+            c.blocked, c.chosen = "you did not choose it", False
+    if missing := (only | leave) - known:
+        raise ValueError(f"no change is called {', '.join(sorted(missing))}. The report numbers them from 1 to {len(changes)}")
 
 
 def reread(inputs, project, cluster, changes, texts):

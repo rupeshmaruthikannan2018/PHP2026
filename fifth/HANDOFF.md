@@ -35,6 +35,12 @@ now worked out in general (`trimguard/functions.py`, checked with `lab/expressio
 `policies/repairs.rego`), and which services take a role comes from AWS's service models instead of a list
 (`tools/build_catalog.py`, `data/graph.yaml`). Give-backs on Google Cloud and Azure survive the next run.
 
+Version 0.9.0: the owner asked whether it is easy to use and navigate. `trimguard/start.py` holds everything for the first
+minutes (`--demo`, `trimguard FOLDER`, `--setup`, `--logs-help`, `--undo`, the steps printed at the end), and the report got a menu,
+search, filters and tick boxes that build the command. `tests/test_start.py` runs every command the program prints.
+In `tfmodel.py`, `Fails` marks a value on which Terraform certainly stops. Only then may `try()` go on to its fallback; any other
+`Unknown` stays unknown.
+
 ## Run and test
 
 ```

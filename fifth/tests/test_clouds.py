@@ -65,7 +65,9 @@ def trim(where, *args, out="out", seed="0", **env):
 
 
 def files(where, out="out"):
-    return {p.name: p.read_bytes() for p in sorted((where / out).iterdir()) if p.name != "timing.json"}
+    """What was written. The page repeats the command that was typed, so that is blanked."""
+    found = {p.name: p.read_bytes() for p in sorted((where / out).iterdir()) if p.name != "timing.json"}
+    return found | {"report.html": re.sub(rb'"command": "[^"]*"', b"", found["report.html"])}
 
 
 def test_one_run_covers_every_cloud(mixed):

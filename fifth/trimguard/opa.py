@@ -15,10 +15,12 @@ class OpaMissing(RuntimeError):
 
 
 def binary() -> str:
-    found = os.environ.get("TRIMGUARD_OPA") or shutil.which("opa")
+    from .start import opa_path
+    found = os.environ.get("TRIMGUARD_OPA") or shutil.which("opa") or (opa_path().exists() and str(opa_path()))
     if not found:
-        raise OpaMissing("The Open Policy Agent binary `opa` was not found. Install it from "
-                         "https://www.openpolicyagent.org/docs/latest/#running-opa or set TRIMGUARD_OPA.")
+        raise OpaMissing("one extra program is missing, Open Policy Agent. To fetch it, type:\n\n    trimguard --setup\n\n"
+                         "Or install it yourself (https://www.openpolicyagent.org/docs/latest/#running-opa) and put it on "
+                         "your PATH or in TRIMGUARD_OPA.")
     return found
 
 
