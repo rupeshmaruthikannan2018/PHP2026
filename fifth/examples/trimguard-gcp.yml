@@ -1,0 +1,67 @@
+# Copy to .github/workflows/trimguard-gcp.yml in the repository that holds your Google Cloud Terraform.
+# Every Monday it reads the audit logs and opens or refreshes up to two draft pull requests:
+# one removes unused permissions, the other gives back what turned out to be needed.
+# `pytest tests/test_examples.py` runs the `run` steps below for two weeks with stand-ins for gcloud and terraform.
+#
+# Set these repository variables: GCP_PROJECT, WORKLOAD_IDENTITY_PROVIDER, TRIMGUARD_ACCOUNT, STATE_BUCKET.
+# TRIMGUARD_ACCOUNT needs roles/logging.privateLogViewer (with roles/logging.viewer alone Google leaves out the Data
+# Access logs without saying so), roles/iam.securityReviewer, read access to the Terraform state, and read and
+# write access to STATE_BUCKET, a private bucket for the usage history and the reports.
+# One run covers one project. Grants in other projects are left alone until their logs are added.
+name: Trim unused Google Cloud permissions
+on:
+  schedule: [{ cron: "0 3 * * 1" }]
+  workflow_dispatch:
+concurrency: trimguard-gcp
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+jobs:
+  trim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: open-policy-agent/setup-opa@v2
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.TRIMGUARD_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Install
+        run: pip install ./tools/trimguard # wherever you keep this folder
+      - name: Fetch the evidence
+        run: |
+          mkdir -p /tmp/tg/logs /tmp/tg/keep
+          gcloud storage rsync --recursive "gs://${{ vars.STATE_BUCKET }}/trimguard" /tmp/tg/keep || true
+          gcloud logging read 'logName:"cloudaudit.googleapis.com"' --project "${{ vars.GCP_PROJECT }}" \
+            --freshness=400d --format=json > /tmp/tg/logs/audit.json
+          gcloud projects get-iam-policy "${{ vars.GCP_PROJECT }}" --format=json > /tmp/tg/policy.json
+          gcloud services list --enabled --project "${{ vars.GCP_PROJECT }}" --format=json > /tmp/tg/services.json
+          gcloud iam list-testable-permissions "//cloudresourcemanager.googleapis.com/projects/${{ vars.GCP_PROJECT }}" \
+            --format=json > /tmp/tg/testable.json
+          terraform -chdir=infra init -input=false
+          terraform -chdir=infra show -json > /tmp/tg/state.json
+      - name: Give back what is refused since an earlier clean-up
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -d /tmp/tg/keep/reports ]; then
+            trimguard --cloud gcp --restore /tmp/tg/keep/reports --terraform infra --logs /tmp/tg/logs \
+              --state /tmp/tg/state.json --project "${{ vars.GCP_PROJECT }}" --out /tmp/tg/restore --open-pr "${{ github.repository }}" --base main
+          fi
+      - name: Trim
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          trimguard --cloud gcp --terraform infra --logs /tmp/tg/logs --evidence /tmp/tg/policy.json \
+            --evidence /tmp/tg/services.json --evidence /tmp/tg/testable.json \
+            --state /tmp/tg/state.json --project "${{ vars.GCP_PROJECT }}" --history /tmp/tg/keep/usage.json.gz --terraform-plan \
+            --out /tmp/tg/out --open-pr "${{ github.repository }}" --base main
+          mkdir -p /tmp/tg/keep/reports
+          cp /tmp/tg/out/report.json "/tmp/tg/keep/reports/$(date -u +%F).json"
+          gcloud storage rsync --recursive /tmp/tg/keep "gs://${{ vars.STATE_BUCKET }}/trimguard"

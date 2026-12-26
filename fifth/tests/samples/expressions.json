@@ -1,0 +1,795 @@
+{
+"variables": "variable \"on\" { default = true }\nvariable \"none\" { default = null }\nvariable \"names\" { default = [\"web\", \"Api\", \"jobs-1\", \"\"] }\nvariable \"nums\" { default = [3, 1, 2.5, -4] }\nvariable \"m\" { default = { a = \"x\", b = \"y\", c = \"x\" } }\nvariable \"objs\" { default = [{ name = \"p\", tags = [\"u\", \"v\"] }, { name = \"q\", tags = [] }] }\n",
+"expressions": {
+"[for i, s in try(keys(var.m), []) : \"${i}-${s}\" if s != \"\"]": [
+"0-a",
+"1-b",
+"2-c"
+],
+"(10 * 0)": 0,
+"zipmap([\"a\", \"b\"], [\" pad \", \"z\"])": {
+"a": " pad ",
+"b": "z"
+},
+"{ for i, s in distinct([for i, s in [\"b\", \"a\", \"b\"] : \"${i}-${s}\" if s != \"\"]) : s => i }": {
+"0-b": 0,
+"1-a": 1,
+"2-b": 2
+},
+"regexall(\"[a-z]+\", trimsuffix(\"a,b,c\", \"b\"))": [
+"a",
+"b",
+"c"
+],
+"sum(var.nums)": 2.5,
+"(replace(urlencode(var.m.a), \"a\", sha256(\"s3:Get*\")) == try(var.objs[7].name, upper(var.m[\"b\"])))": false,
+"(var.names == var.objs[*].name)": false,
+"floor(max((7 + 1), (-3 / 4)))": 8,
+"try(keys(var.m), [])": [
+"a",
+"b",
+"c"
+],
+"(((1 + 2.5) - ceil(10)) + length(replace(var.m[\"b\"], \"a\", \"été\")))": -5.5,
+"(7 % 1)": 0,
+"((var.objs[*].name == keys(var.m)) && anytrue([true, false]))": false,
+"max((7 % 4), sum(var.nums))": 3,
+"alltrue([var.none == null, true])": true,
+"abs(10)": 10,
+"{ for o in var.objs : o.name => length(o.tags) if length(o.tags) > 0 }": {
+"p": 2
+},
+"floor(length(join(\"-\", var.names)))": 15,
+"(7 % 2)": 1,
+"reverse(keys(var.m))": [
+"c",
+"b",
+"a"
+],
+"anytrue([endswith(element([\"b\", \"a\", \"b\"], 2), \"b\"), false])": true,
+"(true && var.on)": true,
+"(var.none == null || var.none == null)": true,
+"flatten([for o in var.objs : [for g in o.tags : \"${o.name}/${g}\"]])": [
+"p/u",
+"p/v"
+],
+"(compact(keys(var.m)) == distinct(values(var.m)))": false,
+"matchkeys(values(var.m), keys(var.m), [\"a\", \"c\"])": [
+"x",
+"x"
+],
+"(tostring((10 / 4)) == lookup(var.m, \"z\", jsonencode([\"b\", \"a\", \"b\"])))": false,
+"setunion(values(var.m), var.names)": [
+"",
+"Api",
+"jobs-1",
+"web",
+"x",
+"y"
+],
+"can(var.objs[9].name)": false,
+"setintersection(reverse(values(var.m)), setunion(values(var.m), var.objs[*].name))": [
+"x",
+"y"
+],
+"{ for s in formatlist(\"%s:%s\", \"svc\", flatten([for o in var.objs : [for g in o.tags : \"${o.name}/${g}\"]])) : s => upper(s)... }": {
+"svc:p/u": [
+"SVC:P/U"
+],
+"svc:p/v": [
+"SVC:P/V"
+]
+},
+"[for i, s in flatten([for o in var.objs : [for g in o.tags : \"${o.name}/${g}\"]]) : \"${i}-${s}\" if s != \"\"]": [
+"0-p/u",
+"1-p/v"
+],
+"length(concat([], values(var.m)))": 3,
+"(can(var.objs[9].name) || can(var.objs[9].name))": false,
+"length(dirname(\"été\"))": 1,
+"join(\"-\", slice([\"a\", \"b\"], 0, 1))": "a",
+"\"%{ if false }yes%{ else }no%{ endif }\"": "no",
+"[for i, s in split(\",\", trim(var.objs[0].name, \"xa\")) : \"${i}-${s}\" if s != \"\"]": [
+"0-p"
+],
+"{ (var.names[0]) = jsonencode(abs(0)) }": {
+"web": "0"
+},
+"(\"x-${var.names[0]}\" == \"s3:Get*\")": false,
+"formatlist(\"%s:%s\", \"svc\", values(var.m))": [
+"svc:x",
+"svc:y",
+"svc:x"
+],
+"{ for i, s in distinct(formatlist(\"%s:%s\", \"svc\", [for i, s in [\"b\", \"a\", \"b\"] : \"${i}-${s}\" if s != \"\"])) : s => i }": {
+"svc:0-b": 0,
+"svc:1-a": 1,
+"svc:2-b": 2
+},
+"endswith(var.m.a, \"b\")": false,
+"(var.none == null ? 10 : 10)": 10,
+"setunion(setintersection([for c in chunklist(keys(var.m), 2) : join(\"\", c)], [var.names[1], \" pad \"]), split(\",\", indent(2, \"x-${var.names[0]}\")))": [
+"x-web"
+],
+"[for s in (can(var.objs[0].name) ? tolist(var.objs[*].name) : regexall(\"[a-z]+\", \"a,b,c\")) : upper(s)]": [
+"P",
+"Q"
+],
+"{ for s in var.objs[*].name : s => upper(s)... }": {
+"p": [
+"P"
+],
+"q": [
+"Q"
+]
+},
+"join(\"-\", tolist(toset(cidrsubnets(\"10.0.0.0/8\", 8, 4, 8))))": "10.0.0.0/16-10.16.0.0/12-10.32.0.0/16",
+"basename(upper(\"x-${var.names[0]}\"))": "X-WEB",
+"{ for k, v in { (var.names[0]) = upper(\"x-${var.names[0]}\") } : v => k... }": {
+"X-WEB": [
+"web"
+]
+},
+"split(\",\", format(\"%03d\", 17))": [
+"017"
+],
+"sha256(title(trimspace(var.m.a)))": "4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015",
+"min(tonumber(\"18\"), (sum(var.nums) * max(0, -3)))": 0,
+"tonumber(\"12\")": 12,
+"[for s in values(var.m) : upper(s)]": [
+"X",
+"Y",
+"X"
+],
+"(trimprefix(\"\", \"x-\") == substr(var.m.a, 0, 0))": true,
+"(((true && true) && anytrue([var.none == null, false])) ? format(\"%03d\", 45) : element(try([\"a\", \"b\"], []), 4))": "045",
+"anytrue([true, false])": true,
+"[for i, s in formatlist(\"%s:%s\", \"svc\", keys(var.m)) : \"${i}-${s}\" if s != \"\"]": [
+"0-svc:a",
+"1-svc:b",
+"2-svc:c"
+],
+"format(\"%s/%s\", cidrsubnet(\"10.8.0.0/16\", 1, 1), element(flatten([for o in var.objs : [for g in o.tags : \"${o.name}/${g}\"]]), 0))": "10.8.128.0/17/p/u",
+"zipmap([\"a\", \"b\"], [\"x-${var.names[0]}\", \"z\"])": {
+"a": "x-web",
+"b": "z"
+},
+"(false ? 10 : 2.5)": 2.5,
+"contains([for p in setproduct(var.names, [\"a\", \"b\"]) : join(\"+\", p)], sha256(\"s3:Get*\"))": false,
+"((7 + 10) * min(7, 7))": 119,
+"setunion([\"b\", \"a\", \"b\"], var.names)": [
+"",
+"Api",
+"a",
+"b",
+"jobs-1",
+"web"
+],
+"(var.on && var.on)": true,
+"anytrue([(length(var.names[1]) > floor(1)), false])": true,
+"abs(ceil((10 + 10)))": 20,
+"min(2.5, 0)": 0,
+"ceil(7)": 7,
+"merge({ \"a b\" = \"1\", a = \"2\" }, var.m)": {
+"a": "x",
+"a b": "1",
+"b": "y",
+"c": "x"
+},
+"trimprefix(((var.on && true) ? coalesce(var.none, \"a,b,c\") : md5(\"a,b,c\")), \"x-\")": "a,b,c",
+"cidrhost(\"10.0.0.0/20\", 8)": "10.0.0.8",
+"floor(1)": 1,
+"reverse((true ? values(var.m) : [\"a\", \"b\"]))": [
+"x",
+"y",
+"x"
+],
+"abs(var.nums[0])": 3,
+"abs(sum(var.nums))": 2.5,
+"max(-3, 1)": 1,
+"(true && false)": false,
+"{ for s in [] : s => upper(s)... }": {},
+"merge({ for s in split(\",\", var.m.a) : s => upper(s)... }, { for o in var.objs : o.name => length(o.tags) if length(o.tags) > 0 })": {
+"p": 2,
+"x": [
+"X"
+]
+},
+"endswith(trimprefix(replace(\"été\", \"/[a-c]+/\", \"_\"), \"x-\"), \"b\")": false,
+"md5(\"s3:Get*\")": "0ba65aecfd21465bdb404c74501fb0ed",
+"((-3 > 7) ? (7 * -3) : (7 % 1))": 0,
+"length(var.objs[*].name)": 2,
+"(values(var.m) == keys(var.m))": false,
+"lower(dirname(\" pad \"))": ".",
+"startswith(lookup(var.m, \"a\", \"arn:aws:s3:::b/k\"), \"x\")": true,
+"substr(\" pad \", 0, 1)": " ",
+"{ for k, v in { for o in var.objs : o.name => length(o.tags) if length(o.tags) > 0 } : v => k... }": {
+"2": [
+"p"
+]
+},
+"md5(\"arn:aws:s3:::b/k\")": "6771dd5ba05e96a85cef541034b5dffa",
+"compact([for c in chunklist(keys(transpose({ a = values(var.m) })), 2) : join(\"\", c)])": [
+"xy"
+],
+"setintersection(flatten([for o in var.objs : [for g in o.tags : \"${o.name}/${g}\"]]), matchkeys(values(var.m), keys(var.m), [\"a\", \"c\"]))": [],
+"contains([for c in chunklist([\"arn:aws:s3:::b/k\", var.names[1]], 2) : join(\"\", c)], lookup(var.m, \"a\", title(\" pad \")))": false,
+"can(var.objs[0].name)": true,
+"!false": true,
+"regexall(\"[a-z]+\", var.objs[0].name)": [
+"p"
+],
+"coalesce(var.none, \"pre-${strrev(\"arn:aws:s3:::b/k\")}-${abs(0)}\")": "pre-k/b:::3s:swa:nra-0",
+"setunion(cidrsubnets(\"10.0.0.0/8\", 8, 4, 8), matchkeys(values(var.m), keys(var.m), [\"a\", \"c\"]))": [
+"10.0.0.0/16",
+"10.16.0.0/12",
+"10.32.0.0/16",
+"x"
+],
+"{ for s in try([], []) : s => upper(s)... }": {},
+"jsonencode(matchkeys(values(var.m), keys(var.m), [\"a\", \"c\"]))": "[\"x\",\"x\"]",
+"try(var.objs[7].name, var.objs[0].name)": "p",
+"tolist(toset(try(compact([]), [])))": [],
+"replace(\"été\", \"a\", \"a,b,c\")": "été",
+"length(lower(\"s3:Get*\"))": 7,
+"(false || true)": true,
+"formatlist(\"%s:%s\", \"svc\", keys(var.m))": [
+"svc:a",
+"svc:b",
+"svc:c"
+],
+"(var.none == null && true)": true,
+"tonumber(\"26\")": 26,
+"\"pre-${try(var.objs[7].name, \"\")}-${(7 % 3)}\"": "pre--1",
+"tonumber(\"17\")": 17,
+"title(\"pre-${coalesce(var.none, var.objs[0].name)}-${length(\"a,b,c\")}\")": "Pre-P-5",
+"zipmap([\"a\", \"b\"], [trimsuffix(\"\", \"b\"), \"z\"])": {
+"a": "",
+"b": "z"
+},
+"split(\",\", cidrhost(\"10.0.0.0/16\", 3))": [
+"10.0.0.3"
+],
+"((var.on || false) && anytrue([false, false]))": false,
+"upper(md5(replace(var.m[\"b\"], \"a\", var.objs[0].name)))": "415290769594460E2E485922904F345D",
+"upper(\" pad \")": " PAD ",
+"abs(7)": 7,
+"((regexall(\"[a-z]+\", \"été\") == [for i, s in var.names : \"${i}-${s}\" if s != \"\"]) && can(var.objs[0].name))": false,
+"(10 > 1)": true,
+"tolist(toset(slice(var.names, 0, 1)))": [
+"web"
+],
+"endswith(dirname(\" pad \"), \"b\")": false,
+"(abs(7) + abs(var.nums[0]))": 10,
+"{ for i, s in distinct(var.objs[*].name) : s => i }": {
+"p": 0,
+"q": 1
+},
+"[for s in try([\"\", \"a,b,c\"], []) : upper(s)]": [
+"",
+"A,B,C"
+],
+"((floor(var.nums[0]) + length(keys(var.m))) > (length(\"s3:Get*\") * (var.nums[0] - 7)))": true,
+"min(length([]), tonumber(\"44\"))": 0,
+"{ for k, v in var.m : v => k... }": {
+"x": [
+"a",
+"c"
+],
+"y": [
+"b"
+]
+},
+"startswith(trimprefix(format(\"%03d\", 5), \"x-\"), \"x\")": false,
+"urlencode(var.m[\"b\"])": "y",
+"{ for i, s in distinct(flatten([for o in var.objs : [for g in o.tags : \"${o.name}/${g}\"]])) : s => i }": {
+"p/u": 0,
+"p/v": 1
+},
+"{ (var.names[0]) = strrev(var.names[1]) }": {
+"web": "ipA"
+},
+"tonumber(\"22\")": 22,
+"coalesce(var.none, \"été\")": "été",
+"base64encode(var.m[\"b\"])": "eQ==",
+"{ for s in [for p in setproduct(var.names, [\"a\", \"b\"]) : join(\"+\", p)] : s => upper(s)... }": {
+"+a": [
+"+A"
+],
+"+b": [
+"+B"
+],
+"Api+a": [
+"API+A"
+],
+"Api+b": [
+"API+B"
+],
+"jobs-1+a": [
+"JOBS-1+A"
+],
+"jobs-1+b": [
+"JOBS-1+B"
+],
+"web+a": [
+"WEB+A"
+],
+"web+b": [
+"WEB+B"
+]
+},
+"!startswith((false ? \"été\" : \"a,b,c\"), \"x\")": true,
+"cidrhost(\"10.0.0.0/25\", 5)": "10.0.0.5",
+"length(\"\")": 0,
+"(7 % 3)": 1,
+"compact([\"s3:Get*\", var.objs[0].name])": [
+"s3:Get*",
+"p"
+],
+"tolist(var.names)": [
+"web",
+"Api",
+"jobs-1",
+""
+],
+"(anytrue([true, false]) || (var.none == null && true))": true,
+"{ for s in tolist(values(var.m)) : s => upper(s)... }": {
+"x": [
+"X",
+"X"
+],
+"y": [
+"Y"
+]
+},
+"merge(merge(merge({}, var.m), zipmap([\"a\", \"b\"], [\" pad \", \"z\"])), { (var.names[0]) = indent(2, var.objs[0].name) })": {
+"a": " pad ",
+"b": "z",
+"c": "x",
+"web": "p"
+},
+"trimsuffix(title(element(keys(var.m), 3)), \"b\")": "A",
+"formatlist(\"%s:%s\", \"svc\", try(concat([\"b\", \"a\", \"b\"], [\"b\", \"a\", \"b\"]), []))": [
+"svc:b",
+"svc:a",
+"svc:b",
+"svc:b",
+"svc:a",
+"svc:b"
+],
+"\"%{ if (ceil(0) > ceil(1)) }yes%{ else }no%{ endif }\"": "no",
+"[cidrsubnet(\"10.2.0.0/16\", 5, 1), dirname(format(\"%s/%s\", \"s3:Get*\", var.m.a))]": [
+"10.2.8.0/21",
+"s3:Get*"
+],
+"([for i, s in regexall(\"[a-z]+\", var.m[\"b\"]) : \"${i}-${s}\" if s != \"\"] == regexall(\"[a-z]+\", coalesce(var.none, \"a,b,c\")))": false,
+"endswith(replace(strrev(var.m[\"b\"]), \"a\", coalesce(var.none, \"x-${var.names[0]}\")), \"b\")": false,
+"(true ? 1 : var.nums[0])": 1,
+"!var.on": false,
+"startswith(format(\"%03d\", 33), \"x\")": false,
+"((var.nums[0] * 2.5) + max(7, -3))": 14.5,
+"alltrue([can(var.objs[9].name), true])": false,
+"merge({ \"a b\" = \"1\", a = \"2\" }, {})": {
+"a": "2",
+"a b": "1"
+},
+"min((10 - -3), length(var.m.a))": 1,
+"{ for k, v in { for k, v in {} : v => k... } : v => k... }": {},
+"replace(element(tolist([\"b\", \"a\", \"b\"]), 1), \"a\", strrev(format(\"%03d\", 31)))": "130",
+"replace(urlencode(strrev(\" pad \")), \"a\", coalesce(var.none, chomp(\"b\\n\")))": "+dbp+",
+"substr(md5(md5(var.m.a)), 0, 2)": "64",
+"floor(((var.none == null && var.on) ? abs(10) : (2.5 * 2.5)))": 10,
+"max(ceil(var.nums[0]), max(var.nums[0], var.nums[0]))": 3,
+"zipmap([\"a\", \"b\"], [indent(2, \"arn:aws:s3:::b/k\"), \"z\"])": {
+"a": "arn:aws:s3:::b/k",
+"b": "z"
+},
+"indent(2, trimprefix(\"arn:aws:s3:::b/k\", \"x-\"))": "arn:aws:s3:::b/k",
+"setintersection(matchkeys(values(var.m), keys(var.m), [\"a\", \"c\"]), concat(sort(keys(var.m)), [for p in setproduct([], keys(var.m)) : join(\"+\", p)]))": [],
+"tonumber(\"49\")": 49,
+"dirname(trimspace(\"s3:Get*\"))": ".",
+"trimprefix(\" pad \", \"x-\")": " pad ",
+"(min(tonumber(\"0\"), (2.5 * 7)) / 4)": 0,
+"contains([var.m.a, \" pad \"], jsonencode(\"été\"))": false,
+"format(\"%03d\", 74)": "074",
+"tonumber(\"25\")": 25,
+"contains([for s in [] : upper(s)], urlencode(var.m.a))": false,
+"anytrue([can(var.objs[9].name), false])": false,
+"concat((true ? values(var.m) : [\"a\", \"b\"]), try(var.names, []))": [
+"x",
+"y",
+"x",
+"web",
+"Api",
+"jobs-1",
+""
+],
+"lower(md5(var.m.a))": "9dd4e461268c8034f5c8564e155c67a6",
+"substr(base64encode(dirname(var.m.a)), 0, 2)": "Lg",
+"contains(keys(transpose({ a = split(\",\", var.m[\"b\"]) })), format(\"%03d\", 77))": false,
+"(var.names == var.names)": true,
+"compact(cidrsubnets(\"10.0.0.0/8\", 8, 4, 8))": [
+"10.0.0.0/16",
+"10.16.0.0/12",
+"10.32.0.0/16"
+],
+"(7 - 2.5)": 4.5,
+"(var.on ? \"\" : var.m[\"b\"])": "",
+"basename(var.m.a)": "x",
+"split(\",\", var.objs[0].name)": [
+"p"
+],
+"((alltrue([true, true]) ? ceil(0) : (0 * 7)) * length((false ? var.names : keys(var.m))))": 0,
+"length([for k, v in var.m : \"${k}=${v}\"])": 3,
+"startswith(\"arn:aws:s3:::b/k\", \"x\")": false,
+"substr(upper(trimprefix(var.m.a, \"x-\")), 0, 3)": "X",
+"(can(var.objs[0].name) && anytrue([false, false]))": false,
+"slice(var.objs[*].name, 0, 1)": [
+"p"
+],
+"[for i, s in setsubtract(keys(var.m), [\"b\", \"a\", \"b\"]) : \"${i}-${s}\" if s != \"\"]": [
+"c-c"
+],
+"merge({ (var.names[0]) = \" pad \" }, { for o in var.objs : o.name => length(o.tags) if length(o.tags) > 0 })": {
+"p": 2,
+"web": " pad "
+},
+"cidrsubnets(\"10.0.0.0/8\", 8, 4, 8)": [
+"10.0.0.0/16",
+"10.16.0.0/12",
+"10.32.0.0/16"
+],
+"(min(abs(-3), (1 + 0)) - ((7 % 4) / 4))": 0.25,
+"replace(\"a,b,c\", \"a\", \"s3:Get*\")": "s3:Get*,b,c",
+"join(\"-\", var.names)": "web-Api-jobs-1-",
+"lower(var.names[1])": "api",
+"(endswith(var.m[\"b\"], \"b\") && can(var.objs[0].name))": false,
+"[for s in var.objs[*].name : upper(s)]": [
+"P",
+"Q"
+],
+"zipmap([\"a\", \"b\"], [var.m.a, \"z\"])": {
+"a": "x",
+"b": "z"
+},
+"trimsuffix(trimprefix(title(\"\"), \"x-\"), \"b\")": "",
+"zipmap([\"a\", \"b\"], [\"arn:aws:s3:::b/k\", \"z\"])": {
+"a": "arn:aws:s3:::b/k",
+"b": "z"
+},
+"zipmap([\"a\", \"b\"], [trimsuffix(\"arn:aws:s3:::b/k\", \"b\"), \"z\"])": {
+"a": "arn:aws:s3:::b/k",
+"b": "z"
+},
+"max(10, 0)": 10,
+"(1 * -3)": -3,
+"coalesce(var.none, replace(\" pad \", \"a\", \" pad \"))": " p pad d ",
+"merge({ (var.names[0]) = chomp(\"b\\n\") }, { for i, s in distinct(split(\",\", \"x-${var.names[0]}\")) : s => i })": {
+"web": "b",
+"x-web": 0
+},
+"zipmap([\"a\", \"b\"], [(var.none == null ? \"\" : var.m.a), \"z\"])": {
+"a": "",
+"b": "z"
+},
+"tonumber(\"32\")": 32,
+"((\"pre-${\"a,b,c\"}-${var.nums[0]}\" == lookup(var.m, \"a\", \"\")) ? trim(jsonencode(var.names[1]), \"xa\") : strrev(substr(\"été\", 0, 2)))": "té",
+"\"pre-${trimprefix(cidrhost(\"10.0.0.0/16\", 6), \"x-\")}-${((-3 * 10) * max(7, var.nums[0]))}\"": "pre-10.0.0.6--210",
+"length([\"été\", \" pad \"])": 2,
+"{ for i, s in distinct(sort(keys(transpose({ a = [\"b\", \"a\", \"b\"] })))) : s => i }": {
+"a": 0,
+"b": 1
+},
+"{ for s in (var.on ? [] : values(var.m)) : s => upper(s)... }": {},
+"((var.on ? 10 : 0) / 4)": 2.5,
+"split(\",\", lower(base64encode(\"s3:Get*\")))": [
+"czm6r2v0kg=="
+],
+"floor(min(7, var.nums[0]))": 3,
+"{ for s in setintersection([\" pad \", \"a,b,c\"], concat([\"b\", \"a\", \"b\"], [\"a\", \"b\"])) : s => upper(s)... }": {},
+"sort([\"a\", \"b\"])": [
+"a",
+"b"
+],
+"{ (var.names[0]) = cidrsubnet(\"10.0.0.0/16\", 2, 1) }": {
+"web": "10.0.64.0/18"
+},
+"join(\"-\", cidrsubnets(\"10.0.0.0/8\", 8, 4, 8))": "10.0.0.0/16-10.16.0.0/12-10.32.0.0/16",
+"tonumber(\"14\")": 14,
+"substr(trimsuffix(\"x-${var.names[0]}\", \"b\"), 0, 0)": "",
+"[for s in [\"a\", \"b\"] : upper(s)]": [
+"A",
+"B"
+],
+"{ for s in [for i, s in [\"a\", \"b\"] : \"${i}-${s}\" if s != \"\"] : s => upper(s)... }": {
+"0-a": [
+"0-A"
+],
+"1-b": [
+"1-B"
+]
+},
+"anytrue([(\"arn:aws:s3:::b/k\" == \"arn:aws:s3:::b/k\"), false])": true,
+"reverse([for k, v in var.m : \"${k}=${v}\"])": [
+"c=x",
+"b=y",
+"a=x"
+],
+"[for k, v in { k = \"v\" } : \"${k}=${v}\"]": [
+"k=v"
+],
+"{ for i, s in distinct(tolist(toset([]))) : s => i }": {},
+"reverse([])": [],
+"length(var.objs[0].name)": 1,
+"contains([for c in chunklist(var.objs[*].name, 2) : join(\"\", c)], dirname(\"arn:aws:s3:::b/k\"))": false,
+"merge({ for s in (true ? var.objs[*].name : []) : s => upper(s)... }, zipmap([\"a\", \"b\"], [trimspace(\"été\"), \"z\"]))": {
+"a": "été",
+"b": "z",
+"p": [
+"P"
+],
+"q": [
+"Q"
+]
+},
+"chomp(\"b\\n\")": "b",
+"trimprefix(element(var.names, 1), \"x-\")": "Api",
+"[for s in reverse(tolist(keys(var.m))) : upper(s)]": [
+"C",
+"B",
+"A"
+],
+"tolist(keys(transpose({ a = [] })))": [],
+"urlencode(title(\" pad \"))": "+Pad+",
+"zipmap([\"a\", \"b\"], [(true ? var.m.a : \"\"), \"z\"])": {
+"a": "x",
+"b": "z"
+},
+"max(7, 2.5)": 7,
+"((0 > 10) ? floor(var.nums[0]) : (var.nums[0] + -3))": 0,
+"distinct(cidrsubnets(\"10.0.0.0/8\", 8, 4, 8))": [
+"10.0.0.0/16",
+"10.16.0.0/12",
+"10.32.0.0/16"
+],
+"urlencode(substr(format(\"%03d\", 36), 0, 3))": "036",
+"trimprefix(try(var.objs[7].name, \"x-${var.names[0]}\"), \"x-\")": "web",
+"{ for i, s in distinct([for p in setproduct([], var.objs[*].name) : join(\"+\", p)]) : s => i }": {},
+"floor(10)": 10,
+"slice(keys(var.m), 0, 1)": [
+"a"
+],
+"(urlencode(\"\") == join(\"-\", var.objs[*].name))": false,
+"{ (var.names[0]) = format(\"%s/%s\", trimspace(\"\"), format(\"%s/%s\", var.m[\"b\"], \" pad \")) }": {
+"web": "/y/ pad "
+},
+"alltrue([false, true])": false,
+"((7 % 3) + length((false ? var.objs[*].name : var.objs[*].name)))": 3,
+"(cidrsubnet(\"10.0.0.0/16\", 6, 1) == element(tolist([\"b\", \"a\", \"b\"]), 1))": false,
+"upper((var.none == null ? \"\" : \"s3:Get*\"))": "",
+"zipmap([\"a\", \"b\"], [strrev(var.m.a), \"z\"])": {
+"a": "x",
+"b": "z"
+},
+"dirname(\"x-${var.names[0]}\")": ".",
+"floor(((true && true) ? min(7, 2.5) : (7 + -3)))": 2,
+"(alltrue([true, true]) && (true || var.on))": true,
+"merge({ for o in var.objs : o.name => length(o.tags) if length(o.tags) > 0 }, zipmap([\"a\", \"b\"], [\" pad \", \"z\"]))": {
+"a": " pad ",
+"b": "z",
+"p": 2
+},
+"tostring(min(7, 10))": "7",
+"trimsuffix(cidrsubnet(\"10.2.0.0/16\", 6, 1), \"b\")": "10.2.4.0/22",
+"{ for i, s in distinct(split(\",\", cidrsubnet(\"10.1.0.0/16\", 1, 1))) : s => i }": {
+"10.1.128.0/17": 0
+},
+"merge(var.m, {})": {
+"a": "x",
+"b": "y",
+"c": "x"
+},
+"zipmap([\"a\", \"b\"], [trimsuffix(\"x-${var.names[0]}\", \"b\"), \"z\"])": {
+"a": "x-we",
+"b": "z"
+},
+"[for c in chunklist(setsubtract([for s in keys(var.m) : upper(s)], (var.on ? values(var.m) : [\"b\", \"a\", \"b\"])), 2) : join(\"\", c)]": [
+"AB",
+"C"
+],
+"upper(trimspace(var.m.a))": "X",
+"(!var.on || alltrue([true, true]))": true,
+"merge(var.m, { k = \"v\" })": {
+"a": "x",
+"b": "y",
+"c": "x",
+"k": "v"
+},
+"(-3 / 4)": -0.75,
+"((var.nums[0] + 0) / 4)": 0.75,
+"tostring((length(var.objs[0].name) + (7 % 3)))": "2",
+"{ for s in [\"b\", \"a\", \"b\"] : s => upper(s)... }": {
+"a": [
+"A"
+],
+"b": [
+"B",
+"B"
+]
+},
+"basename(\"s3:Get*\")": "s3:Get*",
+"\"pre-${\"x-${var.names[0]}\"}-${-3}\"": "pre-x-web--3",
+"sha256(substr(element([\"a\", \"b\"], 4), 0, 0))": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+"length(setsubtract([for p in setproduct(var.objs[*].name, keys(var.m)) : join(\"+\", p)], split(\",\", var.m[\"b\"])))": 6,
+"formatlist(\"%s:%s\", \"svc\", var.objs[*].name)": [
+"svc:p",
+"svc:q"
+],
+"contains((false ? [] : var.objs[*].name), (var.on ? \" pad \" : \"x-${var.names[0]}\"))": false,
+"zipmap([\"a\", \"b\"], [coalesce(var.none, chomp(\"b\\n\")), \"z\"])": {
+"a": "b",
+"b": "z"
+},
+"contains([for i, s in values(var.m) : \"${i}-${s}\" if s != \"\"], substr(var.names[1], 0, 0))": false,
+"jsonencode(regexall(\"[a-z]+\", \"x-${var.names[0]}\"))": "[\"x\",\"web\"]",
+"sort(var.objs[*].name)": [
+"p",
+"q"
+],
+"[for k, v in merge(merge({ \"a b\" = \"1\", a = \"2\" }, {}), merge(var.m, var.m)) : \"${k}=${v}\"]": [
+"a=x",
+"a b=1",
+"b=y",
+"c=x"
+],
+"slice([for k, v in { k = \"v\" } : \"${k}=${v}\"], 0, 1)": [
+"k=v"
+],
+"alltrue([var.on, true])": true,
+"sort(sort(sort(var.objs[*].name)))": [
+"p",
+"q"
+],
+"min(1, -3)": -3,
+"format(\"%s/%s\", cidrhost(\"10.0.0.0/14\", 6), format(\"%s/%s\", jsonencode(10), lower(var.m.a)))": "10.0.0.6/10/x",
+"(\"pre-${\" pad \"}-${var.nums[0]}\" == base64encode(\"été\"))": false,
+"tolist([for i, s in values(var.m) : \"${i}-${s}\" if s != \"\"])": [
+"0-x",
+"1-y",
+"2-x"
+],
+"split(\",\", replace(\"x-${var.names[0]}\", \"a\", var.m[\"b\"]))": [
+"x-web"
+],
+"basename(upper(cidrsubnet(\"10.8.0.0/16\", 2, 1)))": "18",
+"(sum(var.nums) * length(var.objs[0].name))": 2.5,
+"sha256(substr(var.objs[0].name, 0, 3))": "148de9c5a7a44d19e56cd9ae1a554bf67847afb0c58f6e12fa29ac7ddfca9940",
+"endswith(md5(\" pad \"), \"b\")": false,
+"split(\",\", join(\"-\", sort([\"a\", \"b\"])))": [
+"a-b"
+],
+"max(sum(var.nums), (!false ? tonumber(\"28\") : min(2.5, 0)))": 28,
+"upper(\"s3:Get*\")": "S3:GET*",
+"formatlist(\"%s:%s\", \"svc\", try(values(var.m), []))": [
+"svc:x",
+"svc:y",
+"svc:x"
+],
+"sort(setintersection(tolist(keys(var.m)), setsubtract([\"b\", \"a\", \"b\"], var.names)))": [
+"a",
+"b"
+],
+"[for i, s in reverse([]) : \"${i}-${s}\" if s != \"\"]": [],
+"concat(values(var.m), var.names)": [
+"x",
+"y",
+"x",
+"web",
+"Api",
+"jobs-1",
+""
+],
+"sha256(\"a,b,c\")": "205830ca5b23bbe39ab510cfddc1dff2d9842e38b5fa7b7c48cd4ca7e44f92a1",
+"[for p in setproduct(var.names, values(var.m)) : join(\"+\", p)]": [
+"web+x",
+"web+y",
+"web+x",
+"Api+x",
+"Api+y",
+"Api+x",
+"jobs-1+x",
+"jobs-1+y",
+"jobs-1+x",
+"+x",
+"+y",
+"+x"
+],
+"{ (var.names[0]) = try(var.objs[7].name, join(\"-\", [\"a\", \"b\"])) }": {
+"web": "a-b"
+},
+"trimspace(basename(\"été\"))": "été",
+"{ for s in setsubtract(sort(var.names), distinct(var.objs[*].name)) : s => upper(s)... }": {
+"": [
+""
+],
+"Api": [
+"API"
+],
+"jobs-1": [
+"JOBS-1"
+],
+"web": [
+"WEB"
+]
+},
+"abs((10 - 10))": 0,
+"[for i, s in keys(transpose({ a = values(var.m) })) : \"${i}-${s}\" if s != \"\"]": [
+"0-x",
+"1-y"
+],
+"format(\"%03d\", 38)": "038",
+"{ (var.names[0]) = var.m[\"b\"] }": {
+"web": "y"
+},
+"join(\"-\", [\"b\", \"a\", \"b\"])": "b-a-b",
+"{ for k, v in { (var.names[0]) = upper(\"s3:Get*\") } : v => k... }": {
+"S3:GET*": [
+"web"
+]
+},
+"(\"arn:aws:s3:::b/k\" == \"a,b,c\")": false,
+"[for c in chunklist(split(\",\", trimprefix(\"été\", \"x-\")), 2) : join(\"\", c)]": [
+"été"
+],
+"(!endswith(\"\", \"b\") ? ((var.nums[0] * 1) + length(var.names[1])) : abs(length(var.names)))": 6,
+"{ (var.names[0]) = substr(\"\", 0, 3) }": {
+"web": ""
+},
+"[for i, s in sort(keys(var.m)) : \"${i}-${s}\" if s != \"\"]": [
+"0-a",
+"1-b",
+"2-c"
+],
+"lookup(var.m, \"z\", sha256(upper(\"arn:aws:s3:::b/k\")))": "c38735ca1ab6ce583c970437882d0042780d45ccc526f02bb4aa352856f315fb",
+"floor(length(urlencode(\"\")))": 0,
+"cidrhost(\"10.0.0.0/24\", 5)": "10.0.0.5",
+"join(\"-\", [])": "",
+"cidrhost(\"10.0.0.0/18\", 1)": "10.0.0.1",
+"(7 % 4)": 3,
+"[for i, s in var.names : \"${i}-${s}\" if s != \"\"]": [
+"0-web",
+"1-Api",
+"2-jobs-1"
+],
+"length(replace(trimprefix(var.objs[0].name, \"x-\"), \"/[a-c]+/\", \"_\"))": 1,
+"ceil(length(var.m.a))": 1,
+"(false ? 10 : 0)": 0,
+"endswith(coalesce(var.none, replace(\"x-${var.names[0]}\", \"/[a-c]+/\", \"_\")), \"b\")": false,
+"length(lookup(var.m, \"a\", indent(2, \" pad \")))": 1,
+"reverse(sort([for k, v in { \"a b\" = \"1\", a = \"2\" } : \"${k}=${v}\"]))": [
+"a=2",
+"a b=1"
+],
+"[for i, s in [\"a\", \"b\"] : \"${i}-${s}\" if s != \"\"]": [
+"0-a",
+"1-b"
+],
+"endswith(join(\"-\", var.names), \"b\")": false,
+"contains(var.names, var.objs[0].name)": false,
+"(alltrue([var.none == null, true]) || (var.none == null || var.none == null))": true,
+"try(var.objs[7].name, \"pre-${\"a,b,c\"}-${0}\")": "pre-a,b,c-0",
+"{ for s in values(var.m) : s => upper(s)... }": {
+"x": [
+"X",
+"X"
+],
+"y": [
+"Y"
+]
+},
+"(length(compact(keys(var.m))) > min((1 / 4), (0 + 7)))": true,
+"{ (var.names[0]) = trim(\"a,b,c\", \"xa\") }": {
+"web": ",b,c"
+}
+}
+}

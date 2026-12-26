@@ -1,0 +1,66 @@
+# Copy to .github/workflows/trimguard.yml in the repository that holds your Terraform.
+# Every Monday it reads the trail and opens or refreshes up to two draft pull requests:
+# one removes unused permissions, the other gives back what turned out to be needed.
+# `python lab/weekly.py` runs the `run` steps below against emulators.
+#
+# Set these repository variables: AWS_REGION, TRIMGUARD_ROLE, TRAIL_BUCKET, TRAIL_NAME, STATE_BUCKET.
+# TRIMGUARD_ROLE may read the trail and its bucket and the Terraform state, and read and write
+# STATE_BUCKET, a private bucket where the usage history and the reports are kept.
+name: Trim unused permissions
+on:
+  schedule: [{ cron: "0 3 * * 1" }]
+  workflow_dispatch:
+concurrency: trimguard
+permissions:
+  contents: write
+  pull-requests: write
+  security-events: write
+  id-token: write
+jobs:
+  trim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: open-policy-agent/setup-opa@v2
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.TRIMGUARD_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Install
+        run: pip install ./tools/trimguard # wherever you keep this folder
+      - name: Fetch the evidence
+        run: |
+          mkdir -p /tmp/tg/keep
+          aws s3 sync "s3://${{ vars.TRAIL_BUCKET }}/AWSLogs" /tmp/tg/logs --only-show-errors
+          aws s3 sync "s3://${{ vars.STATE_BUCKET }}/trimguard" /tmp/tg/keep --only-show-errors
+          aws cloudtrail get-event-selectors --trail-name "${{ vars.TRAIL_NAME }}" --output json > /tmp/tg/selectors.json
+          aws cloudtrail get-trail --name "${{ vars.TRAIL_NAME }}" --output json > /tmp/tg/trail.json
+          jq -s add /tmp/tg/selectors.json /tmp/tg/trail.json > /tmp/tg/coverage.json
+          terraform -chdir=infra init -input=false
+          terraform -chdir=infra show -json > /tmp/tg/state.json
+      - name: Give back what is refused since an earlier clean-up
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -d /tmp/tg/keep/reports ]; then
+            trimguard --restore /tmp/tg/keep/reports --terraform infra --cloudtrail /tmp/tg/logs \
+              --state /tmp/tg/state.json --out /tmp/tg/restore --open-pr "${{ github.repository }}" --base main
+          fi
+      - name: Trim
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          trimguard --terraform infra --cloudtrail /tmp/tg/logs --trail /tmp/tg/coverage.json \
+            --state /tmp/tg/state.json --history /tmp/tg/keep/usage.json.gz --terraform-plan \
+            --out /tmp/tg/out --open-pr "${{ github.repository }}" --base main
+          mkdir -p /tmp/tg/keep/reports
+          cp /tmp/tg/out/report.json "/tmp/tg/keep/reports/$(date -u +%F).json"
+          aws s3 sync /tmp/tg/keep "s3://${{ vars.STATE_BUCKET }}/trimguard" --only-show-errors
+      # Shows the findings under Security > Code scanning. Free for public repositories.
+      - uses: github/codeql-action/upload-sarif@v3
+        if: github.event.repository.visibility == 'public'
+        with: { sarif_file: /tmp/tg/out/report.sarif }

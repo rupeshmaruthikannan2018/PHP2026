@@ -1,0 +1,209 @@
+{
+"variables": "variable \"on\" { default = true }\nvariable \"names\" { default = [\"a\", \"b\", \"c\"] }\nvariable \"m\" { default = { a = 1, b = 2, c = 2 } }\nvariable \"objs\" { default = [{ name = \"x\", ports = [1, 2] }, { name = \"y\", ports = [3] }] }\n",
+"expressions": {
+"true ? \"a\" : \"b\"": "a",
+"1 + 2 * 3 - 4 / 2": 5,
+"10 % 4 == 2 && !false": true,
+"7 / 2": 3.5,
+"1 > 2 ? \"x\" : 3 > 2 ? \"y\" : \"z\"": "y",
+"(1 + 2) * 3": 9,
+"-(2) + 5": 3,
+"\"1\" == 1": false,
+"\"a\" != \"b\" || false": true,
+"var.on ? [for b in var.names : \"${b}-x\" if b != \"b\"] : []": [
+"a-x",
+"c-x"
+],
+"[for i, n in var.names : \"${i}:${n}\"]": [
+"0:a",
+"1:b",
+"2:c"
+],
+"{for n in var.names : n => upper(n)}": {
+"a": "A",
+"b": "B",
+"c": "C"
+},
+"{for k, v in var.m : v => k...}": {
+"1": [
+"a"
+],
+"2": [
+"b",
+"c"
+]
+},
+"[for k, v in var.m : \"${k}=${v}\" if v > 1]": [
+"b=2",
+"c=2"
+],
+"var.objs[*].name": [
+"x",
+"y"
+],
+"var.objs[1].name": "y",
+"var.objs.*.name": [
+"x",
+"y"
+],
+"length(var.names) > 2 ? \"many\" : \"few\"": "many",
+"flatten([for o in var.objs : [for p in o.ports : \"${o.name}:${p}\"]])": [
+"x:1",
+"x:2",
+"y:3"
+],
+"merge(var.m, {z = 9})": {
+"a": 1,
+"b": 2,
+"c": 2,
+"z": 9
+},
+"lookup(var.m, \"a\", 5)": 1,
+"lookup(var.m, \"nope\", 5)": 5,
+"try(var.m.nope, \"dflt\")": "dflt",
+"can(var.m.nope)": false,
+"can(var.m.a)": true,
+"coalesce(\"\", null, \"q\")": "q",
+"compact([\"a\", \"\", \"b\"])": [
+"a",
+"b"
+],
+"concat([\"a\"], [\"b\", \"c\"])": [
+"a",
+"b",
+"c"
+],
+"contains(var.names, \"b\")": true,
+"distinct([\"a\", \"b\", \"a\"])": [
+"a",
+"b"
+],
+"element(var.names, 4)": "b",
+"format(\"%s-%03d-%v-%q\", \"a\", 7, true, \"z\")": "a-007-true-\"z\"",
+"formatlist(\"arn:aws:s3:::%s/*\", var.names)": [
+"arn:aws:s3:::a/*",
+"arn:aws:s3:::b/*",
+"arn:aws:s3:::c/*"
+],
+"index(var.names, \"b\")": 1,
+"join(\",\", var.names)": "a,b,c",
+"jsondecode(\"{\\\"a\\\":[1,2]}\").a[1]": 2,
+"jsonencode({b = 1, a = [true, null]})": "{\"a\":[true,null],\"b\":1}",
+"keys(var.m)": [
+"a",
+"b",
+"c"
+],
+"values(var.m)": [
+1,
+2,
+2
+],
+"max(1, 5, 3)": 5,
+"one([])": null,
+"one([\"x\"])": "x",
+"range(3)": [
+0,
+1,
+2
+],
+"range(1, 9, 3)": [
+1,
+4,
+7
+],
+"regex(\"[a-z]+\", \"12abc3\")": "abc",
+"regex(\"(\\\\d+)-(\\\\d+)\", \"10-20\")": [
+"10",
+"20"
+],
+"regexall(\"[a-z]\", \"a1b2\")": [
+"a",
+"b"
+],
+"replace(\"hello\", \"l\", \"L\")": "heLLo",
+"replace(\"hello world\", \"/w(.)/\", \"<$1>\")": "hello <o>rld",
+"reverse(var.names)": [
+"c",
+"b",
+"a"
+],
+"setunion([\"b\", \"a\"], [\"c\"])": [
+"a",
+"b",
+"c"
+],
+"setsubtract([\"a\", \"b\"], [\"a\"])": [
+"b"
+],
+"setintersection([\"a\", \"b\"], [\"b\", \"c\"])": [
+"b"
+],
+"slice(var.names, 1, 3)": [
+"b",
+"c"
+],
+"sort([\"b\", \"a\"])": [
+"a",
+"b"
+],
+"split(\",\", \"a,b\")": [
+"a",
+"b"
+],
+"startswith(\"hello\", \"he\")": true,
+"endswith(\"hello\", \"lo\")": true,
+"strcontains(\"hello\", \"ell\")": true,
+"substr(\"hello\", 1, 3)": "ell",
+"substr(\"hello\", 1, -1)": "ello",
+"sum([1, 2.5])": 3.5,
+"title(\"hello world\")": "Hello World",
+"tostring(5)": "5",
+"tonumber(\"5\") + 1": 6,
+"toset([\"b\", \"a\", \"b\"])": [
+"a",
+"b"
+],
+"trimprefix(\"abc\", \"a\")": "bc",
+"trimsuffix(\"abc\", \"c\")": "ab",
+"trimspace(\"  a \")": "a",
+"trim(\"xxaxx\", \"x\")": "a",
+"yamldecode(\"Version: 2012-10-17\\nx: [1, 2]\")": {
+"Version": "2012-10-17T00:00:00Z",
+"x": [
+1,
+2
+]
+},
+"zipmap([\"a\", \"b\"], [1, 2])": {
+"a": 1,
+"b": 2
+},
+"alltrue([true, false])": false,
+"anytrue([true, false])": true,
+"abs(-4)": 4,
+"ceil(4.2)": 5,
+"floor(4.8)": 4,
+"base64encode(\"hi\")": "aGk=",
+"base64decode(\"aGk=\")": "hi",
+"\"${var.on ? \"yes\" : \"no\"}-${1 + 1}\"": "yes-2",
+"\"${1.0}-${2.5}\"": "1-2.5",
+"[for s in [\"a\", \"b\"] : { \"x-${s}\" = (s) }]": [
+{
+"x-a": "a"
+},
+{
+"x-b": "b"
+}
+],
+"{ (var.names[0]) = 1 }": {
+"a": 1
+},
+"tomap({a = \"1\"})[\"a\"]": "1",
+"var.on && length(var.names) == 3": true,
+"null == null": true,
+"[1, 2] == [1, 2]": true,
+"{a = 1} == {a = 1}": true,
+"join(\"\", [for c in [\"a\",\"b\"] : c == \"a\" ? \"1\" : \"0\"])": "10"
+}
+}

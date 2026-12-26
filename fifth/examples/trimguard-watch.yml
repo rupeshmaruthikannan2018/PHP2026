@@ -1,0 +1,52 @@
+# Copy to .github/workflows/trimguard-watch.yml, next to trimguard.yml. It uses the same variables.
+# After every merge that touches Terraform it looks at the trail for 50 minutes. If work is refused that an
+# earlier clean-up had touched, it opens a draft pull request that gives back only that, and this job turns red, so
+# GitHub tells whoever merged. AWS delivers a trail about 5 minutes late, so the first look comes after 5.
+# It never gives anything back by itself: a stolen key trying doors leaves the same trace as a broken job.
+# `python lab/weekly.py` runs the `run` steps below against emulators.
+name: Watch after a clean-up
+on:
+  push:
+    branches: [main]
+    paths: ["**.tf"]
+concurrency: { group: trimguard-watch, cancel-in-progress: true }
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: open-policy-agent/setup-opa@v2
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.TRIMGUARD_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Install
+        run: pip install ./tools/trimguard # wherever you keep this folder
+      - name: Look for refused work
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/tg/keep/reports
+          aws s3 sync "s3://${{ vars.STATE_BUCKET }}/trimguard" /tmp/tg/keep --only-show-errors
+          if [ -z "$(ls /tmp/tg/keep/reports)" ]; then echo "No clean-up yet"; exit 0; fi
+          terraform -chdir=infra init -input=false
+          result=0
+          for look in $(seq 10); do
+            sleep 300
+            aws s3 sync "s3://${{ vars.TRAIL_BUCKET }}/AWSLogs" /tmp/tg/logs --only-show-errors
+            terraform -chdir=infra show -json > /tmp/tg/state.json
+            code=0
+            trimguard --restore /tmp/tg/keep/reports --terraform infra --cloudtrail /tmp/tg/logs \
+              --state /tmp/tg/state.json --out /tmp/tg/restore --fail-on-findings \
+              --open-pr "${{ github.repository }}" --base main || code=$?
+            case $code in 0) ;; 3) result=3 ;; *) exit "$code" ;; esac
+          done
+          exit "$result"

@@ -1,0 +1,323 @@
+# TrimGuard
+
+TrimGuard finds cloud permissions nobody uses and writes the pull request that removes them.
+It works on AWS, Google Cloud, Azure and Kubernetes. It reads your Terraform and Kubernetes YAML next to
+your real access logs, edits the files you already have, and proves each change before you see it.
+It runs offline and needs no cloud account.
+
+**[Start](#start-in-three-commands) · [Your own code](#check-your-own-code) · [The report](#reading-the-report) ·
+[Undo](#if-something-breaks) · [Real AWS test](#try-it-on-your-own-aws-account) · [How it differs](#what-is-different) ·
+[Limits](#limits)**
+
+## Start in three commands
+
+You need Python 3.11 or newer.
+
+```
+pip install "git+https://github.com/rupeshmaruthikannan2018/php2026@claude/project-thread-h58on3#subdirectory=fifth"
+trimguard --setup          # fetches one extra program, Open Policy Agent, and checks its checksum
+trimguard --demo --open    # runs on a built-in example and opens the report
+```
+
+The example has code and logs for all four clouds. Nothing leaves your machine and no cloud account is needed.
+
+## Check your own code
+
+1. Put your access logs in a folder beside your code. `trimguard --logs-help` prints the commands that fetch them.
+2. Run `trimguard FOLDER`. It looks inside the files to tell Terraform, Kubernetes YAML, logs and settings apart, and says what
+   it found. If the folder holds several Terraform projects, it lists the command for each.
+3. Follow the numbered steps it prints. Your files change only with `--apply`.
+
+```
+trimguard .                            # look, change nothing
+trimguard . --only 1,4-6 --apply       # write the changes with these numbers
+trimguard . --verified-only --apply    # write everything that passed every check
+trimguard . --open-pr OWNER/REPO       # or open a draft pull request
+```
+
+## Reading the report
+
+`trimguard-out/report.html` opens in any browser, also on a phone, and needs no network. The menu at the top jumps between
+changes, risky settings, attack routes and what was left alone, and the search box filters all of them. Each change says in one
+sentence who loses what. Tick the ones you want, and the command that makes exactly those appears at the bottom.
+Beside it are `report.json`, `report.sarif` (for GitHub code scanning), `changes.patch` and `pull-request.md`.
+
+## If something breaks
+
+* `trimguard --undo trimguard-out` puts the files back as they were before the last `--apply`.
+* `trimguard . --restore trimguard-out`, with fresh logs in the folder, finds the calls that are refused since and gives
+  back only those permissions. See [Rare jobs](#rare-jobs).
+
+## Results in the lab
+
+`lab/` holds a small shop with the usual mistakes: `s3:*`, an AdministratorAccess "just to get it
+working", a deployer that can rewrite its own policy, and a cluster-admin dashboard.
+The lab runs its normal work, trims it, then runs the work and a set of attacks again.
+
+| | Normal work after the change | Attacks before | Attacks after |
+|---|---|---|---|
+| AWS shop (built on LocalStack, IAM enforced by Moto) | 15 of 15 still work | 12 of 12 succeed | 12 of 12 refused |
+| Kubernetes (a real API server with real RBAC and audit log) | 7 of 7 still work, and a rare job is repaired by `--restore` | 7 of 7 succeed | 7 of 7 refused |
+| Google Cloud shop (simulated, see Limits) | 6 of 6 still work | 7 of 7 succeed | 7 of 7 refused |
+| Azure shop (simulated, see Limits) | 5 of 5 still work | 7 of 7 succeed | 7 of 7 refused |
+
+The AWS policies it changed went from 25,091 granted actions to 18, and routes to administrator from
+3 to 1. The one left is the emergency role, which it refuses to touch by itself.
+
+The same run with a tool that reads "not in the logs" as "not used" also stops the attacks, but breaks
+3 of the 15 normal jobs: both queue workers and the alerts. CloudTrail does not record those calls by
+default. In the two simulated shops it would break 4 of 6 and 3 of 5 jobs, because Google Cloud never logs a Pub/Sub
+message and Azure never logs a read. That difference is the reason this project exists.
+
+## Try it on your own AWS account
+
+`live/` runs the whole tool against real AWS. Open CloudShell in the AWS website or the AWS phone app, where you are
+already signed in, and paste:
+
+```
+git clone --depth 1 -b claude/project-thread-h58on3 https://github.com/rupeshmaruthikannan2018/php2026 && bash php2026/fifth/live/start.sh
+```
+
+It asks before it starts. Then it builds one user, two roles, two settings and one queue, lets them work, reads AWS's own record of
+that work, trims the permissions, tries the work and five thefts again, repairs a rare job from its refusal, and removes
+everything. Every name starts with `trimguard-live-`, and the test's identities can only touch those names. The things it makes
+are ones AWS does not charge for at this size. It takes 10 to 30 minutes, because AWS shows its records some minutes late.
+If CloudShell closes half way, `bash php2026/fifth/live/start.sh --clean` removes the rest.
+
+This has been rehearsed on Moto (`lab/live_rehearsal.py`), also with a trim that does nothing, a trim that cuts too much, a
+lost record, a window closed at two moments and a killed program. **It has not been run on a real account yet.**
+
+## Choosing the cloud
+
+`--cloud` takes `aws`, `gcp`, `azure`, `kubernetes`, several of them with commas, or `auto` (the default), which looks
+at everything it finds. `--logs` takes any mix of files and folders and sorts them by content, not by name. When a
+report covers more than one cloud, buttons at the top show one at a time.
+
+| | What is trimmed | What the logs never show, so it is kept |
+|---|---|---|
+| AWS | inline and customer policies, AWS managed policies | queue, topic and object work, unless the trail records it |
+| Google Cloud | grants of basic and predefined roles, custom roles | Pub/Sub messages, attaching an account; reads unless Data Access logs are on |
+| Azure | role assignments, custom roles | all reads, joining a network; blob and vault work unless a diagnostic setting is there |
+| Kubernetes | Roles and ClusterRoles | whatever the audit policy leaves out |
+
+## What is repeatable, and what is not
+
+Everything that decides is repeatable: the evidence, the verdicts, the edits, the proofs and the pull request. The
+same input gives the same files, byte for byte, on any number of cores and with the logs in any order. The solver
+stops after a number of steps, not after a time, so a slow computer reaches the same answer as a fast one.
+Only `timing.json` differs.
+
+One question stays open whatever the logs say: which removed permission belongs to a job that simply has not run yet?
+Two helpers answer it, and both only write a line for the reviewer. Neither decides anything.
+
+* **A fixed rule**, always on. A job that creates network interfaces will delete them one day. The rule
+  names removed permissions about the same thing as the used ones, and the report says "Ask the owner first".
+* **A language model**, only if you ask. It looks at what the rule did not pick:
+
+```
+trimguard ... --advice http://localhost:11434/v1 --advice-model llama3.1    # Ollama on your own computer
+```
+
+The model cannot invent a fact, because it cannot write anything. It gets a numbered list and may only answer with numbers.
+An answer with any other content is thrown away, and a number counts only when the model picks the same
+permission again from a shuffled list. The words around it come from this program. No name of an identity, file, project or
+resource is sent, only names of permissions; use a local model if even that list is confidential. The tests compare every
+other file with and without it, also when the model misbehaves. A hosted model gets its key from `TRIMGUARD_AI_KEY`.
+
+It can still judge badly, so **it has to pass an exam before each use**: 24 jobs whose needs are known, because AWS
+publishes a policy for each. Unless three in four of its picks are right, you see none of its suggestions.
+
+| On jobs with known needs | Picks that were right | By chance |
+|---|---|---|
+| The fixed rule, 296 jobs | 688 of 747 (92%), covering 37% of what the jobs need | 33% |
+| Qwen3 4B on a laptop-size computer, on what the rule left over | 21 of 39 (54%): **failed, suggestions left out** | 29% |
+
+In the lab, the first report asked about deleting a row in the orders table. That is the one permission a yearly job
+then turned out to need (`lab/weekly.py`).
+
+So the rule carries this feature, and a small model adds nothing you can rely on. A larger one may pass; none has been
+tried. `tools/eval_advice.py` repeats the measurement. The rule was chosen on these same AWS jobs, and it has not been
+measured for the other clouds, which publish no such policies.
+
+## What is different
+
+1. **It knows what the logs cannot show.** Every permission is judged used, unused, blind or assumed,
+   using your trail's own settings or your cluster's audit policy. Blind ones are kept and listed.
+   Assumed ones came only from a wildcard and have no known log record, so that change is marked for
+   your judgement.
+2. **It edits your code.** Comments, modules, `for_each`, heredocs, `jsonencode` and policy documents
+   are changed in place, and resources are named by Terraform reference, not by pasted ARN.
+3. **It proves the edited file.** After writing, it reads the files again and checks them four ways:
+   * Z3 proves that no request is allowed now that was refused before.
+   * Open Policy Agent, a separate engine, replays every logged request.
+   * The same analysis on the first 80% of the log is tested on the last 20%.
+   * `terraform plan` shows that only the intended policies change.
+
+   A change that fails a check is not offered.
+4. **All clouds share one attack graph.** It shows the routes to administrator or sensitive data
+   that the change closes, and those it leaves open, including from a Kubernetes account into a cloud identity.
+5. **It doubts its own evidence.** A change is sent to a person, not marked as verified, when the log has a
+   silent stretch, when object or table events only start late in the log, when the trail covers one
+   region, or when calls do not say who made them.
+6. **It can take a mistake back.** After a merge, `--restore` finds calls that are refused since, and gives
+   back only that permission on only that resource, proved to be no more than was allowed before.
+7. **Its AI has to pass an exam.** It can only pick from a list, and is not heard unless it scores well enough first.
+8. **It works out Terraform code instead of guessing.** Loops, conditions, `dynamic` blocks, merged documents, types and about
+   75 functions give the value Terraform gives, checked on thousands of random expressions. What it cannot work out it calls unknown.
+9. **Repairs are rules, not code.** `--fix` handles a rule you wrote yourself the same way as the ones it comes with.
+
+[docs/reading-notes.md](docs/reading-notes.md) compares it with iam-autopilot, AWS Access Analyzer, an AWS sample that
+writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audit2rbac and others, and says where
+they are ahead.
+
+## Install
+
+The three commands are [at the top](#start-in-three-commands). From a copy of this repository, `pip install ./fifth` does the same.
+Already have [`opa`](https://www.openpolicyagent.org/docs/latest/#running-opa)? If it is on your PATH, skip `--setup`; `TRIMGUARD_OPA` can
+point at it too. `--terraform-plan` also needs [`terraform`](https://developer.hashicorp.com/terraform/install) or `tofu`.
+
+## What to feed it
+
+`trimguard FOLDER` finds these by itself. Name them one by one when they live in different places.
+
+| Option | Where it comes from |
+|---|---|
+| `--cloudtrail` | the trail's S3 folder, copied down (`.json.gz` is fine) |
+| `--logs`, without a trail | AWS keeps 90 days of management events for free in every account. Fetch them for each region you use: `aws cloudtrail lookup-events --region REGION --output json > logs/REGION.json`. AWS answers two requests of 50 events a second, so this suits small accounts. Object, table and queue work is never in there, so it is kept |
+| `--trail` | `aws cloudtrail get-event-selectors --trail-name NAME`, ideally joined with `get-trail` as in the sample workflow. Without it, only management events count as visible |
+| `--state` | `terraform show -json`. Gives real names for values only Terraform knows |
+| `--last-accessed` | optional: IAM service last-accessed details, by role ARN |
+| `--logs` | any mix of the logs here. For Google Cloud `gcloud logging read 'logName:cloudaudit.googleapis.com' --freshness=400d --format=json` or a log bucket export; for Azure `az monitor activity-log list --offset 90d --max-events 100000`, or what a diagnostic setting writes to storage |
+| `--evidence` | optional, about the project named by `--project`. Google Cloud: `gcloud services list --enabled`, policy insights (`gcloud recommender insights list --insight-type=google.iam.policy.Insight`), `gcloud iam list-testable-permissions`; Azure: `az monitor diagnostic-settings list`. All as JSON |
+| `--project` | the Google Cloud project, when neither the code nor the logs say it |
+| `--k8s`, `--k8s-audit`, `--audit-policy` | rendered YAML, the audit log and the API server's audit policy |
+
+## Repairing misconfigurations
+
+The report also lists risky settings. `--fix RULE` (or `--fix all`) repairs the ones that come down to a setting, for example
+`--fix EC2_IMDSV1,K8S_PRIVILEGED`. The edit is made in a copy, read back and judged again: the finding must be gone, no new one may
+appear, and nothing but the named setting may differ. With `--terraform-plan`, a repair that would delete or rebuild something is
+reported as a problem. Each one says what may stop working.
+
+Which setting repairs which finding is data (`trimguard/policies/repairs.rego`). Add a rule of your own in a `--policy-dir`:
+
+```rego
+package trimguard.misconfig
+import rego.v1
+
+findings contains finding(r, "QUEUE_PLAIN", "medium", "Queue is not encrypted", "Turn on encryption") if {
+	some r in input.resources
+	r.type == "aws_sqs_queue"
+	not r.values.sqs_managed_sse_enabled == true
+}
+repairs["QUEUE_PLAIN"] := repair({"sqs_managed_sse_enabled": true}, "nothing known")
+```
+
+Dots reach into nested blocks (`metadata_options.http_tokens`), and a path that starts with `container.` belongs to the container
+the finding names.
+
+The public access block for S3 buckets needs no `--fix`, because the logs can prove it: it is added when every object
+read is logged and none was anonymous.
+
+What counts as risky or sensitive can be set in the `--config` file:
+
+```yaml
+public_ports: [80, 443, 8443]          # may be open to everyone
+admin_ports: {9000: Our console}       # report as an administration port
+sensitive: [arn:aws:s3:::invoices]     # data that matters, by name
+sensitive_tags: {tier: [gold], owner-data: "*"}   # or by tag or label
+```
+
+## Rare jobs
+
+A job that runs once a year is the classic way such clean-ups go wrong. Three things help:
+
+* `--history FILE` remembers who used what between runs, so evidence can be older than your log retention.
+  Calls are forgotten after 400 days (`forget_days`). The file names identities and resources, so keep it as
+  private as the logs.
+* `trimguard --restore REPORT --terraform infra --logs logs` (or `--k8s DIR`) gives back what is refused since that
+  report. `REPORT` is one `report.json` or a folder of them. A restored statement carries a `trimguard:keep`
+  comment, or in JSON an id that starts with `TrimguardKeep`, so the next run leaves it alone. In Google Cloud and Azure
+  roles the refusal itself is the reason to keep it, so use `--history` there to remember it. Always check that you know the job: a stolen key trying doors
+  leaves the same trace, so these changes are never marked as verified.
+* `keep_actions` and `trimguard:keep` protect what you already know about.
+
+To protect something, put `trimguard:keep` in a comment on a policy, or list actions and identities
+in a `--config` file (`keep_actions`, `keep_principals`, `min_days`).
+[examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job that does all of this for AWS, with
+[one for Google Cloud](examples/trimguard-gcp.yml) and [one for Azure](examples/trimguard-azure.yml). Its shell
+steps pass a two-week run against emulators (`lab/weekly.py`): the clean-up is merged, a yearly job is
+refused, and the next run proposes giving back that one permission. It has not run on GitHub itself.
+[examples/trimguard-watch.yml](examples/trimguard-watch.yml) does not wait for Monday: it starts with each merge, looks every five
+minutes for 50 minutes, and turns red with a pull request ready when work is refused. With `--fail-on-findings`, `--restore` ends
+with exit code 3 whenever something needs to go back, so any scheduler can do the same for the other clouds.
+
+## Does it scale?
+
+One million log events and 500 roles took 16 to 20 seconds on 4 CPU cores (1,000 changes, all proved), and the
+largest process used 225 MB. Reading the log took 4 to 5 of those seconds. 50,000 events and 50 roles took 2.
+All 1,644 AWS managed policies in the bundled catalogue were trimmed against random usage, and every
+result was proved.
+
+Logs are read in parallel and reduced to one entry per identity, action and resource as they are read, so
+memory follows the number of different calls, not the length of the log. Everything after reading depends
+on the size of the policies. Going by that speed, 100 million events would take
+under ten minutes to read; that is an estimate, not a test. Beyond it, filter the trail first, for example with Athena.
+
+## Limits
+
+* No Oracle, Alibaba or IBM Cloud. A cloud with roles needs one module like `trimguard/azure.py` and a list of its
+  permissions; the judging, proving, graph and report are shared.
+* One log usually covers one project or subscription. A grant that works in another one is left alone until those logs are
+  added too; when the code does not say where it works, the change needs a person.
+* The Google Cloud and Azure labs are simulations: `lab/clouds.py` enforces roles and leaves out of the log what
+  the providers' documentation says is left out. Google's Terraform provider planned the result and Azure's validated
+  it (its plan needs a sign-in). Neither has run on a live account.
+* On Google Cloud and Azure only the permissions shrink, not the scope: a role on a whole project stays on the project.
+* Google Cloud grants on folders and organisations, grants to groups, deny policies and Azure Key Vault access
+  policies are reported or skipped, not changed. The Activity Log keeps 90 days; `--history` remembers longer.
+* It judges the window the logs cover, plus what `--history` remembers. A rarer job looks unused until it is
+  refused and given back. Changes need 90 days of
+  history to count as verified, and an identity with no activity is never emptied automatically.
+* The lab's log events come from real API calls to emulators, but are written in CloudTrail's format by the lab,
+  since the free emulators have no CloudTrail. It has not been run on a live AWS account; `live/` is ready for that.
+* Moto passes "*" as the resource for most services, so `lab/moto_server.py` hands it the real name.
+  Moto's own policy check is unchanged.
+* `--restore` works for AWS policies, custom roles written in Terraform and Kubernetes roles. Azure's Activity Log does not record requests
+  refused for lack of permission, so there it only helps for blob and vault work. A policy or role that is no longer in the
+  code is not given back automatically.
+* Service control policies, permission boundaries and bucket policies are not trimmed.
+* What an override file changes is left alone, and the report names the file. Files ending in `.tf.json` or `.tofu.json` are
+  read and judged, but only a policy written there as one quoted string is edited.
+* A policy that an expression builds (`merge`, a loop, `templatefile`) is worked out and judged, but there is no text to edit.
+  The report then prints the smaller policy, with the same proof, to paste by hand.
+* About one in twenty of the random expressions in `lab/expressions.py` stays unknown to the reader. An unknown value is
+  never guessed: what depends on it is left alone and listed.
+* `--fix` writes settings, and logs cannot show who relied on the old one. So every such change asks for a person's
+  judgement and none is on by default. Settings that would make Terraform rebuild something have no repair.
+* When the logs record almost nothing, a very broad AWS policy cannot be written out within AWS's size limit. It is then left
+  as it is, with the reason.
+* Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
+  knows need `--state`; otherwise they are skipped and listed.
+
+## Tests and lab
+
+```
+pip install './fifth[lab]'
+cd fifth && pytest                                 # about two minutes
+TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py   # a quarter of all 1,644 AWS managed policies
+python tools/benchmark.py --roles 500 --events 1000000
+
+docker run -d --name ls -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock localstack/localstack:4.14.0
+python lab/run.py --kube-bin DIR                   # DIR holds kube-apiserver, etcd and kubectl
+python lab/clouds.py                               # Google Cloud and Azure; needs nothing else
+python lab/expressions.py --work /tmp/x --seed 5   # random Terraform expressions, compared with Terraform
+python lab/live_rehearsal.py                       # the live AWS test on Moto, with six deliberate failures
+```
+
+LocalStack 4.14.0 is the last version found that needs no account. On a machine that cannot resolve
+`*.localhost`, add `127.0.0.1 000000000000.localhost 123456789012.localhost` to `/etc/hosts`.
+Use `--only aws` or `--only k8s` for one half. After the AWS half,
+`python lab/weekly.py --log /tmp/trimguard-lab/cloudtrail.json` runs the weekly job for two simulated weeks.
+
+Bundled data comes from Policy Sentry, botocore, Moto and iam-dataset; see [NOTICE](NOTICE).
