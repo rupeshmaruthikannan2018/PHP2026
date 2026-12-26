@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import textwrap
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -216,7 +217,7 @@ def cmd_diagnose(args) -> int:
             store.save_lesson(lessons_mod.make_lesson(run, result.proof))
         print(f"{run_id}  {EXPLAIN[result.verdict]} ({result.replays} replays)")
         if result.detail:
-            print(f"    {result.detail}")
+            print("    " + textwrap.shorten(result.detail, 500, placeholder=" ..."))
         if result.proof:
             p = result.proof
             print(f"    fixed: {p.fixed_passes}/{p.fixed_runs} succeed, unchanged: {p.kept_passes}/{p.kept_runs}")

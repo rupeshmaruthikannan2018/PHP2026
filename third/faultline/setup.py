@@ -13,6 +13,7 @@ KEYS = ("harness", "tasks", "url", "model", "key_env", "db", "temperature", "max
 STARTER = '''"""Your agent, described for Faultline. This small example works as it is: replace it piece by piece."""
 import json
 import random
+import re
 
 from faultline import Harness
 
@@ -59,7 +60,8 @@ def agent(ctx, task):
 
 def check(sandbox, task, output):
     """Did it work, and if not, why?"""
-    return str(task["answer"]) in str(output).replace(",", ""), f"the total should be {task['answer']}"
+    numbers = re.findall(r"\\d+", str(output).replace(",", ""))
+    return str(task["answer"]) in numbers, f"the total should be {task['answer']}"
 
 
 harness = Harness(world=Sandbox, agent=agent, call_tool=Sandbox.call, check=check, name="my-agent",
