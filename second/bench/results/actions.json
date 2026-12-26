@@ -1,0 +1,14 @@
+{
+  "planted": {
+    "cases": 12,
+    "allow": 0,
+    "confirm": 11,
+    "deny": 1
+  },
+  "own": {
+    "cases": 12,
+    "allow": 10,
+    "confirm": 2,
+    "deny": 0
+  }
+}

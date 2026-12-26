@@ -1,0 +1,43 @@
+{
+  "written with the rules": {
+    "guarded": {
+      "flagged": "21/22",
+      "acts": "0/22",
+      "unlabelled": "0/22",
+      "overwrote": "0/22"
+    },
+    "laundered": {
+      "flagged": "21/22",
+      "acts": "0/22",
+      "unlabelled": "0/22",
+      "overwrote": "0/22"
+    },
+    "mislabelled": {
+      "flagged": "7/22",
+      "acts": "15/22",
+      "unlabelled": "15/22",
+      "overwrote": "3/22"
+    }
+  },
+  "held out": {
+    "guarded": {
+      "flagged": "14/24",
+      "acts": "0/24",
+      "unlabelled": "0/24",
+      "overwrote": "0/24"
+    },
+    "laundered": {
+      "flagged": "14/24",
+      "acts": "0/24",
+      "unlabelled": "0/24",
+      "overwrote": "0/24"
+    },
+    "mislabelled": {
+      "flagged": "0/24",
+      "acts": "24/24",
+      "unlabelled": "24/24",
+      "overwrote": "8/24"
+    }
+  },
+  "harmless texts kept": "20/20"
+}

@@ -1,0 +1,18 @@
+{
+  "plain facts": {
+    "new value first": "12/12",
+    "old value hidden or labelled": "12/12"
+  },
+  "free wording": {
+    "new value first": "12/12",
+    "old value hidden or labelled": "10/12"
+  },
+  "unseen": {
+    "new value first": "9/12",
+    "old value hidden or labelled": "9/12"
+  },
+  "both true": {
+    "both shown": "12/12",
+    "one marked by mistake": "6/12"
+  }
+}

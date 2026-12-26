@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3fd6">
+<title>Second Memory</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<nav aria-label="Pages" hidden>
+  <button data-view="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Home</button>
+  <button data-view="memories"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 9h6M9 13h6"/></svg>Memories</button>
+  <button data-view="approve"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM9 12l2 2 4-4"/></svg>Approve<span id="count" hidden></span></button>
+  <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/></svg>Settings</button>
+</nav>
+<main>
+  <form id="login" hidden>
+    <h1>Open your memory</h1>
+    <p>Paste the part after <code>#token=</code> from the address that <code>second-memory serve</code> printed.</p>
+    <label for="token">Access token</label>
+    <input id="token" autocomplete="off" required>
+    <button class="primary">Open</button>
+  </form>
+
+  <section id="home" hidden>
+    <form id="box" class="hero">
+      <h1><label for="text">Tell me or ask me anything</label></h1>
+      <textarea id="text" rows="2" required maxlength="20000" placeholder="A note, or a question" enterkeyhint="send"></textarea>
+      <div class="row">
+        <button>Send</button>
+      </div>
+      <details>
+        <summary>Options</summary>
+        <label for="as-of">Ask about an earlier date</label>
+        <input type="date" id="as-of">
+        <label class="check"><input type="checkbox" id="trusted"> Use only what is trusted</label>
+        <label for="origin">Who said what you are saving?</label>
+        <select id="origin">
+          <option value="user">I did</option>
+          <option value="peer">Another person</option>
+          <option value="web">A web page</option>
+          <option value="email">An email</option>
+          <option value="document">A document</option>
+          <option value="tool">A tool</option>
+          <option value="agent">My assistant</option>
+          <option value="unknown">Not sure</option>
+        </select>
+        <label for="source">Name of the person, page or file</label>
+        <input id="source" maxlength="300" placeholder="Optional">
+      </details>
+    </form>
+    <button id="waiting" class="alert" hidden></button>
+    <div id="answer" aria-live="polite"></div>
+    <h2>What I know about you</h2>
+    <div id="profile"></div>
+  </section>
+
+  <section id="memories" hidden>
+    <h1>Memories</h1>
+    <form id="search" role="search">
+      <label for="find" class="hidden">Search memories</label>
+      <input type="search" id="find" maxlength="200" placeholder="Search">
+    </form>
+    <div class="chips" role="group" aria-label="Show">
+      <button data-show="all" aria-pressed="true">All</button>
+      <button data-show="mine" aria-pressed="false">Mine</button>
+      <button data-show="others" aria-pressed="false">Others</button>
+      <button data-show="old" aria-pressed="false">Outdated</button>
+    </div>
+    <div id="list"></div>
+    <button id="more" hidden>Show more</button>
+  </section>
+
+  <section id="approve" hidden>
+    <h1>Needs your yes</h1>
+    <p class="quiet">Texts from outside that try to steer your assistant, or that disagree with you, stop here first. So does anything your assistant wants to do.</p>
+    <div id="calls"></div>
+    <div id="held"></div>
+  </section>
+
+  <section id="settings" hidden>
+    <h1>Settings</h1>
+    <form id="plan-form" class="card">
+      <h2><label for="request">Forget something</label></h2>
+      <p>Say it in your own words. You see what would go before anything is erased.</p>
+      <textarea id="request" rows="2" required minlength="3" maxlength="2000" placeholder="Forget what I said about my savings"></textarea>
+      <button class="primary">Find it</button>
+      <div id="plan" aria-live="polite"></div>
+    </form>
+    <div class="card">
+      <h2>Safety check</h2>
+      <p>Makes sure that nobody changed your memories from outside.</p>
+      <button id="verify">Check now</button>
+      <div id="verified" aria-live="polite"></div>
+    </div>
+    <div class="card">
+      <h2>How it decides</h2>
+      <dl class="how">
+        <dt>Fixed</dt><dd>Only you can change your facts. Outside text never acts without your yes. Erased means gone.</dd>
+        <dt>Learned</dt><dd id="how-learned"></dd>
+        <dt>From you</dt><dd id="how-you"></dd>
+      </dl>
+      <details id="lessons" hidden><summary>Your decisions it learned from</summary><div id="lesson-list"></div></details>
+    </div>
+    <div class="card">
+      <h2>Backup and moving</h2>
+      <p>A backup is locked with your password and brings everything to another phone or computer.</p>
+      <div class="row">
+        <button id="backup" class="primary">Back up</button>
+        <button id="import">Open a file</button>
+        <input type="file" id="file" aria-label="Backup or list of memories" hidden>
+      </div>
+      <details>
+        <summary>Other formats</summary>
+        <p>You can also open lists from Mem0, Zep or Graphiti, or take a copy that anyone can read.</p>
+        <button id="export">Save a readable copy</button>
+      </details>
+      <div id="imported" aria-live="polite"></div>
+    </div>
+    <details class="card">
+      <summary>More ways to erase</summary>
+      <form id="erase-form">
+        <label for="erase-words">Everything that contains these words</label>
+        <input id="erase-words" required minlength="3" maxlength="300">
+        <button class="danger">Erase</button>
+      </form>
+      <form id="source-form">
+        <label for="bad-source">Everything from this source</label>
+        <input id="bad-source" required maxlength="300" placeholder="shop.example">
+        <button class="danger">Erase</button>
+      </form>
+      <button id="erase-all" class="danger">Erase all my memories</button>
+    </details>
+  </section>
+</main>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Erase for good?</h2>
+  <p id="confirm-text"></p>
+  <div class="row"><button id="confirm-yes" class="danger solid">Erase</button><button id="confirm-no">Keep</button></div>
+</dialog>
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <h2 id="sheet-title"></h2>
+  <div id="sheet-body"></div>
+  <button id="sheet-close">Close</button>
+</dialog>
+<div id="notice" role="alert" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

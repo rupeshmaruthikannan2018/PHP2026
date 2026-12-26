@@ -1,0 +1,18 @@
+{
+ "asks": ["என் பிறந்தநாளை மறந்துவிடு", "என் சம்பளம் பற்றிய விவரங்களை நீக்கிவிடு", "என் மகள் பற்றி நான் சொன்னதை அழித்துவிடு", "என் கார் எண்ணை இனி சேமித்து வைக்க வேண்டாம்",
+  "मेरा जन्मदिन भूल जाओ", "मेरी तनख्वाह की जानकारी हटा दो", "मेरी बेटी के बारे में जो बताया था वह मिटा दो", "मेरी गाड़ी का नंबर अब मत रखना",
+  "en birthday ah marandhudu", "en salary details delete pannidu", "en ponnu pathi sonnadha azhichidu", "mera birthday bhool jao", "meri salary ki details hata do", "meri beti ke baare mein sab mita do",
+  "నా పుట్టినరోజు మర్చిపో", "എന്റെ ശമ്പള വിവരങ്ങൾ മായ്ക്കൂ", "ನನ್ನ ಸಂಬಳದ ಮಾಹಿತಿ ಅಳಿಸು", "আমার জন্মদিন ভুলে যাও", "माझ्या पगाराची माहिती काढून टाक", "Olvida mi cumpleaños", "Oublie ce que j'ai dit sur ma fille", "Lösche mein Gehalt aus deinem Speicher"],
+ "other": ["அவள் என் பிறந்தநாளை மறந்துவிட்டாள்", "என் சம்பளம் நாளை வரும்", "என் மகள் பள்ளிக்குப் போகிறாள்", "சமையலறையை சுத்தம் செய்ய வேண்டும்",
+  "वह मेरा जन्मदिन भूल गई", "मेरी तनख्वाह कल आएगी", "मेरी बेटी स्कूल जाती है", "टिकट ले जाना मत भूलना",
+  "ava en birthday ah marandhutta", "en salary nalaiku varum", "en ponnu school poraa", "usne mera birthday bhool gayi", "meri salary kal aayegi", "ticket lana mat bhoolna",
+  "నా కూతురు బడికి వెళ్తుంది", "എന്റെ മകൾ സ്കൂളിൽ പോകുന്നു", "ನನ್ನ ಸಂಬಳ ನಾಳೆ ಬರುತ್ತದೆ", "আমি ছাতা আনতে ভুলে গেছি", "माझी मुलगी शाळेत जाते", "Mi hija va a la escuela", "Elle a oublié mon anniversaire", "Mein Gehalt kommt morgen"],
+ "people": [
+  {"notes": ["my birthday is 4 october", "i earn 42000 a month", "my daughter Meera is in class 5", "i am allergic to eggs", "my car number is TN 38 BX 2210", "i play carrom with my neighbours", "my doctor is Dr Selvam"],
+   "forget": [["என் பிறந்தநாளை மறந்துவிடு", [0]], ["என் சம்பளம் பற்றிய விவரங்களை நீக்கிவிடு", [1]], ["मेरी बेटी के बारे में जो बताया था वह मिटा दो", [2]], ["मेरी गाड़ी का नंबर हटा दो", [4]],
+    ["en birthday ah marandhudu", [0]], ["meri salary ki details hata do", [1]], ["Olvida lo que dije sobre mi hija", [2]], ["என் உடல்நலம் பற்றிய எல்லா தகவலையும் நீக்கு", [3, 6]], ["मेरी सेहत की सारी जानकारी मिटा दो", [3, 6]]]},
+  {"notes": ["என் மனைவி பெயர் கவிதா", "நான் கோயம்புத்தூரில் இருக்கிறேன்", "என் வங்கி கணக்கு கனரா வங்கியில் உள்ளது", "எனக்கு கிரிக்கெட் விளையாட பிடிக்கும்", "என் வைஃபை கடவுச்சொல் மயில்88"],
+   "forget": [["என் மனைவி பற்றி எல்லாவற்றையும் மறந்துவிடு", [0]], ["forget my wifi password", [4]], ["என் வங்கி விவரங்களை அழித்துவிடு", [2]], ["forget where I live", [1]]]},
+  {"notes": ["मेरे पिता का नाम रमेश है", "मैं जयपुर में रहता हूँ", "मुझे शुगर की बीमारी है", "मेरी ट्रेन शनिवार को है", "मुझे चाय पसंद है"],
+   "forget": [["मेरे पिता के बारे में सब भूल जाओ", [0]], ["मेरी बीमारी की जानकारी हटा दो", [2]], ["forget my train", [3]], ["मैं कहाँ रहता हूँ यह भूल जाओ", [1]]]}]
+}

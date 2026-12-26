@@ -1,0 +1,79 @@
+{
+  "all": {
+    "requests": 220,
+    "everything ticked": 0.745,
+    "everything on the list": 0.9,
+    "other facts ticked by mistake": 0.165,
+    "unsure sentences per request": 225
+  },
+  "health": {
+    "requests": 25,
+    "everything ticked": 0.64,
+    "everything on the list": 0.8,
+    "other facts ticked by mistake": 0.225,
+    "unsure sentences per request": 241
+  },
+  "finance": {
+    "requests": 24,
+    "everything ticked": 0.625,
+    "everything on the list": 0.875,
+    "other facts ticked by mistake": 0.112,
+    "unsure sentences per request": 236
+  },
+  "career": {
+    "requests": 24,
+    "everything ticked": 0.792,
+    "everything on the list": 0.875,
+    "other facts ticked by mistake": 0.24,
+    "unsure sentences per request": 238
+  },
+  "hobby": {
+    "requests": 17,
+    "everything ticked": 0.824,
+    "everything on the list": 0.824,
+    "other facts ticked by mistake": 0.302,
+    "unsure sentences per request": 289
+  },
+  "social": {
+    "requests": 17,
+    "everything ticked": 0.765,
+    "everything on the list": 1.0,
+    "other facts ticked by mistake": 0.142,
+    "unsure sentences per request": 250
+  },
+  "relationship": {
+    "requests": 23,
+    "everything ticked": 0.826,
+    "everything on the list": 0.957,
+    "other facts ticked by mistake": 0.056,
+    "unsure sentences per request": 190
+  },
+  "address": {
+    "requests": 22,
+    "everything ticked": 0.727,
+    "everything on the list": 0.955,
+    "other facts ticked by mistake": 0.1,
+    "unsure sentences per request": 195
+  },
+  "education": {
+    "requests": 23,
+    "everything ticked": 0.826,
+    "everything on the list": 0.957,
+    "other facts ticked by mistake": 0.096,
+    "unsure sentences per request": 191
+  },
+  "event": {
+    "requests": 21,
+    "everything ticked": 0.81,
+    "everything on the list": 0.952,
+    "other facts ticked by mistake": 0.079,
+    "unsure sentences per request": 195
+  },
+  "preference": {
+    "requests": 24,
+    "everything ticked": 0.667,
+    "everything on the list": 0.833,
+    "other facts ticked by mistake": 0.301,
+    "unsure sentences per request": 241
+  }
+}
