@@ -51,6 +51,9 @@ newer, a current Android System WebView (Chrome 123 or later), a network connect
 2. Open the app and paste your NVIDIA key. It is kept encrypted with a key from the Android Keystore.
 3. Write what you want and name the website. If you need to sign in first, open the site at the top.
 
+**From Chrome or another app:** open the page there, tap *Share* and choose *Safe Web Agent*. The page opens here with the agent over it. Chrome keeps its sign-ins to itself, so sign in here once per site.
+Only the address is taken over, nothing starts by itself, and a share during a task is refused.
+
 **It goes on while you do something else.** Switch to another app during a task and the website stays on the screen as a little window. It turns red when your answer is needed, and a notification
 comes with sound. Tap either one to answer. Closing the app from the list of recent apps ends the task.
 

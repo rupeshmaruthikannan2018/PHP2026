@@ -98,6 +98,9 @@ old one must be uninstalled first.
   Then a filmed live logout in the middle of a form showed the browser's own error text ("Execution context was destroyed") in the step list. `PageLost` in `drivers/base.py` marks such failures, the panel
   shows a plain sentence, and the log keeps the browser's words under `detail`. App version 1.7.2, extension 1.9.2. 384 tests pass, 2 skipped.
 
+- Share from Chrome (2026-12-27, evening): the app takes `ACTION_SEND` with a web address (`shared`, `onNewIntent` in `MainActivity.java`). App version 1.8. On the emulated Android 37 phone: listed for sharing
+  text, opens the page from closed and from open, finds an address inside a sentence, ignores text without one and `javascript:`. Not run there: the refusal while a task is going on, and Chrome itself.
+
 ## Left to do
 
 1. A full task on a real phone. The app starts and connects on rupesh's phone; no task there is reported yet.

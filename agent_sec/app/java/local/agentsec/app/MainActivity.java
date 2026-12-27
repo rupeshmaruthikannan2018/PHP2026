@@ -63,6 +63,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 /** The website, with the agent's panel as a card that floats over it. The agent itself is Python in the panel's web worker. */
@@ -117,11 +119,46 @@ public final class MainActivity extends Activity {
         });
         build();
         String last = getPreferences(MODE_PRIVATE).getString("last", "");
-        Intent intent = getIntent();
-        if (intent != null && intent.getDataString() != null) last = intent.getDataString();
+        String sent = shared(getIntent());
+        if (!sent.isEmpty()) {
+            last = sent;
+            setIntent(new Intent(Intent.ACTION_MAIN)); // opened once, not again when the app starts over
+        }
         if (!last.isEmpty()) site.open(last);
         whole();
         panel.loadUrl(HOME + "panel.html");
+    }
+
+    // ------------------------------------------------- pages from other apps
+
+    private static final Pattern LINK = Pattern.compile("(?i)https?://[^\\s<>\"]+");
+
+    /** The page that another app, such as Chrome, sent with Share. Only an address counts: the text beside it is never taken for a request. */
+    private static String shared(Intent intent) {
+        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return "";
+        CharSequence text = Intent.ACTION_SEND.equals(intent.getAction()) ? intent.getCharSequenceExtra(Intent.EXTRA_TEXT) : intent.getDataString();
+        Matcher found = LINK.matcher(text == null ? "" : text);
+        if (!found.find()) return "";
+        boolean alone = found.group().length() == text.toString().trim().length();
+        return alone ? found.group() : found.group().replaceAll("[.,;:!?)'\\]]+$", ""); // the end of the sentence around it
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String url = shared(intent);
+        if (url.isEmpty()) {
+            if (Intent.ACTION_SEND.equals(intent.getAction())) toast("There is no website address in that");
+            return;
+        }
+        setIntent(new Intent(Intent.ACTION_MAIN));
+        if (working || guard.on) {
+            toast("The agent is working. Share the page again when it is done.");
+            return;
+        }
+        typed(false);
+        address.clearFocus();
+        site.open(url);
+        resize("half");
     }
 
     // ---------------------------------------------------------------- screen
