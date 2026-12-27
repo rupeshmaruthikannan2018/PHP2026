@@ -15,7 +15,7 @@ from typing import Callable, Coroutine
 from . import domain
 from .audit import AuditLog
 from .confirm import Confirmer
-from .drivers.base import Driver, DriverError
+from .drivers.base import Driver, DriverError, PageLost
 from .executor import Executor, PageChanged, page_state
 from .gate import PolicyGate
 from .grounding import GroundingError, resolve
@@ -491,7 +491,8 @@ class Run:
         try:
             result = await self.executor.read_only(step, decision, raw.elements[index] if index is not None else None)
         except DriverError as e:
-            self._log(sid, "READ_ONLY", "failed", policy_decision="allow", reasons=[str(e)], **base)
+            lost = isinstance(e, PageLost)  # the browser's own words help nobody but a developer
+            self._log(sid, "READ_ONLY", "failed", policy_decision="allow", reasons=["the page changed at that moment, so I look at it again" if lost else str(e)], **({"detail": str(e)} if lost else {}), **base)
             self.history.append(f"{sid}: {_echo(step)} -> {'not done, because something lies over it. Close the notice or window that covers the page first' if str(e) == 'covered' else 'failed, the browser reported a problem'}")
             return False
         self._log(sid, "READ_ONLY", result, policy_decision="allow", **({"value": step.parameters.value} if step.parameters.value else {}), **base)

@@ -95,6 +95,8 @@ old one must be uninstalled first.
 - Logout and logs checked again (2026-12-27). New practice bugs `logout_after` and `logout_always`, and 8 more tests in `tests/test_shop.py`: signed out right after a change, while the question is open,
   before every change, with a wrong password (tried once), and with no saved login. Fixed: with no saved login the report did not say that an action had been sent already. The log and the step list now
   name the logout. With the real model again 15 of 15 in `tests/ps11_eval.py`, and `logout`, `after` and `typing` in `tests/live_shop.py`. App version 1.7.1, extension 1.9.1. 383 tests pass, 2 skipped.
+  Then a filmed live logout in the middle of a form showed the browser's own error text ("Execution context was destroyed") in the step list. `PageLost` in `drivers/base.py` marks such failures, the panel
+  shows a plain sentence, and the log keeps the browser's words under `detail`. App version 1.7.2, extension 1.9.2. 384 tests pass, 2 skipped.
 
 ## Left to do
 

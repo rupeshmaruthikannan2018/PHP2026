@@ -8,7 +8,8 @@ import asyncio
 import pytest
 
 from agentsec import site
-from agentsec.drivers.base import BrowserDriver
+from agentsec.drivers import cdp
+from agentsec.drivers.base import BrowserDriver, DriverError
 from agentsec.models import Element, Observation, Table
 from agentsec.site_gate import opens_page
 from agentsec.tasks import action_class, plan
@@ -223,6 +224,8 @@ def test_signed_out_while_filling_in_a_form(bug, asked):
     assert report["status"] == "done", (report, run.history)
     assert [x["name"] for x in shop.items.values()].count("Clay Pot") == 1
     assert len(answers.asked) == asked and any("must be filled in again" in h or "start it again" in h for h in run.history)
+    told = " ".join(r for e in run.audit.entries for r in e["reasons"])
+    assert "the site had ended the session" in told and "context" not in told.lower() and "evaluate" not in told, told
 
 
 @needs_chromium
@@ -263,6 +266,23 @@ def test_signed_out_while_the_question_is_open():
     report, shop, answers, _ = go(ADD, bugs=["login"], setup=box.append, answers=Leaves(lambda: box[0].sessions.clear()))
     assert report["status"] == "done" and cart(shop) == {"Blue Mug": 1}, report
     assert len(answers.asked) == 2, "the yes from before the logout is not used again"
+
+
+@needs_chromium
+def test_a_page_that_goes_away_under_a_step_is_told_in_plain_words(monkeypatch):
+    real, failed = cdp.CDPPage.call, []
+
+    async def call(self, command):
+        if command["cmd"] == "fill" and not failed:
+            failed.append(1)
+            raise DriverError("page.evaluate: Execution context was destroyed")
+        return await real(self, command)
+
+    monkeypatch.setattr(cdp.CDPPage, "call", call)
+    report, shop, answers, run = go(CREATE, details=POT)
+    entry = next(e for e in run.audit.entries if e["result"] == "failed")
+    assert failed and entry["reasons"] == ["the page changed at that moment, so I look at it again"] and "destroyed" in entry["detail"]
+    assert report["status"] == "done" and len(answers.asked) == 1, report
 
 
 @needs_chromium

@@ -26,6 +26,10 @@ class DriverError(Exception):
     pass
 
 
+class PageLost(DriverError):
+    """The page went away under a command: it reloaded, moved on or was closed. The text is the browser's own."""
+
+
 def _no_gate(token: Token | None, step: AuthorizedStep) -> None:
     raise PermissionError("no policy gate is attached to this driver")
 
@@ -255,7 +259,10 @@ class BrowserDriver(Driver):
     async def _call(self, command: dict) -> dict:
         if self.page is None:
             raise DriverError("no page is open")
-        result = await self.page.call(command)
+        try:
+            result = await self.page.call(command)
+        except DriverError as e:
+            raise PageLost(str(e)) from None
         if not isinstance(result, dict):
             raise DriverError("the page did not answer")
         return result
