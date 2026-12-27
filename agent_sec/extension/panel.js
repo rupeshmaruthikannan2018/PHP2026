@@ -421,7 +421,7 @@
 
   function step(e) {
     if (e.step === "attach" || e.step === "report") return;
-    if (e.step === "sign-in") return addStep(e.result === "signed_in" ? "Signed in" : "Sign-in was not accepted", "", e.result === "signed_in" ? "look" : "blocked");
+    if (e.step === "sign-in") return addStep(e.result !== "signed_in" ? "Sign-in was not accepted" : e.reasons.length ? "The site had signed you out, so I signed in again" : "Signed in", "", e.result === "signed_in" ? "look" : "blocked");
     if (e.step === "records") {
       if (e.result === "changed") addStep(`Your ${e.verified} changed without your approval`, "", "blocked");
       if (e.result === "APPLIED") addStep("Confirmed on the site", e.verified, "act");

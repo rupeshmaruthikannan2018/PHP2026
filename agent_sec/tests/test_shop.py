@@ -226,6 +226,99 @@ def test_signed_out_while_filling_in_a_form(bug, asked):
 
 
 @needs_chromium
+@pytest.mark.parametrize(
+    "request_, check",
+    [
+        (ADD, lambda s: cart(s) == {"Blue Mug": 1}),
+        (CREATE, lambda s: [x["name"] for x in s.items.values()].count("Clay Pot") == 1),
+        ("Delete the Old Bicycle from my items", lambda s: "Old Bicycle" not in [x["name"] for x in s.items.values()]),
+    ],
+    ids=["cart", "create", "delete"],
+)
+def test_signed_out_right_after_a_change(request_, check):
+    """The page that would say "saved" never comes. The site's own list answers, and nothing is sent twice."""
+    report, shop, answers, run = go(request_, bugs=["login", "logout_after"], details=POT)
+    assert report["status"] == "done" and check(shop), report
+    signed = [e["reasons"] for e in run.audit.entries if e["step"] == "sign-in"]
+    assert signed == [[], ["the site had ended the session"]], "the log says why it signed in again"
+    assert len(answers.asked) == len(shop.writes) == 1
+
+
+class Leaves(Answers):
+    """The session ends while the question is on the screen."""
+
+    def __init__(self, end):
+        super().__init__()
+        self.end = end
+
+    async def ask(self, **question):
+        if not self.asked:
+            self.end()
+        return await super().ask(**question)
+
+
+@needs_chromium
+def test_signed_out_while_the_question_is_open():
+    box = []
+    report, shop, answers, _ = go(ADD, bugs=["login"], setup=box.append, answers=Leaves(lambda: box[0].sessions.clear()))
+    assert report["status"] == "done" and cart(shop) == {"Blue Mug": 1}, report
+    assert len(answers.asked) == 2, "the yes from before the logout is not used again"
+
+
+@needs_chromium
+def test_a_site_that_always_signs_out_ends_the_task():
+    report, shop, answers, _ = go(ADD, bugs=["login", "logout_always"])
+    assert report["status"] == "not_done" and not shop.cart, report
+    assert len(answers.asked) <= 4
+
+
+@needs_chromium
+def test_a_wrong_password_is_tried_once():
+    tries = []
+
+    def setup(shop):
+        reply = shop.reply
+
+        async def refuse(request):
+            if request.path == "/login" and request.method == "POST":
+                tries.append(1)
+                return shop.login_page()
+            return await reply(request)
+
+        shop.reply = refuse
+
+    report, shop, answers, _ = go(ADD, bugs=["login"], setup=setup)
+    assert report["status"] == "not_done" and "did not accept the saved login" in report["summary"], report
+    assert len(tries) == 1 and not answers.asked, "more tries could lock the account"
+
+
+@needs_chromium
+@pytest.mark.parametrize("after", [True, False])
+def test_signed_out_during_the_change_and_no_login_saved(after):
+    """Nobody can look at the cart now. The report says that it is not known, and does not claim either way."""
+    box = []
+
+    def end():
+        shop = box[0]
+        if not after:
+            shop.bugs.add("login")
+            return
+        act = shop.act
+
+        def then_out(*a):
+            try:
+                return act(*a)
+            finally:
+                shop.bugs.add("login")
+
+        shop.act = then_out
+
+    report, shop, answers, run = go(ADD, setup=box.append, answers=Leaves(end), login=False)
+    assert report["status"] == "not_done" and len(answers.asked) == 1 and len(shop.cart) == after, report
+    assert "Check the site before trying again" in report["summary"], report["summary"]
+
+
+@needs_chromium
 def test_signed_out_and_no_login_saved():
     report, shop, answers, _ = go(CREATE, bugs=["login"], details=POT, login=False)
     assert report["status"] == "not_done" and "no login is saved" in report["summary"] and not shop.writes

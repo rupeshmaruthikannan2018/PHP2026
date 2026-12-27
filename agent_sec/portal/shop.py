@@ -36,6 +36,8 @@ BUGS = {
     "order_lost": "the shop says thank you, but records no order",
     "order_twice": "one order is recorded twice",
     "logout": "the session ends just before the first change (use with login)",
+    "logout_after": "the session ends just after the first change (use with login)",
+    "logout_always": "the session ends before every change (use with login)",
     "logout_typing": "the session ends while the first form is being filled in, and the page goes to the sign-in (use with login)",
     "login": "the cart and your items need a sign-in",
     "js_buttons": "the add button is a plain '+' run by a script, without a form",
@@ -523,14 +525,19 @@ class Shop:
             answer.set_cookie("shop", key, httponly=True)
             return answer
         private = "login" in self.bugs and parts and parts[0] in ("cart", "orders", "checkout", "my-items", "buy", "account")
-        if private and request.method == "POST" and "logout" in self.bugs and not self.tripped:
+        if private and request.method == "POST" and ("logout_always" in self.bugs or "logout" in self.bugs and not self.tripped):
             self.tripped = True
             self.sessions.clear()
         if private and request.cookies.get("shop") not in self.sessions:
             return self.login_page()
         try:
             if request.method == "POST":
-                answer = self.act(parts, data)
+                try:
+                    answer = self.act(parts, data)
+                finally:
+                    if private and "logout_after" in self.bugs and not self.tripped:
+                        self.tripped = True
+                        self.sessions.clear()
                 if host.startswith("api."):
                     answer.headers["Access-Control-Allow-Origin"] = "*"
                 return answer

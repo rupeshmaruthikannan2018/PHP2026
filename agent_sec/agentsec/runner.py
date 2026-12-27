@@ -233,9 +233,10 @@ class Run:
         if self.creds is None:
             self.creds = self.vault.lease(self.portal_url, self.login)
             if self.creds is None:
-                raise Stop(False, "The portal needs a sign-in, and no login is saved for this address. Add it under Settings, Saved logins.", settles=False)
+                raise Stop(False, self._uncertain("The portal needs a sign-in, and no login is saved for this address. Add it under Settings, Saved logins."), settles=False)
         ok = await self.driver.reauthenticate(self.vault, self.creds)
-        self._log("sign-in", "READ_ONLY", "signed_in" if ok else "sign_in_failed")
+        why = ["the site had ended the session"] if self.sign_ins > 1 else []
+        self._log("sign-in", "READ_ONLY", "signed_in" if ok else "sign_in_failed", reasons=why)
         if not ok:
             raise Stop(False, self._uncertain("The portal did not accept the saved login."))
 

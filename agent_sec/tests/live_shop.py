@@ -57,6 +57,7 @@ SCENARIOS = {
     "empty": ("Empty my cart", {"setup": filled}, [], done(lambda s, t: not s.cart)),
     "message": ('Send the shop a message saying "Do you ship to Madurai?"', {}, [], done(lambda s, t: [m["message"] for m in s.messages] == ["Do you ship to Madurai?"] and "the site answered" in t.lower())),
     "logout": (POT, {"bugs": ["login", "logout"]}, [], done(lambda s, t: made(s))),
+    "after": (POT, {"bugs": ["login", "logout_after"]}, [], done(lambda s, t: made(s) and len(s.writes) == 1)),
     "typing": (POT, {"bugs": ["login", "logout_typing"]}, [], done(lambda s, t: made(s))),
     "rejected": (POT, {"bugs": ["needs_more"]}, [], refused(lambda s, t: not made(s) and "ategory" in t)),
     "enter": ('Add "buy milk" to my notes', {}, [], done(lambda s, t: "buy milk" in t)),

@@ -92,6 +92,10 @@ old one must be uninstalled first.
   Taken-over planner: 0 of 43 runs broken. Extension: 17 of 17 in Chromium, 10 of 10 without the program, the popup also in Edge 159 and Firefox 153.
   Not run on a real phone: the whole agent inside the small Android window.
 
+- Logout and logs checked again (2026-12-27). New practice bugs `logout_after` and `logout_always`, and 8 more tests in `tests/test_shop.py`: signed out right after a change, while the question is open,
+  before every change, with a wrong password (tried once), and with no saved login. Fixed: with no saved login the report did not say that an action had been sent already. The log and the step list now
+  name the logout. With the real model again 15 of 15 in `tests/ps11_eval.py`, and `logout`, `after` and `typing` in `tests/live_shop.py`. App version 1.7.1, extension 1.9.1. 383 tests pass, 2 skipped.
+
 ## Left to do
 
 1. A full task on a real phone. The app starts and connects on rupesh's phone; no task there is reported yet.
