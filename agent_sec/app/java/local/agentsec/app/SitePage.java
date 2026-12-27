@@ -104,8 +104,7 @@ final class SitePage extends WebView {
     }
 
     private final class Client extends WebViewClient {
-        /** Newer than the android.jar this is compiled with, so it has no @Override. */
-        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             app.startAgain();
             return true;
         }

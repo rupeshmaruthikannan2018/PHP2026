@@ -38,6 +38,7 @@ async function scenario(name, { request, bugs = [], replies, route, blank = fals
     const wrote = [];
     const kept = { logins: login ? JSON.stringify({ [site]: portal ? { username: "student", password: "practice-pass" } : { username: "shopper", password: "practice-pass" } }) : "", key: "test" };
     const files = [];
+    const told = []; // what the notifications say
     const prompts = [];
     const newTab = async () => {
       const page = await ctx.newPage();
@@ -67,7 +68,8 @@ async function scenario(name, { request, bugs = [], replies, route, blank = fals
       saved: () => ({ logins: kept.logins, has_key: Boolean(kept.key) }),
       current: () => ({ id: 1, url: own.url(), loading: false }),
       open: async ({ url }) => (assert.ok(!guard.on), await own.goto(url), {}),
-      show: () => ({}),
+      show: ({ size }) => panel.setViewportSize({ width: 396, height: { small: 132, half: 420, full: 800 }[size] }).then(() => ({})),
+      task: ({ state, text }) => (told.push([state, text]), {}),
       set_key: ({ key }) => ((kept.key = key), {}),
       keep_logins: ({ text }) => ((kept.logins = text), {}),
       save_file: (f) => (files.push(f.name), {}),
@@ -126,6 +128,10 @@ async function scenario(name, { request, bugs = [], replies, route, blank = fals
     if (shots) await panel.screenshot({ path: path.join(shots, `${name}-1.png`) });
     await panel.fill("#request", typeof request === "function" ? request(site) : request);
     await panel.click("#start");
+    if (shots) {
+      await panel.waitForSelector("#steps li:nth-child(2)", { timeout: 20000 }).catch(() => {});
+      await panel.screenshot({ path: path.join(shots, `${name}-strip.png`) });
+    }
     let questions = 0;
     const limit = live ? 600000 : 60000;
     for (;;) {
@@ -140,6 +146,7 @@ async function scenario(name, { request, bugs = [], replies, route, blank = fals
     const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p") };
     await panel.waitForTimeout(300);
     check({ report, wrote, questions, prompts, files, kept, steps: await panel.locator("#steps li").allTextContents() });
+    assert.deepEqual([told[0][0], told.at(-1)[0], told.filter(([s]) => s === "asks").length], ["working", "ended", questions], "the notifications follow the task");
     assert.equal(guard.on, false, "the write block is lifted when the run ends");
     assert.equal(tabs.size, 1, "the checking page is closed");
     assert.deepEqual(problems.filter((p) => !/403|404|favicon/.test(p)), []);

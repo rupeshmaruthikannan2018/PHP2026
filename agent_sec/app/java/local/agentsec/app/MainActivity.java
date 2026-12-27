@@ -3,9 +3,13 @@ package local.agentsec.app;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.app.PictureInPictureParams;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,8 +17,11 @@ import android.os.Environment;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Base64;
+import android.util.Rational;
 import android.util.SparseArray;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -58,12 +65,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
-/** The website on top, the agent's panel below. The agent itself is Python in the panel's web worker. */
+/** The website, with the agent's panel as a card that floats over it. The agent itself is Python in the panel's web worker. */
 @SuppressLint("SetJavaScriptEnabled")
 public final class MainActivity extends Activity {
     private static final String HOME = "https://app.agentsec.invalid/"; // answered from the app's own files, never from the network
     private static final String MODELS = "https://integrate.api.nvidia.com/v1";
     private static final int PICK = 1;
+    private static final int SMALL = 156; // height of the card while the agent works, in dp
+    private static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
 
     final SitePage.Guard guard = new SitePage.Guard();
     final SecureRandom random = new SecureRandom();
@@ -76,6 +85,13 @@ public final class MainActivity extends Activity {
     private SitePage site;
     private WebView panel;
     private FrameLayout pages;
+    private FrameLayout root;
+    private LinearLayout bar;
+    private LinearLayout card;
+    private TextView caption; // what the agent does, while the app is a little window over other apps
+    private boolean working; // from the first word of a task to its report
+    private boolean inFront;
+    private boolean asking; // a question of Android itself is on the screen
     private static final String LOCAL = "(localhost|\\d+\\.\\d+\\.\\d+\\.\\d+)(:\\d+)?(/.*)?";
     private Button reload;
     private boolean typed; // an address was typed and is not open yet
@@ -104,6 +120,7 @@ public final class MainActivity extends Activity {
         Intent intent = getIntent();
         if (intent != null && intent.getDataString() != null) last = intent.getDataString();
         if (!last.isEmpty()) site.open(last);
+        whole();
         panel.loadUrl(HOME + "panel.html");
     }
 
@@ -126,12 +143,13 @@ public final class MainActivity extends Activity {
     }
 
     private void build() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        root = new FrameLayout(this);
         root.setBackgroundColor(0xfffbfaf7);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(button("\u2039", "Back", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 back();
@@ -179,15 +197,23 @@ public final class MainActivity extends Activity {
             }
         });
         bar.addView(toggle);
-        root.addView(bar);
+        body.addView(bar);
 
         pages = new FrameLayout(this);
         site = addTab(1);
-        root.addView(pages, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        body.addView(pages, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        root.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        View line = new View(this);
-        line.setBackgroundColor(0xffdcd9d0);
-        root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable paper = new GradientDrawable();
+        paper.setColor(0xfffbfaf7);
+        paper.setCornerRadius(dp(16));
+        paper.setStroke(dp(1), 0xffdcd9d0);
+        card.setBackground(paper);
+        card.setClipToOutline(true);
+        card.setElevation(dp(10));
+        card.addView(handle(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24)));
 
         panel = new WebView(this);
         WebSettings s = panel.getSettings();
@@ -197,8 +223,175 @@ public final class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         panel.setWebViewClient(new PanelClient());
         panel.addJavascriptInterface(new Bridge(), "Native"); // only this view, which can load nothing but the app's own files
-        root.addView(panel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        card.addView(panel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(SMALL), Gravity.BOTTOM);
+        at.setMargins(dp(8), dp(8), dp(8), dp(8));
+        root.addView(card, at);
+
+        caption = new TextView(this);
+        caption.setBackgroundColor(0xff1f5c4d);
+        caption.setTextColor(0xffffffff);
+        caption.setTextSize(13);
+        caption.setMaxLines(3);
+        caption.setPadding(dp(8), dp(6), dp(8), dp(6));
+        caption.setVisibility(View.GONE);
+        root.addView(caption, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        // The keyboard and a turn of the phone change how much room there is.
+        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                if (b - t != ob - ot || r - l != or - ol) root.post(new Runnable() {
+                    @Override public void run() {
+                        arrange();
+                    }
+                });
+            }
+        });
         setContentView(root);
+    }
+
+    /** The top edge of the card: drag it to any height, or tap it to change the size. */
+    private View handle() {
+        FrameLayout edge = new FrameLayout(this);
+        View line = new View(this);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0xffa3a8b0);
+        shape.setCornerRadius(dp(2));
+        line.setBackground(shape);
+        edge.addView(line, new FrameLayout.LayoutParams(dp(40), dp(4), Gravity.CENTER));
+        edge.setContentDescription("Make the agent panel smaller or larger");
+        edge.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                toggle.performClick();
+            }
+        });
+        edge.setOnTouchListener(new View.OnTouchListener() {
+            private float from;
+            private int height;
+            private boolean moved;
+
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    from = e.getRawY();
+                    height = card.getHeight();
+                    moved = false;
+                } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    if (Math.abs(e.getRawY() - from) > dp(8)) moved = true;
+                    if (moved) tall(Math.round(height + from - e.getRawY()));
+                } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    if (moved) dragged = card.getLayoutParams().height;
+                    else v.performClick();
+                }
+                return true;
+            }
+        });
+        return edge;
+    }
+
+    private int dragged; // the height that the person gave the card, until the size changes for a reason
+
+    private void tall(int height) {
+        ViewGroup.LayoutParams p = card.getLayoutParams();
+        height = Math.max(dp(SMALL), Math.min(height, root.getHeight() - dp(16)));
+        if (p.height == height) return;
+        p.height = height;
+        card.setLayoutParams(p);
+    }
+
+    /** Puts everything where it belongs for the room there is. The website keeps its size, so that nothing on it moves while the agent works. */
+    private void arrange() {
+        if (isInPictureInPictureMode()) {
+            int width = pages.getLayoutParams().width;
+            if (width <= 0 || root.getWidth() == 0) return;
+            float scale = (float) root.getWidth() / width;
+            pages.setPivotX(0);
+            pages.setPivotY(0);
+            pages.setScaleX(scale);
+            pages.setScaleY(scale);
+            return;
+        }
+        int room = root.getHeight();
+        tall(dragged > 0 ? dragged : size.equals("small") ? dp(SMALL) : size.equals("full") ? room : Math.max(room * 55 / 100, Math.min(room, dp(320))));
+    }
+
+    // ------------------------------------------------- a window over other apps
+
+    /** The person goes to another app in the middle of a task: the website stays in sight as a little window, and the work goes on. */
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!working || asking || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+        LinearLayout.LayoutParams fixed = new LinearLayout.LayoutParams(pages.getWidth(), pages.getHeight());
+        fixed.bottomMargin = ((LinearLayout.LayoutParams) pages.getLayoutParams()).bottomMargin;
+        pages.setLayoutParams(fixed);
+        boolean small = false;
+        try {
+            small = enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(3, 4)).build());
+        } catch (RuntimeException e) {
+            // switched off in the phone's settings: the notification is enough
+        }
+        if (!small) whole();
+    }
+
+    private void whole() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
+        p.bottomMargin = dp(SMALL + 8);
+        pages.setLayoutParams(p);
+        pages.setScaleX(1);
+        pages.setScaleY(1);
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean small, Configuration to) {
+        super.onPictureInPictureModeChanged(small, to);
+        bar.setVisibility(small ? View.GONE : View.VISIBLE);
+        card.setVisibility(small ? View.GONE : View.VISIBLE);
+        caption.setVisibility(small ? View.VISIBLE : View.GONE);
+        if (!small) whole();
+        arrange();
+    }
+
+    /** What the panel tells about a task: "working" with each step, "asks" with a question, "ended" with the result. */
+    private void task(String state, String text) {
+        caption.setText(text);
+        caption.setBackgroundColor(state.equals("asks") ? 0xff9b2f1f : 0xff1f5c4d);
+        if (state.equals("working")) {
+            Work.quiet(this);
+            if (working) Work.step(this, text);
+            else {
+                working = true;
+                Work.start(this, text);
+                mayTell();
+            }
+        } else {
+            if (state.equals("ended")) {
+                working = false;
+                Work.stop(this);
+            }
+            if (!inFront) Work.tell(this, state.equals("asks") ? "Your answer is needed" : "The task has ended", text);
+        }
+    }
+
+    /** Newer Android versions ask the person before an app may notify them. Asked once, with the first task. */
+    private void mayTell() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(NOTIFY) == PackageManager.PERMISSION_GRANTED || getPreferences(MODE_PRIVATE).getBoolean("asked", false)) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("asked", true).apply();
+        asking = true;
+        requestPermissions(new String[] {NOTIFY}, 2);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] names, int[] answers) {
+        asking = false;
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        inFront = true;
+        asking = false;
+        Work.quiet(this);
+    }
+
+    @Override protected void onDestroy() {
+        Work.stop(this); // the task lives in this window and ends with it
+        super.onDestroy();
     }
 
     private SitePage addTab(int id) {
@@ -231,6 +424,7 @@ public final class MainActivity extends Activity {
                 if (picking != null) picking.onReceiveValue(null);
                 picking = answer;
                 try {
+                    asking = true;
                     startActivityForResult(params.createIntent(), PICK);
                 } catch (RuntimeException e) {
                     picking = null;
@@ -263,18 +457,12 @@ public final class MainActivity extends Activity {
         page.destroy();
     }
 
-    /** small: a strip with the steps. half: both. full: only the panel. */
+    /** small: a strip with the last step. half: website and panel. full: only the panel. */
     private void resize(String to) {
         size = to;
-        weight(pages, to.equals("full") ? 0 : to.equals("small") ? 4 : 1);
-        weight(panel, 1);
+        dragged = 0;
+        arrange();
         toggle.setText(to.equals("half") ? "Agent \u25be" : to.equals("small") ? "Agent \u25b4" : "Website \u25b4");
-    }
-
-    private static void weight(View v, float w) {
-        LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) v.getLayoutParams();
-        p.weight = w;
-        v.setLayoutParams(p);
     }
 
     private boolean busy() {
@@ -337,10 +525,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        inFront = false;
         CookieManager.getInstance().flush();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        asking = false;
         if (request != PICK || picking == null) return;
         picking.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
         picking = null;
@@ -383,8 +573,7 @@ public final class MainActivity extends Activity {
     }
 
     private final class PanelClient extends WebViewClient {
-        /** Newer than the android.jar this is compiled with, so it has no @Override. */
-        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             startAgain();
             return true;
         }
@@ -458,6 +647,7 @@ public final class MainActivity extends Activity {
         else if (method.equals("save_file")) saveFile(p.getString("name"), Base64.decode(p.getString("data"), Base64.DEFAULT));
         else if (method.equals("model")) out = model(p);
         else if (method.equals("show")) resize(p.getString("size"));
+        else if (method.equals("task")) task(p.getString("state"), p.getString("text"));
         else if (method.equals("current")) out.put("id", 1).put("url", String.valueOf(site.getUrl())).put("loading", site.busy());
         else if (method.equals("open")) {
             String to = p.getString("url");

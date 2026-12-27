@@ -3,7 +3,8 @@
 --web    only the web files, in dist/app-web (what the tests use)
 --debug  an APK that a computer can inspect
 
-Needs Ubuntu or Debian with: apt install aapt apksigner zipalign dalvik-exchange libandroid-23-java default-jdk
+Needs Ubuntu or Debian with: apt install apksigner zipalign dalvik-exchange default-jdk
+Android's own class library and aapt2 are downloaded from dl.google.com, each pinned to one exact file.
 The signing key is dist/signing.keystore, or the file named by AGENTSEC_KEYSTORE. Keep it:
 Android installs an update over the old app only when both are signed with the same key.
 """
@@ -25,7 +26,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DIST = ROOT / "dist"
-SDK = Path(os.environ.get("AGENTSEC_ANDROID_JAR", "/usr/lib/android-sdk/platforms/android-23/android.jar"))
+ANDROID = ("https://dl.google.com/android/repository/platform-35_r02.zip", "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0")
+AAPT2 = ("https://dl.google.com/android/maven2/com/android/tools/build/aapt2/8.13.2-14304508/aapt2-8.13.2-14304508-linux.jar", "839609d6d776d6dd60a02aa577d97193ce3e650cf1deaabf062321e23bbd6bf6")
 
 # Python for the browser and the libraries that the agent uses, each pinned to one exact file.
 PYODIDE = ("https://registry.npmjs.org/pyodide/-/pyodide-314.0.8.tgz", "9a52704e0ae5b07aaacb8e4fed9f1658e8024694a078695ea45ac79dee4cefcb")
@@ -97,15 +99,20 @@ def run(*command: object) -> None:
 def apk(debug: bool) -> Path:
     work = DIST / "app"
     shutil.rmtree(work, ignore_errors=True)
-    for d in ("classes", "stubs", "assets", "res/drawable-xxhdpi"):
+    for d in ("classes", "assets", "res/drawable-xxhdpi"):
         (work / d).mkdir(parents=True)
     web(work / "assets" / "web")
     shutil.copy(ROOT / "extension/icons/icon128.png", work / "res/drawable-xxhdpi/icon.png")
-    run("javac", "-nowarn", "--release", "8", "-cp", SDK, "-d", work / "stubs", *(HERE / "stubs").rglob("*.java"))
-    run("javac", "-nowarn", "--release", "8", "-cp", f"{SDK}:{work / 'stubs'}", "-d", work / "classes", *(HERE / "java").rglob("*.java"))
+    with zipfile.ZipFile(io.BytesIO(fetch(*ANDROID))) as z:
+        (work / "android.jar").write_bytes(z.read("android-35/android.jar"))
+    with zipfile.ZipFile(io.BytesIO(fetch(*AAPT2))) as z:
+        (work / "aapt2").write_bytes(z.read("aapt2"))
+    (work / "aapt2").chmod(0o755)
+    run("javac", "-nowarn", "--release", "8", "-cp", work / "android.jar", "-d", work / "classes", *(HERE / "java").rglob("*.java"))
     run("dalvik-exchange", "--dex", "--min-sdk-version=26", f"--output={work / 'classes.dex'}", work / "classes")
     raw, aligned = work / "raw.apk", work / "aligned.apk"
-    run("aapt", "package", "-f", "-M", HERE / "AndroidManifest.xml", "-S", work / "res", "-A", work / "assets", "-I", SDK, "-0", "arsc", "-F", raw, *(["--debug-mode"] if debug else []))
+    run(work / "aapt2", "compile", "--dir", work / "res", "-o", work / "res.zip")
+    run(work / "aapt2", "link", "--manifest", HERE / "AndroidManifest.xml", "-A", work / "assets", "-I", work / "android.jar", "-0", "arsc", "-o", raw, *(["--debug-mode"] if debug else []), work / "res.zip")
     with zipfile.ZipFile(raw, "a", zipfile.ZIP_DEFLATED) as z:
         z.write(work / "classes.dex", "classes.dex")
     run("zipalign", "-f", "4", raw, aligned)

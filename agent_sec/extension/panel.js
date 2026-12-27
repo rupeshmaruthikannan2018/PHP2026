@@ -28,6 +28,8 @@
   let shown = null; // the tab the user looks at, kept up to date so that a permission can be asked for within the click
   let allowed = null; // what the user has let this extension work on
   const WELCOME = new URLSearchParams(location.search).has("welcome"); // the panel in a tab of its own, after the installation
+  const POPUP = new URLSearchParams(location.search).has("popup"); // the panel in a small window of its own
+  let beside = Number(new URLSearchParams(location.search).get("window")); // the browser window that the user was in last
   const EVERY = ["http://*/*", "https://*/*"];
 
   // ------------------------------------------------------------- connection
@@ -163,7 +165,7 @@
       case "step": step(m.entry); doing(THINKS); break;
       case "confirm": ask(m); break;
       case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
-      case "report": finish(m.report, m.portal, m.list); break;
+      case "report": finish(m.report, m.portal, m.list, m.safety); break;
       case "driver_call": driverCall(m); break;
     }
   }
@@ -233,6 +235,10 @@
     const asked = Number(new URLSearchParams(location.search).get("tab"));
     if (asked) return api.tabs.get(asked);
     if (WELCOME) return (workTab && (await api.tabs.get(workTab).catch(() => null))) || null; // never this panel's own tab
+    if (POPUP) {
+      const all = (await api.windows.getAll({ populate: true })).filter((w) => w.type === "normal");
+      return (all.find((w) => w.id === beside) || all[0])?.tabs.find((t) => t.active); // null when every website is closed
+    }
     const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
     return tab;
   }
@@ -280,6 +286,8 @@
     const name = bare(url);
     return /[a-z]/i.test(name) && name.includes(".") ? [`${protocol}//${hostname}/*`, `${protocol}//*.${name}/*`] : [`${protocol}//${hostname}/*`];
   }
+  let front = true; // is the small window the one the user is in?
+  const inFront = () => (POPUP ? front : document.hasFocus());
   const web = (url) => /^https?:/.test(url || "");
   const covers = (url) => allowed?.some((o) => {
     const [, scheme, host] = /^(\*|https?):\/\/([^/]+)/.exec(o) || (o === "<all_urls>" ? [0, "*", "*"] : []);
@@ -303,7 +311,14 @@
     const learn = async () => (allowed = (await api.permissions.getAll()).origins || []);
     api.tabs.onActivated.addListener(look);
     api.tabs.onUpdated.addListener((id, change) => change.url && look());
-    api.windows?.onFocusChanged.addListener(look);
+    if (POPUP) {
+      const { id } = await api.windows.getCurrent();
+      api.windows.onFocusChanged.addListener(async (now) => {
+        front = now === id;
+        if (!front && now > 0 && (await api.windows.get(now).catch(() => null))?.type === "normal") beside = now;
+        look();
+      });
+    } else api.windows?.onFocusChanged.addListener(look);
     api.permissions.onAdded?.addListener(learn);
     api.permissions.onRemoved?.addListener(learn);
     await Promise.all([look(), learn()]);
@@ -340,7 +355,11 @@
     $("working").hidden = false;
     $("log").open = true;
     doing("Working out what you want");
+    tell("working", start.request.includes("password") ? "Working out what you want" : start.request);
+    app?.native("show", { size: "small" }); // the website is what counts while the agent works on it
+    mark("");
     if (!start.recheck) last = start;
+    if (POPUP && $("on-top").checked) mini.open(); // before anything is waited for, the browser asks for a click
     $("stop").hidden = false;
     send(start);
   }
@@ -360,6 +379,8 @@
   // ------------------------------------------------------------------- feed
 
   const THINKS = "Choosing the next step";
+  /** Tells the Android code how a task stands, for the little window and the notifications. */
+  const tell = (state, text) => app?.native("task", { state, text: text.slice(0, 300) }).catch(() => {});
   let last = null; // what was asked for, to try it again
   let since = 0;
   let now = "";
@@ -371,6 +392,7 @@
     tick();
   }
   function tick() {
+    mini.draw();
     if (!running) return;
     const s = Math.round((Date.now() - since) / 1000);
     $("working").textContent = question ? "Waiting for your answer below" : `${now}${s > 2 ? `, ${s} s` : ""}${s > 25 ? ". The AI service is slow right now, I am still waiting for it" : ""}`;
@@ -391,6 +413,7 @@
       li.append(small);
     }
     $("steps").append(li);
+    if (running) tell("working", text);
     li.scrollIntoView({ block: "nearest" });
   }
 
@@ -432,7 +455,7 @@
     addStep(words[e.action] || "Checked the answer against the site", flagged, "look");
   }
 
-  function finish(report, portal, list) {
+  function finish(report, portal, list, safety = []) {
     running = false;
     app?.native("show", { size: "half" });
     refresh();
@@ -443,6 +466,7 @@
     $("log").querySelector("summary").textContent = `Steps (${$("steps").children.length})`;
     $("log").hidden = !$("steps").children.length;
     $("retry").hidden = report?.status !== "not_done" || !last;
+    tell("ended", report?.summary || "Stopped");
     if (!report) {
       $("run").hidden = true;
       $("task").hidden = false;
@@ -455,13 +479,19 @@
     $("portal-report").textContent = portal || "";
     $("save-list").hidden = !list?.length;
     $("saved-file").textContent = "";
+    $("safety").hidden = !safety.length;
+    $("safety").querySelector("ul").replaceChildren(...lines(safety));
     $("report").hidden = $("reply").hidden = false;
     $("reply-text").placeholder = report.status === "not_done" ? "Answer, correct it, or say what to do instead" : "What next? For example: add the second one to my cart";
+    calls(false);
+    mini.draw();
+    if (!inFront()) mark("✓");
     if (!app) $("reply-text").focus(); // on a phone the keyboard would cover the answer
   }
 
   $("retry").addEventListener("click", () => begin({ request: last.request, url: $("url").value.trim(), follow: last.follow }));
   $("save-list").addEventListener("click", () => send({ type: "save_list" }));
+  $("save-log").addEventListener("click", () => send({ type: "save_log" }));
   $("again").addEventListener("click", () => {
     $("request").value = "";
     suggest();
@@ -474,6 +504,7 @@
 
   // ----------------------------------------------------------- confirmation
 
+  const lines = (texts) => texts.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   const approved = new Set(); // hashes the user approved here, each good for one write
 
   function ask(m) {
@@ -481,11 +512,20 @@
     mark("?");
     tick();
     $("confirm-what").textContent = m.action_description;
-    $("confirm-warnings").replaceChildren(...m.warnings.map((w) => Object.assign(document.createElement("li"), { textContent: w })));
+    $("confirm-warnings").replaceChildren(...lines(m.warnings));
+    $("confirm-checks").replaceChildren(...lines(m.checks || []));
+    $("confirm-checked").hidden = !m.checks?.length;
+    $("confirm-checked").open = true;
     $("confirm").hidden = false;
     $("yes").disabled = true; // so that a click meant for something else cannot approve
-    setTimeout(() => ($("yes").disabled = false), 700);
-    $("no").focus();
+    setTimeout(() => {
+      $("yes").disabled = false;
+      mini.draw();
+    }, 700);
+    if (POPUP && !inFront()) $("confirm-title").focus(); // a key meant for another window must not answer
+    else $("no").focus();
+    calls(true);
+    tell("asks", m.action_description);
     app?.native("show", { size: "half" }); // the question must be in sight, also when the panel was made small
   }
 
@@ -494,6 +534,52 @@
     if (installed && !app) api.action?.setBadgeText({ text });
     else if (app && text) navigator.vibrate?.(200);
   }
+
+  /** Brings the small window to the front for a question, and lets it blink for a result. */
+  async function calls(question) {
+    if (!POPUP || inFront() || mini.shown) return;
+    const { id } = await api.windows.getCurrent();
+    await api.windows.update(id, question ? { focused: true, state: "normal" } : { drawAttention: true }).catch(() => {});
+  }
+
+  /** A little window that stays above every other one while the agent works. It belongs to the extension, so no website can reach it. */
+  const mini = {
+    shown: null,
+    async open() {
+      if (this.shown || !globalThis.documentPictureInPicture) return;
+      const w = await documentPictureInPicture.requestWindow({ width: 340, height: 230 }).catch(() => null);
+      if (!w) return;
+      this.shown = w;
+      w.addEventListener("pagehide", () => (this.shown = null));
+      w.document.title = "Safe Web Agent";
+      const make = (tag, more = {}) => Object.assign(w.document.createElement(tag), more);
+      w.document.head.append(make("style", { textContent: [...document.styleSheets[0].cssRules].map((r) => r.cssText).join("\n") }));
+      w.document.body.className = "mini";
+      const answers = make("div", { className: "answers" });
+      this.what = make("p", { id: "what" });
+      this.more = make("p", { className: "hint" });
+      this.no = make("button", { textContent: "Don't do it" });
+      this.yes = make("button", { textContent: "Approve once", className: "primary" });
+      this.stop = make("button", { textContent: "Stop" });
+      this.no.addEventListener("click", (e) => reply(false, e));
+      this.yes.addEventListener("click", (e) => reply(true, e));
+      this.stop.addEventListener("click", () => $("stop").click());
+      answers.append(this.no, this.yes);
+      this.answers = answers;
+      w.document.body.append(this.what, this.more, answers, this.stop);
+      this.draw();
+    },
+    draw() {
+      if (!this.shown) return;
+      const over = !$("report").hidden;
+      this.answers.hidden = !question;
+      this.stop.hidden = Boolean(question) || !running;
+      this.shown.document.body.dataset.asks = question ? "yes" : "";
+      this.yes.disabled = $("yes").disabled;
+      this.what.textContent = question ? question.action_description : running ? $("steps").lastElementChild?.firstChild.textContent || "" : over ? $("report").querySelector("p").textContent : "";
+      this.more.textContent = question ? [...question.warnings, $("confirm-time").textContent].join(" ") : running ? $("working").textContent : over ? $("report").querySelector("h2").textContent : "";
+    },
+  };
 
   function closeQuestion() {
     question = null;
@@ -504,6 +590,8 @@
   function reply(yes, event) {
     if (!question || !event.isTrusted) return;
     if (yes) approved.add(question.action_hash);
+    tell("working", yes ? "You approved it" : "You said no");
+    app?.native("show", { size: "small" });
     send({ type: "confirm_answer", id: question.id, approved: yes });
     closeQuestion();
   }
@@ -726,6 +814,14 @@
     $("login-pass").value = "";
   });
 
+  $("home-as").addEventListener("change", () => api.storage.local.set({ home: $("home-as").value }));
+  $("on-top").addEventListener("change", () => localStorage.setItem("on-top", $("on-top").checked ? "yes" : "no"));
+  $("on-top").checked = localStorage.getItem("on-top") !== "no";
+  $("on-top").parentElement.hidden = !POPUP || !globalThis.documentPictureInPicture;
+  $("window").hidden = !installed || Boolean(app) || !(api.sidePanel || api.sidebarAction);
+  addEventListener("focus", () => question || mark(""));
+  addEventListener("beforeunload", (e) => running && !app && e.preventDefault()); // closing it would end the task
+
   suggest();
   $("live").checked = localStorage.getItem("live") !== "no";
 
@@ -733,6 +829,7 @@
   (async () => {
     if (app) return connect();
     if (installed) {
+      $("home-as").value = (await api.storage.local.get("home")).home || "popup";
       api.runtime.connect({ name: "panel" }); // the background lifts the write block if this panel closes
       await guard.apply();
       await watchTabs();

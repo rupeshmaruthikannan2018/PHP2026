@@ -85,6 +85,7 @@
           <p id="portal-report" class="hint"></p>
           <button id="retry" type="button" hidden>Try again</button>
           <button id="save-list" type="button" hidden>Save as a spreadsheet file</button>
+          <details id="safety"><summary>Safety</summary><ul></ul><button id="save-log" type="button">Save the action log</button></details>
           <p id="saved-file" class="hint" role="status"></p>
         </div>
         <form id="reply" hidden>
@@ -108,9 +109,10 @@
     </section>
 
     <section id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-what" hidden>
-      <h2 id="confirm-title">Approve this action?</h2>
+      <h2 id="confirm-title" tabindex="-1">Approve this action?</h2>
       <p id="confirm-what"></p>
       <ul id="confirm-warnings"></ul>
+      <details id="confirm-checked"><summary>How this fits your request</summary><ul id="confirm-checks"></ul></details>
       <p class="hint">Your approval covers this action once. If you say no, nothing is done and the task ends. <span id="confirm-time"></span></p>
       <div class="answers">
         <button id="no" type="button">Don't do it</button>
@@ -122,6 +124,11 @@
       <h2>Settings</h2>
       <button id="change-key" class="phone" type="button">Change the NVIDIA key</button>
       <label class="tick"><input id="live" type="checkbox" checked /> Show me each step on the page</label>
+      <label class="tick"><input id="on-top" type="checkbox" checked /> Keep a little window on top while I work</label>
+      <div id="window" class="choice">
+        <label for="home-as">Open the agent</label>
+        <select id="home-as"><option value="popup">In a small window of its own</option><option value="side">Beside the page</option></select>
+      </div>
       <form id="pair" class="computer" method="dialog">
         <label for="code">Pairing code</label>
         <input id="code" autocomplete="off" spellcheck="false" />

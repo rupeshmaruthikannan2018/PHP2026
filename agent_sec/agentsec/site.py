@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from .drivers.base import Driver, DriverError
 from .models import Element, Observation, Table, Task
 from .sanitizer import REDACTED, Sanitizer, fold
-from .tasks import AMOUNT, CART, MARK, action_class, everything, number, stem, ticked, tokens
+from .tasks import AMOUNT, CART, MARK, action_class, everything, number, stem, ticked, tokens, words
 
 NAME_COL = r"\b(?:name|title|product|item|entry|description|task|subject|note|article)s?\b"
 PRICE_COL = r"\b(?:price|cost|mrp|rate|amount)\b"
@@ -26,7 +26,7 @@ _SUMS = re.compile(r"\b(?:total|sub-?total|shipping|delivery|tax|gst|vat|discoun
 _PLACES = [
     ("cart", rf"\b{CART}\b"),
     ("orders", r"\b(?:orders?|purchases|order history)\b"),
-    ("list", r"\b(?:items?|products?|catalogu?e|inventory|listings?|lists?|dashboard|entries|records|posts|notes|tasks|to-?dos?|messages|bookings|submissions|requests|tickets|comments|reviews|manage)\b"),
+    ("list", r"\b(?:items?|products?|catalogu?e|inventory|listings?|lists?|dashboard|entries|records|posts|notes|tasks|to-?dos?|messages|bookings|submissions|requests|tickets|comments|reviews|manage|appointments|reservations|trips|journeys|applications|complaints|cases|loans|payments|receipts|bills|invoices|transactions|subscriptions|history)\b|^(?:my|your) (?!account|profile|details|settings|password|name|address)[a-z]+"),
 ]
 MAX_PLACES = 7
 
@@ -73,6 +73,9 @@ def row_name(t: Table, row: list[str]) -> str:
     if re.search(r"[^\W\d_]{2}", named):
         return named
     worded = [c for c in row if re.search(r"[^\W\d_]{2}", c) and money(c) is None and not action_class(c)]
+    # A column without a title, or with the same words in every row ("View bill"), holds a control or a state.
+    own = [c for i, c in enumerate(row) if c in worded and (i >= len(t.headers) or t.headers[i].strip()) and not (len(t.rows) > 1 and all(_cell(r, i) == c for r in t.rows))]
+    worded = own or worded
     return max(worded, key=len, default="")
 
 
@@ -242,6 +245,31 @@ def _mismatch(entry: Entry, values: list[tuple[str, str]]) -> str:
     return ""
 
 
+def _follows(task: Task, item: str, values: list[tuple[str, str]], before: State, after: State) -> Result | None:
+    """What a request such as "renew my loan" or "pay the bill" did to the site's lists: a line that is new, changed or gone."""
+    said = {w for w in words(task.text)}
+    given = [v for n, v in values if len(v) > 2 and v not in ("checked", "not checked")]
+    silent = ""
+    for u, page in after.pages.items():
+        if u not in before.pages or page.kind != "list":
+            continue
+        old, new = (Counter(e.text for e in s.pages[u].entries) for s in (before, after))
+        fresh = [e for e in page.entries if new[e.text] > old[e.text]]
+        gone = [e for e in before.pages[u].entries if old[e.text] > new[e.text]]
+        about = lambda e: same(e.name, item) or bool(said & set(words(e.text))) or any(_value_in(v, e.text) for v in given)  # noqa: E731
+        for e in fresh:
+            if about(e):
+                if bad := _mismatch(e, [(n, v) for n, v in values if v and v not in ("checked", "not checked")]):
+                    return Result("wrong", f"the entry was saved with different details: {bad}")
+                return Result("done", f"the list shows {e.shown}")
+        if gone and not fresh and item and all(same(e.name, item) for e in gone):
+            return Result("done", f"{item} is no longer in the list")
+        roots = {w[:4] for w in tokens(task.text) if len(w) > 3}
+        if not fresh and not gone and re.match(r"(?:my|your)\b", norm(page.title)) and {w[:4] for w in tokens(page.title.split(" - ")[0]) if len(w) > 3} & roots:
+            silent = page.title.split(" - ")[0]
+    return Result("none", f'the page "{silent}" shows no new entry') if silent else None
+
+
 def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], before: State, after: State, price: float | None = None) -> Result:
     """Did the approved change, and only that, happen? `before` is from just before this part was started."""
     if kind in ("cart_add", "cart_remove", "cart_update"):
@@ -325,8 +353,10 @@ def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], befor
         shown = "marked as done" if mine[0].tick == "checked" else "not marked as done"
         return Result("done" if mine[0].tick == ticked(task) else "none", f"the list shows {item} {shown}")
 
+    if kind == "submit" and (found := _follows(task, item, values, before, after)):
+        return found
     if not any(v for _, v in values):
-        return Result("none", "that only opened another page")
+        return Result("unknown", "the site's lists show no change") if kind == "submit" else Result("none", "that only opened another page")
     values = [(n, v) for n, v in values if v and v not in ("checked", "not checked")]
     if not values:
         return Result("unknown", "the form held nothing that I could look for in the site's lists")

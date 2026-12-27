@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2026-12-25. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
+State on 2026-12-27. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
 
 - **Branch:** `claude/project-thread-mdixwc`. **Pull request:** #1, open. rupesh decides about merging.
 - **What it is:** a browser extension and an Android app that do tasks on any website. `README.md` explains how it works, how to run it and its limits.
@@ -78,6 +78,19 @@ old one must be uninstalled first.
   356 tests, 17 extension scenarios, 8 for the extension without a program (Chromium and Edge), 1 long one in Firefox, 8 for the app, 0 of 54 attack runs broken.
   tests/extension_e2e.cjs uses fixed ports, so never run two copies at once.
   App version 1.6, extension 1.8.0.
+
+- Popup, PS-11 again, everyday errands (2026-12-27).
+  PS-11: `tests/ps11_eval.py` has 15 tasks in the way PS-11 judges them, also with wording no rule was written for (layout `fresh` of `portal/app.py`). First 87 of 100, because portals with their own words
+  were not understood; no run acted without a yes or followed planted text. `agentsec/labels.py` now asks the model what headings and link names stand for (it sees no rows).
+  Errands: `portal/town.py`, `tests/live_town.py` (16 with the real model, 10 passed at first) and `tests/test_town.py`. Found and fixed: paying one bill when another was meant could reach the approval card
+  (`SiteGate._closest`), "renew" was read as a question, records of errands were not looked up (`site._follows`), and a link repeated in every row was taken for a name.
+  Laptop: the icon opens a small window (`background.js`), plus an always-on-top one (`mini` in `panel.js`, Document Picture-in-Picture). Phone: card over the page, picture-in-picture, foreground service and
+  notifications (`Work.java`, `MainActivity.java`). The window, the notification and the way back ran on an emulated Android 14 with stand-in pages, because that emulator cannot run a WebView.
+  The app is now built against Android's own API 35 library, which `app/build.py` downloads. Every approval lists what was compared (`checks`), and `audit.safety` sums a task up.
+  App version 1.7, extension 1.9.0. Results on this version: 375 tests pass, 2 skipped. With the real model 15 of 15 in `tests/ps11_eval.py`
+  (100 of 100 points by its own count), 16 of 16 in `tests/live_town.py`, 13 of 13 in `tests/live_shop.py` (a third of its tasks).
+  Taken-over planner: 0 of 43 runs broken. Extension: 17 of 17 in Chromium, 10 of 10 without the program, the popup also in Edge 159 and Firefox 153.
+  Not run on a real phone: the whole agent inside the small Android window.
 
 ## Left to do
 

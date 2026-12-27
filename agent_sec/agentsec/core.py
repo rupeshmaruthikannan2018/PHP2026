@@ -20,6 +20,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from .assistant import Leg, Route, Talk, origin_differs, route, typed_address
+from .audit import safety
 from .drivers.base import Driver, DriverError
 from .drivers.extension import ExtensionDriver
 from .journal import Journal
@@ -92,6 +93,7 @@ class Core:
         self._shield = None
         self._list: list[list[str]] = []  # the entries of the last answer, to be saved as a file
         self._list_name = "list.csv"
+        self._entries: list[dict] = []  # the action log of the last message, of all its websites
         self._talk = Talk()
         self._stopped = False
 
@@ -182,6 +184,10 @@ class Core:
             if not self._list:
                 raise ValueError("There is no list to save.")
             await self._save_file(panel, self._list_name, as_csv(self._list))
+        elif kind == "save_log":
+            if not self._entries:
+                raise ValueError("There is no action log to save.")
+            await self._save_file(panel, f"action log {datetime.now():%Y-%m-%d %H.%M}.jsonl", "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in self._entries).encode())
         elif kind == "dismiss":
             self._dismiss(str(m["run_id"]))
             await self._send_unfinished(panel)
@@ -224,10 +230,15 @@ class Core:
     # --------------------------------------------------------------------- run
 
     async def _start(self, panel: Panel, m: dict) -> None:
+        self._entries = []
         events: asyncio.Queue = asyncio.Queue()
 
         async def forward() -> None:
             while (event := await events.get()) is not None:
+                if event["type"] == "step":
+                    self._entries.append(event["entry"])
+                if event["type"] == "report" and self._entries:
+                    event = {**event, "safety": safety(self._entries)}
                 if event["type"] == "report" and event.get("list"):
                     self._list = event["list"]
                     self._list_name = f"{re.sub(r'[^a-z0-9.-]', '', urlsplit(m['url']).hostname or 'list')} {datetime.now():%Y-%m-%d %H.%M}.csv"

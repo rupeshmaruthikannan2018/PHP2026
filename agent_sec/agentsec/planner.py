@@ -180,6 +180,9 @@ class NvidiaPlanner:
     async def route(self, text: str) -> dict:
         return (await self._ask({"do": "route", "model": await self.choose_model(), "text": text}))["route"]
 
+    async def label(self, text: str) -> dict:
+        return (await self._ask({"do": "label", "model": await self.choose_model(), "text": text}))["labels"]
+
     async def propose(self, request, goal, obs, history, facts, step_id) -> StepProposal:
         chat = messages(request, goal, obs, history, facts, step_id)
         reply = await self._ask({"do": "chat", "model": await self.choose_model(), "messages": chat, "may_switch": not self.chosen_by_user})

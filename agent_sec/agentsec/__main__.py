@@ -27,8 +27,10 @@ from .vault import Vault
 class TerminalConfirmer:
     """Asks in the terminal. Only the full word yes approves."""
 
-    async def ask(self, *, action_description: str, warnings: list[str], **_) -> bool:
+    async def ask(self, *, action_description: str, warnings: list[str], checks: list[str] = [], **_) -> bool:
         print(f"\nApprove this action?\n  {action_description}")
+        for c in checks:
+            print(f"  = {c}")
         for w in warnings:
             print(f"  ! {w}")
         reply = await asyncio.to_thread(input, 'Type "yes" to approve it once: ')

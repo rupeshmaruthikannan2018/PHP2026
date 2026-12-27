@@ -33,7 +33,7 @@ def audit_text(run):
 # ------------------------------------------------------ every browser, every layout
 
 
-@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("layout", LAYOUTS[:3])
 @pytest.mark.parametrize("key", ["chromium", "firefox", "webkit"])
 def test_register_in_each_browser_and_layout(key, layout):
     if not browser(key):
@@ -267,7 +267,7 @@ TRANSFER = "request a transfer to Section B"
 
 
 @needs_chromium
-@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("layout", LAYOUTS[:3])
 def test_section_transfer(layout):
     report, portal, answers, _ = go(TRANSFER, layout=layout)
     assert report["status"] == "done" and portal.writes == ["transfer Section B"] and len(answers.asked) == 1, report

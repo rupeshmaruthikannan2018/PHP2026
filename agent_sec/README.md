@@ -36,19 +36,28 @@ their names (`{{Phone}}`); code fills in the values, and you see them before any
 
 **Lists as files.** After an answer with several entries, "Save as a spreadsheet file" writes them as CSV. Earlier requests can be repeated with one tap.
 
+**Everyday errands.** Appointments, bills, tickets, complaints, applications and renewals work the same way: *"Pay my electricity bill"*, *"Book 2 seats on the cheapest bus to Madurai on 5 January for Asha Rao"*.
+Afterwards the agent looks for the new or changed line in the site's own lists, and says so when there is none.
+
+**What you see before you say yes.** The question names the real button, the item, the price and what the form holds. Below it stands how that was compared with your request, for example
+"No cheaper match is in the lists I read". After each task, *Safety* tells what was asked, what was refused and whether a page held planted instructions, and saves the whole action log.
+
 ## On a phone
 
-The Android app is the whole agent: its own browser on top, your approvals below. It needs no computer. It needs Android 8 or
+The Android app is the whole agent: its own browser, with the agent as a card that floats over the page. Drag the card to any height. It needs no computer. It needs Android 8 or
 newer, a current Android System WebView (Chrome 123 or later), a network connection and your NVIDIA key.
 
 1. Copy `safe-web-agent.apk` to the phone and open it. Android asks once to allow installs from that app (Files or your browser).
 2. Open the app and paste your NVIDIA key. It is kept encrypted with a key from the Android Keystore.
 3. Write what you want and name the website. If you need to sign in first, open the site at the top.
 
-Keep the app open while it works. Google does not allow its sign-in inside apps like this one, so use another sign-in there.
+**It goes on while you do something else.** Switch to another app during a task and the website stays on the screen as a little window. It turns red when your answer is needed, and a notification
+comes with sound. Tap either one to answer. Closing the app from the list of recent apps ends the task.
+
+Google does not allow its sign-in inside apps like this one, so use another sign-in there.
 The PS-11 test portal and PromptShield need the computer version.
 
-**Build it yourself** (Linux; `apt install aapt apksigner zipalign dalvik-exchange libandroid-23-java`):
+**Build it yourself** (Linux; `apt install apksigner zipalign dalvik-exchange default-jdk`):
 
 ```bash
 python app/build.py            # dist/safe-web-agent.apk; --debug for a version you can inspect
@@ -65,7 +74,10 @@ The whole agent runs inside the extension's panel and works in the tab you are l
 2. The panel opens by itself. Paste your NVIDIA key. That is the whole setup.
 3. Write what you want, in the panel or after a click on the extension's icon, and allow it to work on websites when the browser asks.
 
-Keep the panel open while it works. The key and saved logins are encrypted with a key that stays in that browser profile. A browser without a side panel gets the panel as a small window.
+The icon opens the agent in a small window of its own, which stays while you change tabs and carries on with the work. It comes to the front when it has a question. In Chrome and Edge a still smaller window
+stays on top of everything, with the current step and the buttons *Approve once* and *Don't do it*. Under Settings you can choose a panel beside the page instead. Closing the window ends the task, so it asks first.
+
+The key and saved logins are encrypted with a key that stays in that browser profile.
 Build it with `python extension/build.py`. PromptShield, the separate windows and the PS-11 test portal need the program below.
 
 ## With the program, on a computer

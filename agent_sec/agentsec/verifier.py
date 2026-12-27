@@ -66,6 +66,7 @@ async def read_state(view: Driver, sanitizer: Sanitizer, goal: Goal) -> State:
     texts: list[str] = []
     files: list[tuple[str, bool]] = []
     complete = True
+    purpose = getattr(sanitizer, "purpose", str)  # what the portal's own words stand for
 
     async def look(url: str) -> Observation:
         await view.goto(url)
@@ -74,7 +75,7 @@ async def read_state(view: Driver, sanitizer: Sanitizer, goal: Goal) -> State:
             raise SessionLost
         tables.extend(obs.tables)
         texts.extend(obs.text_blocks)
-        files.append((obs.title, any(e.attachment and e.state == "visible" for e in obs.elements)))
+        files.append((purpose(obs.title), any(e.attachment and e.state == "visible" for e in obs.elements)))
         return obs
 
     home = await look(view.portal_url)
@@ -87,7 +88,7 @@ async def read_state(view: Driver, sanitizer: Sanitizer, goal: Goal) -> State:
             url = e.href.split("#")[0]
             if e.role != "link" or e.state != "visible" or e.attachment or url in seen or REDACTED in e.name:
                 continue
-            if not re.search(pattern, e.name.lower()) or _NEVER.search(e.name) or not url.startswith(view.base):
+            if not re.search(pattern, purpose(e.name).lower()) or _NEVER.search(e.name) or not url.startswith(view.base):
                 continue
             if not link_is_navigation(e, view.firewall) or visited >= MAX_PAGES:
                 continue

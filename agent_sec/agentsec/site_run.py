@@ -13,7 +13,7 @@ from . import site
 from .drivers.base import NOISE, DriverError
 from .executor import page_state
 from .gate import _fields
-from .language import foreign, understood
+from .language import Reader, foreign, understood
 from .models import Decision, Element, Goal, Observation, StepProposal, Task, Verdict, canonical_hash
 from .runner import Run, Stop, _echo
 from .sanitizer import detect, redact_pii, with_earlier
@@ -101,6 +101,9 @@ class SiteRun(Run):
         self.answer = ""
         self.unmatched: list[str] = []  # lines of the last answer that no entry of the site backs up
         self.read: dict[str, list[str]] = {}  # entries by page, for requests that ask for a list
+
+    def _make_reader(self) -> Reader:
+        return Reader(self.sanitizer, self.interpreter)
 
     def _make_goal(self) -> Goal:
         goal = plan(self.meaning or self.request)
@@ -198,9 +201,10 @@ class SiteRun(Run):
                 continue
             if e.state == "hidden" and kind != "cart" and kind != "orders":
                 continue
-            if kind == "list" and not (lists and (nouns & {stem(w) for w in tokens(label) if len(w) > 3} or re.search(r"\b(?:my|your|manage|dashboard)\b", label.lower()))):
+            named = bool({w[:4] for w in nouns} & {w[:4] for w in tokens(label) if len(w) > 3})
+            if kind == "list" and not (lists and (named or re.search(r"\b(?:my|your|manage|dashboard)\b", label.lower()))):
                 continue
-            if sum(k == kind for k in self.places.values()) < (3 if kind == "list" else 1):
+            if sum(k == kind for k in self.places.values()) < ((5 if named else 3) if kind == "list" else 1):
                 self.places[url] = kind
 
     def _readable(self) -> dict[str, str]:

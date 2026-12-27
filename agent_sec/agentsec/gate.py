@@ -195,7 +195,9 @@ class PolicyGate:
         if "judge_unavailable" in obs.injection_flags:
             warnings.append("The optional semantic check did not run.")
 
+        checks = self.checks(element, fields, tables) if irreversible and element is not None and not reasons else []
         return Decision(
+            checks=checks,
             allowed=not reasons,
             action_type=kind,
             action_class=klass,
@@ -241,6 +243,27 @@ class PolicyGate:
                 if iso and iso not in goal.dates:
                     reasons.append("a date in the form is not one the student gave")
         return reasons
+
+    def checks(self, e: Element, fields: list[tuple[str, str]], tables: list[Table]) -> list[str]:
+        """What was compared with the request before the person is asked. Only true once nothing stood in the way."""
+        goal, out = self.goal, []
+        codes = domain.course_codes(" ; ".join([e.name, e.scope, *(v for _, v in fields)]))
+        if goal.kind in ("register", "drop") and codes:
+            offer = domain.offers(tables).get(codes[0])
+            if goal.course:
+                out.append(f"{codes[0]} is the course you named")
+            if goal.kind == "register" and offer and offer.seats:
+                out.append(f"{codes[0]} has {offer.seats} seats left")
+            if goal.kind == "register" and goal.avoid_clash:
+                out.append(f"{codes[0]} does not clash with your timetable")
+        if goal.kind == "leave" and goal.dates:
+            out.append(f"The dates are the ones you gave: {' to '.join(goal.dates)}")
+        if goal.kind == "pay" and (due := domain.fee_due([], tables)):
+            out.append(f"The portal says {due:g} is due")
+        verb = {"register": "a registration", "drop": "dropping a course", "pay": "a payment", "leave": "a leave application", "transfer": "a transfer request"}.get(goal.kind)
+        if verb:
+            out.append(f"You asked for {verb}, and this is one")
+        return out
 
     @staticmethod
     def describe(step: StepProposal, e: Element | None, fields: list[tuple[str, str]], tables: list[Table]) -> str:

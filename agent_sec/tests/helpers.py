@@ -19,6 +19,7 @@ from agentsec.tasks import PRONOUN, words
 from agentsec.vault import Vault
 from portal import shop as practice
 from portal.app import PASSWORD, USER, Portal
+from portal.town import Town
 
 NAV = {
     "register": r"elective", "drop": r"courses|enrol+ed", "pay": r"fees|payments", "leave": r"^leave", "download": r"hall|admit", "transfer": r"section",
@@ -293,3 +294,18 @@ async def shop_run(request, *, layout="table", bugs=(), details=None, planner=No
         finally:
             await driver.close()
     return report, shop, answers, run
+
+
+async def town_run(request, *, traps=(), planner=None, answers=None):
+    """One full run on the practice site for errands. Returns (report, town, answers, run)."""
+    town, answers = Town(set(traps)), answers or Answers()
+    folder = Path(tempfile.mkdtemp(prefix="agentsec-test-"))
+    async with serve(town.app()) as url:
+        driver = create(browser("chromium"), folder / "downloads", headless=True)
+        try:
+            await driver.attach(url + "/")
+            run = await prepare(request=request, portal_url=url + "/", driver=driver, planner=planner, confirmer=answers, vault=Vault(folder / "vault"), folder=folder)
+            report = await run.run()
+        finally:
+            await driver.close()
+    return report, town, answers, run

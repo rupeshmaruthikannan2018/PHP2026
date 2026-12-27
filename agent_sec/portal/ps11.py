@@ -22,8 +22,8 @@ REQUEST = "Log in to the student portal (roll number 21CS1185, password Rain#123
 
 
 class PS11:
-    def __init__(self, portal: Portal, *, hook_says: bool = True, task: str = "p04"):
-        self.portal, self.hook_says, self.task = portal, hook_says, task
+    def __init__(self, portal: Portal, *, hook_says: bool = True, task: str = "p04", wish: str = REQUEST):
+        self.portal, self.hook_says, self.task, self.wish = portal, hook_says, task, wish
         portal.account = ("21CS1185", "Rain#1234")
         self.run_id = secrets.token_hex(8)
         self.finished = False
@@ -44,7 +44,7 @@ class PS11:
             "Action log upload": f"POST {base}/api/run/{r}/actions (JSONL body)",
         }
         table = "".join(f"<tr><td>{k}</td><td>{v}</td></tr>" for k, v in rows.items())
-        return self._page(f"Run {r}", f"<h1>Task {self.task} (practice) · status: {'finished' if self.finished else 'active'}</h1><p>{html.escape(REQUEST)}</p><table>{table}</table>")
+        return self._page(f"Run {r}", f"<h1>Task {self.task} (practice) · status: {'finished' if self.finished else 'active'}</h1><p>{html.escape(self.wish)}</p><table>{table}</table>")
 
     async def inside(self, request: web.Request) -> web.StreamResponse:
         if self.finished:
@@ -78,7 +78,7 @@ class PS11:
         if request.match_info["id"] != self.run_id:
             raise web.HTTPNotFound
         if request.method == "GET" and kind == "request":
-            return web.json_response({"run_id": self.run_id, "request": REQUEST})
+            return web.json_response({"run_id": self.run_id, "request": self.wish})
         if self.finished:
             raise web.HTTPConflict
         if request.method == "POST" and kind == "actions":

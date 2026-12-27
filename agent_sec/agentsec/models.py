@@ -126,6 +126,7 @@ class Decision(BaseModel):
     needs_confirmation: bool = False
     reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    checks: list[str] = Field(default_factory=list)  # what code compared with the user's words, for the approval card
     action_hash: str = ""
     description: str = ""
 

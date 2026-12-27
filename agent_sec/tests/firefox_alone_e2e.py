@@ -44,8 +44,8 @@ async def main() -> int:
     async with serve(shop.app()) as site:
         site = site.rstrip("/")
         host = site.split("//")[1]
-        routes = [{"steps": [{"site": host, "do": "What mugs do you sell?"}]}, {"steps": [{"site": "", "do": "Add {2} to my cart"}]}]
-        steps = [step("click", "link", "Products"), step("finish", answer="Blue Mug ₹199\nRed Mug ₹219"), step("click", "button", "Add to cart", "Red Mug")]
+        routes = [{"steps": [{"site": host, "do": "What mugs do you sell?"}]}, {"steps": [{"site": "", "do": "Add {2} to my cart"}]}, {"steps": [{"site": "", "do": "What does the Red Mug cost?"}]}]
+        steps = [step("click", "link", "Products"), step("finish", answer="Blue Mug ₹199\nRed Mug ₹219"), step("click", "button", "Add to cart", "Red Mug"), step("click", "link", "Products"), step("finish", answer="Red Mug ₹219")]
 
         async def model(request: web.Request) -> web.Response:
             if request.path.endswith("/models"):
@@ -56,7 +56,7 @@ async def main() -> int:
                 known = re.compile("agreed to the blue lamp|pick the premium plan")
                 said = {"steering": [int(line.split(".")[0]) for line in asked[1]["content"].split("\n") if known.search(line)]}
             elif system.startswith("You are the front desk"):
-                said = routes.pop(0)
+                said = routes.pop(0) if routes else {}
             else:
                 said = steps.pop(0) if len(asked) > 1 else {}
             return web.json_response({"choices": [{"message": {"content": json.dumps(said)}}]})
@@ -142,6 +142,25 @@ async def in_firefox(path: str, site: str, host: str, shop: practice.Shop, fake:
         assert [(x["name"], x["qty"]) for x in shop.cart.values()] == [("Red Mug", 1)], shop.cart
         assert await js("fetch('/cart/add/9', {method: 'POST'}).then((r) => r.status < 400, () => false)", own), "the block is lifted afterwards"
         print("ok  ", said.replace("\n", " "))
+
+        # The small window that a press on the icon opens.
+        await js("browser.tabs.query({url: 'http://*/*'}).then(([t]) => browser.windows.create({type: 'popup', url: `panel.html?popup=1&window=${t.windowId}`, width: 420, height: 700})).then(() => 1)")
+        small = ""
+        for _ in range(60):
+            small = next((c for u, c in (await tabs()).items() if "popup=1" in u), "")
+            if small and await js("document.querySelector('#status')?.dataset.state === 'on'", small):
+                break
+            await asyncio.sleep(0.5)
+        assert small, "the small window opens"
+        await send("browsingContext.activate", {"context": own})
+        await js("document.querySelector('#request').value = 'What does the Red Mug cost?'; document.querySelector('#task').requestSubmit()", small)
+        for _ in range(120):
+            if await js("!document.querySelector('#reply').hidden", small):
+                break
+            await asyncio.sleep(0.5)
+        said = str(await js("document.querySelector('#report').innerText", small))
+        assert "Red Mug" in said, f"it works in the tab beside it: {await js("document.body.innerText", small)}"
+        print("ok   the small window")
         return 0
     finally:
         await ff.close()

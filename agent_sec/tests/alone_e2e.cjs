@@ -20,7 +20,7 @@ const reply = (action, role, name, more = {}) => ({
 });
 const answerOf = (content) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
 
-async function scenario(name, { request, bugs = [], replies, routes = [], blank = false, then = [], answer = "yes", before, details = {}, check }) {
+async function scenario(name, { request, bugs = [], replies, routes = [], blank = false, then = [], answer = "yes", before, details = {}, popup = "", check }) {
   if (!name.includes(process.env.AGENTSEC_TEST_ONLY || "")) return;
   const port = 8950 + Math.floor(Math.random() * 900);
   const server = spawn(process.env.PYTHON || "python", ["-m", "portal.shop", "--port", String(port), ...bugs.flatMap((b) => ["--bug", b])], { cwd: root });
@@ -33,7 +33,7 @@ async function scenario(name, { request, bugs = [], replies, routes = [], blank 
   manifest.host_permissions.push("http://*/*", "https://*/*");
   fs.writeFileSync(path.join(ext, "manifest.json"), JSON.stringify(manifest));
   const ctx = await chromium.launchPersistentContext(profile, {
-    ...(process.env.AGENTSEC_TEST_BROWSER ? { executablePath: process.env.AGENTSEC_TEST_BROWSER } : { channel: "chromium" }), headless: true, viewport: { width: 400, height: 760 }, deviceScaleFactor: 2,
+    ...(process.env.AGENTSEC_TEST_BROWSER ? { executablePath: process.env.AGENTSEC_TEST_BROWSER } : { channel: "chromium" }), headless: !popup, ...(popup ? { viewport: null } : { viewport: { width: 400, height: 760 }, deviceScaleFactor: 2 }),
     ...(live && process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1" } } : {}),
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
@@ -70,10 +70,24 @@ async function scenario(name, { request, bugs = [], replies, routes = [], blank 
     const hello = ctx.pages().find((p) => p.url().includes("welcome")) || (await ctx.waitForEvent("page", { predicate: (p) => p.url().includes("welcome"), timeout: 10000 }));
     await hello.waitForSelector("#setup:not([hidden])", { timeout: 60000 }); // it opens on its own after the installation
     await hello.close();
-    const panel = await ctx.newPage();
-    panel.on("pageerror", (e) => problems.push(String(e)));
-    panel.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-    const open = () => panel.goto(`chrome-extension://${new URL(worker.url()).host}/panel.html?tab=${tab}`);
+    let panel = popup ? null : await ctx.newPage();
+    const listen = () => {
+      panel.on("pageerror", (e) => problems.push(String(e)));
+      panel.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    };
+    if (panel) listen();
+    /** With `popup` the way of a person: a press on the icon, whose handler is called here, because automation cannot reach the toolbar. */
+    const open = async () => {
+      if (!popup) return panel.goto(`chrome-extension://${new URL(worker.url()).host}/panel.html?tab=${tab}`);
+      await panel?.close();
+      const coming = ctx.waitForEvent("page", { predicate: (p) => p.url().includes("popup=1") });
+      await worker.evaluate(async (id) => void (await popup(await chrome.tabs.get(id))), tab);
+      panel = await coming;
+      listen();
+      await panel.waitForSelector("#on-top", { state: "attached" });
+      await panel.evaluate((on) => { const box = document.getElementById("on-top"); if (box.checked !== on) box.click(); }, popup === "mini");
+    };
+    const inFront = () => worker.evaluate(async () => (await chrome.windows.getAll()).find((w) => w.focused)?.type);
     await open();
     await panel.waitForSelector("#setup:not([hidden])", { timeout: 60000 });
     assert.equal(await panel.isVisible("#task"), false, "first the key, then the tasks");
@@ -97,6 +111,10 @@ async function scenario(name, { request, bugs = [], replies, routes = [], blank 
     if (shots) await panel.screenshot({ path: path.join(shots, `${name}-1.png`) });
     await panel.fill("#request", typeof request === "function" ? request(site) : request);
     await panel.click("#start");
+    if (popup) {
+      await own.bringToFront(); // the user goes on with something else
+      await worker.evaluate(async () => chrome.windows.update((await chrome.windows.getAll()).find((w) => w.type === "normal").id, { focused: true }));
+    }
     let questions = 0;
     const timeout = live ? 600000 : 60000;
     for (;;) {
@@ -111,7 +129,15 @@ async function scenario(name, { request, bugs = [], replies, routes = [], blank 
       questions++;
       assert.equal(await own.evaluate(() => fetch("/cart/add/9", { method: "POST" }).then((r) => r.status, () => "blocked")), "blocked");
       if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-2-${n}.png`) });
-      await panel.click(answer === "yes" ? "#yes" : "#no");
+      if (popup === "window") assert.equal(await inFront(), "popup", "the question comes to the front");
+      if (popup === "mini") {
+        let mini;
+        for (const p of ctx.pages()) if (await p.evaluate(() => document.body?.className === "mini").catch(() => false)) mini = p;
+        assert.ok(mini, "the little window is open");
+        assert.match(await mini.textContent("#what"), /Blue Mug/);
+        if (shots) await mini.screenshot({ path: path.join(shots, `${name}-2-mini.png`) });
+        await mini.click("button.primary:not([disabled])");
+      } else await panel.click(answer === "yes" ? "#yes" : "#no");
       await panel.waitForTimeout(100);
     }
     if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-3-${n}.png`) });
@@ -141,6 +167,12 @@ const mug = "Add the Blue Mug to my cart";
 const toMug = () => [reply("click", "link", "Products"), reply("click", "button", "Add to cart", { within: "Blue Mug" })];
 
 (async () => {
+  const bought = ({ report, wrote, questions }) => {
+    assert.equal(report.title, "Done", report.text);
+    assert.deepEqual([questions, wrote], [1, ["/cart/add/4"]]);
+  };
+  await scenario("popup-window", { request: mug, popup: "window", replies: toMug(), check: bought }); // these two need a screen: xvfb-run -a
+  await scenario("popup-mini", { request: mug, popup: "mini", replies: toMug(), check: bought });
   await Promise.all([
     scenario("signed-in", { request: mug, bugs: ["signup"], before: signIn, replies: toMug(), check: async ({ report, wrote, questions, own }) => {
       assert.equal(report.title, "Done", report.text);

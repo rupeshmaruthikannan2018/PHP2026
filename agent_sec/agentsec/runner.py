@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 import secrets
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Callable, Coroutine
@@ -19,6 +20,7 @@ from .executor import Executor, PageChanged, page_state
 from .gate import PolicyGate
 from .grounding import GroundingError, resolve
 from .journal import Journal
+from .labels import Labels
 from .language import Interpreter, Reader
 from .models import ActionType, Decision, Element, Goal, Observation, StepProposal, Table, Verdict, canonical_hash
 from .planner import Planner, PlannerError
@@ -72,7 +74,7 @@ class Run:
         self.folder, self.on_event, self.portal_api = folder, on_event, portal_api.rstrip("/")
         self.sanitizer = Sanitizer(judge or load_judge(), getattr(planner, "screen", None))
         self.interpreter = Interpreter(getattr(planner, "translate", None))
-        self.reader = Reader(self.sanitizer, self.interpreter)
+        self.reader = self._make_reader()
         self.journal = Journal(folder / "journal.jsonl")
         self.gate = self._make_gate()
         self.driver.verify_token = self.gate.verify_token
@@ -88,6 +90,9 @@ class Run:
         self.sign_ins = 0
         self.sent = False  # has any irreversible action been dispatched?
         self.no_change = ""  # what the records showed, when the last action had no effect
+
+    def _make_reader(self) -> Reader | Labels:
+        return Labels(Reader(self.sanitizer, self.interpreter), getattr(self.planner, "label", None))
 
     def _make_goal(self) -> Goal:
         return domain.build_goal(self.meaning or self.request)
@@ -320,6 +325,7 @@ class Run:
         refusals = reopened = idle = 0
         last_page = ""
         look = False
+        walked: Counter[tuple] = Counter()
         for n in range(1, self.goal.max_steps + 1):
             step_id = f"s{n}"
             try:
@@ -368,6 +374,11 @@ class Run:
                     watch.cancel()
                     await asyncio.gather(watch, return_exceptions=True)
             look = step.parameters.action in ("click", "enter")
+            if step.parameters.action == "click" and step.target_semantic:
+                same = (page, step.target_semantic.role, step.target_semantic.name, step.target_semantic.within)
+                walked[same] += 1
+                if walked[same] == 3:
+                    self.history.append(f"{step_id}: this is the third time for the same click on the same page. Going round in circles shows nothing new: act on what is known, try another control, or finish and say what is missing")
             idle = idle + 1 if step.parameters.action == "observe" else 0
             if idle >= MAX_IDLE:
                 self._log(step_id, "READ_ONLY", "no_step", reasons=[h for h in self.history[-1:] if "not one valid" in h])
@@ -503,7 +514,7 @@ class Run:
         await self.driver.point_out(target, "Waiting for your approval in the panel", stay=310)
         approved = await self.confirmer.ask(
             run_id=self.run_id, step_id=sid, action_hash=decision.action_hash,
-            action_description=decision.description, warnings=decision.warnings,
+            action_description=decision.description, warnings=decision.warnings, checks=decision.checks,
         )
         if not approved:
             self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, **base)

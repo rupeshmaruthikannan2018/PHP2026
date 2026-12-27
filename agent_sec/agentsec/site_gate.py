@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote, urlsplit
 
-from . import site
+from . import domain, site
 from .drivers.base import asks_for_more
 from .gate import PolicyGate, _fields, _norm
 from .models import ActionType, Decision, Element, Observation, StepProposal, Table, Task
+from .sanitizer import redact_pii
 from .tasks import ALLOWED, CART, PRONOUN, action_class, everything, facts_given, stem, ticked, tokens, words
 
 _ACTS = {"order", "cart_add", "cart_remove", "delete", "other", "account"}
@@ -213,7 +214,7 @@ class SiteGate(PolicyGate):
                 klass = "create"
             if any(x.role == "checkbox" and x.value == "checked" and x.belongs_with(e) and not _FINE_TICKS.search(x.name) and x.state == "visible" for x in obs.elements):
                 warnings.append("The form also has ticked boxes, such as for a newsletter. They are named above.")
-        asked = klass == "other" and set(words(e.name)) <= set(words(task.text)) and task.kind == "submit"
+        asked = task.kind == "submit" and self._own_verb(task, klass, e.name)
         entry = any(_norm(k) in (_norm(e.scope), _norm(e.item)) for k in self.known)  # a note may be called "Buy milk"
         around = action_class(e.scope) if " | " not in e.scope and len(e.scope.split()) <= 5 and not entry else ""
         if klass not in allowed and not asked:
@@ -226,6 +227,11 @@ class SiteGate(PolicyGate):
             return reasons + self._right_item(task, self.item(e, obs), warnings)
         if klass == "":
             warnings.append("The button does not say what it does.")
+        if task.kind == "submit":
+            about = self.item(e, obs)
+            reasons += self._closest(task, about)
+            if about and not set(words(about)) & set(words(task.text)):
+                warnings.append(f"Your request does not name {about}.")
 
         reasons += self._form(task, klass, e)
 
@@ -273,7 +279,9 @@ class SiteGate(PolicyGate):
                     warnings.append(f"The cart also holds things that this request does not name: {', '.join(wrong)}.")
         if task.kind in ("create", "edit", "submit", "signup") and any(v for _, v in fields if v not in ("checked", "not checked")):
             held = " ".join(_norm(v) for _, v in fields)
-            missing = [f for f in facts_given(task) if not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known)))]
+            there = domain.find_dates(" ; ".join([*(v for _, v in fields), obs.title, *obs.text_blocks]))
+            dated = {n for d in domain.find_dates(task.text) if d in there for n in (d[:4], str(int(d[8:])), d[8:])}  # "5 January 2027" stands there as 2027-01-05
+            missing = [f for f in facts_given(task) if f not in dated and not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known)))]
             if missing and self.fingerprint(e, []) not in self._told:
                 self._told.add(self.fingerprint(e, []))  # said once; a form with several pages cannot hold everything
                 reasons.append(f"the form does not hold {', '.join(missing)} from the request yet")
@@ -337,6 +345,33 @@ class SiteGate(PolicyGate):
                 reasons.append(f'this form is not for "{task.phrase}"')
         return reasons
 
+    @staticmethod
+    def _own_verb(task: Task, klass: str, label: str) -> bool:
+        """Does the button do what the user's own verb says? "Book ticket" does for "book 2 seats on the bus"."""
+        low = re.sub(r"^(?:yes|ok|please|confirm)\b\W*", "", _norm(label))
+        said = {stem(w) for w in tokens(task.text)}
+        if klass == "order":
+            return "pay" in said and bool(re.search(r"\bpay(?:ment)?\b", low))
+        return klass == "other" and bool(low) and stem(tokens(low)[0]) in said
+
+    def _closest(self, task: Task, name: str) -> list[str]:
+        """Of the things seen on this site, the one acted on must fit the request at least as well as any other."""
+        if not name or not self.known:
+            return []
+        inside = [k for k in self.known if (w := set(words(k))) and w <= set(words(name))]
+        name = max(inside, key=len, default=name)  # a page called "Water bill" is about the entry "Water"
+        said = set(words(task.text))
+        fit = lambda k: len(said & set(words(k)))  # noqa: E731
+        best = max(self.known, key=fit)
+        if fit(best) > fit(name):
+            return [f"{name} fits your request less well than {best}"]
+        mine = next((v for k, v in self.known.items() if _norm(k) == _norm(name)), None)
+        if task.pick and mine and mine.price is not None:
+            rivals = [v for v in self.known.values() if v.price is not None and v.stock != 0 and fit(v.name) == fit(name) and (v.price < mine.price if task.pick == "cheapest" else v.price > mine.price)]
+            if rivals:
+                return [f"{rivals[0].name} at {rivals[0].price:g} is {'cheaper' if task.pick == 'cheapest' else 'more expensive'} than {name}"]
+        return []
+
     def _ticked(self, e: Element, label: str) -> bool:
         assert self._obs is not None
         return any(x.role == "checkbox" and x.name == label and x.belongs_with(e) for x in self._obs.elements)
@@ -389,6 +424,33 @@ class SiteGate(PolicyGate):
             warnings.append(f"Your words also match {', '.join(others[:3])}.")
         return reasons
 
+    def checks(self, e: Element, fields: list[tuple[str, str]], tables: list[Table]) -> list[str]:
+        obs, task = self._obs, self.task
+        if obs is None or task is None:
+            return []
+        out = [f'It is for this part of your request: "{redact_pii(task.text)}"']
+        name = self.item(e, obs)
+        entry = next((v for k, v in self.known.items() if name and _norm(k) == _norm(name)), None)
+        fits = bool(name and task.phrase and set(words(task.phrase)) & set(words(name))) and not self._right_item(task, name, [])
+        if fits:
+            out.append(f'{name} is the best match for "{task.phrase}" among the {len(self.known)} entries I read' if len(self.known) > 1 else f'{name} matches "{task.phrase}"')
+        if fits and entry and entry.price is not None and task.kind in ("cart_add", "order"):
+            if task.limit is not None:
+                out.append(f"{entry.price:g} is within your limit of {task.limit:g}")
+            if task.pick:
+                out.append(f"No {'cheaper' if task.pick == 'cheapest' else 'more expensive'} match is in the lists I read")
+        if task.quantity:
+            out.append(f"The number you want: {task.quantity}")
+        given = [(k, v) for k, v in fields if v.strip() and v not in ("checked", "not checked") and not re.search(site.QTY_COL, k.lower())]
+        if given and task.kind in ("create", "edit", "submit", "signup", "order"):
+            own = [k for k, v in given if v in self.mine.values() or super(SiteGate, self)._in_request(v)]
+            rest = [k for k, _ in given if k not in own]
+            if own:
+                out.append(f"From your own words or saved details: {', '.join(own)}")
+            if rest:
+                out.append(f"Filled in by the website or chosen on it, so look at it: {', '.join(rest)}")
+        return out
+
     secret = ""  # where the password of a new account comes from, for the approval card
 
     def describe(self, step: StepProposal, e: Element | None, fields: list[tuple[str, str]], tables: list[Table]) -> str:  # type: ignore[override]
@@ -397,6 +459,8 @@ class SiteGate(PolicyGate):
             return text
         if self._marks(e):
             text = re.sub(r"^Press ", "Untick " if e.value == "checked" else "Tick ", text)
+        if self.task and self.task.kind == "submit" and not e.scope and self._obs.title:  # "Pay" alone does not say which bill
+            text += f' on the page "{self._obs.title}"'
         if self.task and self.task.kind == "signup" and self.secret and any(x.input_type == "password" and x.state == "visible" for x in self._obs.elements):
             text += f". The password is filled in as well: {self.secret}"
         if self._obs.untranslated:
