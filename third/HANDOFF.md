@@ -11,7 +11,7 @@ State on 28 December 2026. Everything for this project is in `third/`; nothing e
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # COUNT tests, about two minutes, no model needed (one needs langgraph; those in test_libraries.py need openai, anthropic and openai-agents)
+pytest                 # 186 tests, about two minutes, no model needed (one needs langgraph; those in test_libraries.py need openai, anthropic and openai-agents)
 faultline demo         # everything at once, no model needed; README.md has the rest
 ```
 

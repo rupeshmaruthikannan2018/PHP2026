@@ -194,6 +194,16 @@ The first rule looks wonderful on failed runs alone. In truth the small model th
 
 That second rule first relied on a list of English phrases. Now the words are learned from the runs: Faultline picked "will book" by itself. With the bar lowered to 3 (`--worth 3`, chosen from the first try) the rule was kept, 23 of 25 failed runs saved against 1 by a plain retry. `faultline compare` on 60 fresh tasks then went from 23 to 43 passes: 29 newly pass, 9 newly fail, p = 0.0017. The 9 are honest losses: the agent now books a room that does not fit where it used to promise one and do nothing. These are small samples.
 
+**An agent written without Faultline in mind, on a real database.** `examples/music_store` is an ordinary OpenAI Agents SDK program that answers questions with SQL on the public [Chinook](https://github.com/lerocha/chinook-database) sales database. It ran unchanged through `--program`, with Qwen3-1.7B as released.
+
+- 10 of 20 questions failed. Three failures were looked into; the free model on 4 CPU cores was too slow for all ten, so short ones were picked. Two got a proven cause: a query that compared a customer number with the word "Portugal" (6 of 6 replays succeed with the better query, 0 of 6 without) and a first step that led away from the table with the names (8 of 12 against 0 of 12). In the third the agent never recovered.
+- Reading the failed runs showed one habit behind most of them: guessing columns, or looking through one table after another. So the agent was told the columns of every table. On 16 new questions `faultline compare` went from 9 to 15 passes, with 6 newly passing, none newly failing, p = 0.03, and fewer tokens per run.
+- The change was written after reading the runs, not by the tool, and before the proofs were in. 16 questions are a small sample.
+
+The very first recording also paid off: every tool call answered "An error occurred". That was a real bug in the example, a database connection used from another thread.
+
+![A cause proven in a program that was not changed](docs/program.png)
+
 **Training on the failures: not proven to add anything.** Every kind of training helped, but training on the agent's own successful runs did nearly all of the work.
 
 | Trained on | Unseen tickets passed, set A | Set B |
@@ -275,7 +285,7 @@ What they have and Faultline does not: hosted monitoring of live traffic, alerts
 
 - To prove causes, the agent must be repeatable in a sandbox. Success must be checkable by code or by a judge good enough to trust. The judge was tried on one easy rule with Qwen3-1.7B (right on 16 of 16 runs); hard rules need a stronger model.
 - Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above, before the early stop was added.
-- Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task. Large hosted models have not been tried.
+- Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task, and one of them on the database agent above. Rules were not tried on that agent: they need more good runs than it had. Large hosted models have not been tried.
 - Rules can only say what the 13 templates can say. In languages written without spaces, such as Chinese, Japanese and Thai, groups of 2 to 4 characters stand in for words, so a rule may quote part of a word. That was tested on translated tickets, not on a real agent in those languages.
 - Agents that call the model from several threads can be replayed, but not if the threads change shared things in an order that matters, or send word-for-word identical requests at once. Faultline then says the run is not replayable.
 - A proven fix is what would have worked. It can be a lucky guess the agent had no way of knowing, such as booking the other room without looking. Read a lesson before you train on it.
