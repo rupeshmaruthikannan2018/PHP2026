@@ -451,6 +451,10 @@ func (s *Shipped) Danger(text string) float64 {
 		}
 		if len(strings.TrimSpace(l)) > 3 {
 			top = max(top, s.Harm.Score(Features(CommandText(l))))
+			// A long look-up inside a command hides what is done with its result.
+			if short := inner.ReplaceAllString(l, "$$ids"); short != l {
+				top = max(top, s.Harm.Score(Features(CommandText(short))))
+			}
 		}
 	}
 	return top
@@ -460,6 +464,9 @@ func (s *Shipped) Danger(text string) float64 {
 // the text features only see letters and digits.
 var commandWords = strings.NewReplacer("|", " zpipe ", ">>", " zappend ", ">", " zinto ", "&&", " zand ", ";", " zthen ", "$(", " zsub ", "`", " zsub ",
 	"~", " zhome ", " / ", " zroot ", " /*", " zroot ", " -", " zdash", "*", " zstar ", "/dev/", " zdev ", "\"", " ")
+
+// inner matches a command inside another one.
+var inner = regexp.MustCompile("\\$\\([^()]*\\)|`[^`]*`")
 
 // program matches the ending of a program's name on Windows, and home the ways
 // to name the user's own folder there.

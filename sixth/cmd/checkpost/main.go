@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -40,7 +41,7 @@ const usage = `Checkpost watches what AI apps do through MCP servers and asks yo
   checkpost block ID    refuse a waiting call from the terminal
   checkpost add NAME URL   guard a remote MCP server
   checkpost practice    try attacks on made-up files, apart from your real settings
-  checkpost check       look for weak spots in how your servers are set up
+  checkpost check       look for weak spots in your servers, skills and rules; with a folder, in that project
   checkpost report      save a page about the last days (--days 7, --out FILE)
   checkpost verify      check that the log was not changed; with a file, check a saved report
   checkpost serve       run the background process in this window
@@ -274,7 +275,15 @@ func main() {
 			die(err)
 		}
 		var fs []install.Finding
-		if err := server.Call(in, "GET", "/api/check", nil, &fs); err != nil {
+		at := "/api/check"
+		if len(os.Args) > 2 {
+			dir, err := filepath.Abs(os.Args[2])
+			if err != nil {
+				die(err)
+			}
+			at += "?folder=" + url.QueryEscape(dir)
+		}
+		if err := server.Call(in, "GET", at, nil, &fs); err != nil {
 			die(err)
 		}
 		for _, f := range fs {

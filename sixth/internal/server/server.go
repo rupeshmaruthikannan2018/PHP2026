@@ -31,6 +31,7 @@ import (
 	"checkpost/internal/install"
 	"checkpost/internal/judge"
 	"checkpost/internal/notify"
+	"checkpost/internal/supply"
 )
 
 //go:embed ui
@@ -59,6 +60,8 @@ type Server struct {
 	looked   time.Time
 	looking  sync.Mutex // held while the folders are searched
 	stopping sync.Once
+	seen     map[string]looked       // what the registries said about a package
+	folders  map[string]checked      // project folders that were looked through
 	conns    map[string]*engine.Conn // stdio connections
 	remote   map[string]*remoteConn  // HTTP sessions
 	own      map[string]*ownConn     // built-in tools of apps
@@ -424,7 +427,18 @@ func (s *Server) routes() http.Handler {
 		}
 		reply(w, map[string]string{"text": t})
 	})
-	a("GET /api/check", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.checkup()) })
+	a("GET /api/check", func(w http.ResponseWriter, r *http.Request) {
+		if d := r.URL.Query().Get("folder"); d != "" {
+			fs, err := s.folder(filepath.Clean(d))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			reply(w, fs)
+			return
+		}
+		reply(w, s.checkup())
+	})
 	a("GET /api/report", s.report)
 	a("POST /api/report/check", s.reportCheck)
 	a("POST /api/hook", s.hook)
@@ -436,7 +450,18 @@ func (s *Server) routes() http.Handler {
 			s.mu.Lock()
 			s.conns[id] = s.E.Connect(v.Agent, v.Client, v.Server)
 			s.mu.Unlock()
-			reply(w, map[string]any{"conn": id, "fence": s.E.Fenced(v.Server)})
+			cfg := s.E.Config()
+			reply(w, map[string]any{"conn": id, "fence": s.E.Fenced(v.Server), "packages": cfg.CheckPackages, "days": cfg.PackageDays})
+		}
+	})
+	a("POST /shim/start", func(w http.ResponseWriter, r *http.Request) {
+		var v struct {
+			Agent, Client, Server string
+			State                 supply.State
+		}
+		if body(w, r, &v) {
+			ok, why := s.E.Start(r.Context(), v.Agent, v.Client, v.Server, v.State)
+			reply(w, map[string]any{"ok": ok, "why": why})
 		}
 	})
 	a("POST /shim/close", func(w http.ResponseWriter, r *http.Request) {

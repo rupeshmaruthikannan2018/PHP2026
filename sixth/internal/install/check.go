@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"checkpost/internal/secrets"
+	"checkpost/internal/supply"
 )
 
 // Finding is a weak spot in how a server is set up.
@@ -39,17 +40,43 @@ var (
 	flagValue = map[string]bool{"-p": true, "--package": true, "--from": true, "--with": true, "--python": true, "-c": true, "--call": true, "--registry": true, "--index-url": true}
 )
 
-func look(client, name string, e entry, port int) (out []Finding) {
-	add := func(grave bool, text, fix string) { out = append(out, Finding{client, name, grave, text, fix}) }
+// NotGuarded is what the check says about a server without the guard.
+const NotGuarded = "It is not guarded."
+
+// Started is a server that an app starts as a program.
+type Started struct {
+	Client, Server string
+	Command        []string // its own command, without the guard
+	Env            map[string]string
+}
+
+// Commands lists the servers of one app that are started as programs.
+func Commands(t Target) (out []Started) {
+	_, _ = walk(t, true, func(name string, e entry, _ []member) ([]edit, string, error) {
+		if cmd := ownCommand(e); e.Command != "" && len(cmd) > 0 {
+			out = append(out, Started{t.Client, name, cmd, e.Env})
+		}
+		return nil, "", nil
+	})
+	return
+}
+
+func ownCommand(e entry) []string {
 	cmd := append([]string{e.Command}, e.Args...)
-	guarded := wrapped(e)
-	if guarded {
+	if wrapped(e) {
 		i := 0
 		for i < len(cmd) && cmd[i] != "--" {
 			i++
 		}
 		cmd = cmd[min(i+1, len(cmd)):]
 	}
+	return cmd
+}
+
+func look(client, name string, e entry, port int) (out []Finding) {
+	add := func(grave bool, text, fix string) { out = append(out, Finding{client, name, grave, text, fix}) }
+	cmd := ownCommand(e)
+	guarded := wrapped(e)
 	addr := e.URL + e.SURL + e.HURL
 	if u, err := url.Parse(addr); addr != "" && err == nil {
 		ip := net.ParseIP(u.Hostname())
@@ -60,7 +87,7 @@ func look(client, name string, e entry, port int) (out []Finding) {
 		}
 	}
 	if !guarded {
-		add(false, "It is not guarded.", "Choose Guard for "+client+", or add its address under Remote servers.")
+		add(false, NotGuarded, "Choose Guard for "+client+", or add its address under Remote servers.")
 	}
 	var plain []string
 	for k, v := range e.Env {
@@ -112,8 +139,9 @@ func look(client, name string, e entry, port int) (out []Finding) {
 				ok = pinnedPy.MatchString(p) || pinnedGit.MatchString(p)
 				example = name + "==1.2.3"
 			}
-			if !ok && !strings.HasPrefix(p, ".") && !strings.HasPrefix(p, "/") {
-				add(false, "It can load a new version from the internet at a start, and nobody has read that version.", "Name the version you use, for example "+example+".")
+			q, known := supply.Find(cmd)
+			if waits := guarded && known && q.Waits(); !ok && !waits && !strings.HasPrefix(p, ".") && !strings.HasPrefix(p, "/") {
+				add(false, "It can load a new version from the internet at a start, and nobody has read that version.", "Guard it: then a new version waits some days. Or name the version you use, for example "+example+".")
 			}
 		}
 	case "docker", "podman":

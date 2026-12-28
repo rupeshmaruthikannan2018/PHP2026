@@ -67,6 +67,10 @@ const args = l => l && l.length ? h('dl', { tabIndex: 0 }, [...l].sort((a, b) =>
 
 /* What is happening now */
 const ASK = [
+  ['taken_down', c => `${c.server} comes from a package that is not in the registry`],
+  ['hole', c => `${c.server} has a known security hole`],
+  ['young', c => `${c.server} would run something brand-new`],
+  ['lasting_notes', c => `${app(c)} wants to change what it is told in every session`],
   ['circles', c => `${app(c)} may be running in circles`],
   ['held', c => `${app(c)} wants to use a tool that is on hold`],
   ['private_path', c => `${app(c)} wants to open a private file`],
@@ -86,6 +90,7 @@ function headline(c) {
 }
 const left = c => {
   const n = Math.max(0, Math.round((new Date(c.expires) - Date.now()) / 1000));
+  if (c.kind === 'start') return c.late ? `${app(c)} stopped waiting. If you allow it now, it works when ${app(c)} starts this server again.` : `The server has not started yet. Without an answer it stays off.`;
   return c.late ? `The assistant stopped waiting. If you allow it now, the same call works once when it tries again. Open for ${some(Math.ceil(n / 60), 'more minute')}.`
     : `Nothing has happened yet. Without an answer it is stopped in ${n > 90 ? some(Math.ceil(n / 60), 'minute') : some(n, 'second')}.`;
 };
@@ -114,7 +119,7 @@ function question(c, n) {
     main ? h('p', { class: 'why' }, main.text) : null,
     coded ? h('p', { class: 'why' }, coded.text) : null,
     h('div', { class: 'paper' },
-      h('p', { class: 'soft' }, h('b', null, form ? 'Its question' : c.tool || c.method), form ? '' : ' on ' + c.server), args(form ? c.args.filter(a => !/^requestedSchema\b.*\btype$/.test(a.name)) : c.args),
+      h('p', { class: 'soft' }, h('b', null, form ? 'Its question' : c.kind === 'start' ? 'Start' : c.tool || c.method), form ? '' : ` ${c.kind === 'start' ? 'of' : 'on'} ${c.server}`, c.kind === 'start' ? ` for ${app(c)}` : ''), args(form ? c.args.filter(a => !/^requestedSchema\b.*\btype$/.test(a.name)) : c.args),
       rest.length || c.judge ? h('details', null, h('summary', null, rest.length ? some(rest.length, 'more reason') : 'Second opinion'), reasons(rest), c.judge ? h('p', { class: 'soft' }, 'The language model says: ' + c.judge) : null) : null),
     keep ? h('div', { class: 'keep' }, h('label', { class: 'f' }, 'If I allow it', keep), h('p', { class: 'foot' }, one ? ['Covers ', h('b', null, c.tool), ' when it only touches ', h('code', null, one)] : ['Covers ', h('b', null, c.tool), ' as long as it names no address or file'], '. You are still asked if something looks worse than now.')) : null,
     slow ? h('p', { class: 'foot slow' }, 'You allowed the last questions in under two seconds each. Please read this one: Allow works in a moment.') : null,
@@ -271,7 +276,7 @@ function server(v) {
   const tools = Object.values(v.tools || {}).sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name));
   const d = h('details', { open: opened.has(v.name) }, h('summary', null, some(tools.length, 'tool')), tools.map(t => h('div', { class: 'tool' }, h('b', null, t.name), h('span', { class: 'soft' }, effect(t)))));
   d.addEventListener('toggle', () => { if (d.open) opened.add(v.name); else opened.delete(v.name); });
-  return h('div', { class: 'item' }, h('div', { class: 'top' }, h('div', null, h('h3', null, v.name), h('small', null, `${some(v.calls, 'call')}, ${v.stopped} stopped${v.version ? `. Version ${v.version}` : ''}${v.paused ? '. Paused' : ''}`)),
+  return h('div', { class: 'item' }, h('div', { class: 'top' }, h('div', null, h('h3', null, v.name), h('small', null, `${some(v.calls, 'call')}, ${v.stopped} stopped${v.package ? `. ${v.package}` : v.version ? `. Version ${v.version}` : ''}${v.paused ? '. Paused' : ''}`)),
     h('button', { class: v.paused ? 'main' : '', onclick: act(() => api('POST', '/api/pause', { server: v.name, on: !v.paused })) }, v.paused ? 'Resume' : 'Pause')), tools.length ? d : null, fenceOf(v));
 }
 function fenceOf(v) { // the operating system can keep a local server's program away from things
@@ -328,8 +333,16 @@ function drawRemote() {
 const drawCheck = act(async () => {
   const l = await api('GET', '/api/check'), e = $('#s-check');
   if (!e) return;
-  e.replaceChildren(h('h2', null, 'Check-up'), h('p', { class: 'soft' }, l.length ? 'Weak spots in how your servers are set up. Checkpost only read the settings and changed nothing.' : 'No weak spots in how your servers are set up.'),
-    ...l.map(f => h('div', { class: 'item' + (f.grave ? ' grave' : '') }, h('h3', null, f.server || f.client), f.server ? h('small', null, f.client) : null, h('p', null, f.text), h('p', { class: 'soft' }, f.fix))));
+  const item = f => h('div', { class: 'item' + (f.grave ? ' grave' : '') }, h('h3', null, f.server || f.client), f.server ? h('small', null, f.client) : null, h('p', null, f.text), h('p', { class: 'soft' }, f.fix));
+  e.replaceChildren(h('h2', null, 'Check-up'), h('p', { class: 'soft' }, l.length ? 'Weak spots in your servers, skills and rules. Checkpost only read them and changed nothing.' : 'No weak spots in your servers, skills and rules.'),
+    ...l.map(item),
+    h('h3', { class: 'apart' }, 'A project from someone else?'), h('p', { class: 'soft' }, 'Have it looked through before you open it with an AI app.'),
+    h('form', { class: 'line one', onsubmit: act(async x => {
+      x.preventDefault();
+      const l = await api('GET', '/api/check?folder=' + encodeURIComponent($('#c-folder').value.trim()));
+      $('#c-found').replaceChildren(...(l.length ? l.map(item) : [h('p', null, 'Nothing suspicious found in this project.')]));
+    }) }, h('label', { class: 'f' }, 'Full path of its folder', h('input', { id: 'c-folder', required: true })), h('button', { class: 'main' }, 'Check')),
+    h('div', { id: 'c-found', role: 'status' }));
 });
 function drawServers() {
   $('#servers').replaceChildren(box('s-list'), ...(far || practice ? [] : [box('s-apps'), box('s-check'), box('s-remote')]));
@@ -402,6 +415,9 @@ function drawSettings() {
       sw('hide_personal', 'Hide personal numbers too', 'Payment cards, bank accounts, Aadhaar, PAN and US social security numbers. Leave it off if the assistant pays or fills in forms for you: it still asks before such a number goes from one place to another.'),
       sw('cut_orders', 'Take out hidden orders', 'Text from a server that gives the assistant orders is removed before it reads it. You see what was removed, and can let it through.'),
       sw('warn_assistant', 'Warn the assistant about suspicious text', 'Adds a short note when such text had to stay in.')),
+    practice ? null : h('div', { class: 'group' }, h('h2', null, 'Programs of servers'),
+      sw('check_packages', 'Look at a server’s package before it starts', 'Harmful packages stay off. You are asked about packages that were taken down, or have a critical hole. For this, the package’s name is sent to npm or PyPI, where it is loaded from anyway.'),
+      h('div', { class: 'stack' }, field('wait_days', 'Days that new versions wait', c.package_days, 'Harmful versions are mostly found within days. A version that closes a known hole does not wait. 0 means no waiting.', v => ({ package_days: +v }), 'number'))),
     practice ? null : h('div', { class: 'group' }, h('h2', null, 'Trap key'), h('p', { class: 'soft' }, 'A made-up key that opens nothing. Put it in a file of its own, for example passwords-old.txt in your documents. If anything ever tries to send it out, it is stopped and you see an alarm.'),
       h('div', { id: 'trap', class: 'stack' }, c.traps && c.traps.length ? h('p', null, `${some(c.traps.length / 2, 'trap')} set.`) : null),
       h('div', { class: 'acts item' }, h('button', { id: 'trap-new', onclick: act(async () => {

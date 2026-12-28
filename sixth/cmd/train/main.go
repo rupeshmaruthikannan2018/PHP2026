@@ -52,7 +52,7 @@ func main() {
 		case "effects":
 			effects()
 		case "danger":
-			text("commands.jsonl commands_windows.jsonl", "danger.bin", "danger", 8, model.CommandText)
+			text("commands.jsonl commands_windows.jsonl commands_cloud.jsonl", "danger.bin", "danger", 8, model.CommandText)
 		case "inject":
 			text("texts.jsonl", "inject.bin", "inject", 5, func(s string) string { return s })
 		case "risk":

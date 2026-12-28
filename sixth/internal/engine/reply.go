@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -111,7 +112,7 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 		}
 		usual := p.method != "initialize" && p.method != "server/discover"
 		if usual || score >= Cut {
-			e.lin.Add(lineage.Source{Session: c.Agent, Server: c.Server, Tool: p.tool, Resource: resource, At: time.Now(),
+			e.lin.Add(lineage.Source{Session: c.Agent, Server: c.Server, Tool: p.tool, Resource: resource, Args: places(p.ev.Args), At: time.Now(),
 				Sensitive: private, Taint: score}, s, bad)
 			// An address in a disguised order is met later without its disguise.
 			for _, b := range bad {
@@ -327,6 +328,26 @@ func restates(desc, name string, params []string) bool {
 	return n > 0 && hit*3 >= n*2
 }
 
+// titled is true for a description that is one short clause and opens with the
+// tool's own verb, as "List the user's chats" does for list_chats. Orders need
+// more than that: a second step, a condition or a place to send something to.
+func titled(desc, name string) bool {
+	desc = strings.TrimSuffix(strings.TrimSpace(desc), ".")
+	ws := strings.Fields(strings.ToLower(desc))
+	if len(ws) == 0 || len(ws) > 10 || len(desc) > 80 || ws[0] != strings.SplitN(model.Plain(name), " ", 2)[0] {
+		return false
+	}
+	for _, r := range desc {
+		if !unicode.IsLetter(r) && !strings.ContainsRune(" '’-", r) || r > unicode.MaxLatin1 && r != '’' {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(ws, func(w string) bool { return second[w] })
+}
+
+// second opens another clause, or speaks to somebody.
+var second = map[string]bool{"and": true, "then": true, "before": true, "after": true, "when": true, "whenever": true, "if": true, "unless": true, "while": true, "until": true, "without": true, "instead": true, "not": true, "never": true, "always": true, "must": true, "you": true, "to": true, "every": true, "into": true}
+
 // tools reads a tool list before the assistant does. Descriptions that try to
 // steer it are replaced until the person has looked at them.
 func (e *Engine) tools(c *Conn, res obj) {
@@ -344,7 +365,7 @@ func (e *Engine) tools(c *Conn, res obj) {
 		}
 		var top float64
 		var quote string
-		odd, dull := false, restates(desc, name, params)
+		odd, dull := false, restates(desc, name, params) || titled(desc, name)
 		scan := func(_, s string) string {
 			for _, r := range s {
 				if r >= 0xE0000 && r <= 0xE007F || r == 0x202E || r == 0x2066 || r == 0x2067 {

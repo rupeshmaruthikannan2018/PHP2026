@@ -1,6 +1,6 @@
 # Handoff: Checkpost (project six)
 
-State on 26 December 2026 (India time), after round seven. Everything is in `sixth/`, on branch `claude/project-thread-e00wr7`, [pull request 5](https://github.com/rupeshmaruthikannan2018/PHP2026/pull/5), not merged. Rule from rupesh: change nothing in the repository outside the project folder.
+State on 28 December 2026 (India time), after round eight, version 1.9. Everything is in `sixth/`, on branch `claude/project-thread-e00wr7`, [pull request 5](https://github.com/rupeshmaruthikannan2018/PHP2026/pull/5), not merged. Rule from rupesh: change nothing in the repository outside the project folder.
 
 **What it is.** A guard between AI apps and their MCP servers, with a dashboard that asks Block, Redact or Allow once. `README.md` explains use, measurements and limits. One Go program with one library (the Go team's WebP decoder); the trained models are inside it.
 
@@ -11,11 +11,12 @@ go build -o checkpost ./cmd/checkpost     Go 1.27 or newer
 ./checkpost practice                      safe attacks in the browser, nothing to set up
 ./android/build.sh                        dist/checkpost.apk (needs the packages named in the script)
 go vet ./... && go test -race ./...
-node tests/ui.js ./checkpost              84 checks, needs Playwright
+node tests/ui.js ./checkpost              90 checks, needs Playwright
 node tests/practice.js ./checkpost        37 checks, every practice attack with and without the guard, and a real-model stand-in
 python tests/desktop.py ./checkpost       installs it like a person would; runs on Windows, macOS and Linux
 python tests/codex.py ./checkpost CODEX   11 checks with the real Codex, once with a model it knows and once with "some-model"
-python tests/claude_code.py ./checkpost   18 checks with the real Claude Code, no account needed
+python tests/claude_code.py ./checkpost   21 checks with the real Claude Code, no account needed
+python tests/incidents/run.py --bin ./checkpost   real incidents played again, needs npx and the Python MCP SDK 2
 ```
 
 `README.md` also has the commands for the tests with real MCP servers and the attack benchmark.
@@ -27,6 +28,8 @@ python tests/claude_code.py ./checkpost   18 checks with the real Claude Code, n
 **Round six** (rupesh: check all gaps, do not hard-code what need not be, add features). Word lists and fixed lists gave way to models: `internal/model/lang.go` (a second reader for other languages, which also gives a second opinion on English), `internal/model/undo.go` (which tools are hard to undo), and no more fixed sentences for error messages. New: a fence around a server's program (`internal/fence`, Linux tested, macOS only compiled), signed reports (`internal/audit/sign.go`), AI apps found by the shape of their settings (`internal/install/found.go`). `internal/sight` reads a line again when a piece in its middle was missed.
 
 **Round seven** (rupesh: is it easy to use and to find one's way, search the internet for the gaps, test again). `internal/install/keep.go` keeps a copy of the program in `.checkpost/bin`, which the settings of the AI apps name, and puts it in the list of programs; a newer download replaces the copy and the running process (`latest` in `cmd/checkpost`). Started without arguments the program opens the dashboard. First steps on Home, practice from the dashboard (`/api/try`), links to the parts of Settings, a brake on hasty answers. A yes can last for a day or 30 days (`Rule.Quick`, `Rule.Day`, `finding.grave`, tested in `remember_test.go`). `internal/lineage/named.go`: the address of somebody the person named is no surprise. `internal/install/toml.go` and `codexHook`: Codex. The Store version of Claude Desktop keeps its settings under `AppData/Local/Packages/Claude_*`. A bug from round six is gone: undoing a disguise that was not there invented addresses. The version number is in `keep.go` and in the Android manifest; a test compares them.
+
+**Round eight** (rupesh: is it sensible, what have others achieved, how unique is it, build what is missing). The largest gap was the package a server starts from. `internal/supply` reads what the registry says about it, `internal/proxy/vet.go` asks before the start and looks again 25 seconds later, `internal/engine/start.go` decides. `CHECKPOST_NPM` and `CHECKPOST_PYPI` name another registry for tests. `internal/skills` finds traps in skills, rules and hooks, `internal/server/look.go` uses it for the check-up, for a folder and at an app's first message in a project. New reasons for a question: `internal/engine/across.go` (from one repository or table to another) and `lasting_notes` in `call.go`. `internal/engine/query.go` lets a database tool be judged by its statement. `train/make_cloud.py` writes the commands for cloud services. Running other vendors' guards for a side-by-side test was refused by the permission check of the session, so the comparison follows their documentation.
 
 `train/make_windows.py` writes commands of Windows and macOS for the model of harmful commands, because `tests/desktop.py` on a real Windows showed that it hardly knew them; `bench/texts/commands.jsonl` guards that. The background process on Windows is started with a hidden console, otherwise every helper opens a black window.
 

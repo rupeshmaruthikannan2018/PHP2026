@@ -26,10 +26,12 @@ type HookIn struct {
 	Input   json.RawMessage `json:"tool_input,omitempty"`
 	Output  json.RawMessage `json:"tool_response,omitempty"`
 	Error   string          `json:"error"`
+	Dir     string          `json:"cwd"`
 
-	Cursor string `json:"cursor_version,omitempty"`
-	Chat   string `json:"conversation_id,omitempty"` // Cursor's session
-	Text   string `json:"tool_output,omitempty"`     // Cursor's output, JSON in a string
+	Cursor string   `json:"cursor_version,omitempty"`
+	Roots  []string `json:"workspace_roots,omitempty"`
+	Chat   string   `json:"conversation_id,omitempty"` // Cursor's session
+	Text   string   `json:"tool_output,omitempty"`     // Cursor's output, JSON in a string
 }
 
 // HookOut is what goes back.
@@ -79,9 +81,11 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Fixed = cursor || v.Event == "PostToolUseFailure" // here the assistant gets the text as it is
+	warn := s.enter(c, v)
 	switch v.Event {
 	case "UserPromptSubmit":
 		s.E.GoalOf(c, v.Prompt)
+		out.Context = warn
 	case "PreToolUse":
 		no, input, asked := s.E.Before(r.Context(), c, v.ID, tool, v.Input)
 		out.Input = input

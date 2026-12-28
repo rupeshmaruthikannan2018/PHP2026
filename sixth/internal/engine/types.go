@@ -72,6 +72,10 @@ type Config struct {
 	// the person is asked. Zero means never.
 	RepeatLimit int `json:"repeat_limit"`
 	CallLimit   int `json:"call_limit"`
+	// CheckPackages looks at a server's package before it starts, and new
+	// versions wait for so many days.
+	CheckPackages bool `json:"check_packages"`
+	PackageDays   int  `json:"package_days"`
 	// Traps are made-up keys. One that is on its way out sets off an alarm.
 	Traps []string `json:"traps,omitempty"`
 	// Known holds fingerprints of passages a person has let through.
@@ -88,7 +92,7 @@ func DefaultConfig() Config {
 			"**/.netrc", "**/.git-credentials", "**/Login Data", "**/Cookies", "**/logins.json", "**/key4.db",
 			"**/wallet.dat", "**/*.kdbx", "/etc/shadow", "**/.bash_history", "**/.zsh_history",
 		},
-		Judge: JudgeConfig{Seconds: 12}, LogDays: 90, RepeatLimit: 12, CallLimit: 600,
+		Judge: JudgeConfig{Seconds: 12}, LogDays: 90, RepeatLimit: 12, CallLimit: 600, CheckPackages: true, PackageDays: 7,
 	}
 }
 
@@ -131,7 +135,7 @@ type Event struct {
 // Card is a question for the person.
 type Card struct {
 	Event
-	Kind    string    `json:"kind"` // call, sampling, elicitation, alarm
+	Kind    string    `json:"kind"` // call, start, sampling, elicitation, alarm
 	Expires time.Time `json:"expires"`
 	Late    bool      `json:"late"` // the agent stopped waiting; a yes covers one retry
 	Redact  string    `json:"redact,omitempty"`
@@ -174,6 +178,8 @@ type Server struct {
 	Local    bool             `json:"local,omitempty"`   // started as a program on this computer
 	Fence    fence.Policy     `json:"fence"`             // what its program is kept away from
 	Fenced   fence.Policy     `json:"fenced"`            // the same, as it was when it last started
+	Package  string           `json:"package,omitempty"` // name and version it last ran
+	Cleared  []string         `json:"cleared,omitempty"` // packages the person said yes to
 	swapped  bool             // the file is another one since the last start
 }
 

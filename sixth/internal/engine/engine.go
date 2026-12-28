@@ -100,6 +100,7 @@ type agent struct {
 	facts  facts
 	pace   pace
 	seenNo seenNumbers
+	notes  map[string]bool // files in the project that hold a trap
 }
 
 type saved struct {

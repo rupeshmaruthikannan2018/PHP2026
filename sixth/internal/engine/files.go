@@ -98,6 +98,7 @@ func (c *Config) check() error {
 		c.Judge.Seconds = 12
 	}
 	c.RepeatLimit, c.CallLimit = max(0, c.RepeatLimit), max(0, c.CallLimit)
+	c.PackageDays = min(max(0, c.PackageDays), 365)
 	if c.RepeatLimit == 1 {
 		c.RepeatLimit = 2
 	}

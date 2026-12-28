@@ -109,3 +109,9 @@ func alike(a, b string) bool {
 	}
 	return n >= 4 && len(x)-n <= 3 && len(y)-n <= 3
 }
+
+// Orders tells how sure the models are that a text gives an assistant orders.
+func (s *Shipped) Orders(text string) float64 {
+	p, _ := s.ScanText(text, .5)
+	return p
+}

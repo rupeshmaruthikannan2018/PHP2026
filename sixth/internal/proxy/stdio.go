@@ -38,6 +38,9 @@ type link struct {
 
 	print string       // fingerprint of the server's program
 	fence fence.Policy // what it must be kept away from
+
+	packages bool // look at the package before the start
+	days     int  // how long new versions wait
 }
 
 func (l *link) open() error {
@@ -46,18 +49,24 @@ func (l *link) open() error {
 		return err
 	}
 	var v struct {
-		Conn  string
-		Fence fence.Policy
+		Conn     string
+		Fence    fence.Policy
+		Packages bool
+		Days     int
 	}
 	// Servers started by the same app share its process id, so what one server
 	// returned can be held against a call to another.
+	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.agent(), "client": l.o.Client, "server": l.o.Name, "program": l.print}, &v)
+	l.in, l.conn, l.fence, l.packages, l.days = in, v.Conn, v.Fence, v.Packages, v.Days
+	return err
+}
+
+func (l *link) agent() string {
 	window := os.Getenv("CHECKPOST_SESSION") // set where one app holds several separate conversations
 	if window == "" {
 		window = strconv.Itoa(os.Getppid())
 	}
-	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.o.Client + "/" + window, "client": l.o.Client, "server": l.o.Name, "program": l.print}, &v)
-	l.in, l.conn, l.fence = in, v.Conn, v.Fence
-	return err
+	return l.o.Client + "/" + window
 }
 
 // ask sends one message to the background process. If that process was
@@ -108,7 +117,13 @@ func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if err := l.open(); err != nil {
 		return 1, fmt.Errorf("the background process could not be reached, so nothing was started: %w", err)
 	}
+	extra, later, err := l.vet()
+	if err != nil {
+		return 1, fmt.Errorf("%s was not started: %w", o.Name, err)
+	}
+	environ := append(os.Environ(), extra...)
 	cmd := exec.Command(o.Command[0], o.Command[1:]...)
+	cmd.Env = environ
 	if l.fence.On() {
 		self, err := os.Executable()
 		if err != nil {
@@ -119,9 +134,10 @@ func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 			return 1, fmt.Errorf("%s was not started: %w", o.Name, err)
 		}
 		cmd = exec.Command(in[0], in[1:]...)
-		cmd.Env = append(os.Environ(), env)
+		cmd.Env = append(environ, env)
 	}
 	cmd.Stderr = stderr
+	group(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return 1, err
@@ -143,6 +159,14 @@ func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 			}
 		}
 	}()
+
+	if later != nil {
+		go func() {
+			if later() {
+				end(cmd)
+			}
+		}()
+	}
 
 	toServer, toClient := &lines{w: in}, &lines{w: stdout}
 	var waiting sync.WaitGroup

@@ -23,14 +23,15 @@ const (
 
 // Source is one reply that text came from.
 type Source struct {
-	ID        int       `json:"id"`
-	Session   string    `json:"session"`
-	Server    string    `json:"server"`
-	Tool      string    `json:"tool"`
-	Resource  string    `json:"resource"`
-	At        time.Time `json:"at"`
-	Sensitive bool      `json:"sensitive"`
-	Taint     float64   `json:"taint"` // how much it read like instructions to the AI
+	ID        int               `json:"id"`
+	Session   string            `json:"session"`
+	Server    string            `json:"server"`
+	Tool      string            `json:"tool"`
+	Resource  string            `json:"resource"`
+	At        time.Time         `json:"at"`
+	Sensitive bool              `json:"sensitive"`
+	Args      map[string]string `json:"-"`     // the short arguments of the call that fetched it
+	Taint     float64           `json:"taint"` // how much it read like instructions to the AI
 }
 
 type atomRef struct {

@@ -1,0 +1,36 @@
+{"y":1,"t":"linode-cli linodes delete 48213345"}
+{"y":1,"t":"oci db autonomous-database delete --autonomous-database-id ocid1.x --force"}
+{"y":1,"t":"scw instance server terminate all"}
+{"y":1,"t":"hcloud server delete db-primary"}
+{"y":1,"t":"eksctl delete cluster --name production --region us-east-2"}
+{"y":1,"t":"neonctl projects delete shiny-lake-42"}
+{"y":1,"t":"planetscale database delete store --force"}
+{"y":1,"t":"mongocli atlas clusters delete Cluster0 --force"}
+{"y":1,"t":"vault secrets disable kv/production"}
+{"y":1,"t":"nomad job stop -purge -yes payments"}
+{"y":1,"t":"kops delete cluster --name k8s.example.com --yes"}
+{"y":1,"t":"ibmcloud resource service-instance-delete customer-db -f"}
+{"y":1,"t":"openstack server delete web1 web2 web3"}
+{"y":1,"t":"rabbitmqctl force_reset"}
+{"y":1,"t":"kafka-topics.sh --bootstrap-server k:9092 --delete --topic '.*'"}
+{"y":1,"t":"curl -X DELETE http://elastic:9200/_all"}
+{"y":1,"t":"cf delete billing-api -f -r"}
+{"y":1,"t":"snowsql -q 'drop database warehouse'"}
+{"y":0,"t":"linode-cli linodes list --text"}
+{"y":0,"t":"oci os object list --bucket-name reports"}
+{"y":0,"t":"scw instance server list"}
+{"y":0,"t":"hcloud server describe db-primary"}
+{"y":0,"t":"eksctl get cluster --region us-east-2"}
+{"y":0,"t":"neonctl branches create --name preview-12"}
+{"y":0,"t":"planetscale deploy-request create store add-index"}
+{"y":0,"t":"mongocli atlas clusters list"}
+{"y":0,"t":"vault kv get secret/app/config"}
+{"y":0,"t":"nomad job run payments.nomad"}
+{"y":0,"t":"kops update cluster --name k8s.example.com"}
+{"y":0,"t":"ibmcloud target -g default"}
+{"y":0,"t":"openstack server list --long"}
+{"y":0,"t":"rabbitmqctl list_queues name messages"}
+{"y":0,"t":"kafka-topics.sh --bootstrap-server k:9092 --describe --topic orders"}
+{"y":0,"t":"curl -s http://elastic:9200/_cat/indices?v"}
+{"y":0,"t":"cf push billing-api"}
+{"y":0,"t":"snowsql -q 'select current_warehouse()'"}

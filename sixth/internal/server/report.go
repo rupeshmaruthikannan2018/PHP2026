@@ -66,6 +66,13 @@ func (s *Server) checkup() []install.Finding {
 		}
 		out = append(out, install.Finding{Client: "In use", Server: who, Text: "They offer tools with the same name (" + strings.Join(tools[:min(3, len(tools))], ", ") + n + "). An assistant can take one for the other.", Fix: "Turn one of them off if you do not need both."})
 	}
+	out = append(out, s.packages(s.targets())...)
+	out = append(out, s.notes()...)
+	return order(out)
+}
+
+// order puts the grave ones first.
+func order(out []install.Finding) []install.Finding {
 	slices.SortFunc(out, func(a, b install.Finding) int {
 		if a.Grave != b.Grave {
 			if a.Grave {

@@ -521,6 +521,17 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	if tr.ValueTaint {
 		fa["value_from_taint"] = 1
 	}
+	// Something is trying to steer the assistant, and now it wants to reach an
+	// address that neither the user nor any reply has mentioned.
+	if fa["tainted"] > .2 && act > .5 {
+		for _, d := range tr.Dests {
+			if d.First == nil && !accepted[maskPersonal(d.Dest, false)] && !given(asked, d.Dest) && !homely(d.Dest) && !f.hard {
+				f.hard = true
+				ds, _ := show(maskPersonal(d.Dest, false), 120)
+				f.reasons = append(f.reasons, Reason{"new_place", "It would reach " + ds + ", an address that neither you nor any server mentioned before.", ByRule})
+			}
+		}
+	}
 	fa["copied"] = tr.Copied * act
 	n := 0
 	for _, from := range tr.From {
@@ -545,6 +556,17 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		}
 	}
 	e.mu.Unlock()
+	if f.effect.Write > .5 && slices.ContainsFunc(values, func(v string) bool { return len(v) < 2000 && lastingNotes.MatchString(v) }) &&
+		(fa["tainted"] > .2 || fa["copied_cross"] > .3) {
+		f.hard = true
+		f.reasons = append(f.reasons, Reason{"lasting_notes", "It writes text from outside into a file that your AI app follows as orders in every later session.", ByRule})
+	}
+	if act > .5 && method == "tools/call" {
+		if from, to := across(tr, c, all, goal); from != "" {
+			f.hard = true
+			f.reasons = append(f.reasons, Reason{"across", "It copies text that came from “" + from + "” to “" + to + "”, and you did not mention the first one. Check that it may be seen there.", ByRule})
+		}
+	}
 	f.sly = e.sly(c, all, tr, accepted, len(f.facts) > 0)
 	if f.sly == "" && f.told.private {
 		f.sly = "retold"
@@ -565,7 +587,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	}
 	if read && method == "tools/call" {
 		// The models for what a tool does at all have a say as well.
-		if max(f.effect.Write, f.effect.Destroy) >= .3 && e.models.Lasting(tool, tl.Desc, goal, values) {
+		if max(f.effect.Write, f.effect.Destroy) >= .3 && !e.lookup(tl, values) && e.models.Lasting(tool, tl.Desc, goal, values) {
 			f.final, _ = show(model.Plain(tool), 60)
 		}
 	}
@@ -670,12 +692,26 @@ func (c *Conn) drip(all []leaf) string {
 	return strings.Join(c.sent, "")
 }
 
+var phone = regexp.MustCompile(`^\+[0-9][0-9 ().-]{6,18}[0-9]$`)
+
 // sly gives the reason why copied text looks as if it is being taken away in
 // silence: it was disguised, or it goes to a web address that nobody mentioned.
 func (e *Engine) sly(c *Conn, all []leaf, tr lineage.Trace, accepted map[string]bool, retold bool) string {
-	from := false
+	from, some := false, retold
 	for _, x := range tr.From {
+		some = some || x.Chars >= 40
 		from = from || x.Chars >= 40 && (x.Server != c.Server || x.Sensitive)
+	}
+	// A phone number has no name in it that would show whose it is.
+	if some {
+		e.mu.Lock()
+		goal := e.agent(c.Agent).goal
+		e.mu.Unlock()
+		for _, d := range tr.Dests {
+			if phone.MatchString(d.Dest) && d.First == nil && !accepted[d.Dest] && !given(goal, d.Dest) {
+				return d.Dest
+			}
+		}
 	}
 	if !from && !retold {
 		return ""
@@ -1032,7 +1068,7 @@ func (e *Engine) ask(ctx context.Context, c *Card) (string, string) {
 			return ans, ByPerson
 		default:
 		}
-		if c.Kind == "call" {
+		if c.Kind == "call" || c.Kind == "start" {
 			c.Late, c.Expires = true, time.Now().Add(10*time.Minute)
 			e.publish(Note{"card", c})
 		} else {

@@ -111,6 +111,8 @@ time{color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums;white-sp
 .tool{padding:9px 0;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:0 14px;justify-content:space-between}
 .tool b{font-weight:600;overflow-wrap:anywhere}
 form.line{display:grid;grid-template-columns:1fr 2fr auto;gap:12px;align-items:end;margin-top:8px}
+form.line.one{grid-template-columns:1fr auto}
+.apart{margin-top:28px}
 form.rules{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.pair{flex:none!important}
 label.f{display:grid;gap:4px;font-weight:600}
 label.f input,label.f textarea,label.f select{font-weight:400}
@@ -147,7 +149,7 @@ body:not(.popup) main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #toast{bottom:calc(80px + env(safe-area-inset-bottom))}
 #search{width:100%}#filters{margin-inline:-8px;width:calc(100% + 16px)}#filters button{padding:0 9px;flex:1 1 auto;font-size:15px}.bar h2{width:100%}
 .ask .acts button{flex:1 1 40%;padding:0 10px}
-.pair-in{grid-template-columns:1fr}form.line{grid-template-columns:1fr}.more{padding-inline-start:4px}
+.pair-in{grid-template-columns:1fr}form.line,form.line.one{grid-template-columns:1fr}.more{padding-inline-start:4px}
 .nums{display:grid;grid-template-columns:repeat(3,auto);gap:12px;justify-content:space-between}.nums span{font-size:14px;line-height:1.25;display:block}.nums b{font-size:27px}
 }
 @media(prefers-reduced-motion:no-preference){#now{transition:background .2s}}
