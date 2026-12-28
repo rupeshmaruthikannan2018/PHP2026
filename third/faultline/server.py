@@ -34,9 +34,11 @@ def run_view(store: Store, run_id: str) -> dict | None:
         steps.append({"added": added, "says": text_of(step.response), "does": describe(step.response),
                       "calls": step.response.get("tool_calls") or [],
                       "results": [{"name": r.name, "result": r.result, "error": r.error} for r in step.results],
-                      "ms": step.ms, "tokens": step.tokens})
+                      "ms": step.ms, "tokens": step.tokens, "tokens_in": step.tokens_in})
+    price = store.prices().get(run.model)
     view = {"id": run.id, "agent": run.agent, "model": run.model, "status": run.status, "reason": run.reason,
-            "created": run.created, "source": run.source, "steps": steps, "diagnosis": None,
+            "created": run.created, "source": run.source, "seconds": run.seconds, "cost": price and run.cost(price), "currency": price and price[2],
+            **store.said(run_id), "steps": steps, "diagnosis": None,
             "saved": store.lesson_steps(run_id),
             "tools": list(dict.fromkeys(t["function"]["name"] for s in run.steps for t in s.tools or [] if "name" in t.get("function", {})))}
     if diagnosis:
@@ -48,7 +50,7 @@ def run_view(store: Store, run_id: str) -> dict | None:
 
 
 def runs_view(store: Store, **query) -> list[dict]:
-    keep = ("id", "status", "reason", "created", "steps", "verdict", "broken_step", "saved", "agent", "model")
+    keep = ("id", "status", "reason", "created", "steps", "verdict", "broken_step", "saved", "agent", "model", "mark", "tags")
     return [{**{k: r[k] for k in keep}, "title": title(r["task"])} for r in store.list(**query)]
 
 
@@ -65,7 +67,7 @@ def static_page(store: Store, count: int = 200) -> str:
     """The same page with its data inside, to open or share without a server."""
     rows = runs_view(store, limit=count)
     data = {"summary": store.summary(), "runs": rows, "lessons": lessons_view(store), "explain": EXPLAIN, "rules": rules_view(store),
-            "details": {r["id"]: run_view(store, r["id"]) for r in rows}, "comparisons": store.comparisons(),
+            "details": {r["id"]: run_view(store, r["id"]) for r in rows}, "comparisons": store.comparisons(), "overview": store.overview(),
             "exports": {f: to_jsonl(training_rows(store.lessons(), f)) for f in FORMATS}}
     text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     return PAGE.read_text(encoding="utf-8").replace("/*DATA*/null", text)
@@ -218,6 +220,8 @@ def make_handler(app: App):
                 return self._send(200, lessons_view(app.store))
             if parts == ["api", "rules"]:
                 return self._send(200, rules_view(app.store))
+            if parts == ["api", "overview"]:
+                return self._send(200, app.store.overview())
             if parts == ["api", "comparisons"]:
                 return self._send(200, app.store.comparisons())
             if parts == ["api", "export"] and query.get("format", "repaired") in FORMATS:
@@ -258,6 +262,9 @@ def make_handler(app: App):
                         return self._replay(lambda job: app.try_fix(run_id, step, fix), "Testing your decision")
                     if action == "save":
                         app.save(run_id, int(body["proof"]))
+                        return self._send(200, {"ok": True})
+                    if action == "mark":
+                        app.store.mark(run_id, body.get("verdict"), str(body.get("note") or ""), [str(t) for t in body.get("tags") or []])
                         return self._send(200, {"ok": True})
                     if action == "forget":
                         app.store.delete_lesson(run_id, int(body["step"]))

@@ -41,7 +41,33 @@ faultline test cases/                         # ... and running them
 
 To see it on a bigger example, use `--harness examples.shop_desk:harness --tasks examples.shop_desk:make_task`.
 
-The page has four parts. **Runs** lists and searches the runs; a run shows where it broke, the proof, and a box at every step to try a decision of your own. **Rules** shows what keeps going wrong and the rules that were kept or rejected. **Tests** holds the saved failures and the training files. **Comparisons** shows whether a change helped. Every run and step has its own address, so the Back button and links work. `faultline report page.html` saves it all as one file that also opens on a phone.
+The page has five parts. **Runs** lists and searches the runs; a run shows where it broke, the proof, its time and cost, a place for your own verdict, note and tags, and a box at every step to try a decision of your own. **Overview** shows pass rates, cost, time, tool errors and how reliably repeated tasks are solved. **Rules** shows what keeps going wrong and the rules that were kept or rejected. **Tests** holds the saved failures and the training files. **Comparisons** shows whether a change helped. Every run and step has its own address, so the Back button and links work. `faultline report page.html` saves it all as one file that also opens on a phone.
+
+## Record an agent you already have
+
+```bash
+faultline listen --url https://your-model-service/v1
+```
+
+It prints an address. Give that to your agent in place of its model's address (for the OpenAI client: `OPENAI_BASE_URL`) and change nothing else. Requests and answers pass through, streamed ones too, and every conversation becomes a run. The key passes through and is never saved. Only chat completions are recorded; other calls, such as the Responses API, pass through with a notice. OpenTelemetry traces sent to the same address as JSON (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`) are recorded too.
+
+Such a run has no check of its own. Say in the page whether it went well, or let a model judge the rest:
+
+```bash
+faultline judge --rubric "The reply answers the question and names a price."
+```
+
+A judge can be wrong, so it is first measured on runs with a known outcome. If it agrees too little beyond luck, nothing is judged. Your own mark always wins. The same judge can be the check of an agent whose tasks no code can check: `Harness(..., check=JudgeCheck(model, "..."))` from `faultline.judge`.
+
+Captured runs can be read, marked, searched and grouped, and `faultline guess` can name a likely step. Proving a cause still needs the agent described as below, because only then can it be run again.
+
+## More to use it with
+
+- **Cost:** put `"price": [0.15, 0.60]` in `faultline.json`: what a million tokens cost to read and to write (or `"₹12,₹50"`). Runs, comparisons and the estimate of `faultline check` then show money.
+- **Reliability:** `faultline record --repeat 5` runs every task five times and says how many are solved always, now and then, or never.
+- **Another prompt:** `faultline compare --to-prompt new.txt` tries a new system prompt without touching the agent.
+- **Pull requests:** `faultline test cases/ --junit out.xml --summary out.md` and `faultline compare ... --need 0.8` fail the build when old mistakes return. `examples/github-workflow.yml` is a ready example for GitHub (not yet run there).
+- **Coding assistants:** `faultline mcp` lets an assistant list runs, prove causes and test decisions. For Claude Code: `claude mcp add faultline -- faultline mcp`, in the folder with `faultline.json`.
 
 For a hosted model, `key_env` (or `--key-env`) is the name of the environment variable that holds the key. The key itself is never stored. Rate limits are waited out. Extra settings go in `--param`, for example `--param reasoning_effort=low`.
 
@@ -188,11 +214,24 @@ The first idea for this project was that nobody finds root causes automatically.
 
 What looks new is the chain, not the links: **proven causes → readable rules → each rule proven again by re-running the agent on failed and passing runs**. We found no tool that describes all of it, but this was a search of public pages, not a proof that none exists. The second proof matters: in this test 2 of 8 sensible-looking rules did not help, and [other work](https://pith.science/paper/2607.13083) shows self-improving agents inventing rules for failures that never happened.
 
-What others have and Faultline does not: hosted monitoring of live traffic, alerts, pull requests against your code, many more framework plugins, team accounts.
+On 28 December 2026 the feature lists of the best-known commercial and open products were read as well ([Arize's comparison of 14](https://arize.com/blog/best-ai-observability-tools-for-autonomous-agents-in-2026/), [Laminar's of 7](https://laminar.sh/article/top-6-agent-observability-platforms), [Braintrust's](https://braintrust.dev/articles/best-ai-agent-debugging-tools-2026), [Langfuse's documentation](https://langfuse.com/docs)). Most are written by one of the competitors. What nearly all of them offer, and Faultline now has:
+
+| Common in the top products | In Faultline |
+|---|---|
+| Recording without changing the agent (Helicone's changed address, OpenTelemetry) | `faultline listen` |
+| Cost, tokens and time | runs, overview, comparisons |
+| A model as judge | `faultline judge`, `JudgeCheck`; measured against known outcomes before it is believed |
+| People's verdicts, notes and tags | in every run |
+| Dashboard | Overview |
+| Data sets and experiments | tasks and `faultline compare`, with a test for luck |
+| Checks on pull requests | `--junit`, `--summary`, `--need` |
+| Access for coding assistants | `faultline mcp` |
+
+What they have and Faultline does not: hosted monitoring of live traffic, alerts, sampling of very large traffic, pull requests against your code, prompt versions with roll-back, simulated users, many more framework plugins, team accounts.
 
 ## Limits
 
-- The agent must be repeatable in a sandbox and success must be checkable by code.
+- To prove causes, the agent must be repeatable in a sandbox. Success must be checkable by code or by a judge good enough to trust. The judge was tried on one easy rule with Qwen3-1.7B (right on 16 of 16 runs); hard rules need a stronger model.
 - Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above, before the early stop was added.
 - Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task. Large hosted models have not been tried.
 - Rules can only say what the 13 templates can say. In languages written without spaces, such as Chinese, Japanese and Thai, groups of 2 to 4 characters stand in for words, so a rule may quote part of a word. That was tested on translated tickets, not on a real agent in those languages.
@@ -202,7 +241,7 @@ What others have and Faultline does not: hosted monitoring of live traffic, aler
 
 ## Folders
 
-- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`, `setup.py` (settings and starter agent), `demo.py`
+- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`, `setup.py` (settings and starter agent), `demo.py`, `listen.py` (recording by address), `assistant.py` (MCP), `reports.py`
 - `examples/` three example agents with checkable tasks: `shop_desk.py`, `expense_desk.py` and `room_desk.py`
 - `bench/` the scripts and raw results behind the numbers above
 - `tests/` run with `pytest`

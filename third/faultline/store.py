@@ -15,7 +15,8 @@ import zlib
 from pathlib import Path
 
 from .diagnose import Diagnosis
-from .trace import Run, Step, ToolResult
+from .stats import wilson
+from .trace import FAILED, PASSED, UNJUDGED, Run, Step, ToolResult
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY, body BLOB) WITHOUT ROWID;
@@ -27,7 +28,7 @@ CREATE INDEX IF NOT EXISTS runs_by_time ON runs(created DESC);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs(status, created DESC);
 CREATE TABLE IF NOT EXISTS steps(
   run_id TEXT, n INTEGER, extends INTEGER, messages TEXT, tools TEXT, response TEXT,
-  results TEXT, ms INTEGER, tokens INTEGER, replayed INTEGER, PRIMARY KEY(run_id, n)) WITHOUT ROWID;
+  results TEXT, ms INTEGER, tokens INTEGER, replayed INTEGER, tokens_in INTEGER DEFAULT 0, PRIMARY KEY(run_id, n)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS diagnoses(
   run_id TEXT PRIMARY KEY, created REAL, verdict TEXT, step INTEGER, body TEXT);
 CREATE INDEX IF NOT EXISTS diagnoses_by_verdict ON diagnoses(verdict);
@@ -35,6 +36,9 @@ CREATE TABLE IF NOT EXISTS lessons(
   run_id TEXT, step INTEGER, created REAL, body TEXT, PRIMARY KEY(run_id, step));
 CREATE TABLE IF NOT EXISTS rules(n INTEGER PRIMARY KEY, body TEXT);
 CREATE TABLE IF NOT EXISTS comparisons(n INTEGER PRIMARY KEY, created REAL, body TEXT);
+CREATE TABLE IF NOT EXISTS marks(run_id TEXT PRIMARY KEY, created REAL, verdict TEXT, note TEXT, tags TEXT);
+CREATE TABLE IF NOT EXISTS judgements(run_id TEXT PRIMARY KEY, created REAL, verdict TEXT, reason TEXT);
+CREATE TABLE IF NOT EXISTS prices(model TEXT PRIMARY KEY, read REAL, write REAL, currency TEXT);
 """
 
 
@@ -56,9 +60,9 @@ def title(task) -> str:
     return str(task)[:160]
 
 
-def _found(task: str, reason: str, run_id: str, search: str) -> bool:
+def _found(task: str, reason: str, run_id: str, note: str | None, tags: str | None, search: str) -> bool:
     """Whether every word of a search is in what the list shows of a run, or it is the run's id."""
-    shown = f"{title(json.loads(task))} {reason}".casefold()
+    shown = f"{title(json.loads(task))} {reason} {note or ''} {' '.join(json.loads(tags or '[]'))}".casefold()
     return search == run_id or all(word in shown for word in search.casefold().split())
 
 
@@ -68,14 +72,14 @@ class Store:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
-        self._db.create_function("found", 4, _found, deterministic=True)
+        self._db.create_function("found", 6, _found, deterministic=True)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
-        present = {c["name"] for c in self._db.execute("PRAGMA table_info(runs)")}
-        for name, kind in (("outside", "TEXT DEFAULT '[]'"), ("parallel", "INTEGER DEFAULT 0")):
-            if name not in present:  # made by an older version
-                self._db.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+        for table, name, kind in (("runs", "outside", "TEXT DEFAULT '[]'"), ("runs", "parallel", "INTEGER DEFAULT 0"),
+                                  ("steps", "tokens_in", "INTEGER DEFAULT 0")):
+            if name not in {c["name"] for c in self._db.execute(f"PRAGMA table_info({table})")}:  # made by an older version
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
     def close(self) -> None:
         self._db.close()
@@ -100,7 +104,7 @@ class Store:
                 steps.append((run.id, n, shared, json.dumps(keys[shared:]), self._put(step.tools, blobs),
                               self._put(step.response, blobs),
                               dump([[r.name, r.args, r.result, r.error] for r in step.results]),
-                              step.ms, step.tokens, int(step.replayed)))
+                              step.ms, step.tokens, int(step.replayed), step.tokens_in))
                 previous = keys
         packed = [(k, zlib.compress(v, 3)) for k, v in blobs.items()]
         with self._lock, self._db:
@@ -108,7 +112,10 @@ class Store:
             for run in runs:
                 self._db.execute("DELETE FROM steps WHERE run_id=?", (run.id,))
             self._db.executemany("INSERT OR REPLACE INTO runs(id,created,agent,model,status,reason,source,steps,task,output,outside,parallel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-            self._db.executemany("INSERT INTO steps VALUES(?,?,?,?,?,?,?,?,?,?)", steps)
+            self._db.executemany("INSERT INTO steps(run_id,n,extends,messages,tools,response,results,ms,tokens,replayed,tokens_in) VALUES(?,?,?,?,?,?,?,?,?,?,?)", steps)
+            for run in runs:
+                if run.source != "recorded" and any((s or {}).get("verdict") for s in self.said(run.id).values()):
+                    self._settle(run.id)  # saved again as it grows: keep what was said about it
 
     def _blob(self, key: str, cache: dict):
         if key not in cache:
@@ -133,7 +140,7 @@ class Store:
                     messages=[self._blob(k, cache) for k in keys], tools=self._blob(s["tools"], cache),
                     response=self._blob(s["response"], cache),
                     results=[ToolResult(*r) for r in json.loads(s["results"])],
-                    ms=s["ms"], tokens=s["tokens"], replayed=bool(s["replayed"])))
+                    ms=s["ms"], tokens=s["tokens"], replayed=bool(s["replayed"]), tokens_in=s["tokens_in"] or 0))
             return run
 
     def list(self, status: str | None = None, verdict: str | None = None,
@@ -148,16 +155,17 @@ class Store:
             where.append("d.verdict=?")
             args.append(verdict)
         if search and search.strip():  # last, so that it only reads what the other conditions leave
-            where.append("found(r.task, r.reason, r.id, ?)")
+            where.append("found(r.task, r.reason, r.id, m.note, m.tags, ?)")
             args.append(search.strip())
         clause = "WHERE " + " AND ".join(where) if where else ""
         with self._lock:
             rows = self._db.execute(
-                f"""SELECT r.*, d.verdict, d.step AS broken_step,
+                f"""SELECT r.*, d.verdict, d.step AS broken_step, m.verdict AS mark, m.tags,
                            EXISTS(SELECT 1 FROM lessons l WHERE l.run_id=r.id) AS saved
-                    FROM runs r LEFT JOIN diagnoses d ON d.run_id=r.id {clause}
+                    FROM runs r LEFT JOIN diagnoses d ON d.run_id=r.id
+                    LEFT JOIN marks m ON m.run_id=r.id {clause}
                     ORDER BY r.created DESC LIMIT ? OFFSET ?""", (*args, limit, offset)).fetchall()
-        return [{**dict(r), "task": json.loads(r["task"]), "output": json.loads(r["output"])} for r in rows]
+        return [{**dict(r), "task": json.loads(r["task"]), "output": json.loads(r["output"]), "tags": json.loads(r["tags"] or "[]")} for r in rows]
 
     def summary(self) -> dict:
         with self._lock:
@@ -210,6 +218,120 @@ class Store:
         with self._lock:
             rows = self._db.execute("SELECT body FROM rules ORDER BY n").fetchall()
         return [json.loads(r["body"]) for r in rows]
+
+    # --- what people and the judge say about runs
+
+    def mark(self, run_id: str, verdict: str | None = None, note: str = "", tags: list[str] = ()) -> None:
+        """A person's word on a run: right, wrong or nothing yet, with a note and tags."""
+        if verdict not in (None, PASSED, FAILED):
+            raise ValueError("mark a run as passed or failed")
+        tags = list(dict.fromkeys(t.strip() for t in tags if t.strip()))
+        with self._lock, self._db:
+            if verdict is None and not note.strip() and not tags:
+                self._db.execute("DELETE FROM marks WHERE run_id=?", (run_id,))
+            else:
+                self._db.execute("INSERT OR REPLACE INTO marks VALUES(?,?,?,?,?)", (run_id, time.time(), verdict, note.strip(), dump(tags)))
+            self._settle(run_id)
+
+    def judgement(self, run_id: str, verdict: str, reason: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO judgements VALUES(?,?,?,?)", (run_id, time.time(), verdict, reason))
+            self._settle(run_id)
+
+    def _settle(self, run_id: str) -> None:
+        """A run captured from outside has no check of its own. A person decides, otherwise the judge."""
+        said = self.said(run_id)
+        if (self._db.execute("SELECT source FROM runs WHERE id=?", (run_id,)).fetchone() or {"source": "recorded"})["source"] == "recorded":
+            return
+        person, judge = said["mark"], said["judge"]
+        verdict = (person or {}).get("verdict") or (judge or {}).get("verdict") or UNJUDGED
+        reason = person["note"] or "marked by a person" if person and person["verdict"] else judge["reason"] if judge else ""
+        self._db.execute("UPDATE runs SET status=?, reason=? WHERE id=?", (verdict, reason, run_id))
+
+    def said(self, run_id: str) -> dict:
+        with self._lock:
+            mark = self._db.execute("SELECT * FROM marks WHERE run_id=?", (run_id,)).fetchone()
+            judge = self._db.execute("SELECT * FROM judgements WHERE run_id=?", (run_id,)).fetchone()
+        return {"mark": mark and {"verdict": mark["verdict"], "note": mark["note"], "tags": json.loads(mark["tags"])},
+                "judge": judge and {"verdict": judge["verdict"], "reason": judge["reason"]}}
+
+    def known(self, limit: int = 50) -> list[tuple[str, bool]]:
+        """Runs whose outcome is certain, the newest first: marked by a person, or decided by the agent's own check."""
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT r.id, COALESCE(m.verdict, r.status) AS verdict FROM runs r LEFT JOIN marks m ON m.run_id=r.id
+                   WHERE m.verdict IS NOT NULL OR (r.source='recorded' AND r.status IN ('passed','failed'))
+                   ORDER BY m.verdict IS NULL, r.created DESC LIMIT ?""", (limit,)).fetchall()
+        return [(r["id"], r["verdict"] == PASSED) for r in rows]
+
+    # --- cost, time and reliability
+
+    def set_price(self, model: str, price: tuple[float, float, str]) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO prices VALUES(?,?,?,?)", (model, *price))
+
+    def prices(self) -> dict[str, tuple[float, float, str]]:
+        with self._lock:
+            return {r["model"]: (r["read"], r["write"], r["currency"]) for r in self._db.execute("SELECT * FROM prices")}
+
+    def overview(self, limit: int = 2000) -> dict:
+        """How each agent does, what it costs, which tools fail, and how reliably repeated tasks are solved."""
+        prices = self.prices()
+        with self._lock:
+            runs = self._db.execute(
+                "SELECT id, created, agent, model, status, source, steps, task FROM runs ORDER BY created DESC LIMIT ?", (limit,)).fetchall()
+            total = self._db.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+            steps: dict[str, list] = {r["id"]: [] for r in runs}
+            for run_id in steps:
+                steps[run_id] = self._db.execute("SELECT ms, tokens, tokens_in, results FROM steps WHERE run_id=?", (run_id,)).fetchall()
+            wrong = {r["run_id"]: r["step"] for r in self._db.execute("SELECT run_id, step FROM diagnoses WHERE verdict='confirmed'")}
+            checked = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(m.verdict<>r.status), 0) FROM marks m JOIN runs r ON r.id=m.run_id "
+                "WHERE m.verdict IS NOT NULL AND r.source='recorded'").fetchone()
+        agents: dict[tuple, dict] = {}
+        tools: dict[str, dict] = {}
+        tasks: dict[tuple, list[bool]] = {}
+        days: dict[tuple, list[int]] = {}
+        for run in runs:
+            key, passed = (run["agent"], run["model"]), run["status"] == PASSED
+            row = agents.setdefault(key, {"passed": 0, "judged": 0, "runs": 0, "steps": [], "seconds": [], "tokens": [], "cost": 0.0, "judged_cost": 0.0})
+            mine = steps[run["id"]]
+            row["runs"] += 1
+            row["steps"].append(run["steps"])
+            row["seconds"].append(sum(s["ms"] for s in mine) / 1000)
+            row["tokens"].append(sum(s["tokens"] + (s["tokens_in"] or 0) for s in mine))
+            if price := prices.get(run["model"]):
+                cost = sum((s["tokens_in"] or 0) * price[0] + s["tokens"] * price[1] for s in mine) / 1e6
+                row["cost"] += cost
+                row["judged_cost"] += cost * (run["status"] in (PASSED, FAILED))
+            if run["status"] in (PASSED, FAILED):
+                row["passed"] += passed
+                row["judged"] += 1
+                tasks.setdefault((*key, run["task"]), []).append(passed)
+                day = days.setdefault((*key, time.strftime("%Y-%m-%d", time.localtime(run["created"]))), [0, 0])
+                day[0] += passed
+                day[1] += 1
+            for n, step in enumerate(mine):
+                for name, _, _, error in json.loads(step["results"]):
+                    tool = tools.setdefault(name, {"calls": 0, "errors": 0, "broke": 0})
+                    tool["calls"] += 1
+                    tool["errors"] += bool(error)
+                    tool["broke"] += wrong.get(run["id"]) == n
+        middle = lambda values: sorted(values)[len(values) // 2]
+        slow = lambda values: sorted(values)[min(len(values) - 1, int(0.95 * len(values)))]
+        out = []
+        for (agent, model), row in sorted(agents.items(), key=lambda a: -a[1]["runs"]):
+            repeats = [t for k, t in tasks.items() if k[:2] == (agent, model) and len(t) > 1]
+            price = prices.get(model)
+            out.append({"agent": agent, "model": model, "runs": row["runs"], "judged": row["judged"], "passed": row["passed"],
+                        "likely": wilson(row["passed"], row["judged"]), "steps": middle(row["steps"]), "seconds": middle(row["seconds"]),
+                        "slow": slow(row["seconds"]), "tokens": middle(row["tokens"]),
+                        "cost": row["cost"] / row["runs"] if price else None, "currency": price[2] if price else "",
+                        "cost_per_pass": row["judged_cost"] / row["passed"] if price and row["passed"] else None,
+                        "repeated": len(repeats), "always": sum(all(t) for t in repeats), "never": sum(not any(t) for t in repeats),
+                        "days": [{"day": k[2], "passed": v[0], "runs": v[1]} for k, v in sorted(days.items()) if k[:2] == (agent, model)]})
+        return {"runs": len(runs), "total": total, "agents": out, "marked": checked[0], "check_wrong": checked[1],
+                "tools": [{"name": k, **v} for k, v in sorted(tools.items(), key=lambda t: (-t[1]["errors"], -t[1]["broke"], -t[1]["calls"]))]}
 
     def save_comparison(self, comparison: dict) -> None:
         with self._lock, self._db:

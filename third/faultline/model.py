@@ -63,7 +63,8 @@ class OpenAIModel:
                                       "arguments": c["function"].get("arguments") or "{}"}}
                         for i, c in enumerate(message["tool_calls"])
                     ]
-                clean["_tokens"] = (data.get("usage") or {}).get("completion_tokens", 0)
+                usage = data.get("usage") or {}
+                clean["_tokens"], clean["_tokens_in"] = usage.get("completion_tokens") or 0, usage.get("prompt_tokens") or 0
                 return clean
             except urllib.error.HTTPError as err:
                 detail = err.read()[:300].decode(errors="replace")

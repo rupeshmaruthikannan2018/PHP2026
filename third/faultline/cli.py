@@ -14,19 +14,21 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import importers, lessons as lessons_mod, rules as rules_mod, setup
-from .check import check_setup, compare
+from . import importers, judge, lessons as lessons_mod, reports, rules as rules_mod, setup
+from .check import Reworded, check_setup, compare
 from .diagnose import EXPLAIN, Settings, diagnose, model_helper
 from .model import ModelError, OpenAIModel
 from .replay import CheckError, record
 from .store import Store
+from .trace import FAILED, PASSED, UNJUDGED
 
 
 GUIDE = """Faultline finds the decision that broke an AI agent run, and proves it.
 
 New here?
   faultline demo                 see everything work in your browser: no model, key or setup needed
-  faultline init                 set it up for your own agent, once
+  faultline listen --url ADDRESS record an agent you already have, without changing its code
+  faultline init                 set it up for your own agent, once, so that causes can be proven
   faultline check                can your agent be replayed, and what will it cost?
 
 Then, in this order:
@@ -116,6 +118,99 @@ def load_tasks(args) -> list:
     return [make(i) for i in range(args.start, args.start + args.count)]
 
 
+def save_price(args, store: Store, model, text: str | None = None) -> None:
+    text = text or args.price
+    if text and model is not None:
+        store.set_price(getattr(model, "name", ""), setup.price(text))
+
+
+def summarise(path: str | None, text: str) -> None:
+    """Add to a file, as GitHub's $GITHUB_STEP_SUMMARY wants it."""
+    if path:
+        with open(path, "a", encoding="utf-8", errors="replace") as out:
+            out.write(text)
+
+
+def cmd_listen(args) -> int:
+    from .listen import listen
+    listen(Store(args.db), args.url, args.port, args.name)
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    from .assistant import serve
+    harness = load_object(args.harness) if args.harness else None
+    model = make_model(args) if args.model else None
+    serve(Store(args.db), harness, model, make_helper(args), args.workers)
+    return 0
+
+
+def cmd_judge(args) -> int:
+    model, store = make_model(args), Store(args.db)
+    rubric = Path(args.rubric).read_text(encoding="utf-8").strip() if Path(args.rubric).is_file() else args.rubric
+
+    def judged(ids: list[str], what: str) -> list[tuple[bool | None, str]]:
+        progress = Progress(what, len(ids))
+
+        def one(run_id):
+            result = judge.judge_run(store.get(run_id), model, rubric, args.votes)
+            progress.step()
+            return result
+
+        with ThreadPoolExecutor(args.workers) as pool:
+            out = list(pool.map(one, ids))
+        progress.clear()
+        return out
+
+    known = store.known(args.measure)
+    said = [(truth, ok) for (_, truth), (ok, _) in zip(known, judged([i for i, _ in known], "Measuring the judge on run")) if ok is not None]
+    if said:
+        a = judge.agreement(said)
+        print(f"On {a['runs']} runs with a known outcome the judge was right {a['same']} times "
+              f"(let {a['missed']} bad runs pass, rejected {a['false_alarms']} good ones; agreement beyond luck {a['kappa']:.2f}, 1 is perfect).")
+    enough = min(sum(t for t, _ in said), sum(not t for t, _ in said)) >= 5
+    if enough and a["kappa"] < args.need and not args.anyway:
+        print(f"That is below {args.need:g}, so nothing was judged. Make the rule clearer, use a stronger model, or add --anyway.")
+        return 1
+    if not enough:
+        print("How good this judge is cannot be told yet: mark at least 5 good and 5 bad runs yourself in `faultline ui`.")
+    ids = args.runs or [r["id"] for r in store.list(status=UNJUDGED, limit=args.count)]
+    if not ids:
+        print("No run is waiting for a judgement.")
+        return 0
+    if missing := [i for i in ids if store.get(i) is None]:
+        raise SystemExit(f"no run {missing[0]}")
+    results = judged(ids, "Judging run")
+    for run_id, (ok, why) in zip(ids, results):
+        if ok is not None:
+            store.judgement(run_id, PASSED if ok else FAILED, why)
+        print(f"{run_id}  {'no answer' if ok is None else 'passed' if ok else 'failed'}  {why}")
+    print(f"{sum(ok is True for ok, _ in results)} passed, {sum(ok is False for ok, _ in results)} failed")
+    next_step("faultline ui           shows them; your own mark on a run always wins over the judge")
+    return 0
+
+
+def cmd_overview(args) -> int:
+    view = Store(args.db).overview()
+    if not view["runs"]:
+        print("no runs are recorded yet")
+    for a in view["agents"]:
+        print(f"{a['agent'] or 'agent'} on {a['model'] or 'unknown model'}: {a['runs']} runs")
+        if a["judged"]:
+            print(f"  passed       {a['passed']} of {a['judged']} (likely between {a['likely'][0]:.0%} and {a['likely'][1]:.0%})")
+        if a["repeated"]:
+            print(f"  repeated     {a['repeated']} tasks: {a['always']} always solved, {a['never']} never, {a['repeated'] - a['always'] - a['never']} now and then")
+        print(f"  usual run    {a['steps']} steps, {a['seconds']:.1f} s, {a['tokens']:,} tokens; the slowest 5% take {a['slow']:.1f} s or more")
+        if a["cost"] is not None:
+            each = f", {reports.amount(a['cost_per_pass'], a['currency'])} per solved task" if a["cost_per_pass"] is not None else ""
+            print(f"  cost         {reports.amount(a['cost'], a['currency'])} per run{each}")
+    if view["tools"]:
+        print("tools")
+        for t in view["tools"]:
+            print(f"  {t['name']:24}{t['calls']:6} calls  {t['errors']:5} errors  {t['broke']:5} in a step that broke a run")
+    return 0
+
+
 def cmd_check(args) -> int:
     harness, tasks, model = load_object(args.harness), load_tasks(args), make_model(args)
     progress = Progress("Task", len(tasks))
@@ -128,21 +223,31 @@ def cmd_check(args) -> int:
     if result.ready:
         print(f"Ready. {sum(r.passed for r in result.runs)} of {len(result.runs)} runs passed, and all of them can be repeated exactly.")
         tokens = f" and {result.tokens_per_failure:,} written tokens" if result.tokens_per_failure else ""
-        print(f"Finding the cause of one failure will take roughly {result.calls_per_failure} model calls{tokens}.")
+        cost = ""
+        if args.price:
+            read, write, currency = setup.price(args.price)
+            cost = f", about {reports.amount((result.tokens_in_per_failure * read + result.tokens_per_failure * write) / 1e6, currency)}"
+        print(f"Finding the cause of one failure will take roughly {result.calls_per_failure} model calls{tokens}{cost}.")
         next_step("faultline record       runs the agent on more tasks and saves the runs")
     return 0 if result.ready else 1
 
 
 def cmd_compare(args) -> int:
-    if not (args.to_harness or args.to_model or args.to_url or args.to_rules or args.to_param or args.to_temperature is not None):
-        raise SystemExit("say what is new with --to-harness, --to-model, --to-url, --to-rules, --to-param or --to-temperature")
+    if not (args.to_harness or args.to_prompt or args.to_model or args.to_url or args.to_rules or args.to_param or args.to_temperature is not None):
+        raise SystemExit("say what is new with --to-harness, --to-prompt, --to-model, --to-url, --to-rules, --to-param or --to-temperature")
     new = argparse.Namespace(**{**vars(args), "model": args.to_model or args.model, "url": args.to_url or args.url,
                                 "param": (args.param or []) + (args.to_param or []),
                                 "temperature": args.temperature if args.to_temperature is None else args.to_temperature})
     before = load_object(args.harness), with_rules(make_model(args), args.rules)
-    after = load_object(args.to_harness or args.harness), with_rules(make_model(new), args.to_rules or args.rules)
+    fresh = make_model(new)
+    if args.to_prompt:
+        fresh = Reworded(fresh, Path(args.to_prompt).read_text(encoding="utf-8"))
+    after = load_object(args.to_harness or args.harness), with_rules(fresh, args.to_rules or args.rules)
     tasks = load_tasks(args)
     store, progress = Store(args.db), Progress("Run", 2 * len(tasks))
+    save_price(args, store, before[1])
+    if args.to_price or not args.to_model:  # another model has another price
+        save_price(args, store, after[1], args.to_price)
 
     def each(run):
         store.add(run)
@@ -151,25 +256,36 @@ def cmd_compare(args) -> int:
     result = compare(before, after, tasks, args.workers, args.seed, each)
     progress.clear()
     changes = [f"{name} {value}" for name, value in (
-        ("agent", args.to_harness), ("model", args.to_model), ("address", args.to_url), ("rules from", args.to_rules),
+        ("agent", args.to_harness), ("prompt", args.to_prompt), ("model", args.to_model), ("address", args.to_url), ("rules from", args.to_rules),
         ("temperature", args.to_temperature), ("setting", ", ".join(args.to_param or []))) if value not in (None, "")]
-    store.save_comparison(result.to_dict(" and ".join(changes)))
+    summary = result.to_dict(" and ".join(changes), store.prices())
+    store.save_comparison(summary)
+    summarise(args.summary, reports.comparison_markdown(summary))
     for name, runs in (("before", result.before), ("after", result.after)):
         low, high = result.interval(runs)
         print(f"{name:7}{sum(r.passed for r in runs)} of {len(runs)} passed (likely between {low:.0%} and {high:.0%})")
+        side = summary[name]
+        cost = f", {reports.amount(side['cost'], side['currency'])}" if "cost" in side else ""
+        print(f"       each run took {side['seconds']:.1f} s, {side['tokens']:,.0f} tokens{cost}")
     print(f"{len(result.better)} tasks newly pass, {len(result.worse)} newly fail, p = {result.p_value:.2g}")
     for i in result.worse:
         print(f"  newly fails: task {i + 1}, run {result.after[i].id}  {result.after[i].reason}")
     print(result.verdict)
     if result.worse or result.better:
         next_step("faultline ui           shows this under Comparisons, with a link to every task that newly fails")
+    if args.need is not None and sum(r.passed for r in result.after) < args.need * len(tasks):
+        print(f"FAIL: fewer than {args.need:.0%} of the tasks pass")
+        return 1
     return 1 if len(result.worse) > len(result.better) and result.p_value <= 0.05 else 0
 
 
 def cmd_record(args) -> int:
     harness, store = load_object(args.harness), Store(args.db)
     model = with_rules(make_model(args), args.rules)
+    save_price(args, store, model)
     tasks = load_tasks(args)
+    different = len(tasks)
+    tasks = tasks * max(1, args.repeat)
     progress = Progress("Run", len(tasks))
 
     def one(item):
@@ -186,6 +302,10 @@ def cmd_record(args) -> int:
     for run in runs:
         if not run.passed:
             print(f"  {run.id}  {run.reason}")
+    if args.repeat > 1:
+        each = [[runs[i].passed for i in range(n, len(runs), different)] for n in range(different)]
+        always, never = sum(all(e) for e in each), sum(not any(e) for e in each)
+        print(f"Of {different} tasks tried {args.repeat} times, {always} were always solved, {never} never, {different - always - never} now and then.")
     if all(r.passed for r in runs):
         next_step("Nothing failed. Give it harder tasks, or more of them with --count.")
     else:
@@ -231,13 +351,12 @@ def cmd_diagnose(args) -> int:
 
 def cmd_guess(args) -> int:
     """For runs that cannot be replayed: a model reads the run and names a step."""
-    from .judge import guess
     model, store = make_model(args), Store(args.db)
     for run_id in args.runs:
         run = store.get(run_id)
         if run is None:
             raise SystemExit(f"no run {run_id}")
-        step, why = guess(run, model)
+        step, why = judge.guess(run, model)
         where = "no step named" if step is None else f"step {step + 1}: {why}"
         print(f"{run_id}  {where}  (a guess from reading, not a proof)")
     return 0
@@ -248,13 +367,18 @@ def cmd_test(args) -> int:
     files = sorted(Path(args.folder).glob("*.json"))
     if not files:
         raise SystemExit(f"no tests in {args.folder}")
-    failed = 0
+    results = []
     for path in files:
         result = lessons_mod.run_lesson(json.loads(path.read_text(encoding="utf-8")), harness, model, args.samples, args.workers)
         good = result["passes"] / result["samples"] >= args.need
-        failed += not good
+        results.append({"name": path.stem, "good": good, "detail": f"{result['passes']} of {result['samples']} attempts succeed, "
+                        f"the old mistake came back {result['repeated_mistake']} times"})
         print(f"{'ok  ' if good else 'FAIL'} {path.stem}  {result['passes']}/{result['samples']} succeed, "
               f"old mistake repeated {result['repeated_mistake']} times")
+    failed = sum(not r["good"] for r in results)
+    if args.junit:
+        Path(args.junit).write_text(reports.junit(results), encoding="utf-8")
+    summarise(args.summary, reports.tests_markdown(results))
     print(f"{len(files) - failed} of {len(files)} tests passed")
     return 1 if failed else 0
 
@@ -319,6 +443,7 @@ def cmd_ui(args) -> int:
     from .server import serve
     harness = load_object(args.harness) if args.harness else None
     model = make_model(args) if args.model else None
+    save_price(args, Store(args.db), model)
     if model is None or harness is None:
         print("Only looking: to replay runs from the page, set up an agent and a model with `faultline init`.")
     serve(Store(args.db), harness, model, make_helper(args), args.port, args.workers, args.open)
@@ -415,12 +540,13 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
         p.set_defaults(run=run)
         p.add_argument("--db", default="faultline.db", help="where runs are stored")
         if model:
-            if name != "guess":
-                p.add_argument("--harness", required=name != "ui", help="module:object describing your agent")
-            p.add_argument("--model", required=name != "ui", help="model name, or module:object for your own")
+            if name not in ("guess", "judge"):
+                p.add_argument("--harness", required=name not in ("ui", "mcp"), help="module:object describing your agent")
+            p.add_argument("--model", required=name not in ("ui", "mcp"), help="model name, or module:object for your own")
             p.add_argument("--url", help="OpenAI-compatible address, for example http://127.0.0.1:8080/v1")
             p.add_argument("--key-env", help="environment variable that holds the API key")
             p.add_argument("--temperature", type=float, default=0.7)
+            p.add_argument("--price", metavar="READ,WRITE", help="what a million tokens cost to read and to write, such as 0.15,0.60")
             p.add_argument("--max-tokens", type=int, default=512, help="longest reply")
             p.add_argument("--param", action="append", metavar="NAME=VALUE",
                            help="extra field for the model service, such as reasoning_effort=low; may be repeated")
@@ -463,6 +589,10 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--rules", help="rules used by both versions, unless --to-rules is given")
     p.add_argument("--to-harness", help="the new agent")
+    p.add_argument("--to-prompt", metavar="FILE", help="a text file that replaces the agent's system prompt")
+    p.add_argument("--to-price", metavar="READ,WRITE")
+    p.add_argument("--need", type=float, help="fail if a smaller share of tasks than this passes afterwards, such as 0.8")
+    p.add_argument("--summary", metavar="FILE", help="add the result to this file as Markdown, for example $GITHUB_STEP_SUMMARY")
     p.add_argument("--to-model")
     p.add_argument("--to-url")
     p.add_argument("--to-rules")
@@ -472,6 +602,7 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p = add("record", cmd_record, "run the agent on tasks and save every run", model=True)
     add_tasks(p, 20)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--repeat", type=int, default=1, help="run every task this many times, to see how reliably it is solved")
     p.add_argument("--rules", help="run with these rules switched on (a file from `faultline rules --out`)")
 
     p = add("diagnose", cmd_diagnose, "find and prove the breaking step of failed runs", model=True)
@@ -483,6 +614,27 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p.add_argument("--save", action="store_true", help="save proven failures as tests and training examples")
     add_helper(p)
 
+    p = add("judge", cmd_judge, "let a model decide whether runs went well, after measuring how often it is right", model=True)
+    p.add_argument("runs", nargs="*", help="run ids; without any, every run nobody has judged yet")
+    p.add_argument("--rubric", required=True, help="the rule a good run must meet, or a text file with it")
+    p.add_argument("--votes", type=int, default=3)
+    p.add_argument("--count", type=int, default=100)
+    p.add_argument("--measure", type=int, default=50, help="runs with a known outcome to measure the judge on")
+    p.add_argument("--need", type=float, default=0.6, help="agreement beyond luck it must reach (default %(default)s)")
+    p.add_argument("--anyway", action="store_true", help="judge even if the agreement is too low")
+
+    add("overview", cmd_overview, "pass rates, cost, time, tool errors and reliability of every agent")
+
+    p = commands.add_parser("listen", help="record an agent you already have, by changing only the address it calls its model at")
+    p.set_defaults(run=cmd_listen)
+    p.add_argument("--db", default="faultline.db", help="where runs are stored")
+    p.add_argument("--url", required=True, help="the real address of the OpenAI-compatible service")
+    p.add_argument("--port", type=int, default=8322)
+    p.add_argument("--name", default="listened", help="what to call the agent")
+
+    p = add("mcp", cmd_mcp, "let a coding assistant look at the runs and prove causes (an MCP server)", model=True)
+    add_helper(p)
+
     p = add("guess", cmd_guess, "let a model name the step of a run that cannot be replayed", model=True)
     p.add_argument("runs", nargs="+")
 
@@ -491,6 +643,8 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--need", type=float, default=0.8, help="share of attempts that must succeed")
     p.add_argument("--rules", help="test with these rules switched on")
+    p.add_argument("--junit", metavar="FILE", help="write the result as JUnit XML, which most build systems show")
+    p.add_argument("--summary", metavar="FILE", help="add the result to this file as Markdown, for example $GITHUB_STEP_SUMMARY")
 
     add("patterns", cmd_patterns, "group the proven failures by what went wrong")
 

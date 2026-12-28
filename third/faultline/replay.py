@@ -184,8 +184,8 @@ class Context:
         finally:
             with self._lock:
                 self._open -= 1
-        step.response = {k: v for k, v in response.items() if k != "_tokens"}
-        step.tokens = response.get("_tokens", 0)
+        step.response = {k: v for k, v in response.items() if not k.startswith("_")}
+        step.tokens, step.tokens_in = response.get("_tokens", 0), response.get("_tokens_in", 0)
         return dict(step.response)
 
     def _place(self, step: Step) -> int:

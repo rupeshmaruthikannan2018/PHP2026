@@ -1,6 +1,6 @@
 # Handoff
 
-State on 26 December 2026. Everything for this project is in `third/`; nothing else in the repository was changed.
+State on 28 December 2026. Everything for this project is in `third/`; nothing else in the repository was changed.
 
 - **Asked for by rupesh:** a tool that records AI agent runs, replays them, finds the step that failed, and turns failures into tests and training examples. Later: compare with existing apps and add what is new or missing. Finished end to end, checked for whether it solves the goal, how it differs from other tools and whether it scales. All work stays in this folder.
 - **Branch:** `claude/project-thread-l0fekj`. Pull request 6.
@@ -11,7 +11,7 @@ State on 26 December 2026. Everything for this project is in `third/`; nothing e
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # 126 tests, about a minute, no model needed (one needs langgraph)
+pytest                 # 149 tests, about a minute, no model needed (one needs langgraph)
 faultline demo         # everything at once, no model needed; README.md has the rest
 ```
 

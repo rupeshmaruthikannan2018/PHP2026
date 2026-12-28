@@ -18,6 +18,7 @@ class Setup:
     runs: list[Run] = field(default_factory=list)
     calls_per_failure: int = 0
     tokens_per_failure: int = 0
+    tokens_in_per_failure: int = 0
 
     @property
     def ready(self) -> bool:
@@ -88,6 +89,7 @@ def check_setup(harness: Harness, tasks: list, model, replays: int = 60, each: C
         out.calls_per_failure = round(calls)
         steps = [s for r in real for s in r.steps]
         out.tokens_per_failure = round(calls * sum(s.tokens for s in steps) / len(steps))
+        out.tokens_in_per_failure = round(calls * sum(s.tokens_in for s in steps) / len(steps))
     return out
 
 
@@ -116,15 +118,37 @@ class Comparison:
             return "No clear difference. Luck could explain it; more tasks may settle it."
         return "The new version is better." if len(self.better) > len(self.worse) else "The new version is worse."
 
-    def to_dict(self, change: str = "") -> dict:
-        """What a page needs to show it. ``change`` says in words what is new."""
-        side = lambda runs: {"passed": sum(r.passed for r in runs), "total": len(runs), "likely": self.interval(runs)}
+    def to_dict(self, change: str = "", prices: dict | None = None) -> dict:
+        """What a page needs to show it. ``change`` says in words what is new. ``prices`` are by model name."""
+        def side(runs: list[Run]) -> dict:
+            out = {"passed": sum(r.passed for r in runs), "total": len(runs), "likely": self.interval(runs),
+                   "seconds": sum(r.seconds for r in runs) / max(1, len(runs)),
+                   "tokens": sum(s.tokens + s.tokens_in for r in runs for s in r.steps) / max(1, len(runs))}
+            price = (prices or {}).get(runs[0].model) if runs else None
+            if price:
+                out["cost"], out["currency"] = sum(r.cost(price) for r in runs) / len(runs), price[2]
+            return out
+
         return {"change": change, "before": side(self.before), "after": side(self.after), "verdict": self.verdict,
                 "p_value": self.p_value, "better": [self.after[i].id for i in self.better],
                 "worse": [{"id": self.after[i].id, "reason": self.after[i].reason} for i in self.worse]}
 
     def interval(self, runs: list[Run]) -> tuple[float, float]:
         return wilson(sum(r.passed for r in runs), len(runs))
+
+
+class Reworded:
+    """A model whose first system message is replaced, to try another prompt without touching the agent."""
+
+    def __init__(self, model, prompt: str):
+        self.model, self.prompt = model, prompt
+        self.name = f"{getattr(model, 'name', '')} with another prompt".strip()
+
+    def __call__(self, messages, **options) -> dict:
+        system = {"role": "system", "content": self.prompt}
+        at = next((i for i, m in enumerate(messages) if m.get("role") == "system"), None)
+        changed = [system, *messages] if at is None else [*messages[:at], system, *messages[at + 1:]]
+        return self.model(changed, **options)
 
 
 def compare(before: tuple[Harness, object], after: tuple[Harness, object], tasks: list, workers: int = 8, seed: int = 0,

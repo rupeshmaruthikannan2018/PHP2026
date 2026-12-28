@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 PASSED, FAILED, ERROR = "passed", "failed", "error"
+UNJUDGED = "unjudged"  # captured from outside, and nobody has said yet whether it went well
 
 
 def canonical(value: Any) -> str:
@@ -79,7 +80,8 @@ class Step:
     tools: list[dict] = field(default_factory=list)
     results: list[ToolResult] = field(default_factory=list)
     ms: int = 0
-    tokens: int = 0
+    tokens: int = 0      # written by the model
+    tokens_in: int = 0   # read by it
     replayed: bool = False
 
 
@@ -101,6 +103,15 @@ class Run:
     @property
     def passed(self) -> bool:
         return self.status == PASSED
+
+    @property
+    def seconds(self) -> float:
+        """Time spent waiting for the model."""
+        return sum(s.ms for s in self.steps) / 1000
+
+    def cost(self, price: tuple | list) -> float:
+        """``price`` is what a million tokens cost to read and to write."""
+        return sum(s.tokens_in * price[0] + s.tokens * price[1] for s in self.steps) / 1e6
 
     def to_dict(self) -> dict:
         return asdict(self)

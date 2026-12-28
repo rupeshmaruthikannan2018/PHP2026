@@ -134,7 +134,7 @@ def test_import_conversation(broken):
     messages = run.steps[-1].messages + [run.steps[-1].response]
     imported = importers.load(json.dumps({"messages": messages, "reason": "bad"}))[0]
     assert len(imported.steps) == 6 and imported.steps[3].results[0].result == "moved wrong"
-    assert importers.load(json.dumps(messages))[0].status == "failed"
+    assert importers.load(json.dumps(messages))[0].status == "unjudged"  # nothing says how it went
     with pytest.raises(ValueError):
         importers.load('{"x": 1}')
 

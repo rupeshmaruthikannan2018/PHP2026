@@ -8,15 +8,19 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .trace import FAILED, PASSED, Run, Step, ToolResult, _arguments
+from .trace import FAILED, PASSED, UNJUDGED, Run, Step, ToolResult, _arguments
 
 
-def from_messages(messages: list[dict], passed: bool = False, reason: str = "", task: Any = None,
+def from_messages(messages: list[dict], passed: bool | None = None, reason: str = "", task: Any = None,
                   tools: list[dict] | None = None, **meta) -> Run:
-    """Split one finished conversation into steps, one per assistant message."""
+    """Split one finished conversation into steps, one per assistant message.
+
+    Without ``passed`` the run counts as failed only if a reason says why.
+    """
+    status = {True: PASSED, False: FAILED, None: FAILED if reason else UNJUDGED}[passed]
     run = Run(task=task if task is not None else next(
         (m.get("content") for m in messages if m.get("role") == "user"), ""),
-        status=PASSED if passed else FAILED, reason=reason, source="imported", **meta)
+        status=status, reason=reason, source="imported", **meta)
     pending: dict[str, ToolResult] = {}
     for i, message in enumerate(messages):
         if message.get("role") == "assistant":
@@ -67,7 +71,7 @@ def _otel_messages(raw: Any) -> list[dict]:
 
 def from_otel(data: dict) -> list[Run]:
     """One run per trace. OpenTelemetry does not say whether the task succeeded,
-    so a trace counts as failed when one of its spans has error status."""
+    so a trace counts as failed when one of its spans has error status, and as not judged otherwise."""
     traces: dict[str, list] = {}
     for resource in data.get("resourceSpans", []):
         for scope in resource.get("scopeSpans", []):
@@ -85,7 +89,7 @@ def from_otel(data: dict) -> list[Run]:
                   created=int(spans[0].get("startTimeUnixNano", 0)) / 1e9,
                   model=chats[0]["attrs"].get("gen_ai.request.model", ""),
                   agent=next((s["attrs"]["gen_ai.agent.name"] for s in spans if "gen_ai.agent.name" in s["attrs"]), ""),
-                  status=FAILED if failed else PASSED,
+                  status=FAILED if failed else UNJUDGED,
                   reason=(failed or {}).get("status", {}).get("message", ""))
         for n, span in enumerate(chats):
             attrs = span["attrs"]
@@ -98,7 +102,7 @@ def from_otel(data: dict) -> list[Run]:
                 continue
             step = Step(messages=messages, response=replies[0],
                         ms=(int(span.get("endTimeUnixNano", 0)) - int(span.get("startTimeUnixNano", 0))) // 1_000_000,
-                        tokens=attrs.get("gen_ai.usage.output_tokens", 0))
+                        tokens=attrs.get("gen_ai.usage.output_tokens") or 0, tokens_in=attrs.get("gen_ai.usage.input_tokens") or 0)
             answers = {}
             if n + 1 < len(chats):
                 answers = {m["tool_call_id"]: m["content"] for m in
@@ -126,7 +130,7 @@ def load(text: str) -> list[Run]:
         if "resourceSpans" in item:
             runs += from_otel(item)
         elif "messages" in item:
-            runs.append(from_messages(item["messages"], item.get("passed", False), item.get("reason", ""),
+            runs.append(from_messages(item["messages"], item.get("passed"), item.get("reason", ""),
                                       item.get("task"), item.get("tools")))
         elif "steps" in item:
             runs.append(Run.from_dict(item))

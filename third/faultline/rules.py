@@ -23,7 +23,7 @@ from math import comb
 from typing import Callable, Iterable
 
 from .replay import BlockedTool, CheckError, Harness, ReplayDrift, _finish, replay
-from .trace import Run, _arguments, text_of, tool_calls
+from .trace import UNJUDGED, Run, _arguments, text_of, tool_calls
 
 
 # --- reading a conversation
@@ -330,7 +330,7 @@ class Guarded:
 
     def __init__(self, model, rules: list[Rule], tries: int = 6, explain: bool = False):
         self.model, self.rules, self.tries, self.explain = model, list(rules), tries, explain
-        self.name = getattr(model, "name", "")
+        self.name = f"{getattr(model, 'name', '')} with rules".strip()
         self.blocked: Counter = Counter()
         self._lock = threading.Lock()
 
@@ -669,7 +669,7 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
 def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, explain: bool = False,
           worth: float = WORTH, each: Callable | None = None) -> list[RuleProof]:
     """Suggest and prove rules from everything in a store, and save the outcome there."""
-    runs = [store.get(row["id"]) for row in store.list(limit=5_000)]
+    runs = [store.get(row["id"]) for row in store.list(limit=5_000) if row["status"] != UNJUDGED]
     found = suggest(store.lessons(), [r for r in runs if r.passed], failed=[r for r in runs if not r.passed],
                     harness=harness)
     done: list[RuleProof] = []
@@ -682,7 +682,8 @@ def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, ex
 
     if not found:
         store.save_rules([])
-    return prove(harness, model, found, runs, limit, workers=workers, explain=explain, worth=worth, each=finished)
+    # Runs captured from outside can suggest a rule, but only recorded ones can be replayed to prove it.
+    return prove(harness, model, found, [r for r in runs if r.source == "recorded"], limit, workers=workers, explain=explain, worth=worth, each=finished)
 
 
 def accepted(proofs: list[dict]) -> list[Rule]:

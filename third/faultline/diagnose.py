@@ -19,7 +19,7 @@ from typing import Any, Callable
 from .model import ModelError
 from .replay import BlockedTool, CheckError, Harness, ReplayDrift, replay
 from .stats import fisher_greater, wilson
-from .trace import Run, action_key, describe
+from .trace import UNJUDGED, Run, action_key, describe
 
 CONFIRMED = "confirmed"
 UNCONFIRMED = "no_single_step"
@@ -244,6 +244,11 @@ def diagnose(harness: Harness, run: Run, model, settings: Settings | None = None
     settings = settings or Settings()
     if run.passed:
         raise ValueError("this run passed; there is nothing to diagnose")
+    if run.status == UNJUDGED:
+        raise ValueError("nobody has said yet whether this run went well; mark it as right or wrong first")
+    if run.source != "recorded":
+        return Diagnosis(run.id, NOT_REPLAYABLE, "This run was captured from outside, so its agent and tools cannot be run again. "
+                         "`faultline guess` can name a likely step. For proof, describe the agent with `faultline init`.")
     if not run.steps:
         return Diagnosis(run.id, NOT_REPLAYABLE, "the run has no recorded steps")
     prober = Prober(harness, run, model, settings, seed)
@@ -319,6 +324,6 @@ def model_helper(model, reveal_reason: bool = True) -> Callable:
             reply = model(messages, tools=recorded.tools or None, seed=step)
         except ModelError:
             return []
-        return [{k: v for k, v in reply.items() if k != "_tokens"}]
+        return [{k: v for k, v in reply.items() if not k.startswith("_")}]
 
     return suggest

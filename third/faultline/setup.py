@@ -8,7 +8,7 @@ from pathlib import Path
 
 FILE = "faultline.json"
 KEYS = ("harness", "tasks", "url", "model", "key_env", "db", "temperature", "max_tokens", "workers", "param", "helper",
-        "helper_url", "rules", "count")
+        "helper_url", "rules", "count", "price", "rubric")
 
 STARTER = '''"""Your agent, described for Faultline. This small example works as it is: replace it piece by piece."""
 import json
@@ -86,7 +86,17 @@ def load(folder: Path | str = ".") -> dict:
             raise SystemExit(f"{FILE} has an unknown setting {key!r}." + (f" Did you mean {near[0]!r}?" if near else f" It can hold: {', '.join(KEYS)}"))
     if isinstance(saved.get("param"), dict):
         saved["param"] = [f"{k}={json.dumps(v)}" for k, v in saved["param"].items()]
+    if isinstance(saved.get("price"), list):
+        saved["price"] = ",".join(map(str, saved["price"]))
     return {k: v for k, v in saved.items() if v is not None}
+
+
+def price(text: str) -> tuple[float, float, str]:
+    """"0.15,0.60" or "\u20b912,\u20b950": what a million tokens cost to read and to write, and the currency."""
+    found = re.fullmatch(r"\s*([^\d\s.,]*)\s*(\d+(?:\.\d+)?)\s*,\s*[^\d\s.,]*\s*(\d+(?:\.\d+)?)\s*", text)
+    if not found:
+        raise SystemExit(f"write the price {text!r} as two numbers, what a million tokens cost to read and to write, such as 0.15,0.60")
+    return float(found[2]), float(found[3]), found[1] or "$"
 
 
 def key_name(text: str) -> str:
