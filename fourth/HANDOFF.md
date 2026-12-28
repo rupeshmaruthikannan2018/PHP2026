@@ -22,7 +22,7 @@ State on 26 December 2026, for anyone (or any new Claude session) continuing thi
 
 `README.md` explains the system. `docs/RELATED_WORK.md` has the rules and the comparison with other
 projects. `docs/RESULTS.md` has the measurements. The dashboard is `consenttrace/static/index.html`:
-keep its four main pages, and check it at 360 px width and in dark mode.
+keep its five main pages, and check it at 360 px width and in dark mode.
 
 ## Done
 
@@ -44,7 +44,9 @@ links for colleagues (`staff.py`), signed model answers (`verify.py --answer`), 
 connected systems. Then ease of use (`setup.py`, `tests/test_setup.py`): projects set up in the
 browser, progress during the first start, a Guide page, Duties in four tabs, search by the
 organisation's own number, adding people from a file, and a consent form checked against a list of
-unfair designs.
+unfair designs. Then use beyond our own model (`elsewhere.py`, `client.py`, `tests/test_elsewhere.py`):
+training files checked against consents, models from other tools watched, an attack on our own model,
+and links for everyone at once.
 
 ## Left
 

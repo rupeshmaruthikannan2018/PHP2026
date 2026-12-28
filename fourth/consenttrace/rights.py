@@ -37,6 +37,20 @@ class RightsDesk:
         self.store.put("link", sha(secret.encode()), consent_id)  # only its hash is kept
         return secret
 
+    def linked(self):
+        """Consents that have a link."""
+        return set(self.store.all("link").values())
+
+    def make_links(self, consent_ids):
+        """Like make_link, for many people at once: {consent ID: secret}."""
+        made = {c: "me-" + secrets.token_urlsafe(24) for c in consent_ids}
+        with self.store.together():
+            for old, owner in self.store.all("link").items():
+                if owner in made:
+                    self.store.delete("link", old)
+            self.store.put_many("link", [(sha(s.encode()), c) for c, s in made.items()])
+        return made
+
     def owner_of(self, secret):
         return self.store.get("link", sha(secret.encode()))
 

@@ -91,8 +91,8 @@ python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json
 ## What a person can do
 
 Each person can get a personal link. It opens only their own page, in English, Hindi or Tamil, and
-nothing about anyone else. To make one, open the person under People and choose "Personal link". It
-works only on this computer until you
+nothing about anyone else. To make one, open the person under People and choose "Personal link". People,
+Links for everyone, makes a list of all links at once for your own SMS or e-mail system. A link works only on this computer until you
 [give the program a public address](#open-it-from-a-phone-or-another-computer).
 
 On that page a person can:
@@ -154,9 +154,29 @@ estimate is not a decision, and noise makes it rough.
 Give another system a key under Duties, Connected systems. It can ask if a consent is live, and it is
 told of each withdrawal, change and end until it confirms. See [docs/CONNECT.md](docs/CONNECT.md).
 
+## Models made in other tools
+
+Most models are not trained here. Under Models, choose the CSV file you want to train on, with your
+number for each person. You see how many rows have a usable consent right now, why the others do not,
+and which columns nobody agreed to. Download the clean file, train where you like, and
+register the model. When someone in it withdraws, it shows on the overview with the day by which
+to train it again. A model that already exists can be registered on its whole old file, which
+shows how many people in it never agreed.
+
+Training code can do the same in four lines, and refuse to serve a model that is out of date. See
+[docs/CONNECT.md](docs/CONNECT.md#check-training-data-from-your-own-code). For these models the program knows only
+what you tell it: it cannot see whether the clean file was really the one used. The full proof, batch by batch, exists only for
+models trained here.
+
+## Attack the model
+
+Under Proof, "Run the attack" tries a simple known way to find out who was in the training data. It
+shows the result next to pure chance. Passing it is a good sign, not a proof: the guarantee
+comes from the privacy limit.
+
 ## Legal duties it covers
 
-The dashboard has four main pages: Overview, People, Duties and Proof. Under Proof, Rules shows each rule,
+The dashboard has five main pages: Overview, People, Models, Duties and Proof. Under Proof, Rules shows each rule,
 what the program does, and what is left to you. It downloads as a report with a draft impact
 assessment. Duties handles requests, breaches and lawful demands for sealed records: it finds who is
 affected, drafts the notices and tracks the 6-hour, 72-hour and 90-day deadlines. It sends

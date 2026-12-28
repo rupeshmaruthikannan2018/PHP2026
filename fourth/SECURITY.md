@@ -28,6 +28,7 @@ Files you import, export or saved before in a backup are not covered: delete or 
 | calls a provider, the consent manager or the auditor | Every call is signed, allowed per role and accepted once, also across a restart |
 | sends files to the setup page | Only the operator's link can. Files stay in memory, up to 80 MB |
 | sends huge or stalled requests to them | Strangers are refused before the body is read, and stalled calls end after 60 seconds |
+| has a system key | It does only what was ticked for it. A key that may check training data can test which of your numbers have a consent, so give it to few |
 | changes the evidence | The checker finds it. The log, consents, lists and inspections are signed and chained |
 | works for you and looks at records | It cannot be prevented here, but each opening is in the access log for a year, under Duties |
 

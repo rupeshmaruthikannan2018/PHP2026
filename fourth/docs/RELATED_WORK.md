@@ -1,6 +1,6 @@
 # Rules, related work and the gap
 
-Researched on 24 and 25 December 2026.
+Researched on 24, 25 and 28 December 2026.
 
 ## What the official documents ask for
 
@@ -34,6 +34,31 @@ as something intermediaries "may be responsible for obtaining … where applicab
 withdraw it. So per-person consent for training is stricter than DEPA requires. This project tests
 whether it is really impractical. It uses DEPA's contract and privacy layers and adds consent under
 them. The draft is still open for comment.
+
+## Does this solve a real task?
+
+Checked again on 28 December 2026, looking for reasons against it as well.
+
+**For it.** A [guide for Indian companies](https://redacto.ai/blogs/dpdpa-ai-training-data) describes the
+same problem: old exports became training sets, notices never mentioned training, and nobody can say
+who is in which model. It advises a record for each training run with its consents and exclusions, and
+retraining on a schedule. A [guide for banks](https://www.complydp.com/articles/dpdp-act-ai-regulation-consent-bfsi)
+asks for each data feed to be mapped to a consent, with an evidence pack, before 13 May 2027.
+
+**Against it.** The government's handbook calls individual consent
+["impractical at this scale"](https://theprint.in/india/governance/govt-handbook-for-sharing-hospital-bank-data-to-train-ai-models-says-individual-consent-impractical/3089636/)
+and prefers de-identified data under contracts. If that becomes the rule, many projects
+will not need this. The Act itself says nothing about model weights, so rebuilding a model after a
+withdrawal is careful practice, not a stated duty.
+
+**Our view.** It is sensible where consent is the chosen legal ground and somebody will ask for
+proof: a hospital study, a lender, a group of clinics. It is too much for data that is truly
+anonymous. The first versions had one clear weakness: they helped only with models trained in this program, and most
+teams already have their own tools. That is why Models was added.
+
+**Why not only test the model from outside?** [Recent research](https://arxiv.org/pdf/2611.18658) fooled
+tests of that kind about 97% of the time. So our proof follows the training steps, and
+the attack under Proof is only an extra check.
 
 ## What already exists
 
@@ -82,6 +107,12 @@ and passes a withdrawal on to processors. It is a service without a web page, an
 training. ConsentML records which people were behind each model, and shows what a withdrawal affects
 before you confirm it. It stops there: retraining is left to you.
 
+**What the largest companies have achieved.** [BigID](https://bigid.com/blog/consent-for-ai/) advertises
+consent rules for AI and handling of withdrawals. [One vendor's comparison](https://www.ethyca.com/guides/onetrust-alternatives) covers Transcend, Ethyca,
+Ketch, Securiti, BigID, DataGrail and OneTrust. They find personal data across hundreds of systems and
+serve companies far larger than this can. Neither page describes checking each person
+in a training file, linking a model to the consents behind it, or a proof that an outsider can check.
+
 **Paid platforms.** We read vendor and comparison pages for
 [Redacto, OneTrust, Securiti, Privy, Consentin, TrustArc and Consently](https://redacto.ai/blogs/consent-management-platform-india),
 and a second [comparison of DPDP tools](https://protectcomply.com/blog/best-dpdp-platform-in-india/).
@@ -95,6 +126,7 @@ are partly marketing, and we did not try the products.
 |---|---|---|
 | ConsentML, paid platforms | Work on your own data and bring in earlier consents | Yes, from a settings file and CSV files. No direct database connection. |
 | consent-pep, Redacto, Consentin | Tell other systems about a withdrawal, with follow-up | Yes, signed messages repeated until confirmed |
+| ConsentML, BigID | Cover models made in other tools | Yes, clean the training file, watch the model, and give a day to train again |
 | Privy, Consentin, consent-pep | Let other software ask if a consent is live | Yes, with a key per system |
 | ConsentML | Show what a withdrawal affects before confirming | Yes, on the person's own page, in their language |
 | ConsentML | A file per person to print | Yes, print or save as PDF |
@@ -186,6 +218,10 @@ None of the pieces is new alone. In the projects we could read, we did not find 
     must use it, and a withdrawal reaches training done under every earlier version.
 11. **A rebuild plan.** Before retraining, the dashboard shows the steps to repeat, the privacy it
     will use, and how long it can wait so that several withdrawals share one rebuild.
+
+12. **Models from other tools under the same consents.** The training file is checked person by person, the
+    result is signed, and a withdrawal reaches the model wherever it was trained. ConsentML also lists
+    affected models. We add the clean file, the date, and a stop for the code that serves the model.
 
 ## Who it helps
 

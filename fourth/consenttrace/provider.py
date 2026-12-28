@@ -378,6 +378,24 @@ class Provider:
                     out[f"{name}: {g}"] = [auc(scores[mine], y[mine]), int(mine.sum())]
         return {k: v for k, v in out.items() if v[0] is not None}
 
+    def attack(self, models):
+        """A known attack on our own model: people it learned from may get better scores than others.
+
+        For each part, compare people in it with people who are only in other parts. Returns
+        {part: [how often the attack picks the right one of two, people in it, others]}.
+        """
+        data, c, out = self._load(), self.contract, {}
+        trained = np.array([bool(self._uses.get(u)) for u in data["units"]], dtype=bool)
+        for part, weights in models.items():
+            p = np.clip(score(c["model"], [weights], data["x"]), 1e-9, 1 - 1e-9)
+            fit = np.where(data["y"] == 1, np.log(p), np.log(1 - p))
+            inside = trained & (data["shard"] == int(part))
+            others = data["shard"] != int(part)
+            known = ~np.isnan(data["y"]) & (inside | others)
+            if min((known & inside).sum(), (known & others).sum()) >= c["fairness"]["minPeople"]:
+                out[part] = [auc(fit[known], inside[known].astype(float)), int((known & inside).sum()), int((known & others).sum())]
+        return out
+
     # --- For the independent auditor, who works on the provider's premises
 
     def open_steps(self, keys, head, bits):
@@ -593,13 +611,8 @@ def score(model, models, x):
 def auc(scores, y):
     if not 0 < y.sum() < len(y):
         return None
-    order = np.argsort(scores, kind="stable")
-    ranks = np.empty(len(scores))
-    ranks[order] = np.arange(1, len(scores) + 1)
-    for value in np.unique(scores):  # average the ranks of ties
-        tied = scores == value
-        if tied.sum() > 1:
-            ranks[tied] = ranks[tied].mean()
+    _, place, equal = np.unique(scores, return_inverse=True, return_counts=True)
+    ranks = (np.cumsum(equal) - (equal - 1) / 2)[place]  # ties share the average of their ranks
     pos = y == 1
     n1, n0 = pos.sum(), (~pos).sum()
     return float((ranks[pos].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))

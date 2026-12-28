@@ -129,7 +129,7 @@ pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--b
   .bar-top { padding-top: 10px; justify-content: space-between; }
   .bar-top { column-gap: 10px; } .bar-top select { max-width: 50vw; padding: 6px; font-size: 14px; }
   .find { flex: 1 1 100% !important; max-width: none !important; } table { font-size: 14px; } td, th { padding-right: 10px; }
-  nav { width: 100%; margin: 4px 0 0; justify-content: space-between; } nav a { padding: 7px 6px; }
+  nav { width: 100%; margin: 4px 0 0; justify-content: space-between; } nav a { padding: 7px 4px; min-width: 28px; justify-content: center; font-size: 14.5px; }
   section { padding: 18px 16px; }
   .hero h2 { font-size: 21px; } .hero button { width: 100%; }
   .steps { grid-template-columns: 1fr; gap: 14px; }
@@ -138,8 +138,9 @@ pre { white-space: pre-wrap; font: inherit; font-size: 15px; background: var(--b
   .pair { grid-template-columns: 1fr; gap: 0; } .pair dd { margin-bottom: 10px; }
   .bar { grid-template-columns: 116px 1fr 46px; }
   .col { grid-template-columns: 1fr; } .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); } .limits label:first-child { grid-column: 1 / -1; }
+  .wideonly { display: none; } nav .narrowonly { display: inline; }
 }
-.onpaper { display: none; } .ask ul { padding-left: 20px; }
+.narrowonly { display: none; } .onpaper { display: none; } .ask ul { padding-left: 20px; }
 h2:focus { outline: none; }
 @media print {
   .onpaper { display: block; }
@@ -170,9 +171,9 @@ if (location.hash && !location.hash.startsWith("#/")) {
 }
 const token = sessionStorage.getItem("token") || "";
 const $ = id => document.getElementById(id), view = $("view"), runBox = $("run");
-const PAGES = { overview: "Overview", people: "People", duties: "Duties", proof: "Proof", guide: "Guide", setup: "Use your own data" };
+const PAGES = { overview: "Overview", people: "People", models: "Models", duties: "Duties", proof: "Proof", guide: "Guide", setup: "Use your own data" };
 // A colleague's link opens part of the program. The server decides. This only hides what it would refuse.
-const JOBS = { support: ["overview", "people", "duties", "guide"], reviewer: ["overview", "proof", "guide"] };
+const JOBS = { support: ["overview", "people", "duties", "guide"], reviewer: ["overview", "models", "proof", "guide"] };
 const boss = () => !S.role, may = p => boss() || JOBS[S.role].includes(p);
 let S = null, run = sessionStorage.getItem("run") || "", page = "overview", sub = "", held = {};
 const fresh = () => ({ picked: null, person: null, found: null, notice: null, duties: null, rules: null, report: null,
@@ -239,7 +240,7 @@ async function busy(el, label, work) {
   $("main").classList.remove("busy");
 }
 const reload = async () => { S = await api(token.startsWith("me-") ? "/api/me" : "/api/state"); run = S.scenario || ""; };
-const changed = () => { held.report = held.drills = held.picked = held.rules = null; };
+const changed = () => { held.attack = held.report = held.drills = held.picked = held.rules = null; };
 
 // ---- Overview
 const startButton = () => S.separate && boss() && button("act", "Start again", "Starting…", async () => {
@@ -395,7 +396,7 @@ function welcome() {
     h("div", { class: "row" }, link("guide", "What the pages and words mean"), S.canSetUp && link("setup", "Use your own data"),
       h("button", { class: "plain", onclick: () => { try { localStorage.setItem("welcome", "hidden"); } catch { /* asked again next time */ } draw(); } }, "Hide this")));
 }
-const overview = () => [hero(), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
+const overview = () => [hero(), S.modelsDue > 0 && h("section", { class: "ask" }, h("b", {}, `${plural(S.modelsDue, "model")} from another tool ${S.modelsDue > 1 ? "need" : "needs"} training again. `), link("models", "See which")), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
   joined(), welcome(), journey(), quality(), boss() && askModel(), batchMap(), programs(),
   h("p", { class: "small muted" }, S.origin.own ? `This project uses ${S.origin.rows}.` :
     `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
@@ -406,7 +407,7 @@ async function search() {
 }
 const tabs = items => h("div", { class: "tabs" }, items.map(([to, name]) =>
   h("a", { href: "#/" + to, "aria-current": to === (sub ? `${page}/${sub}` : page) && "page" }, name)));
-const peopleTabs = () => tabs([["people", "Find a person"], ["people/join", "Give consent"], ...(S.origin.own && boss() ? [["people/file", "Add from a file"]] : [])]);
+const peopleTabs = () => tabs([["people", "Find a person"], ["people/join", "Give consent"], ...(boss() ? [["people/links", "Links for everyone"]] : []), ...(S.origin.own && boss() ? [["people/file", "Add from a file"]] : [])]);
 function people() {
   const box = h("input", { type: "search", class: "find", placeholder: S.origin.own ? "Your number, or consent ID" : "Consent ID", value: held.query, "aria-label": "Consent ID", style: "flex:1;max-width:320px" });
   const go = () => busy(null, "", async () => { held.query = box.value; await search(); draw(); });
@@ -629,7 +630,7 @@ function staff(D) {
 }
 function systems(list) {
   const ask = h("input", { type: "checkbox" });
-  const name = h("input", {}), url = h("input", { placeholder: "https://… (optional)" }), key = held.key;
+  const name = h("input", {}), url = h("input", { placeholder: "https://… (optional)" }), key = held.key, trains = h("input", { type: "checkbox" });
   const redraw = async () => { await loadDuties(); draw(); };
   return h("section", {}, h("h2", {}, "Connected systems"), muted("Your other software can ask if a consent is still live. It is told of every withdrawal, change and end, of consents that end soon, and of answers and breach notices to pass on, until it confirms."),
     list.length > 0 && table(["System", "Told", "Status", "Change"], list.map(s => [[s.name, s.url && h("div", { class: "small muted", style: "overflow-wrap:anywhere" }, s.url)], n(s.told),
@@ -637,9 +638,9 @@ function systems(list) {
       button("plain", "Remove", "Removing…", async () => { await api("/api/system-remove", {}, { id: s.id }); held.key = null; await redraw(); say(`${s.name} can no longer ask, and is no longer told.`); })])),
     key && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Key for ${key.name}`), h("p", {}, "Copy it now. It is not shown again. The guide in docs/CONNECT.md shows how to use it."),
       h("input", { readonly: true, value: key.key, "aria-label": "Key", style: "width:100%", onfocus: e => e.target.select() })),
-    fold("system", "Connect a system", h("div", { class: "form" }, h("label", {}, "System name", name), h("label", {}, "Address to send to", url)), h("label", { class: "tick" }, ask, "It may also ask the model for estimates"),
+    fold("system", "Connect a system", h("div", { class: "form" }, h("label", {}, "System name", name), h("label", {}, "Address to send to", url)), h("label", { class: "tick" }, ask, "It may also ask the model for estimates"), h("label", { class: "tick" }, trains, "It trains its own models, and may check their data here"),
       button("act", "Create its key", "Creating…", async () => {
-        held.key = { name: name.value, ...await api("/api/system", {}, { name: name.value, url: url.value, answers: ask.checked }) };
+        held.key = { name: name.value, ...await api("/api/system", {}, { name: name.value, url: url.value, answers: ask.checked, trains: trains.checked }) };
         held.open.delete("system"); await redraw(); })));
 }
 function visits(list) {
@@ -695,7 +696,17 @@ function evidence() {
     h("section", {}, h("h2", {}, "Try to cheat"), muted("Tampers with a copy of the evidence in six ways to see if the checker notices. Your data is not changed."),
       button("plain", "Run tamper tests", "Tampering…", async () => { held.drills = await api("/api/drill", {}, {}); draw(); }),
       drills && h("div", { style: "margin-top:14px" }, table(null, drills.map(d => [d.title,
-        h("td", { class: d.caught ? "ok-t" : "bad-t", style: "white-space:nowrap;text-align:right" }, d.caught ? "✓ Caught" : d.caught === null ? "Skipped" : "✕ Missed")]))))];
+        h("td", { class: d.caught ? "ok-t" : "bad-t", style: "white-space:nowrap;text-align:right" }, d.caught ? "✓ Caught" : d.caught === null ? "Skipped" : "✕ Missed")])))),
+    attackSection()];
+}
+function attackSection() {
+  const a = held.attack, held50 = a && a.score != null && a.score - 0.5 <= a.chance;
+  return h("section", {}, h("h2", {}, "Attack the model"), muted("Tries a known trick to find out who was in the training data: a model often fits the people it learned from a little better."),
+    button("plain", "Run the attack", "Attacking…", async () => { held.attack = await api("/api/attack", {}, {}); draw(); }),
+    a && (a.score == null ? h("p", { style: "margin-top:14px" }, "This needs a model in use with at least two parts, and enough people in each.") : h("div", { style: "margin-top:14px", role: "status" },
+      h("p", { class: held50 ? "ok-t" : "bad-t" }, held50 ? "✓ The attack did no better than a coin toss" : "✕ The attack did better than a coin toss"),
+      h("p", {}, `Shown one person who was in and one who was not, it picked the right one ${(100 * a.score).toFixed(1)}% of the time. Chance alone gives 50%, give or take ${(100 * a.chance).toFixed(1)}.`),
+      muted("This is one simple attack. The guarantee comes from the privacy limit, not from this test."))));
 }
 function rulesPage() {
   const built = held.rules.filter(r => r[2] === "Built in").length;
@@ -707,6 +718,68 @@ function rulesPage() {
 }
 const log = () => [proofTabs(), h("section", {}, h("h2", {}, "Recent events"), muted("From the signed log. Single training steps are left out."),
   table(null, S.log.map(e => [upper(e.about), h("td", { class: "muted", style: "text-align:right" }, when(e.at))])))];
+
+// ---- Models trained in other tools
+const WHY = { withdrawn: "Consent withdrawn", ended: "Consent ended", unknown: "Not known here", refused: "No usable consent", twice: "In the file twice", limit: "Set a limit on training steps" };
+function modelsPage() {
+  const using = held.models.filter(m => !m.retiredAt), old = held.models.filter(m => m.retiredAt);
+  const redraw = async () => { await reload(); held.models = await api("/api/models"); draw(); };
+  const proof = m => button("plain", "Download proof", "…", async () => save(new Blob([JSON.stringify(await api("/api/clearance", { clearance: m.clearance }))]), "clearance.json"));
+  const card = m => h("div", { class: "rule" }, h("div", { class: "row apart" }, h("b", {}, m.name),
+      h("span", { class: "tag" + (m.current ? "" : " gone") }, m.current ? "✓ In order" : m.late ? "Late" : "Train again")),
+    h("p", { class: "muted small" }, `${plural(m.people, "person", "people")}. Registered ${when(m.at)}${m.by === "The operator" ? "" : ` by ${m.by.toLowerCase()}`}.`),
+    m.without > 0 && h("p", { class: "bad-t" }, `It was trained on ${plural(m.without, "row")} without a usable consent. Train it again on the clean file.`),
+    m.gone > 0 && h("p", { class: "bad-t" }, `${plural(m.gone, "person has", "people have")} withdrawn since. Train it again without them by ${day(m.due)}.`),
+    boss() && h("div", { class: "row" }, proof(m), button("plain", "No longer used", "…", async () => { await api("/api/model-retire", {}, { model: m.id }); await redraw(); say(`${m.name} is no longer watched.`); })));
+  return [h("section", {}, h("h2", {}, "Models made in other tools"), muted("A model that was trained somewhere else can be watched too. When someone in it withdraws, it shows here, with the day by which it should be trained again."),
+      using.length ? using.map(card) : muted("None yet. Check its training data below, then register it."),
+      old.length > 0 && fold("oldmodels", "No longer used", table(["Model", "Until"], old.map(m => [m.name, when(m.retiredAt)])))),
+    boss() && checkData(redraw)];
+}
+function checkData(redraw) {
+  const r = held.cleared, at = h("select", {}, S.parties.map(p => h("option", {}, p.name))), same = h("input", { type: "checkbox" });
+  const check = async files => {
+    if (!same.checked) throw asking("First tick the box to confirm the purpose.");
+    const provider = at.value;
+    held.cleared = { ...await api("/api/clear-file", {}, { ...files, provider, sameTerms: true }), name: files.name }; draw(); $("cleared").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  const input = h("input", { type: "file", accept: ".csv,text/csv", class: "away", id: "trainfile", onchange: e => busy(null, "", async () => { if (e.target.files.length) { const f = await readFile(e.target.files[0]); e.target.value = ""; await check(f); } }) });
+  return h("section", {}, h("h2", {}, "Check training data"), muted("Choose the CSV file you want to train on. It needs a column with your number for each person, or their consent ID. The file is not stored."),
+    h("div", { class: "form" }, h("label", {}, "Whose numbers are in it", at)),
+    h("label", { class: "tick" }, same, h("span", {}, "The model has this purpose, and keeps what people were promised: ", h("b", {}, S.contract.purpose.text))),
+    h("div", { class: "row" }, input, h("label", { for: "trainfile", class: "act" }, "Choose a file"),
+      button("plain", "Try with made-up data", "Checking…", async () => check({ name: "example.csv", text: (await api("/api/example-file")).text }))),
+    r && h("div", { id: "cleared", style: "margin-top:22px" }, h("h3", {}, r.name),
+      h("div", { class: "big" }, `${n(r.keep.length)} of ${n(r.asked)}`), h("p", {}, "rows may be used for training right now."),
+      Object.entries(r.why).sort((a, b) => b[1] - a[1]).map(([k, v]) => bar(WHY[k], v, r.asked, "no")),
+      r.notCovered.length > 0 && h("p", { class: "bad-t" }, `No consent covers these columns, so they are left out: ${r.notCovered.join(", ")}.`),
+      r.left.length > 0 && fold("leftrows", "Which rows", table(["Line", "Why"], r.left), r.asked - r.keep.length > r.left.length && muted("These are the first 50.")),
+      h("div", { class: "row", style: "margin:14px 0" }, r.keep.length > 0 && button("act", "Download the clean file", "…", async () => save(new Blob([r.clean], { type: "text/csv" }), `clean-${r.name}`))),
+      registerModel(r, redraw)));
+}
+function registerModel(r, redraw) {
+  const name = h("input", { placeholder: "For example: risk-model-2" }), print = h("input", { placeholder: "SHA-256 of the model file" });
+  const how = h("select", {}, r.keep.length > 0 && h("option", { value: "" }, "Only on the clean file"), h("option", { value: "whole" }, "Already trained on the whole file"));
+  return [h("h3", {}, "Watch the model"), h("div", { class: "form" }, h("label", {}, "Name of the model", name), h("label", {}, "How it is trained", how), h("label", {}, "Fingerprint (optional)", print)),
+    muted("Use the same name when you train it again. The new one then takes its place."),
+    button("act", "Watch this model", "Saving…", async () => {
+      if (!name.value.trim()) throw asking("Please give the model a name.");
+      const m = await api("/api/model", {}, { name: name.value, clearance: r.clearance.id, whole: how.value === "whole", file: print.value });
+      held.cleared = null; await redraw(); scrollTo(0, 0); say(`${m.name} is being watched.`); })];
+}
+// ---- Links for many people
+function manyLinks() {
+  const at = h("select", {}, S.parties.map(p => h("option", {}, p.name))), again = h("input", { type: "checkbox" });
+  const cell = v => /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
+  return [peopleTabs(), h("section", {}, h("h2", {}, "Links for everyone"), muted("Everyone with a live consent gets a link to their own page. You download a list with your number for each person, and send the links with your own SMS or e-mail system."),
+    !S.public && h("div", { class: "ask" }, "These links open only on this computer until you give the program a public address. The README shows how."),
+    h("div", { class: "form" }, h("label", {}, "Whose people", at)), h("label", { class: "tick" }, again, "Also replace links that people already have"),
+    button("act", "Make the list", "Making…", async () => {
+      const { links } = await api("/api/links", {}, { provider: at.value, again: again.checked });
+      if (!links.length) return say("Everyone already has a link.");
+      save(new Blob([["your_number,consent_id,link", ...links.map(([number, id, key]) => [cell(number), id, `${location.origin}/#${key}`].join(","))].join("\r\n")], { type: "text/csv" }), `links-${at.value}.csv`);
+      say(`${plural(links.length, "link")} made. Keep the list safe: each link opens one person's page.`); }))];
+}
 
 // ---- Guide
 function guide() {
@@ -720,6 +793,7 @@ function guide() {
     ["Synthetic data", "Made-up rows that look like the real ones as a group, for testing software without real people."],
     ["Sealed", "A withdrawn record that the law says must be kept for a while. It is locked away and cannot be used for training."]];
   const pages = [["overview", "Is the model allowed to run right now, and how good is it?"], ["people", "Find one person, see how their data was used, withdraw or renew."],
+    ["models", "Check training data for a model made in another tool, and hear when someone in it withdraws."],
     ["duties", "Answer people, handle a data breach, give colleagues their links."], ["proof", "Check every claim yourself, and download the files for an auditor."]];
   return [h("section", {}, h("h2", {}, "What this program does"),
       h("p", {}, "It trains a model on people's data only while each of them agrees, and it can prove that to anyone. The data never leaves the organisation that holds it.")),
@@ -869,7 +943,8 @@ async function prepare() {
   if (S.me) return loadPerson("");
   if (page === "people" && !sub) { if (!held.found) await search(); }
   else if (page === "people" && sub === "join") await loadNotice();
-  else if (page === "people" && sub !== "file") await loadPerson(sub);
+  else if (page === "people" && !["file", "links"].includes(sub)) await loadPerson(sub);
+  if (page === "models") held.models = await api("/api/models");
   if (page === "setup") await loadSetup();
   if (page === "duties") await loadDuties();
   if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
@@ -893,7 +968,7 @@ function draw() {
 }
 function render() {
   if (S.me) { view.replaceChildren(...[personPage()].flat(9).filter(Boolean)); return frame(); }
-  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : sub === "file" ? fromFile : personPage, guide, setup: setupPage, proof: { rules: rulesPage, log }[sub] || evidence };
+  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : sub === "file" ? fromFile : sub === "links" ? manyLinks : personPage, models: modelsPage, guide, setup: setupPage, proof: { rules: rulesPage, log }[sub] || evidence };
   view.replaceChildren(...[pages[page]()].flat(9).filter(Boolean)); frame();
 }
 function frame() {
@@ -905,8 +980,8 @@ function frame() {
   if (S.empty) return $("nav").replaceChildren();
   runBox.replaceChildren(...Object.entries(S.scenarios).map(([k, v]) => h("option", { value: k, selected: k === run }, v)),
     ...(S.canSetUp && boss() ? [h("option", { value: "+" }, "+ Use your own data")] : []));
-  $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => k !== "setup" && may(k)).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page" }, v,
-    k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties))));
+  $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => k !== "setup" && may(k)).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page", "aria-label": k === "guide" && "Guide" }, k === "guide" ? [h("span", { class: "wideonly" }, v), h("span", { class: "narrowonly" }, "?")] : v,
+    k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties), k === "models" && S.modelsDue > 0 && h("b", { title: `${S.modelsDue} to look at` }, S.modelsDue))));
 }
 async function show() {
   const [to, rest = ""] = location.hash.slice(2).split("/");

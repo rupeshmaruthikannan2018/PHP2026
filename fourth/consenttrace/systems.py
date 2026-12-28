@@ -28,7 +28,7 @@ class Systems:
         self.store = store
         self.clock = clock
 
-    def add(self, name, url="", answers=False):
+    def add(self, name, url="", answers=False, trains=False):
         name, url = name.strip()[:80], url.strip()
         if not name:
             raise SystemsError("please give the system a name")
@@ -44,6 +44,7 @@ class Systems:
         secret, system_id = "sys-" + secrets.token_urlsafe(24), secrets.token_hex(6)
         # The key itself is kept, because it also signs the messages we send.
         self.store.put("system", system_id, {"id": system_id, "name": name, "url": url, "key": secret, "answers": answers,
+                                             "trains": trains,
                                              "since": self.clock()})
         return {"id": system_id, "key": secret}
 
@@ -58,8 +59,9 @@ class Systems:
         """Which system this key belongs to. Compared by hash, so timing tells nothing."""
         return next((s["id"] for s in self.store.all("system").values() if sha(s["key"].encode()) == sha(key.encode())), None)
 
-    def may_ask(self, system_id):
-        return bool((self.store.get("system", system_id) or {}).get("answers"))
+    def may(self, system_id, what):
+        """`what` is answers (ask our model) or trains (check training data for its own models)."""
+        return bool((self.store.get("system", system_id) or {}).get(what))
 
     def _events(self, system_id=None, waiting=False):
         return [e for e in self.store.all("event").values()
@@ -102,7 +104,7 @@ class Systems:
         for s in self.store.all("system").values():
             events = self._events(s["id"])
             open_ones = [e for e in events if not e["confirmedAt"]]
-            out.append({"id": s["id"], "name": s["name"], "url": s["url"], "answers": bool(s.get("answers")), "told": len(events),
+            out.append({"id": s["id"], "name": s["name"], "url": s["url"], "answers": bool(s.get("answers")), "trains": bool(s.get("trains")), "told": len(events),
                         "waiting": len(open_ones), "since": min((e["at"] for e in open_ones), default=None)})
         return out
 

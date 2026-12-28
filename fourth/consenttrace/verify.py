@@ -565,6 +565,39 @@ def check_answer(answer, b, trust=None):
     return report
 
 
+def check_clearance(b, trust=None):
+    """Did everyone behind this training file have a live consent for it at that moment?"""
+    report = Report()
+    contract, c, consents = b["contract"], b["clearance"], b["consents"]
+    chash = check_contract(contract, b["keys"], trust, report)
+    manager = contract["consentManager"]["key"]
+    report.section("The model builder signed this check of a training file")
+    report.test(signed_by(contract["consumer"]["key"], c) and c["type"] == "Clearance" and c["contract"] == chash
+                and c["purpose"] == contract["purpose"]["text"], "the clearance does not hold")
+    ids = sorted(v["consentId"] for v in consents)
+    report.test(digest(ids) == c["consents"] and len(set(ids)) == c["people"], "these are not the consents that were cleared")
+    report.test(len({v["principal"]["ref"] for v in consents}) == len(ids), "one person is counted twice")
+    report.section("It relied on a fresh withdrawal list")
+    head, raw, limits = b["head"], base64.b64decode(b["list"]), contract["consent"]
+    report.test(signed_by(manager, head) and sha(raw) == head["listHash"] == c["listHash"] and head["seq"] == c["headSeq"],
+                "the withdrawal list does not hold")
+    report.test(-limits["clockSkewSeconds"] <= c["at"] - head["issuedAt"] <= limits["maxListAgeSeconds"],
+                "the withdrawal list was too old")
+    report.section("Every person had a live consent for this purpose")
+    providers = {p["id"] for p in contract["providers"]}
+    for v in consents:
+        allowed, who = v["permission"], v["consentId"][:12]
+        report.test(signed_by(manager, v) and v["dataProvider"] in providers and v["dataConsumer"] == contract["consumer"]["id"],
+                    f"consent {who} is not genuine")
+        report.test(v["purpose"] == contract["purpose"]["code"] and "federated" in allowed["uses"]
+                    and set(c["fields"]) <= set(v["fields"]), f"consent {who} does not cover this training")
+        report.test(allowed["validFrom"] <= c["at"] < allowed["expiresAt"] and not revoked(raw, v["statusIndex"]),
+                    f"consent {who} was not live")
+        report.test(allowed["maxUses"] is None, f"consent {who} has a limit on training steps")
+        report.test(v["principal"]["adult"] or contract["children"]["allowed"], f"consent {who} is from a child")
+    return report
+
+
 def load(path):
     with open(path, "rb") as f:
         data = f.read(MAX_BYTES)
@@ -580,6 +613,8 @@ def check(bundle, trust=None):
             return check_person(bundle, trust)
         if bundle.get("format") == "consenttrace-audit/3":
             return check_audit(bundle, trust)
+        if bundle.get("format") == "consenttrace-clearance/1":
+            return check_clearance(bundle, trust)
         problem = "unknown file format"
     except (KeyError, TypeError, ValueError, AttributeError, IndexError, struct.error) as error:
         problem = f"malformed evidence: {type(error).__name__} {error}"

@@ -1,0 +1,64 @@
+"""Use ConsentTrace from your own training code. One file, no packages: copy it where you need it.
+
+    check = ConsentCheck("http://127.0.0.1:8740", key)      # a system key that may check training data
+    keep, clearance = check.clear(numbers, "clinic-a", fields)
+    model.fit(X[keep], y[keep])
+    check.register("risk-model", clearance, "model.pkl")
+    ...
+    check.current("risk-model")                             # before each use: raises when somebody left
+"""
+
+import hashlib
+import json
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class ConsentProblem(Exception):
+    pass
+
+
+class ConsentCheck:
+    def __init__(self, url, key, ca=None):
+        self.url, self._key = url.rstrip("/"), key
+        self._tls = ssl.create_default_context(cafile=ca)
+
+    def _call(self, path, body=None):
+        request = urllib.request.Request(self.url + path, None if body is None else json.dumps(body).encode(),
+                                         {"X-Token": self._key, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=300, context=self._tls) as reply:
+                return json.loads(reply.read())
+        except urllib.error.HTTPError as error:
+            raise ConsentProblem(json.loads(error.read()).get("error", str(error))) from error
+        except OSError as error:  # no answer is not a yes
+            raise ConsentProblem(f"ConsentTrace did not answer: {error}") from error
+
+    def clear(self, people, organisation=None, fields=()):
+        """(positions of the people you may train on now, clearance ID).
+
+        `people` are the organisation's own numbers, or consent IDs without an organisation. `fields` are
+        your column names. By calling this you confirm that the model has the project's purpose.
+        """
+        out = self._call("/api/clear", {"people": [str(p) for p in people], "provider": organisation,
+                                        "fields": list(fields), "sameTerms": True})
+        if out["notCovered"]:
+            raise ConsentProblem(f"no consent covers these fields: {', '.join(out['notCovered'])}")
+        return out["keep"], out["clearance"]["id"]
+
+    def register(self, name, clearance, file=None):
+        """Watch a model that was trained on the cleared people. The same name replaces the one before."""
+        fingerprint = ""
+        if file:
+            with open(file, "rb") as f:
+                fingerprint = hashlib.sha256(f.read()).hexdigest()
+        return self._call("/api/model", {"name": name, "clearance": clearance, "file": fingerprint})
+
+    def current(self, name):
+        """The model's state. Raises when it must be trained again, or when nobody can say."""
+        state = self._call("/api/models?" + urllib.parse.urlencode({"name": name}))
+        if not state["current"]:
+            raise ConsentProblem(f"{state['gone']} people in {name} have withdrawn. Train it again without them")
+        return state

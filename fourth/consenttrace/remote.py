@@ -29,7 +29,7 @@ ROLES = {
     "provider": {
         "trainer": {"ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted"},
         "auditor": {"open_steps", "people_in"},
-        "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody",
+        "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody", "attack",
                      "statement"},
         "desk": {"identity", "sign_terms", "accept", "ingest", "record_of", "correct", "consent_ids", "purge",
                  "replace_consent", "overdue", "current_consent"},

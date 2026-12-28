@@ -14,8 +14,8 @@ ROLES = {
         "POST": {"/api/link", "/api/enrol", "/api/renew", "/api/request", "/api/removal", "/api/answer"}},
     "reviewer": {
         "title": "Checks the evidence and the rules",
-        "GET": {"/api/state", "/api/batch", "/api/rules", "/api/export"},
-        "POST": {"/api/check", "/api/drill"}},
+        "GET": {"/api/state", "/api/batch", "/api/rules", "/api/export", "/api/models", "/api/clearance"},
+        "POST": {"/api/check", "/api/drill", "/api/attack"}},
 }
 
 

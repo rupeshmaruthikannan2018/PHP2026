@@ -111,6 +111,23 @@ def own_project(page, shot):
     page.wait_for_selector("text=Add people from a file")
 
 
+def other_models(page, shot):
+    """Check a training file, watch the model, and see a withdrawal reach it."""
+    page.click("nav >> text=Models")
+    page.click("text=Try with made-up data")
+    page.wait_for_selector("text=First tick the box")
+    page.check(".tick input")
+    page.click("text=Try with made-up data")
+    page.wait_for_selector("text=rows may be used for training right now")
+    page.wait_for_selector("text=No consent covers these columns")
+    shot("models")
+    page.fill("label:has-text('Name of the model') input", "Readmission model")
+    page.click("text=Watch this model")
+    page.wait_for_selector(".tag:has-text('In order')")
+    page.click("text=Try with made-up data")
+    page.wait_for_selector("text=First tick the box")
+
+
 def walk(page, url, shots):
     page.set_default_timeout(90_000)
     errors = []
@@ -192,6 +209,12 @@ def walk(page, url, shots):
     page.wait_for_selector("text=receipt checks out")
     shot("proof-of-removal")
 
+    other_models(page, shot)
+    page.click("nav >> text=People")
+    page.click(".tabs >> text=Links for everyone")
+    with page.expect_download() as got:
+        page.click("text=Make the list")
+    assert "/#me-" in Path(got.value.path()).read_text(encoding="utf-8")
     page.click("nav >> text=Overview")
     page.click("text=Try a withdrawal")
     page.wait_for_selector("text=Someone withdrew their consent")
@@ -259,6 +282,8 @@ def walk(page, url, shots):
     page.click("text=Run tamper tests")
     page.wait_for_selector("text=✓ Caught")
     assert page.locator("text=✕ Missed").count() == 0
+    page.click("text=Run the attack")
+    page.wait_for_selector("text=Chance alone gives 50%")
     shot("evidence")
     page.click(".tabs >> text=Rules")
     page.wait_for_selector("text=CERT-In")
@@ -268,7 +293,7 @@ def walk(page, url, shots):
 
     page.emulate_media(color_scheme="dark")
     page.set_viewport_size({"width": 390, "height": 800})
-    for path in ("overview", "people", "people/join", "duties", "duties/breach", "duties/team", "duties/records", "proof",
+    for path in ("overview", "people", "people/join", "people/links", "models", "duties", "duties/breach", "duties/team", "duties/records", "proof",
                  "proof/rules", "proof/log", "guide", "setup"):
         page.goto(url.split("#")[0] + "#/" + path)
         page.wait_for_selector("main:not(.busy)")

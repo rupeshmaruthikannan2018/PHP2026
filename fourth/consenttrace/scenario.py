@@ -10,15 +10,15 @@ from pathlib import Path
 
 from . import settings
 from .auditor import Auditor
-from .consent import TRAINING_PURPOSE, ConsentManager
+from .consent import TRAINING_PURPOSE, ConsentManager, is_revoked
 from .contract import sign_contract
 from .coordinator import Coordinator, Offline, TrainingError
 from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
+from .elsewhere import Elsewhere
 from .notice import TEXT, build_notice
-from .project import outside
+from .project import outside, shown_notice
 from .project import rows as own_rows
-from .project import shown_notice
 from .provider import Provider, valid_value
 from .remote import LocalParty, Remote, role_signer
 from .rights import RightsDesk
@@ -82,6 +82,7 @@ class Run:
         self.desk = RightsDesk(self._store("rights-desk"), self.clock)
         self.systems = Systems(self.desk.store, self.clock)
         self.staff = Staff(self.desk.store, self.clock)
+        self.elsewhere = Elsewhere(self)
         if separate or parties:
             self._join(parties)
         else:
@@ -330,13 +331,16 @@ class Run:
 
     def known_as(self, number):
         """Today's consents of whoever has this number in an organisation's own files."""
-        found = set()
-        for provider in self.spec["providers"]:
-            if self._ids(provider).exists():
-                with open(self._ids(provider), newline="", encoding="utf-8") as f:
-                    found |= {self.consent_status(line["consent_id"])["consentId"] for line in csv.DictReader(f)
-                              if line.get("person_id", "").lower() == number.lower() and line["taken_in"] == "yes"}
-        return found
+        found = (self.numbers(p).get(number.lower()) for p in self.spec["providers"])
+        return {self.consent_status(consent_id)["consentId"] for consent_id, let_in in filter(None, found) if let_in}
+
+    def numbers(self, provider):
+        """{an organisation's own number: (consent ID, was it let in)}. Whoever came back has the newer one."""
+        if not self._ids(provider).exists():
+            return {}
+        with open(self._ids(provider), newline="", encoding="utf-8") as f:
+            return {line["person_id"].lower(): (line["consent_id"], line["taken_in"] == "yes")
+                    for line in csv.DictReader(f) if line.get("person_id")}
 
     def _ids(self, provider):
         return self.folder / "consent-ids" / f"{provider}.csv"
@@ -606,6 +610,36 @@ class Run:
         if not versions:
             raise NotPossible("no such consent")
         return self.desk.make_link(versions[0]["consentId"])
+
+    def everyones_links(self, provider, again=False):
+        """New links for all live consents of one organisation: [its number, consent ID, secret].
+
+        People who have a link keep it, unless `again` is set.
+        """
+        if provider not in self.spec["providers"]:
+            raise NotPossible(f"{provider} is not a provider in this project")
+        _, bits = self.fresh_list()
+        first, newest = {}, {}
+        for c in self.manager.versions(self.provider(provider).consent_ids()).values():
+            first.setdefault(c["principal"]["ref"], c["consentId"])
+            newest[c["principal"]["ref"]] = c
+        have = set() if again else self.desk.linked()
+        live = [p for p, c in newest.items() if first[p] not in have and not is_revoked(bits, c["statusIndex"])
+                and self.clock() < c["permission"]["expiresAt"]]
+        made, number = self.desk.make_links([first[p] for p in live]), {c: n for n, (c, _) in self.numbers(provider).items()}
+        return [[number.get(first[p], ""), newest[p]["consentId"], made[first[p]]] for p in live]
+
+    def attack(self):
+        """Can someone who holds the model tell who was in it? 0.5 is a coin toss, 1 is always."""
+        served = self.coordinator.store.get("served", "models", {})
+        hits, pairs, spread = 0.0, 0, 0.0
+        for p in self.providers:
+            for share, members, others in p.attack(served).values():
+                n = members * others
+                hits, pairs, spread = hits + share * n, pairs + n, spread + n * (members + others + 1) / 12
+        if not pairs:
+            return {"score": None, "chance": None}
+        return {"score": round(hits / pairs, 4), "chance": round(3 * spread ** 0.5 / pairs, 4)}
 
     def ending(self):
         return self.manager.ending(self.clock() + self.choice("remindDays") * DAY)

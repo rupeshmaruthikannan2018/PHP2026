@@ -57,6 +57,34 @@ parts are paused, the others answer. Nothing you send is stored, but each call i
 An auditor can check an answer against the evidence:
 `python consenttrace/verify.py audit.json.gz --trust trust.json --answer answer.json`
 
+## Check training data from your own code
+
+Tick "It trains its own models" when you create the key. Copy
+[client.py](../consenttrace/client.py) next to your code: one file that needs no packages.
+
+```python
+check = ConsentCheck("http://127.0.0.1:8740", key)
+
+keep, clearance = check.clear(data["patient_no"], "hospital-a", ["age", "sugar"])
+model.fit(X.iloc[keep], y.iloc[keep])          # any tool
+pickle.dump(model, open("risk.pkl", "wb"))
+check.register("risk-model", clearance, "risk.pkl")
+
+check.current("risk-model")                    # before each use: raises ConsentProblem when somebody left
+```
+
+`keep` holds the positions of the people you may train on now. Calling `clear` confirms that your model has the same
+purpose as the consent, and keeps what the notice promised. For example, the usual notice says that
+the data stays with its organisation. Fields that no consent covers are refused. People who set a limit on
+training steps are left out, because nobody can count the steps of another tool.
+
+`current` also raises when the program does not answer, so a broken connection is never taken for a yes.
+Register again under the same name after training again. In other languages, call `POST /api/clear`,
+`POST /api/model` and `GET /api/models?name=` as that file does. The signed clearance can be downloaded under Models
+and checked with `verify.py`.
+
+## Limits
+
 Messages carry consent IDs only, never a name or a record. Confirming means the other system received
 the message. It does not prove that it stopped using the data. Asking and
 collecting work from the same computer, or from anywhere once the dashboard has a

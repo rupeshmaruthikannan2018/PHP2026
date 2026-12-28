@@ -26,9 +26,9 @@ from .provider import ProviderError
 from .remote import LOOPBACK
 from .rights import RightsError
 from .scenario import DAY, NotPossible
+from .setup import example
 from .staff import ROLES, StaffError
 from .systems import SystemsError, send
-from .setup import example
 from .words import WORDS
 
 TIDY_SECONDS = 60
@@ -47,7 +47,11 @@ LOGGED = {
     "/api/removal": "asked for proof of removal", "/api/request": "sent a request",
     "/api/answer": "answered a request", "/api/breach": "recorded a breach",
     "/api/breach-facts": "completed a breach report", "/api/duty": "marked a notice as sent",
-    "/api/add-file": "added people from a file"}
+    "/api/add-file": "added people from a file", "/api/links": "made personal links for many people",
+    "/api/clear": "checked training data", "/api/clear-file": "checked a training file",
+    "/api/model": "registered a model", "/api/model-retire": "took a model out of the list",
+    "/api/clearance": "downloaded a training check"}
+BIG = {"/api/setup/files", "/api/add-file", "/api/clear", "/api/clear-file"}  # these may carry a whole file
 
 
 def policy(page):
@@ -147,6 +151,7 @@ class Dashboard:
             "epsilon": co.epsilon(),
             "auditorEpsilon": auditor_epsilon(contract, worst, co.synthetic_runs()),
             "list": {"seq": head["seq"], "at": head["issuedAt"]},
+            "modelsDue": sum(not m["retiredAt"] and not m["current"] for m in run.elsewhere.listing()),
             "openDuties": (sum(not r["answeredAt"] for r in run.desk.requests())
                            + sum(not d["doneAt"] for b in breaches for d in b["duties"].values())),
             "log": [{"index": e["index"], "at": e["at"], "about": about(e)}
@@ -265,6 +270,7 @@ class Dashboard:
 
     # What a connected system's key may call.
     SYSTEM = {"GET": {"/api/status", "/api/events"}, "POST": {"/api/events", "/api/predict"}}
+    TRAINS = {"GET": SYSTEM["GET"] | {"/api/models", "/api/clearance"}, "POST": SYSTEM["POST"] | {"/api/clear", "/api/model"}}
 
     def system(self, key):
         for name, run in self.runs.items():
@@ -286,14 +292,14 @@ class Dashboard:
         if kind == "me" and (found := self.owner(key)):
             return found[0], "The person", found[1], self.MINE
         if kind == "sys" and (found := self.system(key)):
-            return found[0], "A system", found[1], self.SYSTEM
+            return found[0], "A system", found[1], self.TRAINS if self.runs[found[0]].systems.may(found[1], "trains") else self.SYSTEM
         if kind == "st" and (found := self.colleague(key)):
             return found[0], found[1]["name"], None, ROLES[found[1]["role"]] | {"role": found[1]["role"]}
         return None
 
     def predict(self, name, body, system=None):
         run = self.runs[name]
-        if system and not run.systems.may_ask(system):
+        if system and not run.systems.may(system, "answers"):
             raise NotPossible("this key may not ask the model")
         return run.coordinator.answer(dict(body["values"]))
 
@@ -362,6 +368,9 @@ class Dashboard:
             "/api/events": lambda: {"events": run.systems.waiting(q["id"])},
             "/api/duties": lambda: self.duties(name),
             "/api/rules": lambda: compliance.rows(run),
+            "/api/models": lambda: run.elsewhere.named(q["name"]) if "name" in q else run.elsewhere.listing(),
+            "/api/clearance": lambda: run.elsewhere.evidence(q["clearance"]),
+            "/api/example-file": lambda: {"text": run.elsewhere.example()},
             "/api/export": lambda: self.export(name, q["file"]),
         }.get(path)
 
@@ -376,6 +385,14 @@ class Dashboard:
             "/api/setup/look": lambda: work.look(body), "/api/setup/forget": work.forget,
             "/api/setup/create": lambda: work.create(body)}.get(path)
 
+    @staticmethod
+    def clear(run, body, file=None):
+        if body.get("sameTerms") is not True:
+            raise NotPossible("please confirm that the model has the same purpose and keeps what the notice promised (sameTerms)")
+        if file:
+            return run.elsewhere.clear_file(file, body.get("provider"))
+        return run.elsewhere.clear(list(body["people"]), body.get("provider"), list(body.get("fields", [])))
+
     def add_file(self, run, body):
         taken, refused = run.add_people(body["provider"], Upload(str(body["name"])[:100], str(body["text"]).removeprefix("\ufeff")))
         return {"taken": taken, "refused": refused}
@@ -387,7 +404,7 @@ class Dashboard:
             "/api/rebuild": lambda: run.rebuild(body.get("everyone") is True),
             "/api/link": lambda: {"token": run.personal_link(body["id"])},
             "/api/events": lambda: {"confirmed": run.systems.confirm(body["id"], list(body["events"]))},
-            "/api/system": lambda: run.systems.add(str(body["name"]), str(body.get("url", "")), body.get("answers") is True),
+            "/api/system": lambda: run.systems.add(str(body["name"]), str(body.get("url", "")), body.get("answers") is True, body.get("trains") is True),
             "/api/staff": lambda: run.staff.add(str(body["name"]), body["role"]),
             "/api/staff-remove": lambda: run.staff.remove(body["id"]) or {},
             "/api/predict": lambda: self.predict(name, body, body.get("id")),
@@ -410,6 +427,13 @@ class Dashboard:
             "/api/breach-facts": lambda: run.desk.complete(body["id"], dict(body["facts"])) or {},
             "/api/duty": lambda: run.duty_done(body["id"], body["duty"]) or {},
             "/api/restart": lambda: self.restart(name), "/api/add-file": lambda: self.add_file(run, body),
+            "/api/attack": run.attack,
+            "/api/links": lambda: {"links": run.everyones_links(body["provider"], body.get("again") is True)},
+            "/api/clear": lambda: self.clear(run, body),
+            "/api/clear-file": lambda: self.clear(run, body, Upload(str(body["name"])[:100], str(body["text"]).removeprefix("\ufeff"))),
+            "/api/model": lambda: run.elsewhere.register(
+                body["name"], body["clearance"], body.get("whole") is True, body.get("file") or "", body.get("by", "The operator")),
+            "/api/model-retire": lambda: run.elsewhere.retire(body["model"]),
         }.get(path)
 
 
@@ -482,7 +506,7 @@ def make_handler(dash, token, port, public=None):
             try:
                 if post:
                     size = int(self.headers.get("Content-Length", 0))
-                    if not 0 <= size <= (MOST_FILE_BYTES if url.path in ("/api/setup/files", "/api/add-file") else MOST_BYTES):
+                    if not 0 <= size <= (MOST_FILE_BYTES if url.path in BIG else MOST_BYTES):
                         self.close_connection = True
                         return self.reply(413, {"error": "the files are too large. Up to 80 MB fit" if starting else "too large"})
                     q = json.loads(self.rfile.read(size) or b"{}")
@@ -494,6 +518,8 @@ def make_handler(dash, token, port, public=None):
                 whose = mine and mine[2]
                 if whose:
                     q["id"] = whose
+                if mine and post:
+                    q["by"] = mine[1]
                 action = (dash.post if post else dash.get)(url.path, name, q)
                 if action is None:
                     return self.reply(404, {"error": "no such page"})
