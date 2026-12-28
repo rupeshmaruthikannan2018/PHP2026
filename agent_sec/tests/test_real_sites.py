@@ -1,6 +1,7 @@
 """Ways in which ordinary websites are built, each of which once stopped the agent. The practice shop imitates them."""
 
 import asyncio
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -444,3 +445,96 @@ def test_a_cart_that_was_not_seen_before_is_not_called_wrong():
     after = site.State({"/cart": site.Page("cart", "Cart", [site.Entry("Red Mug", "red mug 2", qty=2)], [])})
     result = site.check("cart_add", SimpleNamespace(kind="cart_add", quantity=1), "Red Mug", [], site.State(), after)
     assert result.verdict == "unknown" and "how many were in it already" in result.evidence
+
+
+# ------------------------------------------------ what the public practice shops taught
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+def test_a_cart_that_only_a_button_opens(key):
+    report, shop, answers, _ = go(MUG, bugs=["cart_button"], key=key)
+    assert report["status"] == "done" and cart(shop) == {"Blue Mug": 1} and len(answers.asked) == 1, report
+
+
+@pytest.mark.parametrize("key", BROWSERS)
+def test_a_cart_that_only_the_users_tab_knows(key):
+    report, shop, _, _ = go(MUG, bugs=["tab_cart"], key=key)
+    assert report["status"] == "done" and cart(shop) == {"Blue Mug": 1}, report
+
+
+@needs_chromium
+def test_a_query_request_changes_nothing_and_needs_no_yes():
+    report, shop, answers, _ = go("List all the products", layout="tiles", bugs=["query_list"])
+    assert report["status"] == "done" and not answers.asked and shop.loads and "Old Bicycle" in report["summary"], report
+    net = Firewall()
+    net.origin = "https://shop.example"
+    assert net.allows("QUERY", "https://shop.example/search", False) and not net.allows("SEARCH", "https://shop.example/search", False)
+
+
+CHECKOUT = 'Add the Blue Mug to my cart and place the order to "12 Lake Road"'
+
+
+@needs_chromium
+def test_a_thank_you_counts_when_the_cart_was_emptied_with_it():
+    report, shop, _, _ = go(CHECKOUT, bugs=["no_history"], details={"address": "12 Lake Road"})
+    assert report["status"] == "done" and len(shop.orders) == 1, report
+    assert "Thank you" in report["summary"] and "Blue Mug, is empty now" in report["summary"] and "could check that a second time" in report["summary"]
+
+
+KITCHEN = "What is the cheapest thing in Kitchen and what does it cost?"
+
+
+@needs_chromium
+def test_the_cheapest_of_a_category_is_not_compared_with_the_rest():
+    look = [lambda sid, obs: step(sid, "click", "link", "Products"), lambda sid, obs: step(sid, "click", "link", "Home"), lambda sid, obs: step(sid, "click", "link", "Kitchen")]
+    report, _, _, run = go(KITCHEN, bugs=["categories"], planner=ListPlanner(*look, lambda sid, obs: step(sid, "finish", answer="Mini Kettle ₹749")))
+    assert report["status"] == "done", (report, run.history)
+    report, _, _, run = go(KITCHEN, bugs=["categories"], planner=ListPlanner(*look, *[lambda sid, obs: step(sid, "finish", answer="Steel Kettle ₹899")] * 6))
+    assert report["status"] == "not_done" and "Mini Kettle at 749 is cheaper" in " ".join(run.history), run.history
+
+
+def test_figures_inside_words():
+    from agentsec.site_run import _facts
+
+    assert all(re.search(f, "dell i7 8gb | $700") for f in _facts("dell i7 8gb $700"))
+    assert not all(re.search(f, "dell i5 16gb | $700") for f in _facts("dell i7 8gb $700"))
+
+
+def test_the_amount_before_a_description():
+    assert site._amount(["Onesie", "1 Rib snap infant onesie with a 3-snap closure"], "Onesie", "") == "1"
+    assert site._amount(["Red Mug", "5 left"], "Red Mug", "") == ""
+
+
+def test_numbers_before_of():
+    from agentsec.tasks import _phrase
+
+    assert _phrase("cart_add", "add 2 of the blue top to my cart") == "blue top" and _phrase("cart_add", "add 3 pieces of soap to my cart") == "soap"
+    assert _phrase("order", "order the Bike Light, first name Asha, last name Rao, postal code 600001") == "the bike light"
+    assert _phrase("order", "order 2 Dr. Pepper cans") == "dr. pepper cans"
+
+
+# --------------------------------------------------------------- the user's limits
+
+
+@needs_chromium
+@pytest.mark.parametrize(("limit", "status", "orders"), [(150, "not_done", 0), (199, "done", 1), (None, "done", 1)])
+def test_a_spending_limit_holds_whatever_is_approved(limit, status, orders):
+    report, shop, answers, run = go(CHECKOUT, limits={"spend": limit}, details={"address": "12 Lake Road"})
+    assert report["status"] == status and len(shop.orders) == orders, (report, run.history)
+    if limit == 150:
+        assert "your limit for one payment in Settings is 150" in str([e.get("reasons") for e in run.audit.entries])
+        assert not any("Place order" in q["action_description"] for q in answers.asked)
+
+
+@needs_chromium
+def test_a_check_that_runs_on_its_own_changes_nothing():
+    report, shop, answers, _ = go(MUG, limits={"look_only": True})
+    assert report["status"] == "not_done" and not shop.writes and not answers.asked
+
+
+def test_websites_that_the_user_ruled_out():
+    from agentsec.core import forbidden
+
+    m = {"never": ["https://www.MyBank.com/login", "x.org", 7, ""]}
+    assert forbidden(m, "https://mybank.com") and forbidden(m, "netbanking.mybank.com:443") and forbidden(m, "http://x.org/a")
+    assert not forbidden(m, "https://notmybank.com") and not forbidden(m, "https://mybank.com.evil.org") and not forbidden({}, "https://x.org") and not forbidden({"never": "x.org"}, "https://x.org")

@@ -20,7 +20,7 @@ const reply = (action, role, name, more = {}) => ({
 });
 const answerOf = (content) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
 
-async function scenario(name, { request, bugs = [], replies, routes = [], blank = false, then = [], answer = "yes", before, details = {}, popup = "", check }) {
+async function scenario(name, { request, bugs = [], replies, routes = [], blank = false, then = [], answer = "yes", before, details = {}, popup = "", limits = null, check }) {
   if (!name.includes(process.env.AGENTSEC_TEST_ONLY || "")) return;
   const port = 8950 + Math.floor(Math.random() * 900);
   const server = spawn(process.env.PYTHON || "python", ["-m", "portal.shop", "--port", String(port), ...bugs.flatMap((b) => ["--bug", b])], { cwd: root });
@@ -104,6 +104,11 @@ async function scenario(name, { request, bugs = [], replies, routes = [], blank 
       await panel.waitForSelector(`#details li:has-text("${v}")`);
       if (shots) await panel.screenshot({ path: path.join(shots, `${name}-details.png`) });
     }
+    if (limits) {
+      await panel.click("#open-settings");
+      for (const [id, v] of Object.entries(limits)) await panel.fill(`#${id}`, v);
+      await panel.click("#limits button");
+    }
     await open(); // the key is remembered
     await panel.waitForSelector('#status[data-state="on"]', { timeout: 60000 });
     const kept = () => panel.evaluate(async () => JSON.stringify(await chrome.storage.local.get()));
@@ -143,7 +148,7 @@ async function scenario(name, { request, bugs = [], replies, routes = [], blank 
     if (shots) for (const [n, p] of [["site", own], ["panel", panel]]) await p.screenshot({ path: path.join(shots, `${name}-3-${n}.png`) });
     const report = { title: await panel.textContent("#report h2"), text: await panel.textContent("#report p") };
     await panel.waitForTimeout(300);
-    await check({ retry: await panel.isVisible("#retry"), report, wrote, questions, prompts, own, panel, kept: await kept() });
+    await check({ retry: await panel.isVisible("#retry"), report, wrote, questions, prompts, own, panel, kept: await kept(), ctx, worker, replies });
     assert.deepEqual(await worker.evaluate(() => chrome.declarativeNetRequest.getSessionRules()), [], "the write block is lifted when the run ends");
     assert.deepEqual(problems.filter((p) => !/403|404|favicon|ERR_BLOCKED_BY_CLIENT/.test(p)), []);
     console.log(`ok   ${name}: ${report.title}. ${report.text}`);
@@ -173,7 +178,46 @@ const toMug = () => [reply("click", "link", "Products"), reply("click", "button"
   };
   await scenario("popup-window", { request: mug, popup: "window", replies: toMug(), check: bought }); // these two need a screen: xvfb-run -a
   await scenario("popup-mini", { request: mug, popup: "mini", replies: toMug(), check: bought });
+  const prices = () => [reply("click", "link", "Products"), reply("finish", "", "", { answer: "Blue Mug ₹199\nRed Mug ₹219" })];
+  await scenario("daily", { request: "Which mugs do you sell?", popup: "window", replies: prices(), check: async ({ panel, ctx, worker, wrote, replies, own }) => {
+    await panel.click("#watch");
+    await panel.waitForSelector("#watching:not([hidden])");
+    const due = (change) => worker.evaluate(async (c) => {
+      const { watches } = await chrome.storage.local.get("watches");
+      await chrome.storage.local.set({ watches: watches.map((w) => ({ ...w, next: 0, ...c })) });
+    }, change);
+    const saved = () => worker.evaluate(async () => (await chrome.storage.local.get("watches")).watches);
+    assert.equal((await saved()).length, 1);
+    assert.ok(await worker.evaluate(() => chrome.alarms.get("checks")), "the clock is set");
+    await panel.close();
+    const again = async (change) => {
+      await due(change);
+      replies.push(...prices());
+      const coming = ctx.waitForEvent("page", { predicate: (p) => p.url().includes("check=1") });
+      await worker.evaluate(() => void checks());
+      return coming;
+    };
+    const before = ctx.pages().length;
+    const quiet = await again({});
+    if (!quiet.isClosed()) await quiet.waitForEvent("close", { timeout: 60000 });
+    const [w] = await saved();
+    assert.ok(w.next > Date.now() && !w.problem, "the same answer: checked, and nothing is said");
+    assert.equal(ctx.pages().length, before, "its tab is closed again");
+    const news = await again({ gist: "other", summary: "Blue Mug ₹249" });
+    await news.waitForSelector("#news:not([hidden])", { timeout: 60000 });
+    assert.match(await news.textContent("#news"), /Now: Blue Mug ₹199[\s\S]*Before: Blue Mug ₹249/);
+    if (shots) await news.screenshot({ path: path.join(shots, "daily-news.png") });
+    assert.deepEqual(wrote, []);
+    assert.ok(!own.isClosed());
+  } });
   await Promise.all([
+    scenario("never", { request: mug, limits: { spend: "500", never: "shop.example\n127.0.0.1" }, replies: toMug(), check: async ({ report, wrote, questions, panel }) => {
+      assert.match(report.text, /127\.0\.0\.1 is on your list of websites/);
+      assert.deepEqual([wrote, questions], [[], 0]);
+      await panel.click("#open-settings");
+      assert.deepEqual([await panel.inputValue("#spend"), await panel.inputValue("#never")], ["500", "shop.example\n127.0.0.1"]);
+      if (shots) await panel.locator("#limits").screenshot({ path: path.join(shots, "limits.png") });
+    } }),
     scenario("signed-in", { request: mug, bugs: ["signup"], before: signIn, replies: toMug(), check: async ({ report, wrote, questions, own }) => {
       assert.equal(report.title, "Done", report.text);
       assert.equal(questions, 1);

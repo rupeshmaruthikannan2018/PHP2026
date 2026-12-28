@@ -26,6 +26,8 @@ PREFERRED = [
 
 
 SLOW = 12  # seconds after which the next model is asked too
+THOUGHT = 1200  # tokens. Without a limit the model thinks about a confusing page for over a minute and then has no room left to answer
+_spare: dict[str, str] = {}  # the model that steps in for another one, once it is known
 
 
 class ModelError(Exception):
@@ -89,12 +91,16 @@ def ranked(ids: set[str]) -> list[str]:
 
 
 async def choose(skip: str = "") -> str:
+    if skip in _spare:
+        return _spare[skip]
     ids = {m["id"] for m in (await request("GET", "/models", timeout=20, attempts=3)).get("data", [])}
     refused: KeyRefused | None = None
     problem = "not on the service's list"
     for name in (m for m in ranked(ids) if m != skip):
         try:  # the list also names models that this account cannot call
-            await request("POST", "/chat/completions", {"model": name, "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 16}, timeout=15, attempts=1)
+            await request("POST", "/chat/completions", {"model": name, "messages": [{"role": "user", "content": "Reply with OK"}], "max_tokens": 16}, timeout=6 if skip else 15, attempts=1)
+            if skip:
+                _spare[skip] = name
             return name
         except KeyRefused as e:
             refused = e
@@ -255,12 +261,20 @@ def _good(task: asyncio.Future) -> bool:
 
 async def _other(message: dict) -> dict:
     name = await choose(skip=message["model"])
-    return {**await chat(message, name), "model": name}
+    try:
+        return {**await chat(message, name), "model": name}
+    except ModelError:
+        _spare.pop(message["model"], None)
+        raise
 
 
 async def chat(message: dict, model: str) -> dict:
-    for heat in (0, 0.4):  # a model that thought until it ran out of room gets one more try, not word for word the same
-        reply = await request("POST", "/chat/completions", {"model": model, "messages": message["messages"], "temperature": heat, "max_tokens": 6144}, timeout=60, attempts=2)
+    limits = "nemotron" in model
+    for heat in (0, 0.4):  # a model that thought until it ran out of room gets one more try, without the thinking where that can be turned off
+        body = {"model": model, "messages": message["messages"], "temperature": heat, "max_tokens": 3500 if limits else 6144}
+        if limits:
+            body |= {"chat_template_kwargs": {"enable_thinking": not heat}} | ({} if heat else {"reasoning_budget": THOUGHT})
+        reply = await request("POST", "/chat/completions", body, timeout=60, attempts=2)
         try:
             if text := reply["choices"][0]["message"].get("content"):
                 return {"text": text}

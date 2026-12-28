@@ -217,7 +217,7 @@ class Firewall:
         if p.scheme not in ("http", "https"):
             return True
         same = twins(self.origin, origin_of(url)) or family(self.origin, url) if is_document else self.related(url)
-        if method.upper() in ("GET", "HEAD", "OPTIONS"):
+        if method.upper() in ("GET", "HEAD", "OPTIONS", "QUERY"):  # RFC 10008: QUERY asks with a body and changes nothing
             acts = is_document and p.query and domain.action_class(re.sub(r"\W+", " ", unquote(f"{p.path} {p.query}")).replace("_", " ")) in ("register", "drop", "pay", "transfer")
             ok = (same or not is_document) and (self.writes_open or not acts)
         else:
@@ -377,6 +377,7 @@ class BrowserDriver(Driver):
         if target.role == "link" and target.href.startswith("http") and not self.inside(target.href):
             raise DriverError("that link leaves the portal")
         before = (await self._call({"cmd": "ready"}))["url"].split("#")[0]
+        await self._notes()  # what other pages asked for until now is not this control's doing
         blocked = len(self.net.blocked)
         await self._press(target)
         try:
@@ -510,14 +511,28 @@ class _SecondTab(BrowserDriver):
         self.portal_url, self.origin, self.base = main.portal_url, main.origin, main.base
         self.protocol, self.browser, self.profile = main.protocol, main.browser, main.profile
         self.firewall = main.firewall
+        self._kept: dict = {"origin": self.origin, "all": "{}"}
 
     async def start(self) -> None: ...
 
     async def new_page(self) -> Page:
         return await self.main.new_page()
 
+    async def goto(self, url: str) -> None:
+        await super().goto(url)
+        try:
+            kept = await self.main._call({"cmd": "kept"})
+            if kept != self._kept and (await self._call({"cmd": "keep", **kept}))["ok"]:
+                self._kept = kept  # it stays in this browser and on this site, and is not logged
+                await super().goto(url)
+        except DriverError:
+            pass  # the first tab is between two pages
+
     async def writes(self, allowed: bool) -> None:
         await self.main.writes(allowed)
+
+    async def _click(self, target: Element) -> None:
+        self._check(await self._call({"cmd": "activate", "target": self._target(target)}))  # the mouse would bring this tab to the front
 
     async def close(self) -> None:
         if self.page is not None:

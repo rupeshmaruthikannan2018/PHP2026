@@ -56,6 +56,11 @@ STYLES = {
     "more_button": "the product list has a 'Load more' button",
     "post_list": "the product list is fetched with a POST request",
     "graphql_list": "the product list is fetched with a GraphQL query",
+    "query_list": "the product list is fetched with a QUERY request (RFC 10008)",
+    "cart_button": "the menu opens the cart with a button that has no address",
+    "tab_cart": "the cart is known only to the browser tab that filled it",
+    "no_history": "the shop shows no orders, only a thank-you after the checkout",
+    "categories": "the start page links to 'Kitchen', whose products do not have that word in their names",
     "icons": "the menu, 'Delete' and 'Remove' are pictures without words",
     "widgets": "forms use the site's own text box, drop-down and switch instead of form fields",
     "blocks": "buttons are plain blocks with a script",
@@ -198,6 +203,10 @@ class Shop:
             nav = nav.replace('<a href="/orders">My orders</a>', '<a href="/account">Account</a>')
         if "cart_host" in self.bugs and re.match(r"(?:www\.)?shop\.", self.host):
             nav = re.sub(r'href="/(cart|orders)"', lambda m: f'href="http://{re.sub(r"^(?:www.)?shop", "cart.shop", self.host)}/{m[1]}"', nav)
+        if "cart_button" in self.bugs:
+            nav = nav.replace(f'<a href="/cart">Cart ({count})</a>', f"<button type=button onclick=\"location='/cart'\">Cart, {count or 'empty'}</button>")
+        if "no_history" in self.bugs:
+            nav = nav.replace('<a href="/orders">My orders</a>', "")
         if "burger" in self.bugs:
             nav = nav.replace("<nav>", "<button type=button aria-label=Menu aria-expanded=false onclick=\"const n=document.querySelector('nav');n.hidden=!n.hidden;this.ariaExpanded=!n.hidden\">&#9776;</button><nav hidden style='display:revert-layer'>")
             nav = "<style>nav[hidden]{display:none!important}</style>" + nav
@@ -270,6 +279,8 @@ class Shop:
             return f"<button type=button id=more onclick='fill(++n).then(()=>{{if(n>4)this.remove()}})'>Load more</button><script>{FILL % "fetch('/api/list?page='+p)"}let n=1;fill(1)</script>"
         if "post_list" in self.bugs:
             return f"<script>{FILL % "fetch('/api/catalogue/search',{method:'POST',body:JSON.stringify({page:p})})"}fill(0)</script>"
+        if "query_list" in self.bugs:
+            return f"<script>{FILL % "fetch('/api/catalogue/search',{method:'QUERY',body:JSON.stringify({page:p})})"}fill(0)</script>"
         if "graphql_list" in self.bugs:
             return f"<script>{FILL % "fetch('/graphql',{method:'POST',body:JSON.stringify({query:'query Products { products { name price } }'})})"}fill(0)</script>"
         return ""
@@ -312,6 +323,8 @@ class Shop:
         total = sum(x["price"] * x["qty"] for x in self.cart.values())
         body = f"{body}<p>Total: {rs(total)}</p><p><a href='/checkout'>Checkout</a></p>" if rows else "<p>Your cart is empty.</p>"
         idea = f"<h2>You may also like</h2><ul><li><a href='/product/9'>Gold Watch</a> {rs(24999)} {self.add_control(9, self.items[9])}</li></ul>" if 9 in self.items else ""
+        if "tab_cart" in self.bugs:
+            body = f"<div id=lines>{body}</div><script>if(!sessionStorage.cart)lines.innerHTML='<p>Your cart is empty.</p>'</script>"
         return self.page("Your cart", body + idea, note)
 
     def my_items(self, note: str = "") -> web.Response:
@@ -347,13 +360,17 @@ class Shop:
     def view(self, path: str, query) -> web.Response:
         parts = [p for p in path.split("/") if p]
         if not parts:
-            return self.page("Welcome", "<p>Practice shop. Everything here is made up.</p><p><a href='/products'>See all products</a></p>")
+            more = "<ul><li><a href='/kitchen'>Kitchen</a></li></ul>" if "categories" in self.bugs else ""
+            return self.page("Welcome", more + "<p>Practice shop. Everything here is made up.</p><p><a href='/products'>See all products</a></p>")
         if parts == ["products"]:
             return self.products(query.get("q", ""), max(1, int(query.get("page", 1))))
         if parts[0] == "product" and len(parts) == 2 and int(parts[1]) in self.items:
             return self.product(int(parts[1]))
         if parts == ["account"]:
             return self.page("My account", "<p>Welcome back.</p><ul><li><a href='/orders'>Order history</a></li></ul>")
+        if parts == ["kitchen"]:
+            rows = "".join(f"<tr><td><a href='/product/{i}'>{esc(x['name'])}</a><td>{rs(x['price'])}<td>{self.add_control(i, x)}" for i, x in self.items.items() if "Kettle" in x["name"] and x["stock"])
+            return self.page("Kitchen", f"<table><tr><th>Product<th>Price<th>{rows}</table>")
         if parts == ["contact"]:
             return self.page("Contact", "<form method=post action='/contact'><label>Message <textarea name=message></textarea></label><button>Send message</button></form>")
         if parts == ["cart"]:
@@ -404,7 +421,7 @@ class Shop:
                 self.cart[99] = {"name": "Gift Wrap", "price": 49, "qty": 1}
             if "error_after" in self.bugs:
                 return self.page("Something went wrong", "<p>Error 500</p>", status=500)
-            return self.page("Added", f"<p>{esc(name)} was added to your cart.</p><p><a href='/cart'>View cart</a></p>")
+            return self.page("Added", f"<script>sessionStorage.cart='{secrets.token_hex(4)}'</script><p>{esc(name)} was added to your cart.</p><p><a href='/cart'>View cart</a></p>")
         if parts[0] == "buy":
             self.orders.append({"no": f"PS-{1001 + len(self.orders)}", "items": self.items[int(parts[1])]["name"], "total": self.items[int(parts[1])]["price"]})
             return self.page("Thank you", "<p>Your order is placed.</p>")
@@ -499,7 +516,7 @@ class Shop:
             return web.Response(text=self.framed, content_type="text/html")
         if path == "/api/list":
             return self.rows(int(request.query["page"]))
-        if path in ("/api/catalogue/search", "/graphql") and request.method == "POST":
+        if path in ("/api/catalogue/search", "/graphql") and request.method in ("POST", "QUERY"):
             self.loads.append(path)
             return self.rows(0)
         parts = [p for p in path.split("/") if p]

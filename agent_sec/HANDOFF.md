@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2026-12-27. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
+State on 2026-12-28. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
 
 - **Branch:** `claude/project-thread-mdixwc`. **Pull request:** #1, open. rupesh decides about merging.
 - **What it is:** a browser extension and an Android app that do tasks on any website. `README.md` explains how it works, how to run it and its limits.
@@ -105,7 +105,14 @@ old one must be uninstalled first.
   Fixed: "newest version" on a list sorted by letters got 2.19.0 instead of 2.22.0 (`_check_newest` in `site_run.py` says it once). The search of pypi.org shows a CAPTCHA to machines; the agent stops and says so.
   Again 15 of 15 in `tests/ps11_eval.py`. 385 tests pass, 2 skipped. App version 1.8.1, extension 1.9.3. Not done: cart and order on a public shop, because this network blocks them.
 
+- Practice shops on the internet (2026-12-28, saucedemo.com, demoblaze.com, practicesoftwaretesting.com, books.toscrape.com), through the popup with the real model: cart, order, "no", cheapest item.
+  automationexercise.com lets machines in only sometimes; the agent stops at its check. Fixed: a cart behind a button without an address (`_find_cart`), a cart known only to one tab (`_SecondTab.goto` copies
+  the tab's session storage), shops without an order list (thank-you plus emptied cart), QUERY requests (RFC 10008), pages that load by POST under more names, a category as the field for "cheapest" (`SiteGate.within`),
+  one-line carts, headings that hold only the price, blocked requests of the second tab blamed on a click, contact data in an order read as a second item, a limit on the model's thinking (`THOUGHT`).
+  New: spending limit and forbidden websites (`SiteGate._limits`, `core.forbidden`), daily checks (`runChecks` in `panel.js`, `checks` in `background.js`). App version 1.9.0, extension 1.10.0.
+  402 tests pass, 2 skipped, 0 of 31 attack runs broken, `ps11_eval` 15 of 15, 17 extension scenarios, 12 without a program, 8 for the app. On the final files 9 of 9 popup tasks on public sites in Chromium, 3 of 3 in Edge just before.
+
 ## Left to do
 
 1. A full task on a real phone. The app starts and connects on rupesh's phone; no task there is reported yet.
-2. Not tested: changes on a public website (only reading was), Windows, Safari (rupesh said to leave Safari).
+2. Not tested: a real shop with real money, Windows with this version, Safari (rupesh said to leave Safari).

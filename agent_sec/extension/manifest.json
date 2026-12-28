@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Safe Web Agent",
-  "version": "1.9.3",
+  "version": "1.10.0",
   "description": "Lists, creates, edits, orders and fills in forms on any website for you, and asks before every change.",
   "icons": {
     "128": "icons/icon128.png"
@@ -23,7 +23,8 @@
     "scripting",
     "webRequest",
     "declarativeNetRequestWithHostAccess",
-    "nativeMessaging"
+    "nativeMessaging",
+    "alarms"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"

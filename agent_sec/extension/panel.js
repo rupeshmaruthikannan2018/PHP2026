@@ -29,6 +29,7 @@
   let allowed = null; // what the user has let this extension work on
   const WELCOME = new URLSearchParams(location.search).has("welcome"); // the panel in a tab of its own, after the installation
   const POPUP = new URLSearchParams(location.search).has("popup"); // the panel in a small window of its own
+  const CHECK = new URLSearchParams(location.search).has("check"); // opened by the clock, for the daily checks
   let beside = Number(new URLSearchParams(location.search).get("window")); // the browser window that the user was in last
   const EVERY = ["http://*/*", "https://*/*"];
 
@@ -140,6 +141,7 @@
         logins(m.logins);
         details(m.details);
         refresh();
+        if (CHECK && !checking) runChecks();
         break;
       case "key_refused":
         inside.setKey("");
@@ -165,7 +167,7 @@
       case "step": step(m.entry); doing(THINKS); break;
       case "confirm": ask(m); break;
       case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
-      case "report": finish(m.report, m.portal, m.list, m.safety); break;
+      case "report": finish(m.report, m.portal, m.list, m.safety, m.named); break;
       case "driver_call": driverCall(m); break;
     }
   }
@@ -324,14 +326,15 @@
     await Promise.all([look(), learn()]);
   }
 
-  async function begin(what) {
+  async function begin(what, given = null) {
     problem("");
-    const start = { type: "start", browser: $("browser").value, live: $("live").checked, region: Intl.DateTimeFormat().resolvedOptions().timeZone, ...what }; // the region decides between amazon.in and amazon.com
+    asked = false;
+    const start = { type: "start", browser: $("browser").value, live: $("live").checked, region: Intl.DateTimeFormat().resolvedOptions().timeZone, ...what, ...limits() }; // the region decides between amazon.in and amazon.com
     localStorage.setItem("live", $("live").checked ? "yes" : "no");
     if (!start.request) return problem("Say what you want done first.");
     if (start.browser === "tab") {
-      if (!(await permit())) return;
-      let tab = await currentTab().catch(() => null);
+      if (!given && !(await permit())) return;
+      let tab = given || (await currentTab().catch(() => null));
       if (!tab) tab = await api.tabs.create({ url: "about:blank", active: true });
       workTab = tab.id;
       if (start.recheck && !web(tab.url)) return problem("Open the website first.");
@@ -359,7 +362,7 @@
     app?.native("show", { size: "small" }); // the website is what counts while the agent works on it
     mark("");
     if (!start.recheck) last = start;
-    if (POPUP && $("on-top").checked) mini.open(); // before anything is waited for, the browser asks for a click
+    if (POPUP && $("on-top").checked && !given) mini.open(); // before anything is waited for, the browser asks for a click
     $("stop").hidden = false;
     send(start);
   }
@@ -455,7 +458,7 @@
     addStep(words[e.action] || "Checked the answer against the site", flagged, "look");
   }
 
-  function finish(report, portal, list, safety = []) {
+  function finish(report, portal, list, safety = [], named = []) {
     running = false;
     app?.native("show", { size: "half" });
     refresh();
@@ -465,6 +468,8 @@
     $("log").open = false; // the answer is what counts now
     $("log").querySelector("summary").textContent = `Steps (${$("steps").children.length})`;
     $("log").hidden = !$("steps").children.length;
+    ended?.(report, named);
+    offer(report, named);
     $("retry").hidden = report?.status !== "not_done" || !last;
     tell("ended", report?.summary || "Stopped");
     if (!report) {
@@ -502,12 +507,113 @@
   });
   $("stop").addEventListener("click", () => send({ type: "stop" }));
 
+  // ---------------------------------------------------- limits, daily checks
+
+  const DAY = 24 * 60 * 60 * 1000;
+  let asked = false; // did this run need an answer of the user's?
+  let checking = false; // is this the window that the clock opened?
+  let ended = null;
+
+  /** Sent with every run and applied by fixed rules there. */
+  function limits() {
+    const { spend = null, never = [] } = JSON.parse(localStorage.getItem("limits") || "{}");
+    return { spend, never };
+  }
+  function showLimits() {
+    const { spend, never } = limits();
+    $("spend").value = spend ?? "";
+    $("never").value = never.join("\n");
+  }
+  $("limits").addEventListener("submit", () => {
+    const spend = $("spend").value.trim();
+    localStorage.setItem("limits", JSON.stringify({ spend: spend === "" ? null : Number(spend), never: $("never").value.split(/[\s,;]+/).filter(Boolean) }));
+  });
+
+  const watches = async () => (await api.storage.local.get("watches")).watches || [];
+  /** The model words the same answer differently each time, so the things it names and its figures are compared. */
+  const gist = (summary, named) => JSON.stringify([[...named].sort(), (summary.match(/\d+(?:[.,]\d+)*/g) || []).sort()]);
+
+  /** A question that was answered by looking alone can be asked again without the user. */
+  let toWatch = null;
+  async function offer(report, named) {
+    const looked = ["done", "answer"].includes(report?.status) && !asked && !last?.follow && !/kept private|\{\{/.test($("asked").textContent);
+    toWatch = null;
+    $("watch").hidden = $("watching").hidden = true;
+    if (!looked || !installed || app || checking || last?.browser !== "tab" || !api.alarms) return;
+    const tab = await api.tabs.get(workTab).catch(() => null);
+    const url = web(last.url) ? last.url : tab?.url;
+    if (!web(url) || $("steps").querySelector('[data-kind="act"]') || !named.length) return;
+    toWatch = { id: crypto.randomUUID(), request: $("asked").textContent, url, summary: report.summary, gist: gist(report.summary, named), checked: Date.now(), next: Date.now() + DAY };
+    $("watch").hidden = false;
+  }
+  $("watch").addEventListener("click", async () => {
+    if (!toWatch) return;
+    await api.storage.local.set({ watches: [...(await watches()).filter((w) => w.request !== toWatch.request || w.url !== toWatch.url), toWatch].slice(-20) });
+    $("watch").hidden = true;
+    $("watching").textContent = "I look again once a day while this browser is open, and tell you when the answer is different. You can end it in Settings.";
+    $("watching").hidden = false;
+  });
+  async function showWatches() {
+    $("checks").hidden = !installed || Boolean(app) || !api.alarms;
+    if ($("checks").hidden) return;
+    $("watches").replaceChildren(...(await watches()).map((w) => kept(`${w.request} (${new URL(w.url).host}${w.problem ? ", the last check did not work" : ""})`, w.request, async () => {
+      await api.storage.local.set({ watches: (await watches()).filter((x) => x.id !== w.id) });
+      showWatches();
+    })));
+  }
+
+  async function check(w) {
+    if (!covers(w.url)) return null;
+    const tab = await api.tabs.create({ url: w.url, active: false, windowId: beside || undefined });
+    try {
+      await landed(async () => {
+        const now = await api.tabs.get(tab.id);
+        return { url: now.url, loading: now.status !== "complete" || !web(now.url) };
+      });
+      const over = new Promise((ok) => (ended = (report, named) => ok({ report, named })));
+      await begin({ request: w.request, url: w.url, look_only: true, browser: "tab" }, await api.tabs.get(tab.id));
+      const { report, named } = await over;
+      return report && report.status !== "not_done" && named.length ? { summary: report.summary, gist: gist(report.summary, named) } : null;
+    } catch {
+      return null;
+    } finally {
+      ended = null;
+      await api.tabs.remove(tab.id).catch(() => {});
+    }
+  }
+
+  async function runChecks() {
+    checking = true;
+    const news = [];
+    for (const w of (await watches()).filter((w) => w.next <= Date.now())) {
+      const now = await check(w);
+      if (now && now.gist !== w.gist) news.push([w, now.summary]);
+      const fresh = { ...w, ...(now || {}), problem: !now, checked: Date.now(), next: Date.now() + DAY };
+      await api.storage.local.set({ watches: (await watches()).map((x) => (x.id === w.id ? fresh : x)) }); // the user may have ended it meanwhile
+    }
+    checking = false;
+    if (!news.length) return window.close();
+    $("run").hidden = true;
+    $("task").hidden = false;
+    $("news").querySelector("ul").replaceChildren(...news.map(([w, summary]) => {
+      const li = lines([w.request])[0];
+      li.append(...[`Now: ${summary}`, `Before: ${w.summary}`].map((textContent) => Object.assign(document.createElement("p"), { textContent })));
+      return li;
+    }));
+    $("news").hidden = false;
+    mark("!");
+    const { id } = await api.windows.getCurrent();
+    api.windows.update(id, { drawAttention: true }).catch(() => {});
+  }
+
   // ----------------------------------------------------------- confirmation
 
   const lines = (texts) => texts.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   const approved = new Set(); // hashes the user approved here, each good for one write
 
   function ask(m) {
+    asked = true;
+    if (checking) return send({ type: "confirm_answer", id: m.id, approved: false }); // nobody is there to say yes
     question = { ...m, until: Date.now() + m.seconds * 1000 };
     mark("?");
     tick();
@@ -767,6 +873,8 @@
 
   $("open-settings").addEventListener("click", () => {
     $("code").value = code;
+    showLimits();
+    showWatches();
     $("settings").showModal();
   });
   $("close-settings").addEventListener("click", () => $("settings").close());

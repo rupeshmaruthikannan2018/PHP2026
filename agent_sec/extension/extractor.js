@@ -472,11 +472,16 @@
     return best ? visibleText(best, hidden) : "";
   }
 
+  /** Is there more to it than a price? */
+  const worded = (text) => /\p{L}{2}/u.test(text.replace(/\b(?:rs|inr|usd|eur|gbp)\b/gi, ""));
+
   /** The words that name a card: its heading, a link, or its first line. */
   function titleOf(card, hidden) {
-    const named = [...below(card, `${HEADING},a[href],strong,b`)].find((n) => !hidden(n) && clean(n.textContent));
+    const heads = [...below(card, `${HEADING},a[href],strong,b`)].filter((n) => !hidden(n) && clean(n.textContent));
+    const named = heads.find((n) => worded(clean(n.textContent))) || (worded(visibleText(card, hidden, "controls")) ? null : heads[0]); // some shops put the price in the heading
     if (named) return visibleText(named, hidden);
-    const first = [...below(card, "*")].find((n) => !parts(n).length && !n.matches(CONTROLS) && clean(n.textContent) && !hidden(n));
+    const texts = [...below(card, "*")].filter((n) => !parts(n).length && !n.matches(CONTROLS) && clean(n.textContent) && !hidden(n));
+    const first = texts.find((n) => worded(clean(n.textContent))) || texts[0];
     return first ? visibleText(first, hidden) : visibleText(card, hidden);
   }
 
@@ -505,6 +510,14 @@
         if (good.length) found.push(Object.assign(good, { sure: list.length > 1 || /^(LI|ARTICLE)\./.test(kind) }));
       }
     // One block that only its class name marks as an entry counts when nothing better holds it or lies in it.
+    // Such a block needs a name: one that holds nothing but a price is a part of an entry.
+    const named = (n) => worded(visibleText(n, hidden, "controls")) || [...below(n, "a[href]")].some((a) => !hidden(a) && worded(clean(a.textContent)));
+    for (let i = found.length - 1; i >= 0; i--) if (!found[i].sure && !found[i].some(named)) found.splice(i, 1);
+    // Of two such blocks in each other the inner one is the entry, unless the outer one only adds its amount.
+    const loose = found.filter((l) => !l.sure).flat();
+    const adds = (box, n) => visibleText(box, hidden).replace(visibleText(n, hidden), "").trim();
+    const parted = new Set(loose.filter((n) => loose.some((box) => box !== n && holds(box, n) && /^\d{1,3}$/.test(adds(box, n)))));
+    for (let i = found.length - 1; i >= 0; i--) if (!found[i].sure && found[i].every((n) => parted.has(n))) found.splice(i, 1);
     const sure = found.filter((l) => l.sure).flat();
     for (let i = found.length - 1; i >= 0; i--)
       if (!found[i].sure && sure.some((n) => holds(n, found[i][0]) || holds(found[i][0], n))) found.splice(i, 1);
@@ -527,7 +540,7 @@
       const trs = [...t.rows].filter((r) => !hidden(r, false));
       if (!trs.length) continue;
       const cells = (r) => [...r.cells].map((c) => cut(visibleText(c, hidden), 300));
-      const hasHead = [...trs[0].cells].some((c) => c.tagName === "TH");
+      const hasHead = [...trs[0].cells].some((c) => c.tagName === "TH") || (trs.length > 1 && trs[0].parentNode.tagName === "THEAD");
       const headers = hasHead ? cells(trs[0]) : [...trs[0].cells].map((_, i) => `column ${i + 1}`);
       out.push({ title: titleBefore(t, hidden), headers, rows: trs.slice(hasHead ? 1 : 0, 200).map(cells) });
     }
@@ -960,6 +973,27 @@
       if (form && new URL(form.action || location.href, location.href).origin !== c.origin) return { error: "form_posts_elsewhere" };
       for (const b of boxes) if (b.node.value !== c.password) setValue(b.node, c.password);
       return { ok: true, boxes: boxes.length };
+    },
+
+    /** What this tab alone remembers of the site. Some shops keep the number of the cart there, so a second tab sees an empty one. */
+    kept() {
+      try {
+        const all = JSON.stringify({ ...sessionStorage });
+        return { origin: location.origin, all: all.length < 1e6 ? all : "{}" };
+      } catch {
+        return { origin: location.origin, all: "{}" }; // storage is switched off
+      }
+    },
+
+    keep(c) {
+      if (location.origin !== c.origin) return { ok: false };
+      try {
+        sessionStorage.clear();
+        for (const [name, value] of Object.entries(JSON.parse(c.all))) sessionStorage.setItem(name, value);
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
     },
 
     async fetch(c) {

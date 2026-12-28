@@ -157,6 +157,10 @@ def _split(request: str) -> list[tuple[str, str]]:
     return [(kind, show(piece)) for kind, piece in parts]
 
 
+# "Order the lamp, first name Asha, PIN code 600001": who it is for, not a second thing to order.
+_CONTACT = r"(?:(?:first|last|full|family|given|sur) ?name\b|name(?: is|:)|(?:e-?mail|address|city|state|country|phone|mobile)(?: number| address)?(?: is|:)|(?:e-?mail|phone|mobile)(?: number| address)? \S*(?:@|\d{5})|(?:zip|pin|postal|post) ?(?:code)?(?: is|:)? \d)"
+
+
 def _phrase(kind: str, text: str) -> str:
     """The words between the verb and "to my cart", without a price limit."""
     low = re.sub(r"^\S+\s*", "", _FILLER.sub("", text.lower()))
@@ -165,13 +169,16 @@ def _phrase(kind: str, text: str) -> str:
     if kind == "order":
         if re.match(r"(?:place|check ?out|pay)\b", _FILLER.sub("", text.lower())):
             return ""  # the order is for whatever is in the cart
+        low = re.sub(rf"[\s,;.]+(?:and |with )?(?:my |the )?{_CONTACT}.*$", "", low)
         low = re.sub(r"\b(?:to|at|for delivery|with|using|(?:and )?(?:deliver|ship|send|bring|have (?:it|them))\b)\b.*$", "", low)
+    if kind in ("order", "cart_add", "cart_remove"):
+        low = re.sub(r"(?<=[^\W\d_]{4})[.!?;]\s.*$", "", low)  # the next sentence says something else
     if kind == "tick":
         low = re.sub(r"\bas (?:not |un)?\w+\b.*$|^off\b|^(?:the |my )?(?:task|to-?do)\b", "", low.strip()).strip()
     if kind in ("delete", "create", "cart_remove", "tick"):
         low = re.sub(r"\b(?:from|to|in|on) (?:my|the|our)\b.*$", "", low)
     if kind in ("cart_add", "cart_remove", "order"):
-        low = re.sub(rf"^(?:me )?(?:\d{{1,3}}|{'|'.join(_NUMBERS)}) ", "", low)
+        low = re.sub(rf"^(?:me )?(?:\d{{1,3}}|{'|'.join(_NUMBERS)}) (?:(?:pieces |units |pcs )?of (?:the )?)?", "", low)
     if kind == "cart_update":
         low = re.sub(r"\b(?:the )?(?:quantity|qty)(?: of)?\b", "", low)
         low = re.sub(r"\bto \S+.*$", "", low)

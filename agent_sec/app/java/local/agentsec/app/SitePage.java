@@ -228,7 +228,7 @@ final class SitePage extends WebView {
         WebResourceResponse check(WebResourceRequest r) {
             if (!on) return null;
             String method = r.getMethod().toUpperCase();
-            boolean reads = method.equals("GET") || method.equals("HEAD") || method.equals("OPTIONS");
+            boolean reads = method.equals("GET") || method.equals("HEAD") || method.equals("OPTIONS") || method.equals("QUERY");
             Uri to = r.getUrl();
             boolean page = r.isForMainFrame();
             if (reads ? !(page && outside(to)) : (open && (page ? !outside(to) : related(to))) || (!page && loading.contains(plain(to)))) return null;

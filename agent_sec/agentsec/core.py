@@ -26,7 +26,7 @@ from .drivers.extension import ExtensionDriver
 from .journal import Journal
 from .planner import Planner
 from .request import take_login
-from .site_run import prepare
+from .site_run import SiteRun, prepare
 from .vault import Vault, origin_of
 
 CONFIRM_SECONDS = 240
@@ -287,17 +287,23 @@ class Core:
             if leg.needs_yes and not await self._may_open(leg):
                 reports.append(_ended(f"You did not want {host} to be used. Tell me which website to use.") | {"host": host})
                 break
+            if forbidden(m, host):
+                reports.append(_ended(_FORBIDDEN.format(host_name(host))) | {"host": host})
+                break
             if leg.url:
                 m = m | {"url": leg.url}
                 if m.get("browser") == "tab":
                     m |= await panel.call("open", {"tab": m["tab"], "url": leg.url})
                     emit({"type": "opened", "host": urlsplit(m["url"]).netloc})
+                    if forbidden(m, m["url"]):  # the address sent the browser on to another website
+                        reports.append(_ended(_FORBIDDEN.format(host_name(m["url"]))) | {"host": host})
+                        break
             if not leg.request:
                 reports.append({"type": "report", "report": {"task_id": "", "status": "done", "summary": f"{host} is open. What should I do there?"}, "host": host})
                 continue
             got: list[dict] = []
             await self._leg(panel, m, leg.request, lambda e: got.append(e) if e["type"] == "report" else emit(e))  # noqa: B023
-            reports += [r | {"host": host} for r in got[-1:]]
+            reports += [r | {"host": host, "named": self._talk.listed} for r in got[-1:]]
             if self._stopped:
                 break
         emit(_joined(reports))
@@ -324,12 +330,30 @@ class Core:
                 request=request, meaning=record.get("meaning") if record else None, portal_url=m["url"], driver=driver, planner=self.planner, confirmer=confirmer,
                 vault=self.vault, folder=self.folder, on_event=emit, portal_api=self._report_to(), judge=self._shield,
             )
+            if isinstance(run, SiteRun):
+                limit = m.get("spend")
+                run.gate.spend = float(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit >= 0 else None
+                run.gate.look_only = m.get("look_only") is True
             report = await (run.recheck(record) if record else run.run())
             self._talk.listed = run.entries()
             self._talk.done += [t.text for t in run.goal.tasks if t.done] if run.goal.tasks and report["status"] != "done" else [request] * (report["status"] == "done")
         finally:
             if driver is not None:
                 await driver.close()
+
+
+def host_name(address: str) -> str:
+    """"https://www.Bank.com/login", "bank.com:443" and "bank.com" are the same website."""
+    return re.sub(r"^www\.", "", (urlsplit(address if "//" in address else f"//{address}").hostname or "").lower())
+
+
+_FORBIDDEN = "{} is on your list of websites that I must not work on, so I did nothing there. You can change that in Settings."
+
+
+def forbidden(m: dict, address: str) -> bool:
+    listed, host = m.get("never"), host_name(address)
+    names = {host_name(str(x).strip()) for x in (listed if isinstance(listed, list) else [])[:200]} - {""}
+    return any(host == n or host.endswith(f".{n}") for n in names)
 
 
 def _ended(why: str) -> dict:

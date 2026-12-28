@@ -349,7 +349,7 @@ class Run:
             idle = idle if page == last_page else 0
             last_page = page
             if not _controls(obs):
-                if idle:
+                if idle >= 3:
                     said = " ".join(obs.text_blocks)[:200]
                     if n > 2 and reopened < MAX_REOPENS and not self.sent and raw.url.split("#")[0].rstrip("/") != self.portal_url.rstrip("/"):
                         reopened += 1  # a dead end on the way, so another way is tried
@@ -360,8 +360,8 @@ class Run:
                     if not said:
                         raise Stop(False, self._uncertain("The page stayed empty. Some websites first check that a person is at the screen: look at the page, finish its check if there is one, and tell me to go on."), settles=self.sent)
                     raise Stop(False, self._uncertain(f'The page has nothing I can use, so I stopped. It says: "{said}"'), settles=self.sent)
-                idle = 1
-                await asyncio.sleep(1)  # it may still be filling in
+                await asyncio.sleep(3 if idle else 1)  # it may still be filling in, or say "please wait"
+                idle += 1
                 continue
             # The records are read in the second tab while the model thinks, before its step is used.
             watch = asyncio.create_task(self._watch()) if look else None

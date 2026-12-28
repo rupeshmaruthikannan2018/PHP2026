@@ -281,6 +281,7 @@ def test_a_busy_service_does_not_end_the_task(monkeypatch):
     assert asyncio.run(m.answer(request)) == {"text": "{}"}
     assert waits == [10, 20, 30] and set(asked) == {main}
     asked.clear()
+    monkeypatch.setattr(m, "_spare", {})
     monkeypatch.setattr(m, "send", service({main: [0, 0], backup: [200, 0, 0]}))
     assert asyncio.run(m.answer(request)) == {"text": "{}"}, "it goes back to the first model"
     assert asked == [main, main, backup, backup, backup, main]

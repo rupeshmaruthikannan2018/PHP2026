@@ -82,7 +82,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 #confirm-what { font-size: 16px; overflow-wrap: anywhere; }
 #confirm-warnings { margin: 8px 0 0; padding-left: 18px; color: var(--stop); }
 #confirm-warnings:empty { display: none; }
-#unfinished { background: var(--ask); border: 1px solid var(--ask-line); border-radius: 8px; padding: 14px 16px 16px; margin-bottom: 18px; overflow-wrap: anywhere; }
+:is(#unfinished, #news) { background: var(--ask); border: 1px solid var(--ask-line); border-radius: 8px; padding: 14px 16px 16px; margin-bottom: 18px; overflow-wrap: anywhere; }
 .answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 
 dialog { width: min(440px, calc(100vw - 24px)); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }

@@ -38,6 +38,11 @@
         </form>
       </section>
 
+      <section id="news" aria-label="Changes since the last check" hidden>
+        <h2>Something changed</h2>
+        <ul></ul>
+      </section>
+
       <p id="welcome" class="hint" hidden>Ready. Type a task here, or open any website and press the icon of Safe Web Agent in the toolbar.</p>
 
       <form id="task">
@@ -84,6 +89,8 @@
           <p></p>
           <p id="portal-report" class="hint"></p>
           <button id="retry" type="button" hidden>Try again</button>
+          <button id="watch" type="button" hidden>Check this every day</button>
+          <p id="watching" class="hint" role="status" hidden></p>
           <button id="save-list" type="button" hidden>Save as a spreadsheet file</button>
           <details id="safety"><summary>Safety</summary><ul></ul><button id="save-log" type="button">Save the action log</button></details>
           <p id="saved-file" class="hint" role="status"></p>
@@ -148,6 +155,20 @@
         <p class="hint">Used when you say so, for example "with my details" or "to my address". Encrypted on this device. The AI model sees only the names, and you see the values before they are sent.</p>
         <button>Save detail</button>
       </form>
+      <form id="limits" method="dialog">
+        <h3>My limits</h3>
+        <label for="spend">Most that one order or payment may cost</label>
+        <input id="spend" type="number" min="0" step="any" inputmode="decimal" placeholder="No limit" />
+        <label for="never">Websites I must never work on</label>
+        <textarea id="never" rows="2" maxlength="4000" spellcheck="false" placeholder="mybank.com"></textarea>
+        <p class="hint">Checked by fixed rules, not by the AI model. A request or a website cannot change them. The amount is compared as it stands on the page, in any currency.</p>
+        <button>Save limits</button>
+      </form>
+      <section id="checks" aria-label="Daily checks">
+        <h3>Daily checks</h3>
+        <ul id="watches"></ul>
+        <p class="hint">After an answer, press "Check this every day". While this browser is open I look again once a day, change nothing, and open this window only when the answer is different.</p>
+      </section>
       <form id="login" method="dialog">
         <h3>Saved logins</h3>
         <ul id="logins"></ul>

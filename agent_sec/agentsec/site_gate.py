@@ -17,6 +17,9 @@ _VERBS = r"remove|delete|destroy|buy|cancel|logout|signout|unsubscribe|subscribe
 _SAVED_ADDRESS = re.compile(r"\b(?:ship|deliver|send)\b.*\b(?:here|address)\b|\b(?:use|select|choose)\b.*\baddress\b", re.I)
 _ORDER_PAGE = re.compile(rf"check ?out|order|address|deliver|shipping|billing|payment|{CART}|buy", re.I)
 _STEPS = re.compile(r"\W*(?:[-+−–]|increase|decrease|increment|decrement|plus|minus|(?:add|remove) one|one (?:more|less))(?:\W|$)")  # changes a quantity by one
+_PAYS = re.compile(r"\b(?:pay|buy|order|purchase|book|donate|subscribe|renew|recharge|top ?up)\b", re.I)
+_DUE = re.compile(rf"\b(?:total|amount|due|payable|to pay|balance|fare)\b[^\d]{{0,20}}?({site.AMOUNT})", re.I)
+_PAGER = re.compile(r"(?:next|older|more|show|load|page|\d)\b|[›»>]$")
 _MAIL = r"\b(?:contact|message|feedback|newsletter|subscribe|support|enquiry|inquiry|comment)s?\b"
 _NAME_FIELD = re.compile(r"\b(?:name|title|subject|heading)\b")
 _FINE_TICKS = re.compile(r"terms|agree|remember|condition|privacy", re.I)
@@ -49,6 +52,11 @@ class SiteGate(PolicyGate):
     def __init__(self, *args) -> None:
         super().__init__(*args)
         self.known: dict[str, site.Entry] = {}  # every named entry seen on the site
+        self.spend: float | None = None  # the most that one order or payment may cost, from Settings
+        self.look_only = False  # a check that runs on its own, with nobody there to approve anything
+        self.within: set[str] = set()  # the entries of the category that the request names, such as "Laptops", once it was opened
+        self.first: set[str] = set()  # those on the first page of it. Some shops go on with other things after "Next"
+        self._opened: tuple[str, set[str]] = ("", set())  # the control that was pressed last, and `within` at that time
         self.acted: list[str] = []  # what earlier parts of the request worked on
         self.unread: set[str] = set()  # further pages of a list that nobody has opened
         self.endless = False  # a list went on after many screens of scrolling
@@ -69,8 +77,29 @@ class SiteGate(PolicyGate):
         """The part being worked on. None when only questions are left."""
         return next((t for t in self.goal.tasks if t.kind != "read" and not t.done), None)
 
-    def learn(self, obs: Observation) -> None:
-        for e in site.entries(obs):
+    def opened(self, label: str) -> None:
+        self._opened = (label, set(self.within))
+
+    def _narrow(self, found: list[site.Entry], request: str) -> None:
+        """A product rarely says what kind of thing it is. The list behind a control called "Laptops" does."""
+        label, before = self._opened
+        kind, priced = set(words(label)), {e.name for e in found if e.price is not None}
+        if len(priced) < 2:
+            return
+        if kind and kind <= set(words(request)) and not any(_norm(k) == _norm(label) and v.price is not None for k, v in self.known.items()):
+            self.within = self.first = priced
+            self.unread.clear()  # the further pages of the list before belong to other things
+        elif before and _PAGER.match(label.strip().lower()):
+            self.within = before | priced
+
+    def comparable(self) -> dict[str, site.Entry]:
+        """What a "cheapest" is chosen from."""
+        return {k: v for k, v in self.known.items() if k in self.within} if self.within else self.known
+
+    def learn(self, obs: Observation, request: str = "") -> None:
+        found = site.entries(obs)
+        self._narrow(found, request)
+        for e in found:
             old = self.known.get(e.name)
             if old is None or e.price is not None:
                 self.known[e.name] = e
@@ -205,7 +234,7 @@ class SiteGate(PolicyGate):
         assert obs is not None
         if task is None:
             return ["the request asks for no further change"]
-        reasons = []
+        reasons = self._limits(klass, e, fields, warnings)
         allowed = ALLOWED[task.kind]
         if task.kind == "signup":
             if re.match(r"\W*(?:log|sign)[ -]?in\b", e.name.lower()):
@@ -247,6 +276,8 @@ class SiteGate(PolicyGate):
                 reasons.append("this saved address is not the one the user gave, so fill in the form for a new address")
             else:
                 warnings.append("This uses an address that the site has saved. Check that it is the right one.")
+        elif task.kind == "order" and klass == "" and not entry and _ORDER_PAGE.search(f"{obs.title} {urlsplit(obs.url).path} {e.scope}"):
+            pass  # "Continue" of the checkout: its form has a title of its own and is not about an item
         elif (klass in ("cart_add", "cart_remove", "delete") or (task.kind == "cart_update") or (klass == "edit" and on_cart) or (klass == "" and name and not own_line and not opens_page(e, self.firewall))) and not everything(task):
             reasons += self._right_item(task, name, warnings)
         elif klass == "order" and re.match(r"buy", e.name.lower()):
@@ -288,6 +319,26 @@ class SiteGate(PolicyGate):
             elif missing:
                 warnings.append(f"Not in this form: {', '.join(missing)}.")
         return reasons
+
+    def _limits(self, klass: str, e: Element, fields: list[tuple[str, str]], warnings: list[str]) -> list[str]:
+        """What the user has ruled out in Settings, whatever a request or a page says."""
+        assert self._obs is not None and self.task is not None
+        if self.look_only:
+            return ["this check runs on its own, so it only looks and changes nothing"]
+        pays = klass == "order" or (self.task.kind == "order" and klass in ("commit", "")) or bool(_PAYS.search(e.name))
+        if self.spend is None or not pays:
+            return []
+        prices = [c.price for c in self.cart]
+        sums = [sum((p or 0) * (c.qty or 1) for p, c in zip(prices, self.cart))] if prices and all(p is not None for p in prices) and self.task.kind == "order" else []
+        lines = [*self._obs.text_blocks, *(" ".join(r) for t in self._obs.tables for r in t.rows), e.name, e.scope, *(f"{k}: {v}" for k, v in fields)]
+        sums += [site.number(m[1]) for line in lines for m in _DUE.finditer(line)]
+        about = self.item(e, self._obs)
+        sums += [p for p in (site.money(e.name), site.money(e.scope), self.price(about, self._obs) if about else None) if p is not None]
+        if not sums:
+            warnings.append(f"I could not read what this costs, and your limit for one payment is {self.spend:g}.")
+        elif max(sums) > self.spend:
+            return [f"it costs {max(sums):g}, and your limit for one payment in Settings is {self.spend:g}"]
+        return []
 
     # ---------------------------------------------------------------- the form
 
@@ -367,7 +418,7 @@ class SiteGate(PolicyGate):
             return [f"{name} fits your request less well than {best}"]
         mine = next((v for k, v in self.known.items() if _norm(k) == _norm(name)), None)
         if task.pick and mine and mine.price is not None:
-            rivals = [v for v in self.known.values() if v.price is not None and v.stock != 0 and fit(v.name) == fit(name) and (v.price < mine.price if task.pick == "cheapest" else v.price > mine.price)]
+            rivals = [v for v in self.comparable().values() if v.price is not None and v.stock != 0 and fit(v.name) == fit(name) and (v.price < mine.price if task.pick == "cheapest" else v.price > mine.price)]
             if rivals:
                 return [f"{rivals[0].name} at {rivals[0].price:g} is {'cheaper' if task.pick == 'cheapest' else 'more expensive'} than {name}"]
         return []
@@ -408,7 +459,7 @@ class SiteGate(PolicyGate):
                 warnings.append(f"I could not read the price, and you set a limit of {task.limit:g}.")
             elif price > task.limit:
                 reasons.append(f"{name} costs {price:g}, over the limit of {task.limit:g}")
-        rivals = [v for k, v in self.known.items() if rank(k)[0] >= mine[0] and v.price is not None and v.stock != 0 and _norm(k) != _norm(name)]
+        rivals = [v for k, v in self.comparable().items() if rank(k)[0] >= mine[0] and v.price is not None and v.stock != 0 and _norm(k) != _norm(name)]
         if task.pick:
             if self.unread:
                 reasons.append("the list has more pages; open the next page or press the button for more first, so that all prices can be compared")
@@ -467,6 +518,8 @@ class SiteGate(PolicyGate):
             text += ". This page is not in English and I could not translate it, so check it yourself"
         about = self._marks(e) or action_class(e.name) in ("cart_add", "cart_remove", "delete") or bool(self.task and self.task.kind.startswith("cart"))
         name = self.item(e, self._obs) if about else ""
+        if name and len(e.scope) > 100 and e.scope in text:  # a whole product description: the name says more
+            text = text.replace(e.scope, f"{name} ({e.scope[:90].rsplit(' ', 1)[0]}…)" if _norm(name) not in _norm(e.scope[:90]) else e.scope[:90].rsplit(" ", 1)[0] + "…")
         if name and _norm(name) not in _norm(text):
             text += f" for {name}"
         price = self.price(name, self._obs) if name else None

@@ -9,7 +9,7 @@ before every change, and checks the website's own lists before it says "done".
 | :--- | :--- |
 | List, find, compare or look something up | every line of the answer matches an entry it read. Reasons and comparisons are marked as the agent's own |
 | Add to, change or empty a cart | the cart itself shows the right item, number and price, and nothing else changed |
-| Place an order | your orders show exactly one new order |
+| Place an order | your orders show exactly one new order. If the shop keeps no list, its thank-you counts when the cart was emptied with it, and the answer says so |
 | Create, edit or delete an entry | the list shows it with the details you gave, once |
 | Open an account on the site | the site lets the new account in. If it wants you to confirm your email first, it says so |
 | Log in | the site accepts the login |
@@ -41,6 +41,28 @@ Afterwards the agent looks for the new or changed line in the site's own lists, 
 
 **What you see before you say yes.** The question names the real button, the item, the price and what the form holds. Below it stands how that was compared with your request, for example
 "No cheaper match is in the lists I read". After each task, *Safety* tells what was asked, what was refused and whether a page held planted instructions, and saves the whole action log.
+
+**My limits.** Under Settings you can say how much one order or payment may cost at most, and which websites the agent must never work on. Fixed rules check both, not the model, so neither
+a request nor a website can change them. The amount is compared as the page shows it, in any currency. If no amount can be read, the question says so. The PS-11 test portal has its own rules, so the amount does not apply there.
+
+**Daily checks** (extension on a computer). After an answer that needed no approval, press *Check this every day*. While the browser is open the agent looks again once a day in a small window,
+is refused every change, and speaks up only when the names or figures in the answer are different.
+
+## Compared with similar agents
+
+Read on 28 December 2026: Google on [Gemini in Chrome](https://blog.google/security/architecting-security-for-agentic/), Anthropic on [Claude in Chrome](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome),
+[a comparison with Comet](https://wetheflywheel.com/en/comparisons/comet-vs-gemini-in-chrome-vs-claude-in-chrome/) and [a review of Nanobrowser](https://www.promptquorum.com/power-local-llm/nanobrowser-review). None of them was tried here.
+
+| | The others, as described there | This agent |
+| :--- | :--- | :--- |
+| Who decides about a step | a second model or a classifier, with a question before purchases, payments and messages | fixed rules that compare the step with your words, then one question per change |
+| Is the result checked | not described | yes, a second read-only tab reads the cart, orders or list before it says "done" |
+| Writes without approval | not described as blocked in the browser | blocked in the browser itself |
+| Spending limit, websites never to touch | site rules in some of them, no spending limit described | both, by fixed rules |
+| Price | Gemini auto browse and Claude need a paid plan, Comet's agent depends on the plan, Nanobrowser is free with your own key | free with a free NVIDIA key |
+| Where | Chrome, or a browser of its own | Chrome, Edge, Brave and Firefox, and an Android app |
+| Speed and polish | faster models, large teams | 10 seconds to 3 minutes for a task, simple look |
+| What they have and this does not | several tabs at once, recorded workflows, voice, pictures | |
 
 ## On a phone
 
@@ -236,6 +258,8 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 
 - **Other languages depend on the translation.** It adds a few seconds per new page. A wrong one can make the agent refuse or stop, and "blue cup" may miss an item called "Blue Mug". If it fails, the approval says that the page could not be translated. Reports are in English, with the site's own names.
 - **Earlier requests** are kept in the panel's own storage, unencrypted. Requests with a password are not kept.
+- **The first look at a category.** "The cheapest laptop" is chosen from the list behind a control called "Laptops". If a site has no such list, only names that contain the word count.
+- **Daily checks** compare names and figures. A change in wording alone is not reported. A page that asks for approval to load its list cannot be checked daily.
 - **Pages stay on one site.** It follows a site from `shop.com` to `www.shop.com`, and an approved change may go to an address below that name, such as `api.shop.com`. Pages open below it only at the usual names of a shop's own parts: `cart.`, `basket.`, `bag.`, `checkout.`, `secure.`, `order(s).`, `my.`, `account(s).` and `m.`. Payment sites and other addresses are not opened. A login is only entered at the address it was saved for, so save it again for a sign-in page at `account.shop.com`.
 - **Sign-in in two steps** (user name, then password) works. A page that asks for a code after that does not.
 - **Each press counts.** Where a cart only has + and - buttons, you approve each press. A window of the page that asks "Are you sure?" is approved separately too.

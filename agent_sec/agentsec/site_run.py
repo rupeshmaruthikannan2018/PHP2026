@@ -28,8 +28,18 @@ _ACCOUNT = re.compile(r"(?:my |your )?(?:account|profile)\b|(?:log|sign)[ -]?in\
 _COMPLAINT = re.compile(r"\b(?:required|error|invalid|must|missing|please|cannot|not (?:valid|allowed)|oops|failed|wrong)\b", re.I)
 _CHOOSE = re.compile(r"\b(?:select|choose|pick)\b|\brequired\b|\bmissing\b", re.I)
 _FACT = re.compile(r"\d+(?:[.,:]\d+)*(?:[kmb](?![a-z]))?")
-_LOADS = re.compile(r"search|quer(?:y|ies)\b|list|catalog|product|item|orders?\b|cart|basket|filter|feed|results?\b|browse|find|fetch|load|get|read|data\b|page|table|grid", re.I)
-_SEARCHES = re.compile(r"search|quer(?:y|ies)\b|catalog|results?\b|browse", re.I)
+
+
+def _facts(line: str) -> list[str]:
+    """A pattern for each figure in a line. One inside a word, such as "i7" or "8gb", also counts when that whole word is there."""
+    out = []
+    for m in _FACT.finditer(line):
+        whole = re.search(r"\w*$", line[: m.start()])[0] + m[0] + re.match(r"\w*", line[m.end() :])[0]  # type: ignore[index]
+        out.append(rf"(?:(?<![\w.])|(?<=\bv)){re.escape(m[0])}(?:\.0+)?(?!\w|\.\d)" + (rf"|(?<!\w){re.escape(whole)}(?!\w)" if whole != m[0] else ""))
+    return out
+_LOADS = re.compile(r"pagin|\bby[-_]?(?:cat|tag|type|brand|name|price|date|id|page)|categor|search|quer(?:y|ies)\b|list|catalog|product|item|orders?\b|cart|basket|filter|feed|results?\b|browse|find|fetch|load|get|read|view|details?\b|data\b|page|table|grid", re.I)
+_SEARCHES = re.compile(r"pagin|\bby[-_]?(?:cat|tag|type|brand|name|price|date|id|page)|categor|search|quer(?:y|ies)\b|catalog|results?\b|browse", re.I)
+_CART_BUTTON = re.compile(rf"\W*(?:(?:my|your|view|show|open|go to|see|shopping) )*{site.CART}\b(?:\W*(?:is |\d+ ?)?(?:empty|items?|products?|link|icon|button)?)\W*\d*\W*$", re.I)  # not "Empty cart"
 _MORE = re.compile(r"(?:load|show|view|see) more(?: \w+)?$|more (?:results|products|items)$", re.I)
 _NOTHING = re.compile(r"\W*(?:(?:sorry|unfortunately)\W+)?(?:no\b|none\b|nothing\b|0 |zero\b|there (?:is|are|were) (?:no|none|nothing)\b|(?:i|we) (?:found|see) (?:no|nothing)\b|(?:i|we) (?:could|did|can)(?: not|n't|not) find\b)", re.I)
 _EMPTY = re.compile(r"\b(?:no|0|zero|without) (?:\w+ ){0,3}(?:results?|match(?:es|ing)?|items?|products?|entries|found)\b|\bnothing\b|\bnot found\b|did(?: not|n't) match|\bempty\b", re.I)
@@ -95,9 +105,11 @@ class SiteRun(Run):
         self.clicked: tuple[Element, str] | None = None
         self.buttons: list[Element] = []
         self.visited: set[str] = set()
+        self.in_cart: list[str] = []  # what the cart held when the order was sent
         self.trail: list[str] = []  # pages in the order they were last seen
         self.page_says: list[str] = []
         self.refused_finish = 0
+        self.looked_for_cart: set[str] = set()
         self.scrolled: set[str] = set()  # pages whose growing lists were read to the end
         self.asked_loading: set[str] = set()  # addresses that the user was asked about, or that cannot be told apart
         self.shut = ""  # why a page of this site stayed without content
@@ -222,14 +234,40 @@ class SiteRun(Run):
             if not raw.login_required:
                 self._note_places(await self.reader.run(raw))
         await self._find_orders()
+        await self._find_cart()
         while True:
             state = await site.read_state(self.view, self.reader, self._readable(), self.empty, patient)
             if not state.locked:
+                wants = any(t.kind.startswith("cart") or t.kind == "order" for t in self.goal.tasks)
+                bare = wants and any(k == "cart" and u in state.pages and not state.pages[u].entries for u, k in self._readable().items())
+                if bare and await self._ask_loading(False):
+                    self.empty.clear()
+                    continue
                 return state
             if not self._login_for(state.locked[0]):
                 self.locked |= set(state.locked)  # readable only after a sign-in, and no login is saved
                 return state
             await self._sign_in_at(state.locked[0])
+
+    async def _find_cart(self) -> None:
+        """Shops built as one page open the cart from a button that has no address. The second tab presses it, where nothing can be sent, and sees where it leads."""
+        if not self.seen or "cart" in self.places.values() or not any(t.kind.startswith("cart") or t.kind == "order" for t in self.goal.tasks):
+            return
+        assert self.view is not None
+        here = self.seen[-1].url.split("#")[0]
+        fits = lambda e: e.state == "visible" and e.role in ("button", "link") and _CART_BUTTON.match(e.name) and (not e.href.startswith("http") or e.href.split("#")[0] == here) and not e.submits  # noqa: E731
+        if here in self.looked_for_cart or not any(fits(e) for e in self.seen[-1].elements):
+            return
+        self.looked_for_cart.add(here)
+        try:
+            await self.view.goto(here)
+            button = next((e for e in (await self.view.snapshot()).elements if fits(e)), None)
+            if button and await self.view.execute_read_only("click", button, None) == "ok":
+                url = (await self.view.address()).split("#")[0]
+                if url != here and self.view.inside(url):
+                    self.places[url] = "cart"
+        except site.DriverError:
+            pass  # the run says that it found no cart
 
     def _login_for(self, url: str) -> bool:
         home = self._at_home(url)
@@ -337,7 +375,7 @@ class SiteRun(Run):
             await self._new_password()
         if await self._let_load(bool(site.entries(obs))):
             raw, obs = await self._page()
-        self.gate.learn(obs)
+        self.gate.learn(obs, self.goal.objective)
         self._note_places(obs)
         self.trail = [u for u in self.trail if u != raw.url.split("#")[0]] + [raw.url.split("#")[0]]
         self.visited.add(raw.url.split("#")[0])
@@ -375,6 +413,17 @@ class SiteRun(Run):
             pass  # reading the page comes next and deals with it
 
     async def _let_load(self, has_list: bool) -> bool:
+        """Opens the page again when the user lets it load its content."""
+        if not await self._ask_loading(has_list):
+            return False
+        self.empty.clear()
+        await self.driver.goto(await self.driver.address())
+        self.scrolled.clear()
+        await self._to_the_end()
+        self.before = await self._state(patient=True)
+        return True
+
+    async def _ask_loading(self, has_list: bool) -> bool:
         """Requests that the page's scripts need to show its content were blocked. The user decides whether they may be sent."""
         held = [u for u in await self.driver.held_back() if u not in self.asked_loading and not NOISE.search(urlsplit(u).path)]
         if not held:
@@ -393,11 +442,6 @@ class SiteRun(Run):
         if not yes:
             raise Stop(False, self._uncertain("You did not allow the site to load its content, so I could not read it."))
         await self.driver.allow_loading(plain, key)
-        self.empty.clear()
-        await self.driver.goto(await self.driver.address())
-        self.scrolled.clear()
-        await self._to_the_end()
-        self.before = await self._state(patient=True)
         return True
 
     async def _watch(self) -> None:
@@ -598,6 +642,8 @@ class SiteRun(Run):
             self.gate.escalate(target)
             self.history[-1] = f'{step.step_id}: {_echo(step)} -> this field saves itself as soon as it is filled in, and that was blocked. Do the same step once more, and the user will be asked to allow it'
             return True
+        if step.parameters.action == "click" and target is not None and ok:
+            self.gate.opened(target.name)
         if step.parameters.action == "click" and target is not None and target.role not in ("link", "textbox"):
             self.buttons.append(target)
             if self.history and "without approval, and that was blocked" in self.history[-1]:
@@ -647,6 +693,7 @@ class SiteRun(Run):
         if self.doing == "signup":
             await asyncio.sleep(1)
             return await self._account_opened()
+        self.in_cart = [e.name for e in self.before.of("cart")]
         wanted = task if self.doing != "cart_add" or task.kind in ("cart_add", "order") else task.model_copy(update={"quantity": 1})
         result = Result("none", "")
         for wait in (0, 1.5, 3):
@@ -688,9 +735,11 @@ class SiteRun(Run):
             raise Stop(False, f'The open page shows "{kept}", but a second look at the site does not. This site does not seem to save it, so it may be gone when you close the page.{self._done_so_far()}')
         if result.verdict == "wrong":
             raise Stop(False, f"The site did not do what you approved: {result.evidence}. I stopped so that you can check it.{self._done_so_far()}")
-        if result.verdict == "unknown" and self.doing == "submit" and not (lost or problem) and any(_RECEIVED.search(b) for b in self.page_says) and not self.complaint:
+        emptied = self.doing == "order" and bool(self.in_cart) and self.before.has("cart") and not self.before.of("cart") and not self.before.has("orders")
+        if result.verdict == "unknown" and (self.doing == "submit" or emptied) and not (lost or problem) and any(_RECEIVED.search(b) for b in self.page_says) and not self.complaint:
             self.open = False
-            task.done = f'the site answered "{" ".join(self.page_says)[:200]}" to "{clean.name}". It keeps no list where I could check that a second time'
+            gone = f"The cart, which held {', '.join(self.in_cart)}, is empty now. " if emptied else ""
+            task.done = f'the site answered "{" ".join(self.page_says)[:200]}" to "{clean.name}". {gone}It keeps no list where I could check that a second time'
             self.touched = False
             if self.gate.task is not None:
                 self.history.append(f"{said} -> done, the site confirmed it. Go on with the next part")
@@ -835,14 +884,14 @@ class SiteRun(Run):
         for line in re.split(r"\n|(?<=[a-z)\"][.!?;])\s+", answer):
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)
             plain = site.norm(line).replace(",", "")
-            facts = _FACT.findall(plain)
+            facts = _facts(plain)
             named = [w for w in re.findall(r"[^\W\d_]{4,}", plain) if w not in _COMMON and w not in asking]
             short = bool(facts) and not named  # "Red Mug 219": with so few letters to go by, every word counts
             if short:
                 named = [w for w in words(line) if len(w) > 1 and w.isalpha() and w not in asking and not _ASKING.fullmatch(w)] or [w for w in subject if any(w in s or w in title for s, title in sources)][:1] or subject[:1]
             if not facts and (not named or line.rstrip().endswith(":")):
                 continue
-            ok = any(all(re.search(rf"(?:(?<![\w.])|(?<=\bv)){re.escape(f)}(?:\.0+)?(?!\w|\.\d)", s) for f in facts) and sum(w in s or (bool(facts) and w in title) for w in named) >= (len(named) if short else round(len(named) * 0.6)) for s, title in sources)
+            ok = any(all(re.search(f, s) for f in facts) and sum(w in s or (bool(facts) and w in title) for w in named) >= (len(named) if short else round(len(named) * 0.6)) for s, title in sources)
             if not ok and _NOTHING.match(line) and self._nothing_found():
                 if self.refused_finish < 2 and any(': type ' in h for h in self.history):
                     return "nothing was found with these words. Try one word in its singular form, or open the list of everything, and then answer"
@@ -886,11 +935,16 @@ class SiteRun(Run):
         cheap = bool(re.search(r"\b(?:cheapest|lowest|least expensive)\b", asked.lower()))
         if not cheap and not re.search(r"\b(?:most expensive|dearest|costliest|highest[- ]price)", asked.lower()):
             return ""
-        about = set(words(asked)) & {w for k in self.gate.known for w in words(k)}
-        rivals = [v for k, v in self.gate.known.items() if v.price is not None and about <= set(words(k))]
+        about = set(words(asked)) & {w for k in self.gate.comparable() for w in words(k)}
+        rivals = [v for k, v in self.gate.comparable().items() if v.price is not None and about <= set(words(k))]
         best = (min if cheap else max)(rivals, key=lambda v: v.price or 0, default=None)
-        if best is None or site.norm(best.name) in site.norm(answer) or any(v.price == best.price and site.norm(v.name) in site.norm(answer) for v in rivals):
+        given = lambda name: re.sub(r"[\s.…]+$", "", site.norm(name)) in site.norm(answer)  # noqa: E731  # a tile may show only the start of a long title
+        if best is None or given(best.name) or any(v.price == best.price and given(v.name) for v in rivals):
             return ""
+        if self.gate.first and best.name not in self.gate.first:
+            if f"pick {best.name}" in self.told:
+                return ""  # said once: the model has looked at it again and says that it is another kind of thing
+            self.told.add(f"pick {best.name}")
         return f"{best.name} at {best.price:g} is {'cheaper' if cheap else 'more expensive'}"
 
     # ----------------------------------------------------------- after a crash

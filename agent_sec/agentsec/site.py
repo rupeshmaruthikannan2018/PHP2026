@@ -64,8 +64,10 @@ def _cell(row: list[str], i: int | None) -> str:
 def _amount(row: list[str], name: str, count: str) -> str:
     """The number between - and + buttons, which stands there without a word that says what it is."""
     text = MONEY.sub(" ", (count or " | ".join(c for c in row if c != name)).replace(name, " "))
-    found = re.findall(r"(?<![\w.,/-])(?:[-−–]\s?)?(\d{1,3})(?![\w.,/%])" + ("" if count else r"(?!\s?[A-Za-z])"), text)
-    return found[0] if len(found) == 1 else ""
+    found = re.findall(r"(?<![\w.,/-])(?:[-−–]\s?)?(\d{1,3})(?![\w.,/%])" + ("" if count else r"(?!\s?[A-Za-z]|[-–][A-Za-z])"), text)
+    # "2 Dishwasher safe mug with a handle": some carts put the amount before the description. "5 left" is no amount.
+    first = re.match(r"\s*(\d{1,3})\s+(?!(?:left|in stock|available|sold|reviews?|ratings?|stars?)\b)(?=(?:[^\W\d_]\S*\s+){3})", text)
+    return found[0] if len(found) == 1 else first[1] if first and not found else ""
 
 
 def row_name(t: Table, row: list[str]) -> str:
@@ -100,7 +102,7 @@ def entries(obs: Observation) -> list[Entry]:
             amount = typed if typed.strip().isdigit() else count if count.strip().isdigit() else next((g for g in said.groups() if g), "") if said else ""
             mine = any(norm(name) in norm(f"{e.item} {e.scope}") for e in removers)
             if not amount and mine and not re.search(r"\d", stock):
-                amount = _amount(row, name, count)
+                amount = _amount([c for c in row if c != price or not price], name, count)
             held = re.search(r"\b(?:in )?(?:stock|available)\b\D{0,3}(\d+)", text.lower())
             left = re.search(r"\d+", stock) or (held and re.search(r"\d+", held[0]))
             gone = re.search(r"\b(?:out of stock|sold out|unavailable)\b", text.lower()) or any(norm(name) in norm(f"{e.item} {e.scope}") for e in closed)
@@ -150,8 +152,8 @@ class State:
     def of(self, *kinds: str) -> list[Entry]:
         """Entries of one kind of page. The same list may be shown at several addresses; the fullest one counts."""
         found = [p.entries for p in self.pages.values() if p.kind in kinds]
-        if "cart" in kinds:  # totals and shipping costs are not things in the cart
-            found = [[e for e in f if e.held] or [e for e in f if not _SUMS.search(e.name)] for f in found]
+        if "cart" in kinds:  # totals, shipping costs and the page's own title are not things in the cart
+            found = [[e for e in f if e.held] or [e for e in f if not _SUMS.search(e.name) and (e.price is not None or place(e.name) != "cart")] for f in found]
         return max(found, key=len, default=[])
 
     def has(self, *kinds: str) -> bool:

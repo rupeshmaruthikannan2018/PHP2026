@@ -30,6 +30,21 @@ async function popup(tab) {
   return open(place).catch(() => open({})); // a browser may refuse a place that is partly off the screen
 }
 
+/** Daily checks: opens the agent without taking the focus when one is due. Only while a browser window is open. */
+async function checks() {
+  const { watches = [] } = await api.storage.local.get("watches");
+  if (!watches.length) return api.alarms.clear("checks");
+  if (!(await api.alarms.get("checks"))) api.alarms.create("checks", { periodInMinutes: 30 });
+  if (!watches.some((w) => w.next <= Date.now()) || (await api.tabs.query({ url: `${PANEL}*` })).length) return;
+  const page = (await api.windows.getAll()).find((w) => w.type === "normal");
+  if (page) await api.windows.create({ type: "popup", focused: false, url: `${PANEL}?popup=1&check=1&window=${page.id}`, width: 420, height: 720 });
+}
+if (api.alarms && api.windows?.create) {
+  api.alarms.onAlarm.addListener(checks);
+  api.runtime.onStartup.addListener(checks);
+  api.storage.onChanged.addListener((change) => change.watches && (change.watches.newValue || []).length !== (change.watches.oldValue || []).length && checks());
+}
+
 api.action.onClicked.addListener((tab) => {
   if (beside && api.sidebarAction?.open) return api.sidebarAction.open();
   opening ||= popup(tab).finally(() => (opening = null)); // a double click opens one window
