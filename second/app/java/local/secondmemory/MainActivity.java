@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.CalendarContract;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -19,6 +20,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.TimeZone;
 
 /** Shows the page. The memory itself is Python in the page's worker; this class only opens files and saves them. */
 @SuppressLint("SetJavaScriptEnabled")
@@ -125,6 +127,25 @@ public final class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        /** Opens the calendar app with a new entry filled in. That needs no permission, because the owner saves it there. */
+        @JavascriptInterface public boolean calendar(String title, String at, boolean hasTime, String repeat) {
+            long begin = Long.parseLong(at);
+            // A whole day is counted in UTC, whatever the time zone of the phone is.
+            if (!hasTime) begin += TimeZone.getDefault().getOffset(begin);
+            Intent ask = new Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+                    .putExtra(CalendarContract.Events.TITLE, title)
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin)
+                    .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, begin + (hasTime ? 3600000L : 86400000L))
+                    .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, !hasTime);
+            if (!repeat.isEmpty()) ask.putExtra(CalendarContract.Events.RRULE, repeat);
+            try {
+                startActivity(ask);
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
         }
 
         /** Text that another app shared, once. */

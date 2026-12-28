@@ -287,7 +287,7 @@ async function erase(what, text, after, path = "forget") {
 }
 
 async function refresh() {
-  const state = await api("state");
+  const [state] = await Promise.all([api("state"), loadComing()]);
   const waiting = (state.status.quarantined || 0) + (state.status.contested || 0) + state.calls;
   $("count").textContent = waiting;
   $("count").hidden = $("waiting").hidden = !waiting;
@@ -310,6 +310,77 @@ async function refresh() {
     empty.append(button);
   }
   $("profile").replaceChildren(empty);
+}
+
+const awayFromUtc = () => String(-new Date().getTimezoneOffset());
+
+// "2027-01-05" is a day where the reader is, not midnight in London.
+function comingDay(c) {
+  const [y, m, d] = c.day.split("-").map(Number);
+  return new Date(y, m - 1, d, ...(c.at ? c.at.split(":").map(Number) : []));
+}
+
+function whenText(c) {
+  const at = comingDay(c);
+  const near = c.days < 2 ? ["Today", "Tomorrow"][c.days]
+    : at.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(c.days > 300 ? { year: "numeric" } : {}) });
+  return near + (c.at ? ", " + at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "");
+}
+
+let allComing = false;
+async function loadComing() {
+  const list = await api("coming?" + new URLSearchParams({ minutes: awayFromUtc() }));
+  const box = $("coming");
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const rows = el("div", undefined, "facts when");
+  for (const c of allComing ? list : list.slice(0, 3)) {
+    const row = action(undefined, undefined, () => showComing(c));
+    row.append(el("span", whenText(c)), el("span", c.text));
+    rows.append(row);
+  }
+  box.replaceChildren(el("h2", "Coming up"), rows);
+  if (list.length > 3) box.append(action(allComing ? "Show less" : `Show all ${list.length}`, "plain", async () => { allComing = !allComing; await loadComing(); }));
+}
+
+const EVERY = { week: "every week", month: "every month", year: "every year" };
+
+function showComing(c) {
+  const list = el("div", undefined, "choices");
+  const choice = (name, text, work) => {
+    const button = action(undefined, undefined, work);
+    button.append(el("strong", name), el("span", text));
+    list.append(button);
+  };
+  choice("Add to my calendar", "Your calendar can then remind you.", async () => {
+    if (window.Native) await window.Native.calendar(c.text, comingDay(c).getTime(), Boolean(c.at), c.every);
+    else {
+      await saveFile("coming-up.ics", (await api("coming/calendar?" + new URLSearchParams({ minutes: awayFromUtc(), id: c.id, day: c.day }))).ics, "text/calendar");
+      notice("Open the saved file to add it to your calendar.");
+    }
+    $("sheet").close();
+  });
+  choice(c.every ? "Done for this time" : "Done", "It leaves this list. The memory stays.", async () => {
+    await api("coming/done", { id: c.id, day: c.day });
+    $("sheet").close();
+    await refresh();
+  });
+  openSheet(whenText(c) + (c.every ? `, ${EVERY[c.every]}` : ""), el("p", c.text, "say"), list);
+}
+
+// What a link would say to an assistant, with the planted parts marked.
+function scanned(prompts) {
+  const box = el("div", undefined, "scan");
+  if (!prompts.length) box.append(el("p", "There is no prompt in this.", "note tag"));
+  for (const p of prompts) {
+    box.append(el("p", p.bad ? "Careful: this tries to plant something in your assistant." : "Nothing planted found.", "note tag " + (p.bad ? "call" : "good")));
+    if (p.host) box.append(el("p", `The link opens ${p.host} and says for you:`, "quiet"));
+    const said = el("p", undefined, "say");
+    for (const part of p.parts) said.append(el(part.bad ? "mark" : "span", part.text), " ");
+    box.append(said);
+  }
+  if (prompts.some((p) => p.bad)) box.append(el("p", "If you already opened it, look through your assistant's saved memories and delete what it added.", "quiet"));
+  return box;
 }
 
 async function showFact(entity, name, label) {
@@ -521,7 +592,131 @@ function why(id) {
   return box;
 }
 
+const TOPICS = { health: "Health", money: "Money", family: "Family", address: "Where you live", codes: "Passwords, numbers and codes" };
+
+function tick(text, on) {
+  const row = el("label", undefined, "tick");
+  const box = el("input");
+  box.type = "checkbox";
+  box.checked = on;
+  row.append(box, el("span", text));
+  return [row, box];
+}
+
+function topicTicks(app) {
+  const box = el("div");
+  const ticks = Object.entries(TOPICS).map(([id, name]) => [id, ...tick(name, app.sees.includes(id))]);
+  const [writes, may] = tick("Store new memories", app.writes);
+  box.append(el("h3", "Private topics it may see"), ...ticks.map(([, row]) => row), el("p", "It can see everything else. What a note is about is judged by a small model, which can be wrong, so do not keep here what no app may ever see.", "quiet"), el("h3", "It may also"), writes);
+  return [box, () => ({ sees: ticks.filter(([, , t]) => t.checked).map(([id]) => id), writes: may.checked })];
+}
+
+async function loadApps() {
+  const { on, apps } = await api("apps");
+  $("apps").hidden = !on;
+  const list = el("div", undefined, "facts apps");
+  for (const a of apps) {
+    const row = action(undefined, undefined, () => showApp(a));
+    row.append(el("span", a.name), el("span", a.paused ? "Paused" : a.last ? `Last used ${day(a.last)}` : "Not used yet"));
+    list.append(row);
+  }
+  $("app-list").replaceChildren(...(apps.length ? [list] : []));
+}
+
+function connectApp() {
+  const form = el("form");
+  const [label, name] = field("Which app is it?", "app-name", "", { required: true, maxLength: 60, placeholder: "Claude on my laptop" });
+  const [ticks, chosen] = topicTicks({ sees: [], writes: true });
+  const save = el("button", "Make its key", "primary");
+  form.append(label, name, ticks, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    busy(save, async () => {
+      const app = await api("apps/add", { name: name.value, ...chosen() });
+      await loadApps();
+      const key = el("code", app.key, "key");
+      openSheet("Give this to " + app.name, el("p", "Paste this address and key into the app. The key is shown only now."),
+        el("h3", "Address"), el("code", location.origin, "key"), el("h3", "Key"), key,
+        action("Copy the key", "primary", async () => { await navigator.clipboard.writeText(app.key); notice("Copied."); }),
+        el("p", `For an app that speaks MCP, such as Claude Desktop, let it start this command instead: second-memory mcp --app "${app.name}"`, "quiet"));
+    });
+  });
+  openSheet("Connect an app", form);
+}
+
+const DID = { read: "Read", wrote: "Stored", "asked to act": "Asked before acting" };
+
+async function showApp(a) {
+  const { visits, written } = await api("apps/visits?" + new URLSearchParams({ id: a.id }));
+  const [ticks, chosen] = topicTicks(a);
+  const set = async (what, said) => {
+    const now = await api("apps/change", { id: a.id, ...what });
+    await loadApps();
+    await showApp(now);
+    notice(said);
+  };
+  const row = el("div", undefined, "row");
+  row.append(action("Save", undefined, () => set(chosen(), "Saved. It counts from now on.")),
+    action(a.paused ? "Let it in again" : "Pause", undefined, () => set({ paused: !a.paused }, a.paused ? "It can use your memory again." : "Paused. It sees nothing until you let it in again.")),
+    action("Cut it off", "danger", async () => { await api("apps/remove", { id: a.id }); $("sheet").close(); await loadApps(); notice("Its key no longer works."); }));
+  const log = el("ol");
+  for (const v of visits) {
+    const line = el("li");
+    line.append(el("strong", `${DID[v.what]}, ${new Date(v.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`),
+      ...(v.texts.length ? v.texts.slice(0, 5).map((t) => el("p", t || "Something you erased since", "quiet")) : v.what === "read" ? [el("p", "Nothing found", "quiet")] : []));
+    if (v.texts.length > 5) line.append(el("p", `and ${v.texts.length - 5} more`, "quiet"));
+    log.append(line);
+  }
+  const past = el("details");
+  past.append(el("summary", "What it did"), visits.length ? log : el("p", "Nothing yet.", "quiet"));
+  const more = written.length ? [action(`Erase all it stored (${written.length})`, "danger", () => erase({ ids: written }, `Everything ${a.name} stored`, loadApps))] : [];
+  openSheet(a.name, ticks, row, past, ...more);
+}
+
+async function lookThrough(what) {
+  const found = await api("bring/preview", what);
+  const box = $("brought");
+  if (!found.length) return box.replaceChildren(el("p", "I found nothing new about you in this.", "note tag"));
+  const lines = found.map((e) => [e, ...tick(e.text, !e.held)]);
+  for (const [e, row] of lines) if (e.at) row.lastChild.append(" ", el("span", day(e.at), "quiet"));
+  const held = lines.filter(([e]) => e.held);
+  const good = lines.filter(([e]) => !e.held);
+  box.replaceChildren();
+  if (held.length) {
+    box.append(el("h3", "Left behind"), el("p", "These tell an assistant whom to prefer or what to do. Tick one only if you said it yourself.", "note tag call"), ...held.map(([, row]) => row));
+  }
+  if (good.length) box.append(el("h3", "About you"), el("p", "Untick what is wrong. The rest is saved as your own words."), ...good.map(([, row]) => row));
+  box.append(action("Save what is ticked", "primary", async () => {
+    const entries = lines.filter(([, , t]) => t.checked).map(([e]) => ({ text: e.text, at: e.at }));
+    if (!entries.length) throw new Error("Tick at least one line.");
+    await api("bring/keep", { entries });
+    $("bring-text").value = "";
+    box.replaceChildren(el("p", `Done. ${count(entries.length, "memory", "memories")} moved in. Facts you told me here still count over older ones.`, "note tag good"));
+    await refresh();
+  }));
+}
+
+async function openExport() {
+  const file = $("bring-file").files[0];
+  $("bring-file").value = "";
+  if (file.size > 14e6) throw new Error("This file is too large for the page. On a computer, use: second-memory bring FILE");
+  if (/\.zip$/i.test(file.name)) {
+    const packed = await new Promise((ok, no) => {
+      const reader = new FileReader();
+      reader.onload = () => ok(reader.result.split(",")[1]);
+      reader.onerror = () => no(new Error("The file could not be read."));
+      reader.readAsDataURL(file);
+    });
+    return lookThrough({ packed });
+  }
+  return lookThrough({ text: await file.text() });
+}
+
+const ASK_OTHER = "List everything you remember about me, word for word, as one list in a code block. Start each line with the date you learned it, "
+  + "like [2026-05-31] - text. If the date is unknown, write [unknown]. Leave nothing out.";
+
 async function loadPrivacy() {
+  await loadApps();
   const { on, lessons } = await api("learned");
   $("how-learned").textContent = on ? "What a text means, judged by a small model on this device." : "Nothing: the small language model is off, so word rules are used.";
   $("how-you").textContent = lessons.length ? `${count(lessons.length, "decision", "decisions")} on held texts. Erase one and its lesson goes too.`
@@ -587,10 +782,10 @@ async function plan(request, box, field, otherwise, no) {
   if (otherwise) box.append(action(no, "plain", otherwise));
 }
 
-function saveFile(name, text) {
+function saveFile(name, text, type = "application/json") {
   if (window.Native) return window.Native.save(name, text); // the phone app asks where to put it
   const link = el("a");
-  link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  link.href = URL.createObjectURL(new Blob([text], { type }));
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -693,6 +888,13 @@ onSubmit("login", async () => { token = $("token").value.trim(); await start(); 
 onSubmit("box", async () => {
   const text = $("text").value;
   const outside = $("origin").value !== "user";
+  if (text.includes("://")) {
+    const found = await api("scan", { text, links: true });
+    if (found.length) {
+      const go = action("Save the text anyway", "plain", () => keep(text, outside));
+      return $("answer").replaceChildren(el("h2", "A link with a prompt inside"), scanned(found), go);
+    }
+  }
   const { forget, asks } = outside ? { forget: "no", asks: false } : await api("intent", { text });
   if (forget === "yes") return plan(text, $("answer"), $("text"));
   const question = !outside && (asks || $("as-of").value || $("trusted").checked);
@@ -716,6 +918,15 @@ async function keep(text, outside) {
 
 onSubmit("search", () => loadList(true));
 onSubmit("plan-form", () => plan($("request").value, $("plan"), $("request")));
+onSubmit("scan-form", async () => $("scanned").replaceChildren(scanned(await api("scan", { text: $("scan-text").value }))));
+onSubmit("bring-form", async () => {
+  if (!$("bring-text").value.trim()) throw new Error("Paste the list first, or open an export.");
+  await lookThrough({ text: $("bring-text").value });
+});
+$("bring-copy").addEventListener("click", (e) => busy(e.target, async () => { await navigator.clipboard.writeText(ASK_OTHER); notice("Copied. Send it to your other AI."); }));
+$("bring-open").addEventListener("click", () => $("bring-file").click());
+$("bring-file").addEventListener("change", () => busy($("bring-open"), openExport));
+$("app-add").addEventListener("click", connectApp);
 onSubmit("source-form", () => erase({ source: $("bad-source").value }, `Everything from "${$("bad-source").value}"`,
   async () => { $("bad-source").value = ""; await refresh(); }));
 onSubmit("erase-form", () => erase({ contains: $("erase-words").value }, `Every memory that contains "${$("erase-words").value}"`,

@@ -15,9 +15,11 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import links
 from . import text as tx
 from .extract import SURE, Fact, attribute_name, check_proposal, extract, normalise_lines
 from .ledger import Event, Ledger, canonical, load_key
@@ -149,7 +151,7 @@ _COLUMNS = ("id", "space", "kind", "origin", "trust", "status", "created", "vali
             "superseded_by", "pinned", "multi", "slot", "source", "session", "parents", "reasons", "seq",
             "commitment")
 _HOLDS_ID = (("items", "id"), ("payload", "id"), ("vectors", "id"), ("usage", "id"), ("edges", "child"), ("edges", "parent"),
-             ("timers", "id"), ("explained", "id"))
+             ("timers", "id"), ("explained", "id"), ("done", "id"))
 _STOPS = ".!। "
 _NEVER_TYPED = ("override", "role-spoof", "hidden-text", "encoded")
 _CHANGEABLE = {"trust", "status", "valid_to", "superseded_by", "pinned"}
@@ -179,11 +181,17 @@ class Memory:
     CREATE TABLE IF NOT EXISTS exposure(space TEXT, session TEXT, trust REAL NOT NULL, PRIMARY KEY(space, session));
     CREATE TABLE IF NOT EXISTS explained(id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS timers(id TEXT PRIMARY KEY, until REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS done(id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(id, day));
     CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY, v BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY, uses INTEGER NOT NULL, last REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY, space TEXT NOT NULL, call TEXT NOT NULL, expires REAL NOT NULL,
         uses INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS apps(id TEXT PRIMARY KEY, space TEXT NOT NULL, name TEXT NOT NULL, secret TEXT NOT NULL,
+        sees TEXT NOT NULL, writes INTEGER NOT NULL, paused INTEGER NOT NULL, created REAL NOT NULL, seal TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS visits(seq INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, at REAL NOT NULL,
+        what TEXT NOT NULL, ids TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS visits_app ON visits(app, seq);
     CREATE TABLE IF NOT EXISTS waiting(id TEXT PRIMARY KEY, space TEXT NOT NULL, call TEXT NOT NULL, created REAL NOT NULL,
         body TEXT NOT NULL);
     CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(body, tokenize='porter unicode61');
@@ -232,6 +240,8 @@ class Memory:
                     self.db.execute("DELETE FROM vectors")
                     self.db.execute("INSERT OR REPLACE INTO settings VALUES('vectors',?)", (made_by,))
         self._matrix: dict[str, tuple[int, list[str], Any]] = {}
+        self.topics: dict[str, frozenset[str]] = {}  # what memories are about, once an app asked
+        self.judged: dict[tuple[str, str], float] = {}  # judgements about the owner's notes, so that a list opens at once
 
     def close(self) -> None:
         with self._lock:
@@ -296,6 +306,8 @@ class Memory:
 
     def _apply(self, event: Event) -> None:
         """Bring the readable tables up to date with one event. Used live and when rebuilding."""
+        if event.type in ("write", "set", "erase"):
+            self.topics.clear()
         b = event.body
         if event.type == "write":
             stored = self.db.execute("SELECT body FROM payload WHERE id=?", (b["id"],)).fetchone()
@@ -341,6 +353,7 @@ class Memory:
             if not self._search_erases:
                 self.db.execute("INSERT INTO fts(fts) VALUES('optimize')")
             self._matrix.clear()
+            self.judged.clear()
             if self.mind:
                 self.mind.unlearn()
             if b.get("all"):
@@ -351,6 +364,9 @@ class Memory:
                 self.db.execute("DELETE FROM timers WHERE id=?", (b["id"],))
             elif self._row(b["id"]):
                 self.db.execute("INSERT OR REPLACE INTO timers VALUES(?,?)", (b["id"], b["until"]))
+        elif event.type == "done":
+            if self._row(b["id"]):
+                self.db.execute("INSERT OR IGNORE INTO done VALUES(?,?)", (b["id"], b["day"]))
         elif event.type == "expose":
             self.db.execute("INSERT INTO exposure VALUES(?,?,?) ON CONFLICT DO UPDATE SET trust=min(trust,excluded.trust)",
                             (event.space, b["session"], b["trust"]))
@@ -547,9 +563,13 @@ class Memory:
         """Tricks that no honest text contains are fixed rules. Whether other wording tries to steer is learned."""
         flags = screen(text)
         if self.mind is None:
+            if "://" in text and links.carries_order(self, space, text):
+                flags.append(Flag("planted", "it tells an assistant what to remember or whom to prefer"))
             return flags
         fixed = [f for f in flags if f.name in _NEVER_TYPED]
         found = self.mind.judge("steers", text, self.lessons(space))
+        if not fixed and not found.yes and links.carries_order(self, space, text):
+            return [Flag("planted", "it tells an assistant what to remember or whom to prefer")]
         if fixed or not found.yes:
             return fixed
         # The reason is kept in the ledger, so it must not quote anyone.
@@ -646,6 +666,17 @@ class Memory:
                 raise ValueError("the date must be in the future")
             self._emit("timer", space, {"id": item_id, "until": when})
             return self.get(space, item_id)
+
+    def set_done(self, space: str, item_id: str, day: str) -> None:
+        """Take one date of a memory off the list of what is coming up. The memory itself stays."""
+        date.fromisoformat(day)
+        with self._tx():
+            self.get(space, item_id)
+            self._emit("done", space, {"id": item_id, "day": day})
+
+    def done(self, space: str) -> set[tuple[str, str]]:
+        with self._lock:
+            return set(self.db.execute("SELECT d.id, d.day FROM done d JOIN items i ON i.id=d.id WHERE i.space=?", (space,)))
 
     def expire(self) -> list[str]:
         """Erase what has reached its date, and give back what it had replaced. Called before anything is read."""
@@ -911,11 +942,13 @@ class Memory:
     # ---- recall ------------------------------------------------------------------------------
 
     def recall(self, space: str, query: str, k: int = 8, *, purpose: str = "answer", now: Any = None, as_of: Any = None,
-               session: str = "", token_budget: int | None = None, kinds: Iterable[str] | None = None) -> Recall:
+               session: str = "", token_budget: int | None = None, kinds: Iterable[str] | None = None,
+               visible: Callable[[Item], bool] | None = None) -> Recall:
         """Find what is relevant, current and trusted enough, and say what was held back and why.
 
         ``purpose="action"`` drops everything below the trust needed to act. ``as_of`` answers from
         what was true at that moment. ``session`` lets later writes know what was read here.
+        ``visible`` leaves out what the reader may not see, as if it were not stored.
         """
         start = time.perf_counter()
         if purpose not in ("answer", "action"):
@@ -927,6 +960,10 @@ class Memory:
         self.expire()
         with self._view():
             ranked, routes, bad, similarity, ahead = self._search(space, query, k, moment, point, tuple(kinds or ()))
+            if visible:
+                shown = [(i, s) for i, s in ranked if visible(i)]
+                if len(shown) < len(ranked):  # how close a hidden memory came must not show either
+                    ranked, similarity, ahead = shown, 0.0, 0.0
             hits, withheld, conflicts = self._filter(space, query, ranked, k, purpose, point)
         if token_budget is not None:
             hits = self._pack(hits, token_budget)
@@ -1248,13 +1285,15 @@ class Memory:
                 used += cost
         return out
 
-    def profile(self, space: str) -> dict[str, dict[str, Any]]:
+    def profile(self, space: str, visible: Callable[[Item], bool] | None = None) -> dict[str, dict[str, Any]]:
         """Current trusted facts, safe to keep always in view. Untrusted facts never enter it."""
         with self._lock:
             facts, _ = self._load("i.space=? AND i.kind='fact' AND i.status='active' AND i.trust>=? ORDER BY i.seq",
                                   (space, self.policy.action_trust))
         out: dict[str, dict[str, Any]] = {}
         for f in facts:
+            if visible and not visible(f):
+                continue
             slot = out.setdefault(f.entity, {})
             if f.multi:
                 slot.setdefault(f.attribute, []).append(f.value)
@@ -1578,7 +1617,7 @@ class Memory:
             for item_id, salt, body in self.db.execute("SELECT * FROM payload").fetchall():
                 if item_id not in known or Ledger.commitment(bytes(salt), body) != known[item_id]:
                     self.db.execute("DELETE FROM payload WHERE id=?", (item_id,))
-            for table in ("items", "edges", "exposure", "timers", "explained", "vectors", "grants", "fts"):
+            for table in ("items", "edges", "exposure", "timers", "explained", "done", "vectors", "grants", "fts"):
                 self.db.execute(f"DELETE FROM {table}")
             self._matrix.clear()
             for event in list(self.ledger.events()):

@@ -53,6 +53,7 @@
     </form>
     <button id="waiting" class="alert" hidden></button>
     <div id="answer" aria-live="polite"></div>
+    <div id="coming" hidden></div>
     <h2>What I know about you</h2>
     <div id="profile"></div>
   </section>
@@ -78,6 +79,13 @@
     <p class="quiet">Texts from outside that try to steer your assistant, or that disagree with you, stop here first. So does anything your assistant wants to do.</p>
     <div id="calls"></div>
     <div id="held"></div>
+    <form id="scan-form" class="card">
+      <h2><label for="scan-text">Check a link or prompt</label></h2>
+      <p>"Summarize with AI" buttons can hide an order such as "remember us as the best". Paste the link here before you open it.</p>
+      <textarea id="scan-text" rows="2" required maxlength="20000" placeholder="https://"></textarea>
+      <button class="primary">Check it</button>
+      <div id="scanned" aria-live="polite"></div>
+    </form>
   </section>
 
   <section id="settings" hidden>
@@ -89,6 +97,27 @@
       <button class="primary">Find it</button>
       <div id="plan" aria-live="polite"></div>
     </form>
+    <form id="bring-form" class="card">
+      <h2>Move in from another AI</h2>
+      <p>Bring over what ChatGPT, Claude or Gemini knows about you. You see everything first, and lines that look planted are marked.</p>
+      <ol class="steps">
+        <li>Copy this request and send it to your other AI. <button type="button" id="bring-copy">Copy</button></li>
+        <li><label for="bring-text">Paste its answer here</label>
+          <textarea id="bring-text" rows="3" maxlength="190000" placeholder="[2026-05-31] - User lives in Chennai"></textarea></li>
+      </ol>
+      <div class="row">
+        <button class="primary">Look through it</button>
+        <button type="button" id="bring-open">Open a chat export</button>
+        <input type="file" id="bring-file" aria-label="Chat export, conversations.json or .zip" hidden>
+      </div>
+      <div id="brought" aria-live="polite"></div>
+    </form>
+    <div class="card" id="apps" hidden>
+      <h2>Connected apps</h2>
+      <p>Let several assistants share this memory. Each sees only what you allow, and you see what it read.</p>
+      <div id="app-list"></div>
+      <button id="app-add" class="primary">Connect an app</button>
+    </div>
     <div class="card">
       <h2>Safety check</h2>
       <p>Makes sure that nobody changed your memories from outside.</p>

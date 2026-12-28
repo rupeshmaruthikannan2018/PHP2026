@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from . import backup, chat, forgetting, gate, imports, llm
+from . import apps, backup, bring, chat, forgetting, gate, imports, links, llm, upcoming
 from .locked import ERRORS
 from .memory import Memory, NotFound
 from .pool import MemoryPool
@@ -21,7 +21,7 @@ from .trust import Origin
 
 MAX_BODY = 200_000
 MAX_IMPORT = 20_000_000
-BIG = ("/api/import", "/api/restore")
+BIG = ("/api/import", "/api/restore", "/api/bring/preview", "/api/bring/keep")
 WEB = Path(__file__).parent / "web"
 PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 
@@ -32,6 +32,7 @@ class Access:
 
     space: str
     role: str  # "owner" or "agent"
+    app: apps.App | None = None  # a connected app: an agent that sees only what the owner allows
 
 
 class Denied(Exception):
@@ -53,6 +54,18 @@ def _number(body: dict[str, Any], name: str, default: int) -> int:
     value = body.get(name, default)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"'{name}' must be a whole number")
+    return value
+
+
+def _whole(query: dict[str, Any], name: str, default: int) -> int:
+    """A number from an address, where everything is text."""
+    return int(query.get(name, default))
+
+
+def _ids(body: dict[str, Any], name: str) -> list[str]:
+    value = body.get(name, [])
+    if not isinstance(value, list) or not all(isinstance(i, str) for i in value):
+        raise ValueError(f"'{name}' must be a list of memory ids")
     return value
 
 
@@ -81,6 +94,23 @@ class Api:
             ("GET", "/api/why"): (self.why, True), ("GET", "/api/learned"): (self.learned, True),
             ("POST", "/api/intent"): (self.intent, True),
             ("POST", "/api/still_true"): (self.still_true, True), ("POST", "/api/import"): (self.load, True),
+            ("GET", "/api/coming"): (self.coming, False), ("POST", "/api/coming/done"): (self.done, True),
+            ("GET", "/api/coming/calendar"): (self.calendar, True), ("POST", "/api/scan"): (self.scan, True),
+            ("POST", "/api/bring/preview"): (self.preview, True), ("POST", "/api/bring/keep"): (self.keep, True),
+            ("GET", "/api/apps"): (self.apps, True), ("GET", "/api/apps/visits"): (self.visits, True),
+            ("POST", "/api/apps/add"): (self.add_app, True), ("POST", "/api/apps/change"): (self.change_app, True),
+            ("POST", "/api/apps/remove"): (self.remove_app, True),
+        }
+        # All that a connected app can reach. A new address stays closed to apps until it is listed here.
+        self.for_apps: dict[tuple[str, str], Callable[[Memory, apps.App, dict[str, Any]], Any]] = {
+            ("GET", "/api/state"): lambda m, a, b: {"role": "app", "name": a.name, "profile": apps.facts(m, a)},
+            ("POST", "/api/recall"): lambda m, a, b: apps.recall(
+                m, a, _text(b, "query"), _number(b, "k", 8), _text(b, "purpose", "answer"), _text(b, "session")),
+            ("POST", "/api/remember"): lambda m, a, b: apps.remember(
+                m, a, _text(b, "text"), _text(b, "origin", "agent"), _text(b, "source", ""), _text(b, "session"),
+                _ids(b, "parents")),
+            ("POST", "/api/check"): lambda m, a, b: apps.check(m, a, _text(b, "tool"), b.get("arguments", {})),
+            ("GET", "/api/coming"): lambda m, a, b: apps.due(m, a, _whole(b, "days", 30), _whole(b, "minutes", 0)),
         }
 
     def access(self, header: str) -> Access | None:
@@ -89,9 +119,18 @@ class Api:
         for token, access in self.tokens.items():  # look at every token so timing says nothing
             if scheme == "Bearer" and hmac.compare_digest(token.encode(), given.strip().encode()):
                 found = access
+        app = apps.by_key(self.source, given.strip()) if isinstance(self.source, Memory) and scheme == "Bearer" else None
+        if found is None and app:
+            return Access(app.space, "agent", app)
         return found
 
     def call(self, method: str, path: str, access: Access, body: dict[str, Any]) -> Any:
+        if access.app:
+            if (method, path) not in self.for_apps:
+                raise Denied("an app may not do this")
+            assert isinstance(self.source, Memory)
+            self.source.expire()
+            return self.for_apps[method, path](self.source, access.app, body)
         handler, owner_only = self.routes[method, path]
         if owner_only and access.role != "owner":
             raise Denied("only the owner may do this")
@@ -108,7 +147,7 @@ class Api:
             if not isinstance(body, dict):
                 raise ValueError("the request must be a JSON object")
             return HTTPStatus.OK, self.call(method, path, access, body)
-        except Denied as e:
+        except (Denied, apps.Refused) as e:
             return HTTPStatus.FORBIDDEN, {"error": str(e)}
         except NotFound:
             return HTTPStatus.NOT_FOUND, {"error": "there is no such memory"}
@@ -301,6 +340,58 @@ class Api:
 
     def load(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         return imports.load(m, a.space, b.get("data"), origin=Origin(_text(b, "origin", "agent")))
+
+    def coming(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        days = min(400, max(1, _whole(q, "days", 60)))
+        return upcoming.as_dicts(upcoming.coming(m, a.space, days=days, minutes=_whole(q, "minutes", 0)))
+
+    def done(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        m.set_done(a.space, _text(b, "id"), _text(b, "day"))
+        return {"ok": True}
+
+    def calendar(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        """All of it, or with ``id`` only what one memory says."""
+        found = upcoming.coming(m, a.space, days=400, minutes=_whole(q, "minutes", 0))
+        wanted = [c for c in found if q.get("id") in (None, c.id) and q.get("day") in (None, c.day)]
+        return {"ics": upcoming.calendar(wanted, m.clock()), "count": len(wanted)}
+
+    def scan(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        """What the links in a text would tell an assistant. With ``links`` set, a text without such a link gives nothing."""
+        text = _text(b, "text")
+        found = links.check(m, text) if not b.get("links") or links.prompts_in(text) else []
+        return [{**asdict(p), "bad": p.bad} for p in found]
+
+    def preview(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        found = bring.preview(m, a.space, text=_text(b, "text", ""), data=b.get("data"), packed=_text(b, "packed", ""))
+        return [asdict(e) for e in found]
+
+    def keep(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return bring.keep(m, a.space, b.get("entries"), _text(b, "source", ""))
+
+    def apps(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
+        """The phone app has no server that an app could reach, and with one file for each person there is no shared list."""
+        on = bool(self.tokens) and isinstance(self.source, Memory)
+        return {"on": on, "topics": apps.PRIVATE, "apps": apps.listed(m, a.space) if on else []}
+
+    def visits(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        app_id = _text(q, "id")
+        return {"visits": apps.visits(m, a.space, app_id), "written": apps.written(m, a.space, app_id)}
+
+    def add_app(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        if not isinstance(self.source, Memory):
+            raise ValueError("connected apps need one memory file, not one for each person")
+        app, key = apps.add(m, a.space, _text(b, "name"), sees=b.get("sees", []), writes=b.get("writes") is not False)
+        return {**asdict(app), "key": key}
+
+    def change_app(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        for name in ("writes", "paused"):
+            if name in b and not isinstance(b[name], bool):
+                raise ValueError(f"'{name}' must be true or false")
+        return asdict(apps.change(m, a.space, _text(b, "id"), sees=b.get("sees"), writes=b.get("writes"), paused=b.get("paused")))
+
+    def remove_app(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        apps.remove(m, a.space, _text(b, "id"))
+        return {"ok": True}
 
 
 class Handler(BaseHTTPRequestHandler):

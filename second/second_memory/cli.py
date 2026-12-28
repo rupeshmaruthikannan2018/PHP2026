@@ -9,10 +9,11 @@ import os
 import sys
 import threading
 from dataclasses import asdict
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import forgetting, gate, imports, llm, locked
+from . import apps, bring, forgetting, gate, imports, links, llm, locked, upcoming
 from .ledger import load_key
 from .memory import Memory, NotFound
 from .pool import MemoryPool
@@ -129,7 +130,21 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--port", type=int, default=8765)
     c.add_argument("--tokens", type=Path, help='JSON file: {"token": {"space": "me", "role": "owner"}}')
     c.add_argument("--per-user", type=Path, help="folder for one database file per space, instead of --db")
-    s.add_parser("mcp", help="serve MCP tools over standard input and output")
+    c = s.add_parser("mcp", help="serve MCP tools over standard input and output")
+    c.add_argument("--app", default="", help="the connected app this is for; it sees only what you allow it")
+    c = s.add_parser("coming", help="what your notes say is coming up")
+    c.add_argument("--days", type=int, default=60)
+    c.add_argument("--calendar", type=Path, help="write it as an .ics file that any calendar opens")
+    c = s.add_parser("check-link", help="show what a link or a prompt would put into an assistant's memory")
+    c.add_argument("text")
+    c = s.add_parser("bring", help="move in from another AI: a text file with its list, conversations.json or the .zip")
+    c.add_argument("file", type=Path)
+    c.add_argument("--yes", action="store_true", help="store every line that is not marked, as your own words")
+    c = s.add_parser("app", help="connect an app, choose what it may see, or cut it off")
+    c.add_argument("do", choices=("list", "add", "allow", "pause", "resume", "remove", "log"))
+    c.add_argument("name", nargs="?", default="")
+    c.add_argument("--sees", default=None, help="private topics it may see, such as health,family; the rest stays hidden")
+    c.add_argument("--read-only", action="store_true")
     return p
 
 
@@ -208,8 +223,47 @@ def run(a: argparse.Namespace) -> int:
         elif a.command == "mcp":
             from .mcp_server import make_mcp
 
-            make_mcp(m, a.space).run("stdio")
+            make_mcp(m, a.space, apps.by_name(m, a.space, a.app) if a.app else None).run("stdio")
+        elif a.command == "coming":
+            minutes = round((datetime.now().astimezone().utcoffset() or timedelta()).total_seconds() / 60)
+            coming = upcoming.coming(m, a.space, days=a.days, minutes=minutes)
+            if a.calendar:
+                a.calendar.write_text(upcoming.calendar(coming, m.clock()), encoding="utf-8", newline="")
+            _show(upcoming.as_dicts(coming))
+        elif a.command == "check-link":
+            prompts = links.check(m, a.text)
+            _show([{**asdict(p), "bad": p.bad} for p in prompts])
+            return 1 if any(p.bad for p in prompts) else 0
+        elif a.command == "bring":
+            raw = a.file.read_bytes()
+            entries = [asdict(e) for e in (bring.preview(m, a.space, data=bring.unzip(raw)) if raw[:2] == b"PK"
+                                           else bring.preview(m, a.space, text=raw.decode("utf-8-sig")))]
+            _show(entries)
+            if a.yes:
+                _show(bring.keep(m, a.space, [e for e in entries if not e["held"]], a.file.name))
+        elif a.command == "app":
+            _app(m, a)
     return 0
+
+
+def _app(m: Memory, a: argparse.Namespace) -> None:
+    sees = None if a.sees is None else [t for t in a.sees.replace(" ", "").split(",") if t]
+    if a.do == "list":
+        _show(apps.listed(m, a.space))
+        return
+    if a.do == "add":
+        app, key = apps.add(m, a.space, a.name, sees=sees or [], writes=not a.read_only)
+        _show({**asdict(app), "key": key, "mcp": f'second-memory --db {a.db} --space {a.space} mcp --app "{app.name}"'})
+        return
+    app = apps.by_name(m, a.space, a.name)
+    if a.do == "log":
+        _show(apps.visits(m, a.space, app.id))
+    elif a.do == "remove":
+        apps.remove(m, a.space, app.id)
+    elif a.do == "allow":
+        _show(asdict(apps.change(m, a.space, app.id, sees=sees or [], writes=not a.read_only)))
+    else:
+        _show(asdict(apps.change(m, a.space, app.id, paused=a.do == "pause")))
 
 
 def _serve(m: Memory, a: argparse.Namespace) -> None:

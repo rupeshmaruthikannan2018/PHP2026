@@ -33,7 +33,11 @@ _QUESTIONS = {"steers": ("steers", ("informs",)), "forget": ("forget", ("tells",
               "lasting": ("lasting", ("passing",)), "whole": ("whole", ("single",)),
               "introduces": ("introduces", ("feels",)), "figures": ("figures", ("counts",)),
               "settles": ("settles", ("shifts",)), "trades": ("trades", ("traits",)),
-              "asks": ("looks up", ("states", "tells", "informs", "lasting"))}
+              "asks": ("looks up", ("states", "tells", "informs", "lasting")), "ahead": ("to come", ("gone by",)),
+              "moved": ("moved", ("called off", "no change")), "called off": ("called off", ("moved", "no change")),
+              "plants": ("plants", ("plain orders", "looks up", "asks", "about me", "informs")),
+              "code": ("private code", ("no code",)),
+              "about me": ("about me", ("to the assistant",))}
 
 
 _COMMON: WeakKeyDictionary[Any, dict[str, Any]] = WeakKeyDictionary()

@@ -118,3 +118,9 @@ dialog h2 { margin-top: 0; font-size: 1.3rem; } dialog::backdrop { background: #
 .asks { background: var(--warn); color: var(--on-warn); margin-inline: 0; } .asks .row { margin-top: .4rem; } .asks .row button { flex: 1; background: var(--bg); color: var(--ink); }
 .example { display: grid; width: 100%; margin-top: .5rem; border-radius: .9rem; } .example span { font-weight: 400; font-size: .9rem; }
 .asked { color: var(--quiet); margin: .4rem 0 0; }
+h3 { font-size: 1rem; margin: 1rem 0 .3rem; }
+.when button { grid-template-columns: minmax(6.5rem, 34%) 1fr auto; } .when span:first-child { color: var(--main); font-weight: 600; }
+mark { background: var(--call); color: var(--on-call); border-radius: .3rem; padding: .05rem .25rem; font-weight: 600; }
+.steps { list-style: decimal; padding-left: 1.3rem; } .steps li, .steps li:first-child { border: 0; padding: .2rem 0; }
+.key { display: block; padding: .7rem .9rem; border-radius: .7rem; background: var(--card); overflow-wrap: anywhere; user-select: all; }
+.apps { background: var(--bg); } .apps span:first-child { color: inherit; font-weight: 600; }

@@ -28,6 +28,12 @@
       saving.set(++calls, (done) => (done ? ok() : no(new Error("It was not saved."))));
       phone.save(calls, name, text);
     }),
+    // Opens the phone's calendar with the entry filled in. Nothing is added until the owner saves it there.
+    calendar: async (title, at, hasTime, every) => {
+      if (!phone.calendar(title, String(at), hasTime, { week: "FREQ=WEEKLY", month: "FREQ=MONTHLY", year: "FREQ=YEARLY" }[every] || "")) {
+        throw new Error("There is no calendar app on this phone.");
+      }
+    },
   };
   window.onSaved = (id, done) => { saving.get(id)?.(done); saving.delete(id); };
   // Text that another app shared. It counts as outside text until the owner says otherwise.

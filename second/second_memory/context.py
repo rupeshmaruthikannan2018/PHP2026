@@ -19,9 +19,14 @@ INSTRUCTIONS = (
     "If the memories do not contain the answer, reply exactly: I don't know."
 )
 
+_NEWER = re.compile(r"(?:, see m_\w+|, now .*|: .*)$", re.S)
 
-def build(recall: Recall) -> dict[str, str]:
-    """Return ``system`` and ``data`` as separate strings; put ``data`` in a user or tool message."""
+
+def build(recall: Recall, private: bool = False) -> dict[str, str]:
+    """Return ``system`` and ``data`` as separate strings; put ``data`` in a user or tool message.
+
+    ``private`` is for a reader that may not see everything: labels then do not say what a newer memory holds.
+    """
     rows: list[dict[str, Any]] = []
     for hit in sorted(recall.hits, key=lambda h: (h.item.valid_from, h.item.id)):
         i = hit.item
@@ -29,9 +34,10 @@ def build(recall: Recall) -> dict[str, str]:
         if i.speaker:
             row["speaker"] = i.speaker
         if hit.labels:
-            row["labels"] = hit.labels
+            row["labels"] = sorted({_NEWER.sub("", x) for x in hit.labels}) if private else hit.labels
         rows.append(row)
-    data = {"memories": rows, "held_back": [w.reason for w in recall.withheld], "conflicts": recall.conflicts,
+    data = {"memories": rows, "held_back": [] if private else [w.reason for w in recall.withheld],
+            "conflicts": [] if private else recall.conflicts,
             "answerable": recall.answerable}
     # Escaping < and > stops stored text from closing or faking markup in the prompt around it.
     text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")

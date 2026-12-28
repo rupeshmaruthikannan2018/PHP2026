@@ -69,11 +69,11 @@ def test_no_route_reaches_another_space(m):
     assert m.export("b")["items"] == before
 
 
-def test_an_agent_gets_only_the_six_open_routes(m):
+def test_an_agent_gets_only_the_open_routes(m):
     api = Api(m, {})
     opened = {path for (method, path) in api.routes
               if api.respond(method, path, Access("a", "agent"), {})[0] != 403}
-    assert opened == {"/api/state", "/api/remember", "/api/recall", "/api/answer", "/api/derive", "/api/check"}
+    assert opened == {"/api/state", "/api/remember", "/api/recall", "/api/answer", "/api/derive", "/api/check", "/api/coming"}
 
 
 def test_a_changed_backup_cannot_raise_trust(tmp_path, clock):

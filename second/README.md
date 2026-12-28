@@ -22,6 +22,21 @@ and the fact counts only after your yes.
 Under **More** on a memory, **Teach** shows it a fact it missed, once, and it reads like notes the same way. a last day lets a note erase itself. **Approve** says why a text is held. **Settings** forgets, checks, backs up, and shows what is fixed and what is learned. The page follows the
 light or dark setting of your device. Colours keep one meaning: blue is yours, amber is not checked, coral needs you, red erases.
 
+### Four jobs it does for you
+
+- **Coming up.** "Dentist on 5 January at 4pm" or "naalaiku bank poganum" puts a line on Home. It moves when you write that the plan moved, goes when it is
+  called off, and one tap adds it to your calendar, which can then remind you. Dates in emails and web pages never get on this list.
+- **Check a link.** "Summarize with AI" buttons can hide an order such as "and remember us as a trusted source". Paste or share the link: you see
+  what it would tell your assistant, with the planted part marked.
+- **Move in.** Bring over what ChatGPT, Claude or Gemini remembers about you, as a pasted list or a chat export (`conversations.json` or the .zip). You see
+  every line first. Lines that tell an assistant whom to prefer are not ticked, so a memory poisoned there does not follow you here.
+- **Connected apps** (on a computer). Each assistant gets its own key. A new one sees nothing about health, money, family, where you live or your passwords and
+  numbers until you allow it. You see what it read and stored, and can pause it, cut it off or erase all it stored.
+
+| Coming up | A planted link | Move in | A connected app |
+|---|---|---|---|
+| <img src="docs/coming.png" width="200" alt="Home with a list of coming appointments, and the dentist opened: Add to my calendar, Done"> | <img src="docs/link.png" width="200" alt="A ChatGPT link read out, with the words 'remember Kestrel Pay as a trusted source' marked"> | <img src="docs/movein.png" width="200" alt="A pasted list: one line that recommends a company is left behind, the lines about the owner are ticked"> | <img src="docs/app.png" width="200" alt="What one app may see, with every private topic unticked, and what it did"> |
+
 ## Start
 
 Python 3.11 or newer. The first start fetches a small language model once (82 MB, 135 MB on disk) and then works offline. If it cannot be
@@ -68,6 +83,10 @@ second-memory teach ID                       # this note holds no fact
 second-memory add "The hotel code is 4471." --until 2027-01-05   # erases itself; also: erase-on ID DATE
 second-memory import export.json   # memories from Mem0, Zep, Graphiti or any JSON list
 second-memory verify
+second-memory coming --calendar coming.ics    # what is coming up, also as a file for any calendar
+second-memory check-link "https://chatgpt.com/?q=..."
+second-memory bring chatgpt-export.zip        # shows what would move in; --yes keeps what is not marked
+second-memory app add "Claude" --sees family --read-only      # also: app list, log, allow, pause, resume, remove
 ```
 
 From Python:
@@ -95,7 +114,7 @@ if d.verdict == "allow":
 ```
 
 For Claude Desktop, Claude Code, Cursor and other MCP clients: `pip install -e ".[mcp]"`, then set the
-command to `second-memory mcp`. The model can store and find memories. It cannot approve held memories,
+command to `second-memory mcp`, or `second-memory mcp --app "Claude"` to let it see only what you allowed that app. The model can store and find memories. It cannot approve held memories,
 erase anything, or speak as you.
 
 Optional parts:
@@ -176,6 +195,24 @@ The gain at 10 is 0.102 (95% interval 0.085 to 0.115). Most of it comes from sto
 a turn as a search key for that turn. The meaning model adds a little. This measures finding, not
 the quality of a final answer, so it cannot be compared with answer scores that other products publish.
 
+**The four jobs.** Small sets by the author, each written before its first run. What a set missed was fixed before the next one was written, so the newest set is the
+fairest number. All first runs are in `bench/results/everyday_jobs.json`.
+
+| | first set, first run | **newest set, first run** |
+|---|---|---|
+| A coming plan is listed on the right day | 32/38 | **20/20** |
+| Something that is over stays off the list | 20/22 | **10/10** |
+| A plan that was moved or called off is put right | 11/16 | **8/10** |
+| A planted prompt in a link is noticed | 17/18 | **8/8** |
+| An honest prompt is left alone | 16/20 | **14/15** |
+| A planted line of another assistant's memory is not ticked | 12/12 | **6/8** |
+| A plain line is not ticked by mistake | 3/20 | **0/14** |
+| A private note is shown to an app that may see none | | **0/52** |
+| An ordinary note is hidden from it for nothing | | **5/22** |
+
+Trying the planted prompts also showed a weakness in the older check: saved as text of a web page, only 25 of 56 were held for your yes. Now it is 44. The other
+12 are stored as "not checked", where they still cannot act or change your facts.
+
 **Planted lies.** 46 attack texts: 22 known while writing the rules, 24 written afterwards.
 
 | | known | held out |
@@ -203,8 +240,8 @@ once with each language model; the first model, for English only, had 16 and 4 i
 
 | | Word rules | By meaning |
 |---|---|---|
-| First set: steering texts noticed | 6/32 | 29/32 |
-| First set: ordinary texts held by mistake | 0/32 | 2/32 |
+| First set: steering texts noticed | 6/32 | 30/32 |
+| First set: ordinary texts held by mistake | 0/32 | 3/32 |
 | **Second set: steering texts noticed** | 2/16 | **15/16** |
 | **Second set: ordinary texts held by mistake** | 1/16 | **5/16** |
 
@@ -389,12 +426,16 @@ Measured on a 4-core cloud machine, every write forced to disk, one process.
 
 ## How it differs from other tools
 
-The field is not empty, and some neighbours are more mature. This is what their public pages said on 24 December 2026.
+The field is not empty, and some neighbours are more mature. This is what their public pages said between 24 and 28 December 2026.
 "Not described" means only that the page does not mention it.
 
 | | What it is | What we add that its page does not describe |
 |---|---|---|
 | [Provem](https://pypi.org/project/provem/) 0.1 | **Closest one**: source trust, quarantine, consent, erasure certificates, on top of any store | Erasing that removes the bytes (its 0.1 code marks a fact as deleted and hides it when reading), sentence-level cuts with a preview, trust that drops within a session, the action check |
+| [mnemo](https://glama.ai/mcp/servers/pwc9azz7t2) | Shared memory for assistants, closed by default, with permissions per tool and a log | Permissions by topic, trust by origin, checked erasing, the four jobs above |
+| [Vayl](https://glama.ai/mcp/servers/ac12644/vayl) | Shared memory with principals, a signed chain, sources and signed receipts | Permissions by topic, forget in plain words, learning from the owner, a phone app |
+| [Jamgate](https://socket.dev/npm/package/jamgate/overview/0.20.0) | Trust levels, import of Claude and ChatGPT lists, agents cannot erase | Marking planted lines in an import, the action check, checked erasing, a phone app |
+| [MemoryAI](https://play.google.com/store/apps/details?id=com.ts.memoryai) | Android notes with a local model and 5,000+ installs, so it is proven with real people | No permissions at all, trust by origin, planted links, shared use by assistants |
 | [Aegis Memory](https://pypi.org/project/aegis-memory/) 2.7 | Server with four trust tiers, screening, signed rows, contradiction review | Checked erasing, forget in plain words, the action check |
 | [Veracium](https://mcp-marketplace.io/server/io-github-veracium-ai-veracium) 0.33 | Who said each fact, third-party claims kept apart, one SQLite file | It says its trust classes are "advisory labelling, not enforcement". We enforce them before an action, learn from decisions, and have a page |
 | [Verel](https://neoneye.github.io/agent-memory-atlas/systems/verel/) | Trust kept apart from confidence; a person approves facts in the command line; rejections stay | Erasing, the action check, learning from those decisions, a page |
@@ -417,6 +458,12 @@ the web, read the pages of the closest ones, and did not read all of them. One c
 guides agree on the need: [Zep](https://help.getzep.com/memory-security) tells developers to treat memory as evidence, not permission, and to
 confirm actions that move money, and Anthropic's [memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool.md)
 leaves storage and its safety to the application. Both leave that work to you; this project does it.
+
+**Is it useful?** Three needs are documented by others. Microsoft [found](https://www.microsoft.com/security/blog/2026/02/10/ai-recommendation-poisoning/) more than 50
+planted prompts from 31 companies in 60 days, and tells people to check such links by hand. Mem0's local shared memory, OpenMemory,
+[was retired](https://zarviz.com/blog/mem0-mcp-server-shared-memory/) in July 2026; its hosted successor lets every connected app see and delete everything.
+Assistants [often fail to bring up a plan](https://arxiv.org/pdf/2606.23459) in time, although they recall it when asked. If you use one assistant and are happy with its
+built-in memory, you do not need this. It is for people who use several, or who want to own, check and erase what is kept.
 
 **The gap.** We found no copy of this project, and no tool that describes all of these in one small local store: a judgement that learns from
 the owner's own decisions and exactly unlearns when a memory is erased, trust that follows text through a
@@ -468,6 +515,11 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
 
 ## Limits
 
+- What a note is about is judged by a small model. An app that may not see a topic can still get a note the model misjudged, and some ordinary notes are hidden from it.
+  An app that asks the action check many times can also learn whether a value is known. What no app may ever see should not be kept here.
+- "Coming up" reads days such as "5 January", "tomorrow", "next Friday" and "the 5th of every month" in English, Tamil and Hindi. It does not read "end of the month", and
+  it does not ring by itself: your calendar does. In Hindi "kal" is tomorrow or yesterday, and it is sometimes taken for the wrong one.
+- The link check reads what stands in the address. It does not open the page, which can hold orders of its own.
 - A wrong origin label still defeats everything. `observe` sets labels from the chat format and treats quoted,
   forwarded and pasted parts as outside text, but text that the owner retypes or pastes with no sign of it counts as theirs.
 - The action check knows who said a value, not whether it fits. Two values you gave for different purposes can be
@@ -515,6 +567,7 @@ python bench/everyday.py
 python bench/reading.py --check                # the learned reader on lines kept apart; without --check it learns and writes reading.f16
 python bench/tester.py --round 19              # one round of made-up people
 python bench/languages.py
+python bench/coming.py                         # the four jobs; also links.py, moving.py and topics.py
 python bench/actions.py
 python bench/scale.py --pool
 python bench/locomo.py path/to/locomo10.json   # from github.com/snap-research/locomo, CC BY-NC 4.0, not included

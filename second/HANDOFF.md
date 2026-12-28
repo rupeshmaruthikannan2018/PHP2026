@@ -47,7 +47,13 @@ unsure matches, and the author's own security check (`SECURITY.md`). Then 22 tes
 The newest change is about ease of use: one Send button (`is_question` in `forgetting.py` tells notes from questions), a large answer, **More** on each card,
 and the fourth part is called Settings.
 
+**Round twelve** (28 December 2026) asked whether this is sensible and unique, and added four jobs: Coming up (`upcoming.py`), Check a link (`links.py`), Move in
+(`bring.py`) and Connected apps (`apps.py`). Their sets are `bench/coming.json`, `links.json`, `moving.json` and `topics.json`; first runs are in
+`bench/results/everyday_jobs.json`. A new set must be written before it is run to be a fair score.
+
 **Left, none of it started**
+
+- The owner cannot yet put right what a note is about when an app sees too little or too much of it.
 
 - The owner's opinion on the page and the last change, then the merge.
 - "Forget everything about my health" in long chats: everything is on the lists in 90% of 220 requests (`bench/forgetting.py --kinds`) and ticked in 75%;

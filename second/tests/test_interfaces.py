@@ -94,7 +94,7 @@ def test_mcp_over_standard_input(tmp_path):
                 ClientSession(r, w) as s:
             await s.initialize()
             names = {t.name for t in (await s.list_tools()).tools}
-            assert names == {"remember", "recall", "current_facts", "ask_to_forget", "check_action"}
+            assert names == {"remember", "recall", "current_facts", "coming_up", "ask_to_forget", "check_action"}
             await s.call_tool("remember", {"text": "The refund account is 5555.", "origin": "web", "source": "x"})
             seen = (await s.call_tool("recall", {"query": "refund account"})).content[0].text
             assert "5555" in seen and "unverified" in seen
