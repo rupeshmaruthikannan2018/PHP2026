@@ -30,6 +30,8 @@ WELCOME = """TrimGuard finds cloud permissions nobody uses and writes the change
 
   trimguard --demo       try it now on a built-in example, no cloud account needed
   trimguard FOLDER       check your own code. Put your access logs in the same folder
+  trimguard FOLDER --guard main
+                         say what access your branch adds compared with main. Needs no logs
   trimguard --logs-help  how to get the logs out of AWS, Google Cloud, Azure and Kubernetes
   trimguard --setup      fetch the one extra program it needs (Open Policy Agent)
   trimguard --help       every option
@@ -267,7 +269,7 @@ def summary(data: dict, argv: list[str], out: Path, applied=False) -> str:
         if len(live) > 15:
             lines.append(f"       and {len(live) - 15} more in the report")
     else:
-        lines.append("No permission change is ready." + ("" if data["stats"]["events"] else " Without access logs none can be judged."))
+        lines.append("No permission change is ready." + ("" if data["stats"]["clouds"] else " Without access logs none can be judged."))
     if stopped := sum(bool(c["blocked"]) and c["chosen"] for c in data["changes"]):
         lines.append(f"{stopped} more held back because a check failed. The report says why")
     if risky:
@@ -285,6 +287,11 @@ def summary(data: dict, argv: list[str], out: Path, applied=False) -> str:
         pick = ",".join(str(c["number"]) for c in live[:2])
         steps.append(f"Or choose by number:\n       {command(argv, '--only', pick, '--apply')}")
         steps.append(f"To take an --apply back:\n       {undo_command(out)}")
+    idle = [d for d in data["idle"] if not d["off"]]
+    if idle:
+        lines.append(f"{_count(len(idle), 'identity')} in the code never used in the logs")
+    if any(not d["hold"] for d in idle) and not any(c["kind"] == "quarantine" for c in data["changes"]):
+        steps.append(f"Switch off identities nobody uses, without deleting them:\n       {command(argv, '--quarantine')}")
     if any(f.get("repair") for f in risky):
         ids = next(f["id"] for f in risky if f.get("repair"))
         steps.append(f"Repair a risky setting too:\n       {command(argv, '--fix', ids)}")
@@ -293,7 +300,8 @@ def summary(data: dict, argv: list[str], out: Path, applied=False) -> str:
 
 def _count(n: int, word: str) -> str:
     verb = {"change": " is" if n == 1 else " are"}.get(word, "")
-    return f"{n} {word}{'s' * (n != 1)}{verb}"
+    many = word[:-1] + "ies" if word.endswith("ty") else word + "s"
+    return f"{n} {word if n == 1 else many}{verb}"
 
 
 def _short(title: str, width=58) -> str:

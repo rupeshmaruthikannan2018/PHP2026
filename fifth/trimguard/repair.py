@@ -274,13 +274,18 @@ def _reread(source, new, tmp: Path, read):
     return read(tmp / source.root.relative_to(top))
 
 
+def said(project, value) -> str:
+    """A value as text, whichever folder the code was read from."""
+    return str(value).replace(str(project.root), "")
+
+
 def _differs(source, project, code, cluster, pods) -> str:
     """Why the edit is not exactly what was meant, or nothing."""
     for target in source.owners:
         old = next((r for r in project.resources if r["address"] == target), None) if project else None
         if old:
             now = next((r["values"] for r in code.resources if r["address"] == target), {})
-            extra = {k for k in {*old["values"], *now} if str(old["values"].get(k)) != str(now.get(k))} - source.keys
+            extra = {k for k in {*old["values"], *now} if said(project, old["values"].get(k)) != said(code, now.get(k))} - source.keys
             if extra:
                 return f"the edit also changes {', '.join(sorted(extra))}"
             continue

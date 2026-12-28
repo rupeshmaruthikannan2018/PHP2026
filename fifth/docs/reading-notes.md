@@ -141,4 +141,24 @@ Sonrai sells a competing product.
 | Thousands of findings and no order | the few that need a person come first; filters, search, `--only` |
 | Reports full of jargon that say no next step | one plain sentence per change, a "What to do next" box, words explained under Help |
 | Detail that buries the point | short line first, evidence and the exact edit when opened |
-| Finding who owns a permission | not solved: it names the identity and the file, not the team |
+| Finding who owns a permission | the `owner` or `team` tag, CODEOWNERS, or who last changed those lines; there is no message to them |
+
+## Is this sensible, and who is ahead? (28 December 2026)
+
+Read: [Sonrai, why 92% of permissions are never used](https://sonraisecurity.com/blog/why-92-percent-cloud-permissions-never-used/) (a competitor; the page
+does not describe its sample), Token Security's guide to right-sizing permissions, the GigaOm radar for cloud
+entitlement tools, [AWS on remediation through the pipeline](https://aws.amazon.com/blogs/security/operationalizing-least-privilege-automate-iam-remediation-through-your-ci-cd-pipeline/),
+[IAM Policy Autopilot reading Terraform plans](https://aws.amazon.com/about-aws/whats-new/2026/08/iam-policy-autopilot-now-supports-terraform-plan-files),
+[Smolen's talk at fwd:cloudsec 2026](https://pretalx.com/fwd-cloudsec-2026/talk/9LRLDS/) and what [Nimbus](https://awesome.ecosyste.ms/projects/github.com%2Fhritvikgupta%2Fnimbus) says about itself.
+
+| Others have | Here |
+|---|---|
+| Smolen: agents that read CloudTrail, change the Terraform and draft a pull request when something is refused. AWS only as described, and the closest idea | the same loop with proofs instead of an agent, for four platforms. Ahead there: it talks to people in Slack and checks the reason for emergency access |
+| AWS `CheckNoNewAccess`: is this policy wider than that one? For AWS policies, through an AWS account | `--guard`: whole code bases, new routes and trust, four platforms, offline |
+| IAM Policy Autopilot: writes a first policy from application code or a Terraform plan, without logs | starts from what is there and what was used. For new applications theirs is the better start |
+| Sonrai and others: quarantine of unused identities, access on request, approvals in chat | quarantine in the code, with a way back. No requests and no chat |
+| Commercial tools: live inventory, alerts in real time, compliance reports, many accounts | not built, on purpose: they need standing access to the accounts |
+| Token Security's advice: exceptions need an owner, a reason and an end | `until` dates on `trimguard:keep` and under `accept` |
+
+Gaps chosen for version 0.10.0: access creeping back after a clean-up, identities nobody uses, exceptions that never end, and nobody
+knowing whom to ask.

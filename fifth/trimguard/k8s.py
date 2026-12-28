@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from . import logs, textfile
+from . import logs, marks, textfile
 from .refine import ASSUMED, BLIND, KEEP, KEEP_MARK, UNUSED, USED, Change, Decision, Edit, Settings, Skipped
 
 WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
@@ -497,7 +497,7 @@ class RbacRefiner:
         for rule, node in zip(before, rules_node.value):
             line = text.rfind("\n", 0, node.start_mark.index) + 1
             above = text[text.rfind("\n", 0, max(0, line - 1)) + 1:line].strip()
-            if above.startswith("#") and KEEP_MARK in above:
+            if above.startswith("#") and marks.active(above, self.cfg.now()):
                 indent = " " * (node.start_mark.column - 2)
                 after.append(rule)
                 texts.append(f"{indent}{above}\n{indent}- {text[node.start_mark.index:_leaf_end(node)]}")

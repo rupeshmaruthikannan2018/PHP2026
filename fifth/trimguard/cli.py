@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, advice, logs, opa, pr, report, restore, start, textfile
+from . import __version__, advice, guard, logs, opa, owners, pr, report, restore, start, textfile
 from .engine import CLOUDS, Inputs, run
 from .refine import Settings
 from .tfmodel import ENDINGS
@@ -25,7 +25,9 @@ def _parser() -> argparse.ArgumentParser:
   trimguard .                               check the code and logs in this folder
   trimguard . --only 1,4 --apply            write changes 1 and 4 into your files
   trimguard . --verified-only --apply       write only what passed every check
-  trimguard --undo trimguard-out            take the last --apply back""")
+  trimguard --undo trimguard-out            take the last --apply back
+  trimguard . --guard main                  say what access this branch adds compared with main
+  trimguard . --quarantine                  switch off identities nobody uses, without deleting them""")
     p.add_argument("--version", action="version", version=__version__)
     g = p.add_argument_group("start here")
     g.add_argument("folder", nargs="*", type=Path, metavar="FOLDER", help="code, logs and settings in any mix. TrimGuard "
@@ -53,7 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--audit-policy", type=Path, help="the API server's audit policy file")
     g = p.add_argument_group("how to judge")
     g.add_argument("--config", type=Path, help="YAML settings, such as min_days, keep_actions, keep_principals, "
-                   "sensitive, sensitive_tags, admin_ports, public_ports")
+                   "sensitive, sensitive_tags, admin_ports, public_ports, accept")
     g.add_argument("--min-days", type=float, help="log history needed before a change counts as verified (90)")
     g.add_argument("--keep-resources", action="store_true", help="only remove actions, never narrow resources")
     g.add_argument("--policy-dir", type=Path, action="append", default=[], help="extra Rego rules")
@@ -76,6 +78,10 @@ def _parser() -> argparse.ArgumentParser:
                    "report such as 1,4-6, or a part of a name")
     g.add_argument("--skip", action="append", default=[], metavar="N,N", help="make all changes but these")
     g.add_argument("--undo", type=Path, metavar="OUT", help="take back the last --apply. OUT is the folder of its report")
+    g.add_argument("--quarantine", action="store_true", help="also switch off identities that nobody used at all, without "
+                   "deleting them (AWS roles and users, Google service accounts). Needs your judgement")
+    g.add_argument("--guard", metavar="OLD", help="for pull requests: compare FOLDER with an older version, a branch, commit "
+                   "or folder, and list the access, attack routes and risky settings it adds. Needs no logs")
     g.add_argument("--apply", action="store_true", help="write the changes into your files")
     g.add_argument("--restore", type=Path, metavar="REPORT_JSON", help="after a merge: find calls refused since that "
                    "report (or a folder of them) was made, and give back only those permissions")
@@ -83,14 +89,15 @@ def _parser() -> argparse.ArgumentParser:
                                                            "(needs GITHUB_TOKEN)")
     g.add_argument("--base", default="main", help="branch the pull request goes into")
     g.add_argument("--verified-only", action="store_true", help="leave out changes that need a person's judgement")
-    g.add_argument("--fail-on-findings", action="store_true", help="exit 3 when unused permissions were found (for CI)")
+    g.add_argument("--fail-on-findings", action="store_true", help="exit 3 when unused permissions were found, or with "
+                   "--guard when something should be settled before merging (for CI)")
     return p
 
 
 def _settings(args) -> Settings:
     raw = (yaml.safe_load(textfile.read(args.config)) or {}) if args.config else {}
     unknown = set(raw) - {"min_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
-                          "sensitive", "forget_days", "admin_ports", "public_ports", "sensitive_tags"}
+                          "sensitive", "forget_days", "accept", "admin_ports", "public_ports", "sensitive_tags"}
     if unknown:
         raise ValueError(f"{args.config}: unknown settings {', '.join(sorted(unknown))}")
     s = Settings(**raw)
@@ -165,6 +172,9 @@ def main(argv=None) -> int:
     if args.restore and not (args.cloudtrail or args.logs or args.k8s_audit):
         print("--restore needs the code and logs.", file=sys.stderr)
         return 2
+    if args.guard and (args.restore or args.apply or args.open_pr or args.fix or args.quarantine):
+        print("--guard only looks, so it does not go with options that change something.", file=sys.stderr)
+        return 2
     if args.fix and args.restore:
         print("--fix belongs to a normal run, not to --restore.", file=sys.stderr)
         return 2
@@ -183,7 +193,7 @@ def main(argv=None) -> int:
             print(f"--{name}: {why}", file=sys.stderr)
             return 2
     try:
-        return _work(args)
+        return _guard(args) if args.guard else _work(args)
     except (RuntimeError, ValueError, OSError) as err:
         print(f"Stopped: {err}", file=sys.stderr)
         return 1
@@ -233,6 +243,34 @@ def _advice(args, data: dict, say) -> dict | None:
     return found
 
 
+def _inputs(args, clouds, files) -> Inputs:
+    return Inputs(
+        terraform=args.terraform, cloudtrail=files.get("aws"), manifests=args.k8s, k8s_audit=files.get("kubernetes"),
+        gcp_logs=files.get("gcp"), azure_logs=files.get("azure"), clouds=clouds, evidence=args.evidence,
+        gcp_project=args.project,
+        state=args.state, trail=args.trail, history=args.history, audit_policy=args.audit_policy,
+        last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
+        workers=args.workers, settings=_settings(args), verified_only=args.verified_only,
+        fix=[x.strip() for f in args.fix for x in f.split(",") if x.strip()], quarantine=args.quarantine,
+        only=start.numbers(",".join(args.only)), leave=start.numbers(",".join(args.skip)))
+
+
+def _guard(args) -> int:
+    """Look at a change to the code instead of at the logs."""
+    say = lambda m: print(m, file=sys.stderr)
+    clouds = _clouds(args)
+    files = _route(args, clouds, say) if args.logs or args.cloudtrail else {}
+    found = guard.run(_inputs(args, clouds, files), args.guard, args.folder, say)
+    top = pr.repo_root(Path(args.terraform or args.k8s).resolve())
+    args.out.mkdir(parents=True, exist_ok=True)
+    text = guard.markdown(found, top)
+    (args.out / "guard.md").write_text(text, encoding="utf-8")
+    (args.out / "guard.json").write_text(json.dumps(found.data(top), indent=1), encoding="utf-8")
+    print(guard.plain(found, top))
+    say(f"For a pull request: {args.out / 'guard.md'}")
+    return 3 if args.fail_on_findings and found.stops else 0
+
+
 def _work(args) -> int:
     say = lambda m: print(m, file=sys.stderr)
     clouds = _clouds(args)
@@ -240,20 +278,13 @@ def _work(args) -> int:
     if not any(files.values()):
         say("No logs were given, so no permission can be judged. Only misconfigurations are checked. "
             "To get the logs: trimguard --logs-help")
-    inputs = Inputs(
-        terraform=args.terraform, cloudtrail=files.get("aws"), manifests=args.k8s, k8s_audit=files.get("kubernetes"),
-        gcp_logs=files.get("gcp"), azure_logs=files.get("azure"), clouds=clouds, evidence=args.evidence,
-        gcp_project=args.project,
-        state=args.state, trail=args.trail, history=args.history, audit_policy=args.audit_policy,
-        last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
-        workers=args.workers, settings=_settings(args), verified_only=args.verified_only,
-        fix=[x.strip() for f in args.fix for x in f.split(",") if x.strip()],
-        only=start.numbers(",".join(args.only)), leave=start.numbers(",".join(args.skip)))
+    inputs = _inputs(args, clouds, files)
     result = restore.run(inputs, args.restore, say) if args.restore else run(inputs, say)
     tidy(result)
     base = pr.repo_root(result.root)
     if not all(Path(f).is_relative_to(base) for f in result.files):
         base = Path(os.path.commonpath([base, *result.files]))
+    owners.fill(result, base)
     plan = None
     if args.terraform_plan and args.terraform:
         from .tfverify import check

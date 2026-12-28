@@ -87,7 +87,7 @@ let pick='all',find='',state='all';const chosen=new Set(),fixes=new Set();
 const inside=c=>pick==='all'||c===pick,tag=c=>present.length>1&&pick==='all'?el('span','tag',NAMES[c]||c):null;
 const has=(...x)=>!find||find.toLowerCase().split(/\s+/).every(w=>x.join(' ').toLowerCase().includes(w));
 const kindOf=c=>c.blocked?(c.chosen?'blocked':'left'):c.tier;
-const inChange=c=>has(c.number,c.title,c.file,c.who.join(' '),NAMES[c.cloud],...c.decisions.map(d=>d.action),...c.review);
+const inChange=c=>has(c.number,c.title,c.file,c.ask,c.who.join(' '),NAMES[c.cloud],...c.decisions.map(d=>d.action),...c.review);
 const plural=(n,one,many)=>`${num(n)} ${n===1?one:many||one+'s'}`;
 function copy(text){const code=el('code','',text),b=el('button','','Copy');b.type='button';b.onclick=async()=>{try{await navigator.clipboard.writeText(code.textContent)}catch{const r=document.createRange();r.selectNodeContents(code);const g=getSelection();g.removeAllRanges();g.addRange(r);document.execCommand('copy')}b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)};return el('div','cmd',code,b)}
 const CMD=R.command||'trimguard FOLDER';
@@ -95,7 +95,7 @@ function chips(label,options,now,set){const f=el('div','chips');f.setAttribute('
 function section(id,title,sub){const s=el('section','',el('h2','',title),sub?el('p','sub',sub):null);s.id=id;root.append(s);app=s;return s}
 /* What a change does, in one plain sentence. */
 function plain(c){const v=c.verdicts,gone=(v.unused||0)+(v.assumed||0),kept=c.decision_count-gone,who=c.who.map(w=>w.split('/').pop().replace(/^.*:/,'').split('@')[0]);
- if(c.kind==='harden')return (c.notes[0]||'').replace(/^Repairs: /,'Repairs: ');
+ if(['harden','quarantine'].includes(c.kind))return (c.notes[0]||'').replace(/^Repairs: /,'Repairs: ');
  const name=who.length?who.slice(0,2).join(' and ')+(who.length>2?` and ${who.length-2} more`:''):'It',lose=who.length>1?'lose':'loses',keep=who.length>1?'keep':'keeps';
  const wide=n=>c.decisions.filter(d=>d.verdict===n).slice(0,2).map(d=>d.action).join(', ');
  if(c.kind.startsWith('delete'))return `${name} ${lose} this policy: none of its ${plural(c.decision_count,'permission')} was used.`;
@@ -139,8 +139,9 @@ function change(c){const d=el('details','');const word=c.blocked?(c.chosen?'Bloc
  const s=el('summary','',el('span','no-num','#'+c.number),tag(c.cloud),el('b','',c.title),' ',el('span','state '+(c.blocked?(c.chosen?'no':'look'):c.tier==='verified'?'ok':'look'),word),el('span','say',plain(c)));d.append(s);
  d.addEventListener('toggle',()=>{if(!d.open||d.dataset.done)return;d.dataset.done=1;const i=el('div','in');
   i.append(el('p','meta',`${c.file}:${c.line}${c.who.length?' · '+c.who.join(', '):''}`));
+  if(c.ask)i.append(el('p','','Who to ask: ',el('b','',c.ask)));
   const pts=[];if(c.blocked)pts.push((c.chosen?'Blocked: ':'Left out: ')+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));c.notes.forEach(n=>pts.push(n));
-  if(!c.blocked&&c.kind!=='harden'){pts.push('Proved that it allows nothing new.');pts.push(`${num(c.replayed)} distinct logged requests replayed, ${c.broken} would be refused.`);
+  if(!c.blocked&&!['harden','quarantine'].includes(c.kind)){pts.push('Proved that it allows nothing new.');pts.push(`${num(c.replayed)} distinct logged requests replayed, ${c.broken} would be refused.`);
    if(c.backtest.cutoff)pts.push(c.backtest.missed.length?`A run on ${c.backtest.cutoff} would have broken ${c.backtest.missed.length} later calls.`:`A run on ${c.backtest.cutoff} would have broken nothing that came after it.`)}
   const codes=(a,n)=>a.slice(0,n).flatMap((x,k)=>[k?', ':'',el('code','',x)]).concat(a.length>n?` and ${a.length-n} more`:[]);
   if(!c.blocked&&c.kin.length)i.append(el('div','advice',el('div','state','Ask the owner first'),el('p','','These were never used, but look like part of the same job, so a rare run may need them: ',...codes(c.kin,6),'.')));
@@ -164,6 +165,10 @@ if(all.length){const some=all.filter(inChange),groups=[['all','All'],['review','
 const finds=R.findings.filter(f=>inside(f.cloud)&&has(f.id,f.title,f.target,f.file,f.fix,f.severity));
 if(R.findings.some(f=>inside(f.cloud))){const x=sec('settings','Risky settings',finds.length,'Not about permissions. Tick a box to add that repair to the command; it repairs every place with the same problem.');
  x.append(...(finds.length?listing(finds,finding,12,'settings'):[el('div','box empty','No setting matches.')]))}
+const idle=(R.idle||[]).filter(d=>inside(d.cloud)),lazy=idle.filter(d=>has(d.name,d.kind,d.address,d.file));
+if(idle.length){const x=sec('unused','Never used',lazy.length,'Identities in this code that the logs do not show at all. A quarantine switches one off and keeps it in the code, so it is easy to take back.');
+ const free=idle.filter(d=>!d.hold).length;if(free&&!R.changes.some(c=>c.kind==='quarantine'))x.append(el('div','box next',`Prepare a quarantine for ${free===1?'one of them':free+' of them'}:`,copy(CMD+' --quarantine')));
+ x.append(...(lazy.length?listing(lazy,d=>el('div','path',tag(d.cloud),el('b','',`${d.kind} ${d.name}`),el('div','meta',`${d.address} · ${d.file}:${d.line}`),el('div','',`${plural(d.size,'permission')}, no use in ${d.days} days.`+(d.hold?` Not offered for quarantine: ${d.hold}.`:''))),12,'identities'):[el('div','box empty','No identity matches.')]))}
 const every=R.paths.filter(p=>pick==='all'||p.clouds.includes(pick)),paths=every.filter(p=>has(...p.steps.flatMap(s=>[s.from,s.how,s.to]))),shut=every.filter(p=>p.closed).length;
 if(every.length){const x=sec('routes','Attack routes',paths.length,`How somebody could get from a starting point to administrator or sensitive data. ${shut} of ${every.length} close with these changes.`);
  const routes=(f,after)=>every.filter(p=>f(p)&&!(after&&p.closed)).length;
@@ -182,6 +187,7 @@ const x=sec('help','Help',null);const dl=el('dl','');[
  ['Kept: logs cannot show it','This kind of use leaves no trace in the logs, so its absence proves nothing. The permission stays.'],
  ['Removed, not fully proved','It came only with a broad wildcard, and nothing shows that it was meant.'],
  ['Blocked','A check failed, so the change is not offered.'],
+ ['Quarantine','One added line or block that denies everything to an identity nobody used. Delete it and the access is back. After some quiet weeks the identity itself can go.'],
  ['If a job breaks later','Get new logs and run the same command with --restore and the folder of this report. It gives back only what was refused. To take back the last --apply at once, use trimguard --undo and that folder.']
  ].forEach(([t,d])=>dl.append(el('dt','',t),el('dd','',d)));x.append(dl);
 const how=present.filter(c=>inside(c)&&c!=='kubernetes'&&C[c]).map(c=>`${NAMES[c]}: ${C[c].coverage||R.coverage}`);if(how.length)x.append(el('p','sub','What the logs record comes from '+how.join('; ')+'.'));

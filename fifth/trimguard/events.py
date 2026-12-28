@@ -17,6 +17,7 @@ _SUFFIX = re.compile(r"(20\d{6}(_\d+)?(v\d+)?)$")  # Lambda: CreateFunction20150
 _REFUSED = re.compile(r"not authorized to perform: ([\w-]+:\w+)(?: on resource: (arn:\S+))?")
 _NOT_OURS = re.compile(r"with an explicit deny|because no (service control|resource control|session|VPC endpoint) policy "
                        r"allows|because no permissions boundary allows")
+_OWN_DENY = re.compile(r"with an explicit deny in an? identity-based policy")
 _ROLE = re.compile(r"arn:aws[\w-]*:iam::\d{12}:role/[\w+=,.@/-]+")
 
 S3_ACTIONS = {
@@ -231,6 +232,8 @@ class Usage:
     dates: set = field(default_factory=set)  # days with at least one event, YYYY-MM-DD
     regions: set = field(default_factory=set)
     shown_since: dict = field(default_factory=dict)  # data event type -> first time the log holds one
+    barred: dict = field(default_factory=dict)  # (principal, action) -> last time a Deny of its own stopped it
+    worn: dict = field(default_factory=dict)  # role ARN -> last time anybody, or an AWS service, took it on
     looked_up: bool = False  # some of it comes from the event history, which is kept per Region
     aliases: dict = field(default_factory=dict)  # another name of a principal -> the one used here
     start: str = "9999"
@@ -246,6 +249,10 @@ class Usage:
         self.seen.update(other.seen)
         for k, v in other.refused.items():
             self.refused[k] = max(self.refused.get(k, ""), v)
+        for k, v in other.barred.items():
+            self.barred[k] = max(self.barred.get(k, ""), v)
+        for k, v in other.worn.items():
+            self.worn[k] = max(self.worn.get(k, ""), v)
         for k, v in other.shown_since.items():
             self.shown_since[k] = min(self.shown_since.get(k, "9999"), v)
         self.aliases.update(other.aliases)
@@ -350,10 +357,13 @@ def _refusal(usage: Usage, event: dict, acts: list, when: str):
     who = principal_of(event)
     if not who:
         return
-    if _NOT_OURS.search(event.get("errorMessage") or ""):
-        return  # no policy in this code would have changed the answer
     said = _REFUSED.search(event.get("errorMessage") or "")
     action = catalog.canonical(said[1]) if said else None
+    if _OWN_DENY.search(event.get("errorMessage") or ""):
+        for a in [action] if action else acts[:1]:
+            usage.barred[who, a] = max(usage.barred.get((who, a), ""), when)
+    if _NOT_OURS.search(event.get("errorMessage") or ""):
+        return  # adding a permission would not have changed the answer
     for a in [action] if action else acts[:1]:
         named = [said[2]] if said and said[2] else resources_for(event, a)
         for r in named:
@@ -386,6 +396,9 @@ def _consume(usage: Usage, event: dict):
             if r:
                 usage.anonymous[r.split("/")[0]] += 1
         return
+    if str(event.get("eventName")).startswith("AssumeRole"):
+        for role in {m for s in _strings([event.get("requestParameters"), (event.get("resources") or [])]) for m in _ROLE.findall(s)}:
+            usage.worn[role] = max(usage.worn.get(role, ""), when)
     who = principal_of(event)
     if not who:
         usage.nameless += ident.get("type") in ("AssumedRole", "IAMUser", "FederatedUser")

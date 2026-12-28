@@ -79,15 +79,19 @@ def check(result, base: Path | None = None) -> dict:
         already = {r["address"]: _planned(r) for r in plans[0].get("resource_changes", [])
                    if r["change"]["actions"] not in (["no-op"], ["read"])}
         proved, roles = {}, [_proved_names(c) for c in result.accepted if c.kind in ("grant", "role")]
-        repaired = {a: c.source.keys for c in result.accepted if getattr(c.source, "kind", "") == "repair" for a in c.source.owners}
+        repaired = {a: c.source.keys for c in result.accepted if getattr(c.source, "kind", "") in ("repair", "quarantine")
+                    for a in c.source.owners}
         first = {r["address"]: r["change"].get("after") or {} for r in plans[0].get("resource_changes", [])}
-        owned = {a for c in result.accepted if c.kind in ("grant", "delete-grant") for a in c.source.owners}
+        owned = {a for c in result.accepted if c.kind in ("grant", "delete-grant") or c.kind == "quarantine" and c.source.keys
+                 for a in c.source.owners}
         for c in result.accepted:
             if c.kind in ("edit", "delete", "restore"):
                 for addr in c.source.owners:
                     proved[addr] = c.pairs
             elif c.kind == "replace-managed":
                 proved[c.source.address.replace("_policy_attachment.", "_policy.")] = c.pairs
+            elif c.kind == "quarantine":
+                proved.update(c.source.adds)
         for r in plans[1].get("resource_changes", []):
             acts = r["change"]["actions"]
             if acts in (["no-op"], ["read"]) or already.get(r["address"]) == _planned(r):

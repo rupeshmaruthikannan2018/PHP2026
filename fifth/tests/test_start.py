@@ -38,7 +38,7 @@ def test_the_example_runs_and_every_command_it_prints_works(demo):
     assert '"command": "trimguard trimguard-demo"' in Path("trimguard-out/report.html").read_text()
     assert {c["cloud"] for c in data["changes"]} == set(cli.CLOUDS)
     commands = [c for c in re.findall(r"^ {7}trimguard (.+)$", said, re.M) if "--undo" not in c]
-    assert len(commands) == 3
+    assert len(commands) == 4
     before = files("trimguard-demo")
     for c in commands:
         demo(*c.split())

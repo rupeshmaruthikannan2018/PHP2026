@@ -65,7 +65,7 @@ def restore_body(result, base: Path) -> str:
         for d in c.decisions:
             out.append(f"  - {_code(d.action)}, last refused {d.last[:16].replace('T', ' ')} UTC")
         out += [f"  - Now allowed again for {_code(', '.join(s.resources) or 'the same resources as before')}"
-                for s in c.added]
+                for s in getattr(c, "added", ())]
         out.append(f"  - Asked for by {_short(p.split(':', 5)[-1] for p in c.principals)}")
         out += [f"  - Note: {_plain(n)}" for n in c.notes]
     out += ["", "Z3 proved that nothing here goes beyond what was allowed before the change, and Open Policy Agent "
@@ -129,7 +129,9 @@ def _change(c, base, box=False) -> list[str]:
     inside = Path(c.file).is_relative_to(base)
     where = f"{Path(c.file).relative_to(base).as_posix() if inside else Path(c.file).name}:{c.line}"
     out = [f"{'- [ ] ' if box else '- '}**{_plain(c.title)}** ({_plain(where)})"]
-    if c.kind == "harden":
+    if c.ask:
+        out.append(f"  - Ask: {_plain(c.ask)}")
+    if c.kind in ("harden", "quarantine", "lift"):
         return [*out, *(f"  - {_plain(n)}" for n in c.notes), *(f"  - Check: {_plain(r)}" for r in c.review)]
     used = sorted({d.action for d in c.decisions if d.verdict == "used"})
     gone = sorted({d.action for d in c.decisions if d.verdict in ("unused", "assumed")}, key=rank)

@@ -28,9 +28,10 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
                                                     "count": d.count, "last": d.last[:10]})
         changes.append({
             "owners": _owners(c), "principals": c.principals,
-            "cloud": c.cloud, "originals": [] if c.kind in ("rbac", "harden") else [[s.to_json() for s in old] for old, _ in c.pairs],
+            "cloud": c.cloud, "originals": [] if c.kind in ("rbac", "harden", "quarantine", "lift") else [
+                [s.to_json() for s in old] for old, _ in c.pairs],
             **({"rules": c.before} if c.kind == "rbac" else {}),
-            "number": number, "chosen": c.chosen, "title": c.title, "tier": c.tier, "kind": c.kind,
+            "number": number, "chosen": c.chosen, "title": c.title, "tier": c.tier, "kind": c.kind, "ask": c.ask,
             "file": _rel(c.file, base), "line": c.line,
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
             "review": c.review, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
@@ -42,6 +43,8 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
         "stats": result.stats, "coverage": _rel(result.coverage, base), "changes": changes,
         "skipped": [{"title": s.title, "reason": s.reason, "kind": s.kind, "cloud": s.cloud, "text": s.text} for s in result.skipped],
         "findings": [{**f, "file": _rel(f["file"], base)} for f in result.findings],
+        "idle": [{"name": d["name"], "kind": d["kind"], "cloud": d["cloud"], "address": d["address"], "file": _rel(d["file"], base),
+                  "line": d["line"], "size": d["size"], "days": d["days"], "off": d["off"], "hold": d["hold"]} for d in result.dormant],
         "warnings": result.warnings, "notes": result.notes, "terraform_plan": plan,
         "paths": [{**p, "closed": (p["start"], p["goal"]) not in still} for p in result.paths_before]}
 

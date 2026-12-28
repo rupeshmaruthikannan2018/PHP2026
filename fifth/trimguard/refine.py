@@ -5,14 +5,15 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from datetime import date
 
-from . import catalog, hcl
+from . import catalog, hcl, marks
 from .iam import Statement, as_list, covers, expand, match_action, match_resource, parse_policy, severe, touches
 from .prove import never_wider
 from .tfmodel import is_unknown
 
 USED, UNUSED, BLIND, KEEP, ASSUMED = "used", "unused", "blind", "keep", "assumed"
-KEEP_MARK = "trimguard:keep"
+KEEP_MARK = marks.KEEP
 KEEP_SID = "TrimguardKeep"  # the same for JSON, which has no comments: a statement id that starts like this
 
 # Permissions CloudTrail never names, and the visible calls they are checked with.
@@ -51,6 +52,12 @@ class Settings:
     admin_ports: dict = field(default_factory=dict)  # port -> name, beside the ones the rules know
     public_ports: list = field(default_factory=lambda: [80, 443])  # may be open to everyone
     sensitive_tags: dict = field(default_factory=dict)  # tag name -> values that mark data as sensitive
+
+    accept: list = field(default_factory=list)  # what --guard may let through: what, until, why
+
+    @staticmethod
+    def now() -> date:
+        return date.today()
 
     def rules(self) -> dict:
         """What the Rego rules may look at, as input.config."""
@@ -98,6 +105,7 @@ class Change:
     replayed: int = 0
     backtest: dict = field(default_factory=dict)
     lives_in: str = ""  # Terraform address of the role that holds the permissions now
+    ask: str = ""  # who may know
     chosen: bool = True  # False when the user left it out with --only or --skip
 
     def count(self, verdict: str) -> int:
@@ -377,7 +385,9 @@ class Refiner:
             before += list(dict.fromkeys(st.values))
             span = text[text.rfind("\n", 0, max(0, text.rfind("\n", 0, st.start))) + 1:st.end]
             hold = st.hold or ((first.sid or "").startswith(KEEP_SID) and f"its id starts with {KEEP_SID}") or (
-                KEEP_MARK in span and st.kind != "json" and "it is marked trimguard:keep")
+                marks.active(span, self.cfg.now()) and st.kind != "json" and "it is marked trimguard:keep")
+            if not hold and st.kind != "json" and (day := marks.ended(span, self.cfg.now())):
+                notes.append(f"Statement {first.sid or st.index + 1} was protected until {day}, so it is judged again.")
             if first.effect != "Allow" or hold:
                 if hold:
                     notes.append(f"Statement {first.sid or st.index + 1} was left alone: {hold}.")

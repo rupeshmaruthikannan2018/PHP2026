@@ -1,6 +1,6 @@
 # Handoff
 
-State on 25 December 2026. Start here if you pick this project up without the earlier chat.
+State on 28 December 2026. Start here if you pick this project up without the earlier chat.
 
 * **What it is:** TrimGuard, in `fifth/`. Finds unused cloud permissions and writes the verified Terraform change.
 * **Branch:** `claude/project-thread-h58on3`. **Pull request:** number 4, open. The owner decides when to merge.
@@ -40,6 +40,10 @@ minutes (`--demo`, `trimguard FOLDER`, `--setup`, `--logs-help`, `--undo`, the s
 search, filters and tick boxes that build the command. `tests/test_start.py` runs every command the program prints.
 In `tfmodel.py`, `Fails` marks a value on which Terraform certainly stops. Only then may `try()` go on to its fallback; any other
 `Unknown` stays unknown.
+
+Version 0.10.0: the owner asked whether this is sensible and what others in the field have achieved, and for more of the features that are
+needed. New: `--guard` (`trimguard/guard.py`), `--quarantine` (`trimguard/dormant.py`), marks and exceptions with an end date
+(`trimguard/marks.py`) and who to ask (`trimguard/owners.py`). The comparison is at the end of `docs/reading-notes.md`.
 
 ## Run and test
 

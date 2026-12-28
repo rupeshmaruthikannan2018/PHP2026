@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from . import hcl
+from . import hcl, marks
 from .iam import Statement, match_action, severe
 from .refine import (
     ASSUMED,
@@ -144,8 +144,11 @@ class Model:
     def view(self, changes=()) -> list[tuple[Grant, list, Role]]:
         """[(grant, statements, role)] before or after the accepted changes."""
         swap = {id(c.source): c for c in changes if not c.blocked and c.cloud == self.cloud}
+        off = {p for c in changes if not c.blocked and c.kind == "quarantine" for p in c.principals}
         out = []
         for g in self.grants:
+            if off & set(g.principals):
+                g = replace(g, principals=[p for p in g.principals if p not in off])
             role = self.role(g.role)
             c = swap.get(id(g)) or (swap.get(id(role)) if role else None)
             if role or c:
@@ -188,7 +191,8 @@ class RoleRefiner:
         text = self.m.project.texts[block.file]
         above = text[text.rfind("\n", 0, max(0, text.rfind("\n", 0, block.start))) + 1:block.end]
         inside = [text[a:b] for a, b in _lists(block)]  # a mark in a list is about one permission, not the whole role
-        if above.count(KEEP_MARK) > sum(x.count(KEEP_MARK) for x in inside):
+        now = self.cfg.now()
+        if marks.active(above, now) > sum(marks.active(x, now) for x in inside):
             self.skipped.append(Skipped(title, "it is marked trimguard:keep"))
             return True
         for p in principals:
@@ -308,7 +312,7 @@ class RoleRefiner:
         if self._gate(title, role.row["block"], principals, [g for g, _ in held]):
             return
         planes = self.m.names(role)
-        stay = marked(self.m.project.texts[role.row["block"].file], role.row["block"])
+        stay = marked(self.m.project.texts[role.row["block"].file], role.row["block"], self.cfg.now())
         decisions = [self.judge(n, principals, role.broad, stay) for n in planes]
         kept = tuple(frozenset(d.action for d in ds if d.verdict in (USED, BLIND, KEEP)) for ds in decisions)
         flat = [d for ds in decisions for d in ds]
@@ -392,10 +396,11 @@ def _comments(text: str, node) -> dict[int, str]:
     return out
 
 
-def marked(text: str, block) -> list[str]:
+def marked(text: str, block, today) -> list[str]:
     """Permissions a person, or an earlier give-back, marked to stay."""
     found = [a.expr for b in [block, *block.blocks] for a in b.attrs.values() if a.expr.kind == "tup"]
-    return [e.items[i].value for e in found for i in _comments(text, e) if e.items[i].kind == "lit"]
+    return [e.items[i].value for e in found for i, note in _comments(text, e).items()
+            if marks.active(note, today) and e.items[i].kind == "lit"]
 
 
 def replace_list(project, attr, file: str, names: list[str], given=()) -> Edit:

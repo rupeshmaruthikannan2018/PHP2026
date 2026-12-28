@@ -22,7 +22,8 @@ def save(usage: Usage, path: Path):
         "refused": [[*k, when] for k, when in sorted(usage.refused.items(), key=str)],
         "unmapped": {p: dict(c) for p, c in usage.unmapped.items()}, "anonymous": dict(usage.anonymous),
         "dates": sorted(usage.dates), "regions": sorted(usage.regions), "shown_since": usage.shown_since,
-        "aliases": usage.aliases, "looked_up": usage.looked_up}
+        "aliases": usage.aliases, "worn": usage.worn,
+        "barred": [[*k, when] for k, when in sorted(usage.barred.items())], "looked_up": usage.looked_up}
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_name(path.name + ".new")
@@ -40,12 +41,13 @@ def load(path: Path) -> Usage:
             raise ValueError(f"version {data['version']}")
         u = Usage(events=data["events"], start=data["start"], end=data["end"], anonymous=Counter(data["anonymous"]),
                   dates=set(data["dates"]), regions=set(data["regions"]), shown_since=data["shown_since"],
-                  aliases=data.get("aliases") or {}, looked_up=data.get("looked_up", False),
+                  aliases=data.get("aliases") or {}, worn=data.get("worn") or {}, looked_up=data.get("looked_up", False),
                   unmapped=defaultdict(Counter, {p: Counter(c) for p, c in data["unmapped"].items()}))
         for p, a, r, n, first, last in data["used"]:
             u.seen[p, a, r], u.first[p, a, r], u.last[p, a, r] = n, first, last
         for p, a, r, when in data["refused"]:
             u.refused[p, a, r] = when
+        u.barred = {(p, a): when for p, a, when in data.get("barred") or ()}
         return u
     except (OSError, EOFError, ValueError, KeyError, TypeError) as err:
         raise ValueError(f"{path} is not a history file this version can read ({err})") from None
@@ -68,6 +70,8 @@ def combine(old: Usage, new: Usage, forget_days: float = FORGET_DAYS) -> Usage:
             del old.seen[k], old.first[k], old.last[k]
         old.first = {k: max(v, limit) for k, v in old.first.items()}
         old.refused = {k: v for k, v in old.refused.items() if v >= limit}
+        old.barred = {k: v for k, v in old.barred.items() if v >= limit}
+        old.worn = {k: v for k, v in old.worn.items() if v >= limit}
         old.dates = {d for d in old.dates if d >= limit[:10]}
         old.shown_since = {k: max(v, limit) for k, v in old.shown_since.items()}
     return old

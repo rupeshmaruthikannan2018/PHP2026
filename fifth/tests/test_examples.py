@@ -85,3 +85,30 @@ def test_two_weeks(tmp_path, name):
         assert lost in final and len(final.splitlines()) == len(after.splitlines()) + 1
     else:
         assert final == after
+
+
+@pytest.mark.usefixtures("shop")
+def test_the_pull_request_job_turns_red_and_says_why(tmp_path):
+    from conftest import allow, role
+    steps = yaml.safe_load((HERE / "examples/trimguard-guard.yml").read_text())["jobs"]["guard"]["steps"]
+    script = next(s["run"] for s in steps if s.get("name") == "Compare").replace("/tmp/tg", str(tmp_path / "tg"))
+    repo, tools = tmp_path / "repo", tmp_path / "bin"
+    (repo / "infra").mkdir(parents=True)
+    tools.mkdir()
+    (tools / "trimguard").write_text(f'#!/bin/sh\nexec "{sys.executable}" -m trimguard "$@"\n')
+    (tools / "trimguard").chmod(0o755)
+    env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "BASE": "main", "PYTHONPATH": str(HERE),
+           "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+
+    def save(text):
+        (repo / "infra/main.tf").write_text(text)
+        for a in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+            subprocess.run(["git", *a], cwd=repo, check=True)
+    subprocess.run(["git", "init", "-qb", "main"], cwd=repo, check=True)
+    save(role(allow("s3:GetObject")))
+    subprocess.run(["git", "checkout", "-qb", "work"], cwd=repo, check=True)
+    for actions, code, says in (("*", 3, "every action"), ("s3:GetObject", 0, "grants nothing new")):
+        save(role(allow(actions)) + f"# {actions}\n")
+        done = subprocess.run(["bash", "-e", "-c", script], cwd=repo, env=env, capture_output=True, text=True)
+        assert done.returncode == code, done.stderr
+        assert says in (tmp_path / "summary.md").read_text()

@@ -6,7 +6,7 @@ your real access logs, edits the files you already have, and proves each change 
 It runs offline and needs no cloud account.
 
 **[Start](#start-in-three-commands) · [Your own code](#check-your-own-code) · [The report](#reading-the-report) ·
-[Undo](#if-something-breaks) · [Real AWS test](#try-it-on-your-own-aws-account) · [How it differs](#what-is-different) ·
+[Undo](#if-something-breaks) · [Guard](#keep-it-that-way) · [Unused identities](#identities-nobody-uses) · [Real AWS test](#try-it-on-your-own-aws-account) · [How it differs](#what-is-different) ·
 [Limits](#limits)**
 
 ## Start in three commands
@@ -33,12 +33,14 @@ trimguard .                            # look, change nothing
 trimguard . --only 1,4-6 --apply       # write the changes with these numbers
 trimguard . --verified-only --apply    # write everything that passed every check
 trimguard . --open-pr OWNER/REPO       # or open a draft pull request
+trimguard . --guard main               # say what access your branch adds compared with main
+trimguard . --quarantine               # also switch off identities nobody uses
 ```
 
 ## Reading the report
 
 `trimguard-out/report.html` opens in any browser, also on a phone, and needs no network. The menu at the top jumps between
-changes, risky settings, attack routes and what was left alone, and the search box filters all of them. Each change says in one
+changes, risky settings, identities nobody uses, attack routes and what was left alone, and the search box filters all of them. Each change says in one
 sentence who loses what. Tick the ones you want, and the command that makes exactly those appears at the bottom.
 Beside it are `report.json`, `report.sarif` (for GitHub code scanning), `changes.patch` and `pull-request.md`.
 
@@ -47,6 +49,49 @@ Beside it are `report.json`, `report.sarif` (for GitHub code scanning), `changes
 * `trimguard --undo trimguard-out` puts the files back as they were before the last `--apply`.
 * `trimguard . --restore trimguard-out`, with fresh logs in the folder, finds the calls that are refused since and gives
   back only those permissions. See [Rare jobs](#rare-jobs).
+
+## Keep it that way
+
+A clean-up only lasts if the next change does not bring the access back. `trimguard FOLDER --guard main` compares your code with
+an older version (a branch, tag, commit or folder) and says what the newer one adds:
+
+```
+TrimGuard: 5 things to settle before merging
+- New way from IAM role shop-notifier to AWS administrator
+  IAM role shop-notifier -> IAM role shop-reports -> AWS administrator (can give any user any permission)
+- shop-notifier may do iam:PassRole, lambda:* on everything (infra/iam.tf:127)
+  The logs show no refused call that this would repair
+```
+
+* It covers AWS, Google Cloud, Azure and Kubernetes, and reports new permissions, new attack routes, who may newly take on a role or
+  read a resource, removed Deny rules and new risky settings. Moving or rewriting a policy without giving more is not reported.
+* It needs no logs, no cloud account and no secrets, so it also works for pull requests from forks. With logs it adds
+  whether anybody was ever refused what is asked for.
+* It only calls something new when Z3 finds a request that is allowed now and was not before. What it cannot read, it lists.
+* [examples/trimguard-guard.yml](examples/trimguard-guard.yml) runs it on every pull request.
+
+To accept something, say so in `trimguard.yaml`, with a date after which it is reported again. Protect that file with CODEOWNERS,
+because a pull request could otherwise accept itself.
+
+```yaml
+accept:
+  - what: shop-notifier may do        # part of the finding's first line
+    until: 2027-03-31
+    why: migration, agreed with the platform team
+```
+
+## Identities nobody uses
+
+The report lists AWS roles and users and Google service accounts that are in your code and never appear in the logs. A role counts as
+used when somebody took it on, even if its own work leaves no trace. `--quarantine` offers a change that switches them off and
+deletes nothing: a policy that denies everything on AWS, `disabled = true` on Google Cloud.
+
+* It is always marked for your judgement, because an emergency account looks exactly like an abandoned one. Write
+  `trimguard:keep` beside those, or `trimguard:keep until 2027-03-31` if the answer may change.
+* It is not offered when the logs are too short, would not have shown the work, or when the same code makes an identity that is in use.
+* If the identity is refused afterwards, `--restore` removes the block again (AWS only).
+
+Each change also says who to ask: the `owner` or `team` tag, else CODEOWNERS, else who last changed those lines in git.
 
 ## Results in the lab
 
@@ -170,6 +215,20 @@ measured for the other clouds, which publish no such policies.
 writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audit2rbac and others, and says where
 they are ahead.
 
+10. **It keeps the result.** The guard uses the same proof on every pull request, on all four platforms.
+
+### Is it worth using?
+
+The problem is real. [Sonrai](https://sonraisecurity.com/blog/why-92-percent-cloud-permissions-never-used/), which sells a competing
+product, reports that 92% of identities with sensitive permissions did not use them in 90 days, and that 61% of cloud identities are
+dormant. No single part here is a first. AWS can check a policy for new access, an AWS sample and others' agents draft such pull requests
+and even give access back, and commercial products do far more around it. What we found nowhere else in one free tool is the combination: your own code edited in place, evidence that says what the logs cannot show,
+a proof of the edited file, a way back, and a guard, for four platforms and without giving anybody access to your account.
+
+**Use something else** if you need access on request with approval in Slack, alerts within minutes, a live inventory of many accounts, or
+compliance reports. Commercial products (Sonrai, Wiz, Entra, CyberArk and others) do that and this does not. If your permissions
+are not in Terraform or Kubernetes YAML, this tool has nothing to edit. And it has not yet been proved on a live account.
+
 ## Install
 
 The three commands are [at the top](#start-in-three-commands). From a copy of this repository, `pip install ./fifth` does the same.
@@ -242,7 +301,7 @@ A job that runs once a year is the classic way such clean-ups go wrong. Three th
   leaves the same trace, so these changes are never marked as verified.
 * `keep_actions` and `trimguard:keep` protect what you already know about.
 
-To protect something, put `trimguard:keep` in a comment on a policy, or list actions and identities
+To protect something, put `trimguard:keep` (or `trimguard:keep until 2027-03-31`) in a comment on a policy, or list actions and identities
 in a `--config` file (`keep_actions`, `keep_principals`, `min_days`).
 [examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job that does all of this for AWS, with
 [one for Google Cloud](examples/trimguard-gcp.yml) and [one for Azure](examples/trimguard-azure.yml). Its shell
@@ -299,6 +358,11 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
   as it is, with the reason.
 * Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
   knows need `--state`; otherwise they are skipped and listed.
+
+* `--quarantine` covers AWS roles and users and Google service accounts. Unused Azure and Kubernetes identities are not listed yet.
+  A role that is only named in Kubernetes YAML counts as used only if the logs show it.
+* `--guard` compares code with code. Access changed by hand in the console is not seen. It does not judge AWS service control
+  policies, Google Cloud deny policies or organisation policies.
 
 ## Tests and lab
 

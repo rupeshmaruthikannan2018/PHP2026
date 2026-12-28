@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import catalog, gcp, k8s, opa, textfile
+from . import catalog, dormant, gcp, k8s, opa, textfile
 from .engine import ROLE_CLOUDS, Inputs, Result, model_of, read_usage, reread, usage_of
 from .events import Usage
 from .grants import named_statement
@@ -125,6 +125,7 @@ def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
             skipped.append(Skipped(runs[-1].title, f"{names} is refused now, but {why}. Add this by hand: {text}"))
             continue
         changes.append(_change(project, doc, runs, new, within, decisions, known))
+    given = dormant.lift(project, usage)
     models = {n: model_of(n, project, u) for n, u in parts.items()}
     for name, model in models.items():
         more, held = _roles(model, [r for r in removed if r.cloud == name], parts[name])
@@ -146,6 +147,7 @@ def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
             _verify_rbac(c)
         elif not c.blocked:
             _verify_role(c, models[c.cloud])
+    changes += given
     files = apply_edits(texts, [e for c in changes if not c.blocked for e in c.edits])
     log(f"{sum(not c.blocked for c in changes)} policies need something back" + (
         f", {len(late) - len(matched)} refused AWS calls have nothing to do with the earlier change" if usage.events else ""))

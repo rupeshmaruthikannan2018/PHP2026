@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import azure, catalog, gcp, grants, graph, harden, history, k8s, opa, repair, textfile, visibility
+from . import azure, catalog, dormant, gcp, grants, graph, harden, history, k8s, opa, owners, repair, textfile, visibility
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
@@ -54,6 +54,7 @@ class Inputs:
     gcp_project: str = ""
     fix: list = field(default_factory=list)  # rule ids to repair, or "all"
     only: set = field(default_factory=set)  # changes to make, by number or a part of their name. Empty means all
+    quarantine: bool = False  # switch off identities nobody uses
     leave: set = field(default_factory=set)  # changes not to make
 
 
@@ -72,6 +73,7 @@ class Result:
     stats: dict
     coverage: str = ""
     until: str = ""  # the last moment the logs cover
+    dormant: list = field(default_factory=list)  # identities the logs never show
     kind: str = "trim"  # or "restore"
     timing: dict = field(default_factory=dict)  # kept apart: the same input gives the same report
 
@@ -244,24 +246,30 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         repair.verify(extra, findings, project, cluster, textfile.load(inputs.state) if inputs.state else None, judge)
         changes += extra
         skipped += held
+    idle = dormant.find(project, usage, coverage, parts, cfg) if project else []
+    if inputs.quarantine:
+        extra, held = dormant.quarantine(project, idle, textfile.load(inputs.state) if inputs.state else None)
+        changes += extra
+        skipped += held
     warnings = _gate(changes, fresh, inputs.policy_dirs)
     _choose(changes, inputs.only, inputs.leave)
     if inputs.verified_only:
         for c in changes:
             if c.tier == "review" and not c.blocked:
                 c.blocked = "left out because it needs a person's judgement: " + c.review[0]
-    if any(c.blocked for c in changes):
+    if inputs.quarantine or any(c.blocked for c in changes):
         after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg))
     lap("policy checks")
     for f in findings:
         f["fixed"] = f.get("fixed") or any(f in c.source.findings for c in changes if not c.blocked
                                            and getattr(c.source, "kind", "") == "repair")
 
+    owners.tag(changes, project, cluster)
     files = apply_edits(texts, [e for c in changes if not c.blocked for e in c.edits])
     root = Path(inputs.terraform or inputs.manifests).resolve()
     return Result(root, changes, skipped, findings, warnings, notes, files, {f: texts[f] for f in files},
                   before, after, _stats(changes, usage, audit, before, after, project, parts),
-                  coverage.source, max([usage.end, *(p.usage.end for p in parts.values())]), timing=timing)
+                  coverage.source, max([usage.end, *(p.usage.end for p in parts.values())]), dormant=idle, timing=timing)
 
 
 def _of(cloud: str, items: list) -> list:

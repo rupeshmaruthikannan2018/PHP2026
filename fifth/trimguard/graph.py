@@ -94,6 +94,7 @@ class View:
         swap = {id(c.source): c for c in changes if not c.blocked and c.source is not None}
         self.statements: dict[str, list] = {}
         self.rules: dict[int, list] = {}
+        off = {p for c in changes if not c.blocked and c.kind == "quarantine" for p in c.principals}
         if project:
             for arn, p in project.principals.items():
                 out = []
@@ -108,6 +109,8 @@ class View:
             for arn, p in project.principals.items():
                 for g in p.groups:
                     self.statements[arn] = self.statements[arn] + self.statements[g]
+                if arn in off:
+                    self.statements[arn] = []
         self.swap = swap
 
     def can(self, arn: str, action: str, resource: str | None) -> bool:
