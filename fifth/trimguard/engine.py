@@ -10,12 +10,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import azure, catalog, dormant, gcp, grants, graph, harden, history, k8s, opa, owners, repair, textfile, visibility
+from . import age, azure, catalog, dormant, envs, gcp, grants, graph, harden, history, k8s, opa, owners, repair, textfile, visibility
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
 from .refine import BLIND, Refiner, Settings, Skipped, apply_edits
-from .tfmodel import Project, in_json
+from .tfmodel import Project, in_json, plain
 
 CLOUDS = ("aws", "gcp", "azure", "kubernetes")
 ROLE_CLOUDS = {"gcp": gcp, "azure": azure}
@@ -52,6 +52,8 @@ class Inputs:
     azure_logs: object = None
     evidence: list = field(default_factory=list)  # JSON files with what a cloud itself knows about usage
     gcp_project: str = ""
+    var_files: list = field(default_factory=list)  # one for each place the code runs in; empty means look for them
+    workspaces: list = field(default_factory=list)
     fix: list = field(default_factory=list)  # rule ids to repair, or "all"
     only: set = field(default_factory=set)  # changes to make, by number or a part of their name. Empty means all
     quarantine: bool = False  # switch off identities nobody uses
@@ -74,6 +76,7 @@ class Result:
     coverage: str = ""
     until: str = ""  # the last moment the logs cover
     dormant: list = field(default_factory=list)  # identities the logs never show
+    envs: tuple = ()  # the places the code runs in, see envs.py
     kind: str = "trim"  # or "restore"
     timing: dict = field(default_factory=dict)  # kept apart: the same input gives the same report
 
@@ -140,6 +143,17 @@ def model_of(name: str, project: Project, usage: Usage, evidence=()):
     return model
 
 
+def read_code(inputs: Inputs, state, usage: Usage, others: dict) -> tuple[Project, envs.Found]:
+    """The Terraform code, once for every place it runs in. `others` holds the usage in Google Cloud and Azure."""
+    account = inputs.account or ("" if state else _account(usage))
+    google = others.get("gcp")
+    main = inputs.gcp_project or (gcp.main_project(google) if google else "")
+    known = envs.places(inputs.terraform, inputs.var_files, inputs.workspaces)
+    found = envs.find(inputs.terraform, known, account, bool(inputs.account), inputs.region, main, state, usage, google)
+    usage.adopt(found.project.principals)
+    return found.project, found
+
+
 def _coverage(inputs: Inputs, project: Project | None):
     if inputs.trail:
         return visibility.from_file(inputs.trail)
@@ -177,10 +191,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     project = cluster = None
     if inputs.terraform:
         state = textfile.load(inputs.state) if inputs.state else None
-        account = inputs.account or ("" if state else _account(usage))
-        found = inputs.gcp_project or (gcp.main_project(parts["gcp"].usage) if "gcp" in parts else "")
-        project = Project(inputs.terraform, state, account, inputs.region, found)
-        usage.adopt(project.principals)
+        project, found = read_code(inputs, state, usage, {n: p.usage for n, p in parts.items()})
         log(f"Read {len(project.resources)} Terraform resources and {len(project.principals)} identities")
     coverage = _coverage(inputs, project)
     lap("read terraform")
@@ -208,7 +219,9 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
             rbac = k8s.RbacRefiner(cluster, audit, policy, cfg).run()
             changes += rbac.changes
             skipped += _of("kubernetes", rbac.skipped)
-    notes += project.notes if project else []
+    if project:
+        notes += project.notes
+        notes += [f"{x}: this code also runs there according to the logs, so that use was counted too" for x in found.joined]
     lap("find unused")
 
     texts = {**(project.texts if project else {}), **(cluster.texts if cluster else {})}
@@ -247,16 +260,26 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         changes += extra
         skipped += held
     idle = dormant.find(project, usage, coverage, parts, cfg) if project else []
+    notes += age.doubt(inputs, project, cluster, changes, idle, {
+        "aws": usage.end if usage.events else "", "kubernetes": audit.end if audit.events else "",
+        **{n: p.usage.end for n, p in parts.items() if p.usage.events}}, usage.born)
     if inputs.quarantine:
         extra, held = dormant.quarantine(project, idle, textfile.load(inputs.state) if inputs.state else None)
         changes += extra
         skipped += held
+    for c in changes if project else ():
+        c.review += [f"the same code also runs as {x}, and the logs show nothing from there. Add those logs"
+                     for x in found.quiet if c.cloud != "kubernetes"]
     warnings = _gate(changes, fresh, inputs.policy_dirs)
     _choose(changes, inputs.only, inputs.leave)
     if inputs.verified_only:
         for c in changes:
             if c.tier == "review" and not c.blocked:
                 c.blocked = "left out because it needs a person's judgement: " + c.review[0]
+    if wrong := settle(inputs, project, cluster, changes, texts):
+        for c in changes:
+            c.blocked = c.blocked or f"the chosen changes do not hold up as a whole: {wrong}"
+    lap("check the result as a whole")
     if inputs.quarantine or any(c.blocked for c in changes):
         after = graph.attack_paths(graph.build(graph.View(shown, cluster, changes, models), cfg))
     lap("policy checks")
@@ -269,7 +292,8 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     root = Path(inputs.terraform or inputs.manifests).resolve()
     return Result(root, changes, skipped, findings, warnings, notes, files, {f: texts[f] for f in files},
                   before, after, _stats(changes, usage, audit, before, after, project, parts),
-                  coverage.source, max([usage.end, *(p.usage.end for p in parts.values())]), dormant=idle, timing=timing)
+                  coverage.source, max([usage.end, *(p.usage.end for p in parts.values())]), dormant=idle, timing=timing,
+                  envs=(project.given[3], *project.given[4]) if project else ())
 
 
 def _of(cloud: str, items: list) -> list:
@@ -323,7 +347,7 @@ def reread(inputs, project, cluster, changes, texts):
             if not mine or source is None:
                 continue
             root = source.root
-            top = _common_root(root, [e.file for c in mine for e in c.edits] + list(source.texts))
+            top = common_root(root, [e.file for c in mine for e in c.edits] + list(source.texts))
             copy = Path(tmp) / part
             shutil.copytree(top, copy, ignore=shutil.ignore_patterns(".terraform", ".git", "*.tfstate*", "*.zip"))
             for f, text in apply_edits(texts, [e for c in mine for e in c.edits]).items():
@@ -332,7 +356,7 @@ def reread(inputs, project, cluster, changes, texts):
             try:
                 if part != "kubernetes":
                     state = textfile.load(inputs.state) if inputs.state else None
-                    again = Project(where, state, project.account, project.region, project.gcp_project)
+                    again = project.again(where, state)
                     if part == "aws":
                         _check_aws(again, mine)
                     else:
@@ -344,7 +368,41 @@ def reread(inputs, project, cluster, changes, texts):
                     c.blocked = f"the edited files could not be read back: {err}"
 
 
-def _common_root(root: Path, files) -> Path:
+def settle(inputs, project, cluster, changes, texts) -> str:
+    """The last look: every chosen edit in one copy, read back as a whole. Returns what is wrong, or nothing.
+
+    The checks before this one look at each change alone, and before some were left out or added.
+    """
+    from . import guard  # it builds on this module
+    live = [c for c in changes if not c.blocked]
+    if not live:
+        return ""
+    state = textfile.load(inputs.state) if inputs.state else None
+    try:
+        new = apply_edits(texts, [e for c in live for e in c.edits])
+        with tempfile.TemporaryDirectory() as tmp:
+            code = repair.reread(project, new, Path(tmp) / "tf", lambda p: project.again(p, state)) if project else None
+            pods = repair.reread(cluster, new, Path(tmp) / "k8s", k8s.Cluster) if cluster else None
+            for part, kinds in (("aws", ("edit", "delete", "replace-managed")), ("gcp", grants.KINDS), ("azure", grants.KINDS),
+                                ("kubernetes", ("rbac",))):
+                mine = [replace(c, blocked="") for c in live if c.cloud == part and c.kind in kinds]
+                if not mine:
+                    continue
+                if part == "aws":
+                    _check_aws(code, mine)
+                elif part == "kubernetes":
+                    _check_k8s(pods, mine)
+                else:
+                    grants.check(model_of(part, code, Usage()), mine)
+                if wrong := next((c for c in mine if c.blocked), None):
+                    return f"{wrong.title}: {wrong.blocked}"
+            more = guard.widened(project, code, cluster, pods, inputs.clouds)
+    except (ValueError, OSError) as err:
+        return f"the edited files could not be read back: {err}"
+    return f"together they would allow something new: {more[0]}" if more else ""
+
+
+def common_root(root: Path, files) -> Path:
     top = root
     while not all(Path(f).is_relative_to(top) for f in files):
         top = top.parent
@@ -355,7 +413,8 @@ def _check_aws(again: Project, changes):
     docs = {addr: d for d in again.documents.values() for addr in d.owners}
     for c in changes:
         if c.kind == "delete":
-            gone = [a for a in c.source.owners if a in docs]
+            left = {*docs, *(a.address for a in again.managed)}
+            gone = [a for a in c.source.owners if a in left]
             c.blocked = "the policy is still there after the edit" if gone else ""
             continue
         if c.kind == "replace-managed":
@@ -372,11 +431,14 @@ def _check_aws(again: Project, changes):
             now = [s.values[min(i, len(s.values) - 1)] for s in doc.statements]
             if now not in found:
                 found.append(now)
-        planned = c.pairs
-        if len(found) != len(planned) or not all(_same(a, b) for a, (_, b) in zip(found, planned)):
+        planned = []  # what differs between places can be gone, so two of them may now read the same
+        for _, new in c.pairs:
+            if new not in planned:
+                planned.append(new)
+        if len(found) != len(planned) or not all(map(_same, found, planned)):
             c.blocked = "the edited file does not say what was planned"
             continue
-        c.pairs = [(old, new) for (old, _), new in zip(planned, found)]
+        c.pairs = [(old, found[planned.index(new)]) for old, new in c.pairs]
 
 
 def _check_k8s(again: k8s.Cluster, changes):
@@ -470,8 +532,8 @@ def _backtest(project, cluster, usage, audit, coverage, policy, cfg, changes, sh
                 continue
             then = old_changes[c.title]
             late = [(a, r) for (p, a, r), first in usage.first.items() if p in c.principals and first >= cut]
-            missed = sorted({a for a, r in late if any(s.effect == "Allow" and s.matches(a, r) for s in c.before)
-                             and not any(s.effect == "Allow" and s.matches(a, r) for s in then.after)})
+            missed = sorted({a for a, r in late if any(s.effect == "Allow" and s.matches(a, r) for s in c.everywhere(0))
+                             and not any(s.effect == "Allow" and s.matches(a, r) for s in then.everywhere(1))})
             _judge_backtest(c, missed, cut)
     if cluster and audit.days > 1:
         cut = cutoff(audit)
@@ -545,6 +607,8 @@ def _findings(project, cluster, audit, changes, inputs) -> list[dict]:
     data = json.loads(json.dumps({"resources": resources, "workloads": workloads, "blind_types": blind,
                                   "config": inputs.settings.rules()}, default=str))
     found = opa.evaluate("data.trimguard.misconfig.findings", data, inputs.policy_dirs)
+    main = {(f["id"], f["target"], f.get("part")) for f in found}  # the same in every place the code runs is said once
+    found = [f for f in found if f["target"] == plain(f["target"]) or (f["id"], plain(f["target"]), f.get("part")) not in main]
     for f in found:
         f["cloud"] = types.get(f["target"], "aws" if not cluster else "kubernetes")
     rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}

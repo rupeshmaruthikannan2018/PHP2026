@@ -60,6 +60,20 @@ def binary(folder: Path | None = None) -> str:
 
 
 def check(result, base: Path | None = None) -> dict:
+    """Ask Terraform about every place the code runs in that has settings of its own."""
+    done, answers = set(), []
+    for e in result.envs or (None,):
+        settings = (e.files, e.workspace) if e else ()
+        if settings not in done:
+            done.add(settings)
+            answers.append((e, _one(result, base, e, f"({e.label})." if answers else "")))
+    if len(answers) == 1:
+        return answers[0][1]
+    return {"ok": all(a["ok"] for _, a in answers), "problems": [f"{e.label}: {p}" for e, a in answers for p in a["problems"]],
+            "changes": [x for _, a in answers for x in a["changes"]]}
+
+
+def _one(result, base: Path | None, env, prefix: str) -> dict:
     """Plan the original and the edited code in scratch copies and compare.
 
     Anything planned for the edited code that was not already planned must be a policy change,
@@ -75,23 +89,27 @@ def check(result, base: Path | None = None) -> dict:
             if name == "after":
                 for f, text in result.files.items():
                     textfile.write(copy / Path(f).relative_to(top), text)
-            plans.append(_plan(copy / result.root.relative_to(top), terraform))
+            plans.append(_plan(copy / result.root.relative_to(top), terraform, env))
         already = {r["address"]: _planned(r) for r in plans[0].get("resource_changes", [])
                    if r["change"]["actions"] not in (["no-op"], ["read"])}
+        def own(addresses):  # Terraform plans one place at a time and does not know what this tool calls it
+            return {a: a.removeprefix(prefix) for a in addresses if a.startswith(prefix or "(") == bool(prefix)}
+        here = lambda c: own(c.source.owners).values()
         proved, roles = {}, [_proved_names(c) for c in result.accepted if c.kind in ("grant", "role")]
         repaired = {a: c.source.keys for c in result.accepted if getattr(c.source, "kind", "") in ("repair", "quarantine")
-                    for a in c.source.owners}
+                    for a in here(c)}
         first = {r["address"]: r["change"].get("after") or {} for r in plans[0].get("resource_changes", [])}
         owned = {a for c in result.accepted if c.kind in ("grant", "delete-grant") or c.kind == "quarantine" and c.source.keys
-                 for a in c.source.owners}
+                 for a in here(c)}
         for c in result.accepted:
             if c.kind in ("edit", "delete", "restore"):
-                for addr in c.source.owners:
+                for addr in here(c):
                     proved[addr] = c.pairs
             elif c.kind == "replace-managed":
-                proved[c.source.address.replace("_policy_attachment.", "_policy.")] = c.pairs
+                for a in own(x.address for x in c.twins).values():
+                    proved[a.replace("_policy_attachment.", "_policy.")] = c.pairs
             elif c.kind == "quarantine":
-                proved.update(c.source.adds)
+                proved.update({b: c.source.adds[a] for a, b in own(c.source.adds).items()})
         for r in plans[1].get("resource_changes", []):
             acts = r["change"]["actions"]
             if acts in (["no-op"], ["read"]) or already.get(r["address"]) == _planned(r):
@@ -130,8 +148,10 @@ def _norm(statements):
                    sorted(s.not_resources), s.condition) for s in statements)
 
 
-def _plan(folder: Path, terraform: str) -> dict:
+def _plan(folder: Path, terraform: str, place=None) -> dict:
     env = {**os.environ, "TF_IN_AUTOMATION": "1", "TF_INPUT": "0"}
+    if place and place.workspace:  # chosen for these commands only: `workspace new` could make a real one in a shared backend
+        env["TF_WORKSPACE"] = place.workspace
 
     def tf(*args):
         run = subprocess.run([terraform, f"-chdir={folder}", *args], capture_output=True, text=True, env=env,
@@ -141,7 +161,8 @@ def _plan(folder: Path, terraform: str) -> dict:
         return run.stdout
     if not (folder / ".terraform").exists():
         tf("init", "-no-color")
-    tf("plan", "-no-color", "-lock=false", "-out=trimguard.tfplan")
+    files = [f"-var-file={f}" for f in place.files] if place else []
+    tf("plan", "-no-color", "-lock=false", "-out=trimguard.tfplan", *files)
     return json.loads(tf("show", "-json", "trimguard.tfplan"))
 
 

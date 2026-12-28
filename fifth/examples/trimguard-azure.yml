@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # the history says how old a permission is
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - uses: hashicorp/setup-terraform@v3

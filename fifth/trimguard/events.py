@@ -234,6 +234,7 @@ class Usage:
     shown_since: dict = field(default_factory=dict)  # data event type -> first time the log holds one
     barred: dict = field(default_factory=dict)  # (principal, action) -> last time a Deny of its own stopped it
     worn: dict = field(default_factory=dict)  # role ARN -> last time anybody, or an AWS service, took it on
+    born: dict = field(default_factory=dict)  # ARN of a role or user -> when it was made, if the log shows that
     looked_up: bool = False  # some of it comes from the event history, which is kept per Region
     aliases: dict = field(default_factory=dict)  # another name of a principal -> the one used here
     start: str = "9999"
@@ -251,6 +252,8 @@ class Usage:
             self.refused[k] = max(self.refused.get(k, ""), v)
         for k, v in other.barred.items():
             self.barred[k] = max(self.barred.get(k, ""), v)
+        for k, v in other.born.items():
+            self.born[k] = max(self.born.get(k, ""), v)
         for k, v in other.worn.items():
             self.worn[k] = max(self.worn.get(k, ""), v)
         for k, v in other.shown_since.items():
@@ -399,6 +402,12 @@ def _consume(usage: Usage, event: dict):
     if str(event.get("eventName")).startswith("AssumeRole"):
         for role in {m for s in _strings([event.get("requestParameters"), (event.get("resources") or [])]) for m in _ROLE.findall(s)}:
             usage.worn[role] = max(usage.worn.get(role, ""), when)
+    if event.get("eventName") in ("CreateRole", "CreateUser") and not code:
+        kind = event["eventName"][6:].lower()
+        made = ((event.get("responseElements") or {}).get(kind) or {}).get("arn")
+        name = (event.get("requestParameters") or {}).get(f"{kind}Name")
+        if made or name:
+            usage.born[made or f"arn:{partition(event.get('awsRegion') or '')}:iam::{event.get('recipientAccountId')}:{kind}/{name}"] = when
     who = principal_of(event)
     if not who:
         usage.nameless += ident.get("type") in ("AssumedRole", "IAMUser", "FederatedUser")

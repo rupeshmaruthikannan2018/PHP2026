@@ -396,8 +396,9 @@ class GcpModel(Model):
                                                                                   ()), row=r)
                     if names is None:
                         self.roles[key].hold = "its permission list is computed, not written out"
-                    elif len(rows) > 1 or self.shared(r):
+                    elif self.repeated(rows):
                         self.roles[key].hold = "it is created several times from the same code; change it by hand"
+        self.join()
         for rtype in sorted(self.rows):
             if _GRANT.match(rtype):
                 self.grants += [self._grant(rows) for rows in self.blocks(self.rows[rtype])]
@@ -408,7 +409,7 @@ class GcpModel(Model):
 
     def _grant(self, rows) -> Grant:
         g = Grant(rows)
-        roles = {str(r["values"].get("role")) for r in rows}
+        roles = {self.meant(str(r["values"].get("role"))) for r in rows}
         members = []
         for r in rows:
             v = r["values"].get("members") if "members" in r["block"].attrs else r["values"].get("member")
@@ -467,9 +468,9 @@ class GcpModel(Model):
         if own:
             return where, "" if where else "its provider's project is not written out. Make sure the logs cover it"
         if kind_ and kind_[1] != "project":
-            return self.project.gcp_project, f"the code does not say which project {v.get(key)} is in, so " \
-                                             f"{self.project.gcp_project} is assumed"
-        return self.project.gcp_project, ""
+            home = row["module"].top.gcp_project
+            return home, f"the code does not say which project {v.get(key)} is in, so {home} is assumed"
+        return row["module"].top.gcp_project, ""
 
     def _target(self, row) -> dict | None:
         """The bucket, secret or other resource a grant is on, when this module creates it."""
@@ -568,7 +569,7 @@ class GcpModel(Model):
 
 def computed(module, rtype, addr, attr, own):
     """Values Google Cloud gives to a resource that follow from its code. None when they do not."""
-    project = str(own("project") or module.project.gcp_project)
+    project = str(own("project") or module.top.gcp_project)
     project = project.removeprefix("projects/")
     if rtype == "google_service_account":
         email = f"{own('account_id')}@{project}.iam.gserviceaccount.com"

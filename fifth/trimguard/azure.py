@@ -396,6 +396,7 @@ class AzureModel(Model):
         for rows in self.blocks(self.rows["azurerm_role_definition"]):
             for r in rows:
                 self._definition(r, rows)
+        self.join()
         self.grants = [self._grant(rows) for rows in self.blocks(self.rows["azurerm_role_assignment"])]
         self.grants.sort(key=lambda g: (g.file, g.block.start))
         for g in self.grants:
@@ -414,7 +415,7 @@ class AzureModel(Model):
             role.hold = "its permission list is computed, not written out"
         elif len(parts) > 1:
             role.hold = "it has several permission blocks; merge them first"
-        elif len(rows) > 1 or self.shared(r):
+        elif self.repeated(rows):
             role.hold = "it is created several times from the same code; change it by hand"
         else:
             role.planes = (tuple(named_statement(lists[0], lists[1])), tuple(named_statement(lists[2], lists[3], 1)))
@@ -440,7 +441,7 @@ class AzureModel(Model):
             raw = str(named or v.get("role_definition_id") or v.get("role_definition_name"))
             ident = _ROLE_ID.search(raw.lower())
             raw = raw[:-1] if raw.endswith("|") else ident[1] if ident else raw
-            roles.add(self.other_names.get(raw.lower(), raw))
+            roles.add(self.meant(self.other_names.get(raw.lower(), raw)))
             p = self._principal(r)
             if p:
                 g.principals.append(p)
@@ -466,7 +467,7 @@ class AzureModel(Model):
         if "managementgroup" in scope.lower() or "management_group" in copied_text(self.project, row["block"], "scope"):
             return "", "it covers every subscription in the management group. Make sure the logs do too"
         own, where = self.provider_place(row, ("azurerm",))
-        where = where if own else self.project.provider_place.get(("azurerm", ""), "")
+        where = where if own else row["module"].top.provider_place.get(("azurerm", ""), "")
         if where:
             return where.lower(), ""
         seen = self.coverage.usage.regions if self.coverage else set()

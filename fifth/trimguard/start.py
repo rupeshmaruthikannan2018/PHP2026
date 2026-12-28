@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -17,6 +18,7 @@ import yaml
 from . import azure, gcp, logs, textfile
 from .tfmodel import ENDINGS
 
+STALE_DAYS = 14
 SKIP = {".git", ".terraform", "node_modules", ".venv", "venv", "__pycache__", "trimguard-out"}
 OPA = "https://github.com/open-policy-agent/opa/releases/download/v1.23.3/"
 OPA_FILES = {  # (system, processor): (file, SHA-256 as published beside it)
@@ -230,6 +232,15 @@ def command(argv: list[str], *more, without=("--only", "--skip", "--advice", "--
         elif a not in flags and not a.startswith(tuple(w + "=" for w in without)):
             kept.append(a)
     return " ".join(["trimguard", *map(_quote, kept), *more])
+
+
+def stale(until: str, today: date | None = None) -> int:
+    """Days since the logs ended, when that is long. It is said on the screen only, so a report stays the same every day."""
+    try:
+        days = ((today or date.today()) - date.fromisoformat(until[:10])).days
+    except ValueError:
+        return 0
+    return days if days > STALE_DAYS else 0
 
 
 def undo_command(out: Path) -> str:

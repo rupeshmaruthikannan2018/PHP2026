@@ -22,7 +22,7 @@ def save(usage: Usage, path: Path):
         "refused": [[*k, when] for k, when in sorted(usage.refused.items(), key=str)],
         "unmapped": {p: dict(c) for p, c in usage.unmapped.items()}, "anonymous": dict(usage.anonymous),
         "dates": sorted(usage.dates), "regions": sorted(usage.regions), "shown_since": usage.shown_since,
-        "aliases": usage.aliases, "worn": usage.worn,
+        "aliases": usage.aliases, "worn": usage.worn, "born": usage.born,
         "barred": [[*k, when] for k, when in sorted(usage.barred.items())], "looked_up": usage.looked_up}
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -41,7 +41,8 @@ def load(path: Path) -> Usage:
             raise ValueError(f"version {data['version']}")
         u = Usage(events=data["events"], start=data["start"], end=data["end"], anonymous=Counter(data["anonymous"]),
                   dates=set(data["dates"]), regions=set(data["regions"]), shown_since=data["shown_since"],
-                  aliases=data.get("aliases") or {}, worn=data.get("worn") or {}, looked_up=data.get("looked_up", False),
+                  aliases=data.get("aliases") or {}, worn=data.get("worn") or {}, born=data.get("born") or {},
+                  looked_up=data.get("looked_up", False),
                   unmapped=defaultdict(Counter, {p: Counter(c) for p, c in data["unmapped"].items()}))
         for p, a, r, n, first, last in data["used"]:
             u.seen[p, a, r], u.first[p, a, r], u.last[p, a, r] = n, first, last

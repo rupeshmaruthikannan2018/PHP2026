@@ -12,8 +12,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import catalog, dormant, gcp, k8s, opa, textfile
-from .engine import ROLE_CLOUDS, Inputs, Result, model_of, read_usage, reread, usage_of
+from . import catalog, dormant, k8s, opa, textfile
+from .engine import ROLE_CLOUDS, Inputs, Result, model_of, read_code, read_usage, reread, usage_of
 from .events import Usage
 from .grants import named_statement
 from .iam import Statement, allows, parse_policy, parse_statement
@@ -63,7 +63,7 @@ def _held(project: Project, arn: str) -> list[Statement]:
     p = project.principals[arn]
     out = []
     for h in [p, *(project.principals[g] for g in p.groups)]:
-        out += [v for d in h.policies for st in d.statements for v in st.values]
+        out += [v for d in h.policies for row in d.of(h.arn) for v in row]
         out += [s for m in project.managed if m.principal == h.arn
                 for s in parse_policy(catalog.managed_policies()[m.policy_arn])]
     return out
@@ -78,9 +78,7 @@ def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
     usage = read_usage(inputs) if "aws" in inputs.clouds else Usage()
     parts = {n: usage_of(n, inputs) for n in ROLE_CLOUDS if n in inputs.clouds}
     state = textfile.load(inputs.state) if inputs.state else None
-    found = inputs.gcp_project or (gcp.main_project(parts["gcp"]) if "gcp" in parts else "")
-    project = Project(inputs.terraform, state, inputs.account, inputs.region, found)
-    usage.adopt(project.principals)
+    project, _ = read_code(inputs, state, usage, parts)
     refiner = Refiner(project, usage, None, inputs.settings)
     docs = {addr: d for d in project.documents.values() for addr in d.owners}
     since = min((r.until for r in removed if r.cloud == "aws"), default="")

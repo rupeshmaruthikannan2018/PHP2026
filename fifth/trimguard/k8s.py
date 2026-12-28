@@ -342,6 +342,21 @@ class AuditPolicy:
         return {x for x in out if not any(x != y and _covers(y, x) for y in out)}
 
 
+def _combos(rule) -> set:
+    """{(verb, group, resource, url)}"""
+    if rule.get("nonResourceURLs"):
+        return {(v, "", "", u) for v in rule["verbs"] for u in rule["nonResourceURLs"]}
+    return {(v, g, r, "") for v in rule.get("verbs") or [] for g in rule.get("apiGroups") or [] for r in rule.get("resources") or []}
+
+
+def newer(old: list, new: list) -> set:
+    """What `new` rules hold and `old` ones did not, in the words the decisions use."""
+    had = {c for r in old for c in _combos(r)}
+    fresh = {c for r in new for c in _combos(r) if not any(w == c or _covers(w, c) for w in had)}
+    return {f"{v} {r or u}" + (f".{g}" if g else "") if "*" not in (v, g, r) and "*" not in u else "everything else under \"*\""
+            for v, g, r, u in fresh}
+
+
 def _covers(wide, narrow) -> bool:
     fits = lambda w, n: w in ("*", n)
     return fits(wide[0], narrow[0]) and fits(wide[1], narrow[1]) and (
@@ -395,11 +410,7 @@ class RbacRefiner:
                 key = (a.verb, a.group, a.resource, a.url)
                 hits[key] += n
                 last[key] = max(last.get(key, ""), self.usage.last.get(a, ""))
-        if rule.get("nonResourceURLs"):
-            combos = {(v, "", "", u) for v in rule["verbs"] for u in rule["nonResourceURLs"]}
-        else:
-            combos = {(v, g, r, "") for v in rule.get("verbs") or [] for g in rule.get("apiGroups") or []
-                      for r in rule.get("resources") or []}
+        combos = _combos(rule)
         plain = {c for c in combos if "*" not in c[0] and "*" not in c[1] and "*" not in c[2] and "*" not in c[3]}
         for key in sorted(plain | set(hits)):
             verb, group, res, url = key

@@ -45,7 +45,7 @@ def test_promises_hold(arn):
         r = concrete(rng.choice(shapes)) if shapes else "*"
         if allows(old, a, r):
             usage.add(ME, a, r, "2026-10-01T00:00:00Z")
-    project = SimpleNamespace(principals={ME: Principal(ME, "role", "x", "x")}, resources=[], managed=[])
+    project = SimpleNamespace(principals={ME: Principal(ME, "role", "x", "x")}, resources=[], managed=[], modules=[])
     refiner = Refiner(project, usage, Coverage.default(), Settings())
     used = refiner.evidence([ME])
     new, kept = [], set()

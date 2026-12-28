@@ -91,7 +91,7 @@ class View:
 
     def __init__(self, project, cluster, changes=(), models=()):
         self.project, self.cluster, self.models, self.changes = project, cluster, models, changes
-        swap = {id(c.source): c for c in changes if not c.blocked and c.source is not None}
+        swap = {id(s): c for c in changes if not c.blocked and c.source is not None for s in getattr(c, "twins", [c.source])}
         self.statements: dict[str, list] = {}
         self.rules: dict[int, list] = {}
         off = {p for c in changes if not c.blocked and c.kind == "quarantine" for p in c.principals}
@@ -100,11 +100,12 @@ class View:
                 out = []
                 for doc in p.policies:
                     c = swap.get(id(doc))
-                    out += c.after if c else [v for s in doc.statements for v in s.values]
+                    for row in doc.of(arn):
+                        out += next((new for old, new in c.pairs if old == row), c.everywhere(1)) if c else row
                 self.statements[arn] = list(dict.fromkeys(out))
             for att in project.managed:
                 c = swap.get(id(att))
-                self.statements[att.principal] += c.after if c else \
+                self.statements[att.principal] += c.everywhere(1) if c else \
                     parse_policy(catalog.managed_policies()[att.policy_arn])
             for arn, p in project.principals.items():
                 for g in p.groups:
@@ -177,14 +178,14 @@ def _edge(g, a, b, why):
 
 def _aws(g, access, sensitive):
     p = access.project
-    acct = p.account
+    mine = lambda arn: arn.split(":")[4] if arn.count(":") > 4 else ""
     roles = [x for x in p.principals.values() if x.kind == "role"]
     users = [x for x in p.principals.values() if x.kind == "user"]
     by_type = {}
     for r in p.resources:
         by_type.setdefault(r["type"], []).append(r)
     lambdas = [(r, str(r["values"].get("role"))) for r in by_type.get("aws_lambda_function", [])]
-    profiles = {str(r["values"].get("name")): p.by_name.get(("role", str(r["values"].get("role"))))
+    profiles = {str(r["values"].get("name")): p.named("role", r["values"].get("role"), r["module"])
                 for r in by_type.get("aws_iam_instance_profile", [])}
     data = []
     for r in p.resources:
@@ -193,13 +194,14 @@ def _aws(g, access, sensitive):
         if isinstance(arn, str) and arn.startswith("arn:") and (
                 t in DATA["always_sensitive"] or str(v.get("type")) == "SecureString" or sensitive(v, arn)):
             arn = arn.replace("??????", "AbCdEf")
-            data.append((f"Sensitive data {v.get('bucket') or v.get('name') or r['address']}", reads(t, arn)))
+            data.append((f"Sensitive data {v.get('bucket') or v.get('name') or r['address']}", reads(t, arn), r["module"].top.account))
     for x in p.principals.values():
         if x.kind == "group":
             continue
         me = aws_node(x.arn)
         g.add_node(me, kind="identity")
         can = lambda a, r, _arn=x.arn: access.can(_arn, a, r)
+        acct = mine(x.arn)
         anyone = f"arn:aws:iam::{acct}:user/someone-new"
         if can("iam:AttachUserPolicy", anyone) or can("iam:PutUserPolicy", anyone):
             _edge(g, me, AWS_ADMIN, "can give any user any permission")
@@ -212,7 +214,7 @@ def _aws(g, access, sensitive):
                     _edge(g, me, AWS_ADMIN, "iam:CreatePolicyVersion on its own policy")
         if can("iam:PassRole", None):
             for r in roles:
-                if not can("iam:PassRole", r.arn):
+                if mine(r.arn) != acct or not can("iam:PassRole", r.arn):
                     continue
                 for service in _services(r):
                     way = next(((need, then) for need, either, then in pass_role(service) if all(can(a, None) for a in need)
@@ -224,17 +226,19 @@ def _aws(g, access, sensitive):
             if r is not x and can("sts:AssumeRole", r.arn):
                 if _trusts(r, x.arn, acct):
                     _edge(g, me, aws_node(r.arn), "sts:AssumeRole")
-                elif can("iam:UpdateAssumeRolePolicy", r.arn):
+                elif mine(r.arn) == acct and can("iam:UpdateAssumeRolePolicy", r.arn):
                     _edge(g, me, aws_node(r.arn), "rewrites the role's trust policy")
         for u in users:
             for a in ("iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"):
-                if u is not x and can(a, u.arn):
+                if u is not x and mine(u.arn) == acct and can(a, u.arn):
                     _edge(g, me, aws_node(u.arn), a)
         for fn, role in lambdas:
-            if role in p.principals and role != x.arn and \
+            if role in p.principals and role != x.arn and mine(role) == acct and \
                     can("lambda:UpdateFunctionCode", str(fn["values"].get("arn"))):
                 _edge(g, me, aws_node(role), f"rewrites the code of {fn['values'].get('function_name')}")
-        for label, ways in data:
+        for label, ways, home in data:
+            if home != acct:
+                continue
             a = next((a for a, arn in ways if can(a, arn)), None)
             if a:
                 g.add_node(label, kind="data")

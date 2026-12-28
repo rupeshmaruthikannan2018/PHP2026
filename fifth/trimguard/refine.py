@@ -10,7 +10,7 @@ from datetime import date
 from . import catalog, hcl, marks
 from .iam import Statement, as_list, covers, expand, match_action, match_resource, parse_policy, severe, touches
 from .prove import never_wider
-from .tfmodel import is_unknown
+from .tfmodel import is_unknown, plain
 
 USED, UNUSED, BLIND, KEEP, ASSUMED = "used", "unused", "blind", "keep", "assumed"
 KEEP_MARK = marks.KEEP
@@ -111,6 +111,10 @@ class Change:
     def count(self, verdict: str) -> int:
         return len({d.action for d in self.decisions if d.verdict == verdict})
 
+    def everywhere(self, side: int) -> list:
+        """What it said before (0) or says after (1), in every place the code runs."""
+        return list(dict.fromkeys(s for pair in self.pairs for s in pair[side])) or (self.after if side else self.before)
+
     @property
     def tier(self) -> str:
         return "blocked" if self.blocked else "review" if self.review else "verified"
@@ -132,11 +136,14 @@ class Refiner:
         self.changes: list[Change] = []
         self.skipped: list[Skipped] = []
         self._symbols: dict = {}
+        self._homes = {p.arn: project.resource(p.address)["module"].top for p in project.principals.values()} if len(
+            {m.top for m in project.modules}) > 1 else {}
+        self._copies = {(m.top, m.path, plain(m.address)): m for m in project.modules} if self._homes else {}
         self._unexplained: dict = {}
         self._profiles = {}
         for r in project.resources:
             if r["type"] == "aws_iam_instance_profile":
-                role = project.by_name.get(("role", str(r["values"].get("role"))))
+                role = project.named("role", r["values"].get("role"), r["module"])
                 self._profiles[str(r["values"].get("name"))] = role.arn if role else None
 
     # ---- evidence ---------------------------------------------------------
@@ -151,13 +158,27 @@ class Refiner:
                 out.add(arn)
         return sorted(out)
 
-    def evidence(self, arns) -> dict[str, set]:
+    def translate(self, arn, source, target):
+        """The same resource in another place the code runs: the bucket of test as the bucket of production."""
+        if not self._homes or not arn or source.top is target.top:
+            return arn
+        source = self._copies.get((source.top, target.path, plain(target.address)))
+        there = {text: name for name, text in self.symbols(target).items()}
+        for name, text in self.symbols(source).items() if source else ():
+            if text in there and (arn == name or arn.startswith((name + "/", name + ":"))):
+                return there[text] + arn[len(name):]
+        return arn
+
+    def evidence(self, arns, module=None) -> dict[str, set]:
         out = defaultdict(set)
         for arn in arns:
+            home = self._homes.get(arn) if module else None
             for action, res in self.by_principal.get(arn, {}).items():
                 for r in res:
                     if r and r.startswith("instance-profile:"):
                         r = self._profiles.get(r.split(":", 1)[1])
+                    if home and home is not module.top:
+                        r = self.translate(r, home, module)
                     out[action].add(r)
         return out
 
@@ -169,7 +190,7 @@ class Refiner:
             for arn in arns:
                 p = self.p.principals[arn]
                 held = [p, *(self.p.principals[g] for g in p.groups)]
-                rules = [v for h in held for d in h.policies for st in d.statements for v in st.values]
+                rules = [v for h in held for d in h.policies for row in d.of(h.arn) for v in row]
                 rules += [s for m in self.p.managed if m.principal in {h.arn for h in held}
                           for s in parse_policy(catalog.managed_policies()[m.policy_arn])]
                 for action, resources in self.evidence([arn]).items():
@@ -344,9 +365,18 @@ class Refiner:
     def run(self):
         for doc in self.p.documents.values():
             self._document(doc)
+        same = defaultdict(list)
         for att in self.p.managed:
-            self._managed(att)
+            same[att.block.file, att.block.start, plain(att.address)].append(att)
+        for some in same.values():
+            self._managed(some[0], some)
         return self
+
+    def _there(self, statements, source, target) -> list:
+        """Planned statements as they read in another place the code runs."""
+        if source.top is target.top:
+            return list(statements)
+        return [replace(s, resources=tuple(self.translate(r, source, target) for r in s.resources)) for s in statements]
 
     def _gate(self, title, arns) -> str | None:
         """Reasons to leave a policy alone before looking at its statements."""
@@ -377,7 +407,7 @@ class Refiner:
         arns = self.members(doc.principals)
         if self._gate(doc.name, arns):
             return
-        used, known = self.evidence(arns), self.symbols(doc.module)
+        used, known = self.evidence(arns, doc.module), self.symbols(doc.module)
         text = self.p.texts[doc.file]
         before, after, decisions, plan, notes = [], [], [], [], []
         for st in doc.statements:
@@ -411,13 +441,14 @@ class Refiner:
         count = max(len(st.values) for st in doc.statements)
         for i in range(count):
             old = [st.values[min(i, len(st.values) - 1)] for st in doc.statements]
+            home = doc.homes[i] if len(doc.homes) == count else doc.module
             new = []
             for st, planned in zip(doc.statements, plan):
                 value = st.values[min(i, len(st.values) - 1)]
                 if planned is None:
                     new.append(value)
                 elif len(set(st.values)) == 1:
-                    new += planned
+                    new += self._there(planned, doc.module, home)
                 else:
                     new += [replace(value, actions=n.actions, not_actions=()) for n in planned]
             if (old, new) not in change.pairs:
@@ -442,7 +473,7 @@ class Refiner:
             not any(is_unknown(a) for v in rows for a in v.actions) and not any(is_unknown(self.p.principals[a].name) for a in arns)
         after, why, text = [], doc.hold, ""
         if known_all and any(self.by_principal.get(a) for a in arns):
-            used, known = self.evidence(arns), self.symbols(doc.module)
+            used, known = self.evidence(arns, doc.module), self.symbols(doc.module)
             for v in rows:
                 after += [v] if v.effect != "Allow" or (v.sid or "").startswith(KEEP_SID) else \
                     self.groups(v, self.judge([v], arns, used), used, known)
@@ -488,12 +519,17 @@ class Refiner:
 
     def _delete(self, doc):
         """Nothing in the policy is used: remove the policy and what attaches it."""
-        edits, refs = [], set()
+        refs = set()
         for addr in doc.owners:
             r = next((r for r in self.p.resources if r["address"] == addr), None)
             if r is None:
                 return [], "nothing in it is used, but it is written inside its role; remove it by hand"
             refs.add((r["type"], r["name"], r["module"].path))
+        return self._cut(refs)
+
+    def _cut(self, refs):
+        """Edits that remove these resources and what attaches them, unless other code needs them."""
+        edits = []
         for rtype, name, path in refs:
             mod = next(m for m in self.p.modules if m.path == path)
             targets = [mod.resources[(rtype, name)]]
@@ -510,14 +546,14 @@ class Refiner:
                 edits.append(_cut_block(self.p.texts[b.file], b))
         return edits, ""
 
-    def _managed(self, att):
-        title = f"{att.address} ({att.policy_arn.rsplit('/', 1)[-1]})"
+    def _managed(self, att, some):
+        title = f"{plain(att.address)} ({att.policy_arn.rsplit('/', 1)[-1]})"
         statements = parse_policy(catalog.managed_policies()[att.policy_arn])
-        arns = self.members([att.principal])
+        arns = self.members([a.principal for a in some])
         size = len({a for s in statements if s.effect == "Allow" for a in expand(s)})
         if self._gate(title, arns):
             return
-        used, known = self.evidence(arns), self.symbols(att.module)
+        used, known = self.evidence(arns, att.module), self.symbols(att.module)
         after, decisions = [], []
         for s in statements:
             if s.effect != "Allow":
@@ -535,9 +571,17 @@ class Refiner:
         text = self.p.texts[att.block.file]
         change = Change(title, att.block.file, text.count("\n", 0, att.block.start) + 1, arns, statements, after, [],
                         decisions, POLICY_BY_KIND[self.p.principals[att.principal].kind], kind="replace-managed",
-                        source=att, pairs=[(statements, after)])
+                        source=att)
+        for a in some:
+            pair = (statements, self._there(after, att.module, a.module))
+            if pair not in change.pairs:
+                change.pairs.append(pair)
+        change.twins = some
         if not att.editable:
             change.blocked = "it is attached in a way that covers several identities; replace it by hand"
+        elif not after:
+            change.kind = "delete"
+            change.edits, change.blocked = self._cut([(att.block.labels[0], att.block.labels[1], att.module.path)])
         else:
             kind = self.p.principals[att.principal].kind
             name = re.sub(r"[^\w+=,.@-]", "-", att.policy_arn.rsplit("/", 1)[-1])

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .refine import Change, Edit, Skipped, data_doubts, log_doubts
-from .tfmodel import in_json
+from .tfmodel import in_json, several
 
 BLOCK = '''
 
@@ -38,7 +38,7 @@ def buckets(project, usage, coverage, findings, min_days=90) -> tuple[list[Chang
         r = next((r for r in rows if r["address"] in wanted), None)
         if r is None:
             continue
-        name = f"Public access block for {r['address']}" + (f" and {len(rows) - 1} more" if len(rows) > 1 else "")
+        name = "Public access block for " + several([r["address"], *(x["address"] for x in rows)])
         arns = [str(x["values"].get("arn")) for x in rows]
         block = r["block"]
         public = sum(usage.anonymous.get(a, 0) for a in arns)

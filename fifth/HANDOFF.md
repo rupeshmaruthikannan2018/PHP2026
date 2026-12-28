@@ -45,6 +45,11 @@ Version 0.10.0: the owner asked whether this is sensible and what others in the 
 needed. New: `--guard` (`trimguard/guard.py`), `--quarantine` (`trimguard/dormant.py`), marks and exceptions with an end date
 (`trimguard/marks.py`) and who to ask (`trimguard/owners.py`). The comparison is at the end of `docs/reading-notes.md`.
 
+Version 0.11.0: the owner asked for a check of the architecture (`docs/architecture.md`). Five gaps were found by breaking them. One code used in
+several places was judged by one place only (`trimguard/envs.py`: every place is one more copy of the root module). New permissions
+counted as unused (`trimguard/age.py`). Chosen edits were never checked together (`settle` in `engine.py`). Old logs gave no warning, and
+unused AWS managed policies could not be detached. Tests: `tests/test_places.py`.
+
 ## Run and test
 
 ```

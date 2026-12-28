@@ -9,7 +9,7 @@ from pathlib import Path
 from . import gcp, marks, repair
 from .iam import Statement, expand, parse_policy
 from .refine import Change, Edit, Skipped, _cut_block, log_doubts
-from .tfmodel import Project, in_json, is_unknown
+from .tfmodel import in_json, is_unknown, plain, several
 
 MARK = "trimguard:quarantine"
 NAME = "trimguard-quarantine"
@@ -76,6 +76,12 @@ def _gcp(model, usage) -> list[dict]:
     return out
 
 
+def _place(row) -> str:
+    """In which place, when the same code runs in several."""
+    top = row["module"].top
+    return f" in {top.address[1:-1]}" if top.address else ""
+
+
 def _marked(project, row, cfg) -> bool:
     text, block = project.texts[row["file"]], row["block"]
     above = text.rfind("\n", 0, max(0, text.rfind("\n", 0, block.start))) + 1
@@ -105,7 +111,7 @@ def find(project, usage, coverage, parts, cfg) -> list[dict]:
         mine = d["row"]["block"]
         for r in project.resources:  # a loop or a module makes several from one block
             if (r["block"].file, r["block"].start) == (mine.file, mine.start) and unused.get(r["address"], "busy"):
-                d["hold"] = f"the same code also makes {r['address']}, " + (
+                d["hold"] = f"the same code also makes {plain(r['address'])}{_place(r)}, " + (
                     "which is in use" if r["address"] not in unused else f"and {unused[r['address']]}")
                 break
     return sorted(out, key=lambda d: (bool(d["hold"]), -d["size"], d["address"]))
@@ -119,7 +125,7 @@ def quarantine(project, found: list[dict], state=None) -> tuple[list[Change], li
         groups[d["row"]["block"].file, d["row"]["block"].start].append(d)
     for (file, _), some in groups.items():
         first = some[0]
-        title = f"Quarantine {first['address']}" + (f" and {len(some) - 1} more" if len(some) > 1 else "")
+        title = "Quarantine " + several(d["address"] for d in some)
         if why := next((d["hold"] for d in some if d["hold"]), ""):
             skipped.append(Skipped(title, why, cloud=first["cloud"]))
             continue
@@ -175,8 +181,8 @@ def _check(project, c, some, text, state) -> str:
     from .refine import apply_edits
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            again = repair._reread(project, apply_edits(project.texts, c.edits), Path(tmp) / "tf",
-                                   lambda p: Project(p, state, project.account, project.region, project.gcp_project))
+            again = repair.reread(project, apply_edits(project.texts, c.edits), Path(tmp) / "tf",
+                                   lambda p: project.again(p, state))
         except (ValueError, OSError) as err:
             return f"the edited files could not be read back: {err}"
     mine = set(c.principals)
@@ -202,7 +208,7 @@ def lift(project, usage) -> list[Change]:
         if not re.fullmatch(r"aws_iam_(role|user)_policy", r["type"]) or r["values"].get("name") != NAME:
             continue
         kind = r["type"].split("_")[2]
-        p = project.by_name.get((kind, str(r["values"].get(kind))))
+        p = project.named(kind, r["values"].get(kind), r["module"])
         text, block = project.texts[r["file"]], r["block"]
         above = text[max(0, block.start - 400):block.start]
         since = re.findall(re.escape(MARK) + r".*? up to (\d{4}-\d\d-\d\d)", above)

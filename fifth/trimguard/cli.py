@@ -62,6 +62,10 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--account", default="", help="AWS account id, if the logs hold more than one")
     g.add_argument("--project", default="", help="Google Cloud project id, if neither code nor logs settle it")
     g.add_argument("--region", default="")
+    g.add_argument("--var-file", type=Path, action="append", default=[], metavar="FILE", help="a .tfvars file for one place this "
+                   "code runs in, such as test or production. Repeat it for each. Without it, those beside the code are used")
+    g.add_argument("--workspace", action="append", default=[], metavar="NAME", help="a Terraform workspace this code runs in. "
+                   "Repeat it for each")
     g.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     g = p.add_argument_group("advice (optional, never used for a decision)")
     g.add_argument("--advice", metavar="URL", help="ask a language model which removed permissions a rare job "
@@ -182,7 +186,7 @@ def main(argv=None) -> int:
         print("--advice needs --advice-model.", file=sys.stderr)
         return 2
     for name in ("restore", "terraform", "cloudtrail", "state", "trail", "last_accessed", "k8s", "k8s_audit",
-                 "audit_policy", "config", "logs", "evidence"):
+                 "audit_policy", "config", "logs", "evidence", "var_file"):
         for path in [getattr(args, name)] if not isinstance(getattr(args, name), list) else getattr(args, name):
             if path and not path.exists():
                 print(f"{path} does not exist.", file=sys.stderr)
@@ -247,7 +251,7 @@ def _inputs(args, clouds, files) -> Inputs:
     return Inputs(
         terraform=args.terraform, cloudtrail=files.get("aws"), manifests=args.k8s, k8s_audit=files.get("kubernetes"),
         gcp_logs=files.get("gcp"), azure_logs=files.get("azure"), clouds=clouds, evidence=args.evidence,
-        gcp_project=args.project,
+        gcp_project=args.project, var_files=args.var_file, workspaces=args.workspace,
         state=args.state, trail=args.trail, history=args.history, audit_policy=args.audit_policy,
         last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
         workers=args.workers, settings=_settings(args), verified_only=args.verified_only,
@@ -313,6 +317,8 @@ def _work(args) -> int:
         if result.files:
             start.apply(result.files, args.out)
         say(f"Updated {len(result.files)} files" + (f". To take it back: {start.undo_command(args.out)}" if result.files else ""))
+    if (old := start.stale(result.until)) and not args.demo:
+        say(f"Note: the logs end {old} days ago. What was used since then is not in them. Fetch newer logs before you apply anything")
     if not args.restore:
         say(start.summary(data, args.argv, args.out, args.apply))
     if args.open_pr:

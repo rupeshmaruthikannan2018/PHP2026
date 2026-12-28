@@ -28,7 +28,7 @@ from .refine import (
     _edit_list,
     _line_indent,
 )
-from .tfmodel import is_unknown
+from .tfmodel import is_unknown, plain
 
 DATA = "data"  # marks a statement about the data inside resources
 EMPTY: tuple = ((), ())
@@ -77,7 +77,11 @@ class Grant:
     @property
     def name(self) -> str:
         first = self.rows[0]
-        return first["address"] if len(self.rows) == 1 else f"{first['type']}.{first['name']} ({len(self.rows)} times)"
+        return plain(first["address"]) if len({plain(r["address"]) for r in self.rows}) == 1 else \
+            f"{first['type']}.{first['name']} ({len({plain(r['address']) for r in self.rows})} times)"
+
+
+KINDS = ("grant", "delete-grant", "role")  # of change
 
 
 class Model:
@@ -122,10 +126,10 @@ class Model:
     def provider_place(self, row, kinds) -> tuple[bool, str]:
         """(does the block name a provider of its own, where that provider works)"""
         a = row["block"].attrs.get("provider")
-        if a is None or row["module"] is not self.project.main:
+        if a is None or row["module"] is not row["module"].top:
             return a is not None, ""
         kind, _, alias = self.project.texts[row["block"].file][a.expr.start:a.expr.end].partition(".")
-        return True, self.project.provider_place.get((kind.strip('"'), alias.strip('"')), "") if kind in kinds else ""
+        return True, row["module"].top.provider_place.get((kind.strip('"'), alias.strip('"')), "") if kind in kinds else ""
 
     def blocks(self, rows) -> list[list]:
         """Rows that come from the same block of code, such as the items of a for_each."""
@@ -136,7 +140,25 @@ class Model:
 
     def shared(self, row) -> bool:
         """Is this file used by more than one module call?"""
-        return len({m.address for m in self.project.modules if m.path == row["module"].path}) > 1
+        return len({plain(m.address) for m in self.project.modules if m.path == row["module"].path}) > 1
+
+    def repeated(self, rows) -> bool:
+        """Does one place get several resources from this block? One for each place the code runs in is no problem."""
+        return len({plain(r["address"]) for r in rows}) > 1 or self.shared(rows[0])
+
+    def join(self):
+        """One role for all the places the same code runs in, so that it is judged by everybody who holds it."""
+        first = {}
+        for key, role in self.roles.items():
+            if role.row:
+                here = first.setdefault((role.row["block"].file, plain(role.row["address"])), role)
+                if not here.hold and not all(map(same, here.planes, role.planes)):
+                    here.hold = "it holds other permissions in different places; change it by hand"
+                self.roles[key] = here
+
+    def meant(self, key: str) -> str:
+        """The key under which `join` put a role."""
+        return self.roles[key].key if key in self.roles else key
 
     def names(self, role: Role) -> tuple[frozenset, frozenset]:
         return tuple(self.expand(p) if p else frozenset() for p in role.planes)

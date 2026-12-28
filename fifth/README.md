@@ -37,6 +37,16 @@ trimguard . --guard main               # say what access your branch adds compar
 trimguard . --quarantine               # also switch off identities nobody uses
 ```
 
+## Test, production and other accounts
+
+The same code often runs in several places, and a permission nobody uses in test may be needed in production. So one text is judged by
+the use in all its places together, and proved for each.
+
+* Files such as `prod.tfvars` beside the code are found by themselves, and so are accounts and Google Cloud projects in which the
+  logs show the same identities at work.
+* Name what it cannot find: `--var-file envs/prod.tfvars` for each place, or `--workspace prod` for each Terraform workspace.
+* Give it the logs of every place. If one has none, the changes that touch it need your judgement, and the report says which place is silent.
+
 ## Reading the report
 
 `trimguard-out/report.html` opens in any browser, also on a phone, and needs no network. The menu at the top jumps between
@@ -203,7 +213,8 @@ measured for the other clouds, which publish no such policies.
    that the change closes, and those it leaves open, including from a Kubernetes account into a cloud identity.
 5. **It doubts its own evidence.** A change is sent to a person, not marked as verified, when the log has a
    silent stretch, when object or table events only start late in the log, when the trail covers one
-   region, or when calls do not say who made them.
+   region, when calls do not say who made them, or when the permission is newer than the time the logs should cover. The git
+   history tells that, so check out with `fetch-depth: 0` in a workflow.
 6. **It can take a mistake back.** After a merge, `--restore` finds calls that are refused since, and gives
    back only that permission on only that resource, proved to be no more than was allowed before.
 7. **Its AI has to pass an exam.** It can only pick from a list, and is not heard unless it scores well enough first.
@@ -216,6 +227,11 @@ writes such pull requests with a language model, AirIAM, IAM-PolicyRefiner, audi
 they are ahead.
 
 10. **It keeps the result.** The guard uses the same proof on every pull request, on all four platforms.
+11. **It knows that one code runs in several places.** Test and production, workspaces and accounts are judged together.
+12. **It checks the whole, not only the parts.** At the end all chosen edits are read together once more. What would break or open a
+    route in combination is held back, also when you pick only some of the changes.
+
+[docs/architecture.md](docs/architecture.md) shows the steps in order and which file does what.
 
 ### Is it worth using?
 
@@ -313,8 +329,8 @@ with exit code 3 whenever something needs to go back, so any scheduler can do th
 
 ## Does it scale?
 
-One million log events and 500 roles took 16 to 20 seconds on 4 CPU cores (1,000 changes, all proved), and the
-largest process used 225 MB. Reading the log took 4 to 5 of those seconds. 50,000 events and 50 roles took 2.
+One million log events and 500 roles took about 22 seconds on 4 CPU cores (1,000 changes, all proved), and the
+largest process used 230 MB. Reading the log took 4 to 5 of those seconds. 50,000 events and 50 roles took 2.
 All 1,644 AWS managed policies in the bundled catalogue were trimmed against random usage, and every
 result was proved.
 
@@ -325,6 +341,10 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
 
 ## Limits
 
+* A place that appears neither in a variable file beside the code, nor in the logs, nor on the command line is not known. Values that a pipeline passes with
+  `-var` are such a case: put them in a file and name it with `--var-file`. Kubernetes overlays must be rendered, one folder for each.
+* The age of a permission comes from git. Without the history (a shallow clone, or a folder outside git) only AWS roles and users made during the log are recognised as new, and the
+  report says so when the clone is shallow.
 * No Oracle, Alibaba or IBM Cloud. A cloud with roles needs one module like `trimguard/azure.py` and a list of its
   permissions; the judging, proving, graph and report are shared.
 * One log usually covers one project or subscription. A grant that works in another one is left alone until those logs are

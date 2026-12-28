@@ -6,6 +6,7 @@ names and ARNs are used wherever the source cannot tell.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -47,6 +48,17 @@ def code_files(folder: Path) -> list[Path]:
     files = sorted(f for f in folder.iterdir() if f.name.endswith(ENDINGS) and f.is_file()) if folder.is_dir() else []
     names = {f.name for f in files}
     return [f for f in files if f.name.replace(".tf", ".tofu") == f.name or f.name.replace(".tf", ".tofu") not in names]
+
+
+def plain(address: str) -> str:
+    """An address without the name of the copy of the code it is in: "(prod).aws_iam_role.x" as "aws_iam_role.x"."""
+    return re.sub(r"^\([^)]*\)\.?", "", address)
+
+
+def several(addresses) -> str:
+    """`a and 2 more`, where the same thing in another copy of the code is not one more."""
+    names = list(dict.fromkeys(map(plain, addresses)))
+    return names[0] + (f" and {len(names) - 1} more" if len(names) > 1 else "")
 
 
 def in_json(file: str) -> bool:
@@ -120,6 +132,23 @@ class Document:
     owners: dict = field(default_factory=dict)  # Terraform address -> resource type
     principals: set = field(default_factory=set)  # ARNs
     hold: str = ""
+    homes: list = field(default_factory=list)  # the module of each instance, in the order of the statements' values
+
+    copies: dict = field(default_factory=dict)  # ARN of an identity -> which instances it holds
+
+    def __post_init__(self):
+        self.homes = self.homes or [self.module]
+
+    def rows(self) -> list[list]:
+        """The statements of each instance."""
+        count = max((len(s.values) for s in self.statements), default=0)
+        return [[s.values[min(i, len(s.values) - 1)] for s in self.statements if s.values] for i in range(count)]
+
+    def of(self, arn: str) -> list[list]:
+        """The statements of the instances this identity holds. One code can say something else in every module or place."""
+        rows = self.rows()
+        mine = self.copies.get(arn)
+        return [r for i, r in enumerate(rows) if i in mine] if mine and len(rows) == len(self.homes) else rows
 
     @property
     def limit(self) -> int:
@@ -127,7 +156,7 @@ class Document:
 
     @property
     def name(self) -> str:
-        return ", ".join(sorted(self.owners)) or self.file
+        return ", ".join(sorted(set(map(plain, self.owners)))) or self.file
 
 
 @dataclass
@@ -141,13 +170,18 @@ class ManagedAttachment:
     editable: bool
     target_text: str = ""
 
+    @property
+    def owners(self) -> dict:
+        return {self.address: self.block.labels[0]}
+
 
 class Module:
-    def __init__(self, project, path: Path, address: str, inputs: dict, parent: Scope | None):
+    def __init__(self, project, path: Path, address: str, inputs: dict, parent: Scope | None, env=None):
         self.project, self.path, self.address, self.inputs, self.parent = project, path, address, inputs, parent
         self.resources, self.datas, self.locals, self.variables = {}, {}, {}, {}
         self.outputs, self.calls, self.providers, self.children = {}, {}, [], {}
         self.tfvars: dict = {}
+        self.top: Module = parent.module.top if parent else self  # the root module of this copy, see envs.py
         self._busy: set = set()
         changed = {}  # what override files change -> which file
         for f in code_files(path):
@@ -176,9 +210,36 @@ class Module:
                 project.notes.append(f"{address}{'.' if address else ''}{'.'.join(labels)}: {name} changes it, so it is "
                                      "left alone")
         if parent is None:
-            for f in [path / "terraform.tfvars", *sorted(path.glob("*.auto.tfvars"))]:
+            self.account, self.region, self.gcp_project = env.account or project.account, project.region, \
+                env.gcp_project or project.gcp_project
+            self.workspace, self.provider_place = env.workspace, {}
+            auto = sorted([*path.glob("*.auto.tfvars"), *path.glob("*.auto.tfvars.json")])
+            for f in [path / "terraform.tfvars", path / "terraform.tfvars.json", *auto, *map(Path, env.files)]:
                 if f.exists():
-                    self.tfvars.update({k: a.expr for k, a in project.parse(f).attrs.items()})
+                    self.tfvars.update(self.read_values(f))
+            self._settle(env)
+
+    def read_values(self, file: Path) -> dict:
+        """The expressions in a variable file."""
+        return {k: a.expr for k, a in self.project.parse(file).attrs.items()}
+
+    def _settle(self, env):
+        """Where this copy of the code works, as far as its own providers say."""
+        p = self.project
+        for b in self.providers:
+            for kind, key, given in (("aws", "region", p.given[1]), ("google", "project", env.gcp_project or p.given[2])):
+                if not given and b.labels[:1] == [kind] and key in b.attrs and "alias" not in b.attrs:
+                    v = self.eval(b.attrs[key].expr, Scope(self))
+                    if isinstance(v, str) and not is_unknown(v):
+                        setattr(self, "region" if kind == "aws" else "gcp_project", v)
+        # Where each provider block works: {("google", alias or ""): project, ("azurerm", ...): subscription}
+        for b in self.providers:
+            key = {"google": "project", "google-beta": "project", "azurerm": "subscription_id"}.get(next(iter(b.labels), ""))
+            alias = b.attrs.get("alias")
+            if key and key in b.attrs:
+                v = self.eval(b.attrs[key].expr, Scope(self))
+                name = self.eval(alias.expr, Scope(self)) if alias else ""
+                self.provider_place[b.labels[0], name] = v if isinstance(v, str) and not is_unknown(v) else ""
 
     # ---- evaluation -------------------------------------------------------
     def text(self, node: Node, file: str | None = None) -> str:
@@ -369,6 +430,8 @@ class Module:
                 return self._walk(scope.each[0] if names[0] == "key" else scope.each[1], steps[1:], scope)
             if head == "count" and scope.count is not None:
                 return scope.count
+            if head == "terraform" and names[0] == "workspace" and self.top.workspace:
+                return self.top.workspace
             if head == "path":
                 return str(self.path if names[0] == "module" else self.project.root)
             if head == "module" and names[0] in self.children:
@@ -470,11 +533,11 @@ class Module:
         return f"{self.address}.{addr}" if self.address else addr
 
     def data_attr(self, rtype, name, attr):
-        p = self.project
-        known = {("aws_caller_identity", "account_id"): p.account, ("aws_partition", "partition"): "aws",
-                 ("aws_partition", "dns_suffix"): "amazonaws.com", ("aws_region", "name"): p.region,
-                 ("aws_region", "region"): p.region, ("aws_region", "id"): p.region,
-                 ("google_project", "project_id"): p.gcp_project, ("google_client_config", "project"): p.gcp_project}
+        p, top = self.project, self.top
+        known = {("aws_caller_identity", "account_id"): top.account, ("aws_partition", "partition"): "aws",
+                 ("aws_partition", "dns_suffix"): "amazonaws.com", ("aws_region", "name"): top.region,
+                 ("aws_region", "region"): top.region, ("aws_region", "id"): top.region,
+                 ("google_project", "project_id"): top.gcp_project, ("google_client_config", "project"): top.gcp_project}
         if (rtype, attr) in known:
             return known[(rtype, attr)]
         block = self.datas.get((rtype, name))
@@ -504,7 +567,7 @@ class Module:
 
     def _computed(self, rtype, addr, attr, block, scope):
         from . import azure, gcp  # they build on this module
-        acct, region = self.project.account, self.project.region
+        acct, region = self.top.account, self.top.region
 
         def own(key, default=None):
             if key in block.attrs:
@@ -603,34 +666,27 @@ class Module:
 
 class Project:
     def __init__(self, root: Path, state: dict | None = None, account: str = "", region: str = "",
-                 gcp_project: str = ""):
+                 gcp_project: str = "", env=None, others=()):
+        """`env` says how the code is used, and `others` are more places where the same code runs. See envs.py."""
+        from .envs import Env
+        env, others = env or Env(), tuple(others)
+        self.given = (account, region, gcp_project, env, others)
         self.root = Path(root).resolve()
         self.texts: dict[str, str] = {}
         self._parsed: dict[str, Block] = {}
         self.notes: list[str] = []
         self.state = _flatten_state(state or {})
-        self.account = account or self._account_from_state() or "000000000000"
+        self.account = env.account or account or self._account_from_state() or "000000000000"
         self.region = region or "us-east-1"
-        self.gcp_project = gcp_project or "unknown-project"
-        self.main = Module(self, self.root, "", {}, None)
-        for p in self.main.providers:
-            if not region and p.labels[:1] == ["aws"] and "region" in p.attrs and "alias" not in p.attrs:
-                v = self.main.eval(p.attrs["region"].expr, Scope(self.main))
-                self.region = v if isinstance(v, str) and not is_unknown(v) else self.region
-            if not gcp_project and p.labels[:1] == ["google"] and "project" in p.attrs and "alias" not in p.attrs:
-                v = self.main.eval(p.attrs["project"].expr, Scope(self.main))
-                self.gcp_project = v if isinstance(v, str) and not is_unknown(v) else self.gcp_project
-        # Where each provider block works: {("google", alias or ""): project, ("azurerm", ...): subscription}
-        self.provider_place = {}
-        for p in self.main.providers:
-            key = {"google": "project", "google-beta": "project", "azurerm": "subscription_id"}.get(next(iter(p.labels), ""))
-            alias = p.attrs.get("alias")
-            if key and key in p.attrs:
-                v = self.main.eval(p.attrs[key].expr, Scope(self.main))
-                name = self.main.eval(alias.expr, Scope(self.main)) if alias else ""
-                self.provider_place[p.labels[0], name] = v if isinstance(v, str) and not is_unknown(v) else ""
+        self.gcp_project = env.gcp_project or gcp_project or "unknown-project"
+        self.main = Module(self, self.root, "", {}, None, env)
+        self.region, self.gcp_project = self.main.region, self.main.gcp_project
         self.modules = [self.main]
         self._load_children(self.main, depth=0)
+        for e in others:
+            copy = Module(self, self.root, f"({e.label})", {}, None, e)
+            self.modules.append(copy)
+            self._load_children(copy, depth=0)
         self.principals: dict[str, Principal] = {}
         self.documents: dict[tuple, Document] = {}
         self.managed: list[ManagedAttachment] = []
@@ -644,7 +700,7 @@ class Project:
             text = textfile.read(path)
             self.texts[key] = text
             try:
-                self._parsed[key] = (hcl.parse_json if in_json(key) else hcl.parse)(text, key)
+                self._parsed[key] = (hcl.parse_json if in_json(key) or key.endswith(".json") else hcl.parse)(text, key)
             except RecursionError:
                 raise hcl.HclError(f"{key}: nested too deeply") from None
         return self._parsed[key]
@@ -702,6 +758,7 @@ class Project:
                         "line": self.texts[block.file].count("\n", 0, block.start) + 1, "block": block, "module": m, "scope": scope,
                         "single": index is None and "[" not in m.address})
         kinds = {"aws_iam_role": "role", "aws_iam_user": "user", "aws_iam_group": "group"}
+        self.by_name, self._named = {}, {}  # a name is only unique within one copy of the code
         for r in self.resources:
             if r["type"] in kinds:
                 v = r["values"]
@@ -709,19 +766,21 @@ class Project:
                 p = Principal(v["arn"], kinds[r["type"]], r["address"], name, tags=v.get("tags") or {})
                 if r["type"] == "aws_iam_role":
                     p.trust = self._trust(r)
-                self.principals[p.arn] = p
-        self.by_name = {(p.kind, p.name): p for p in self.principals.values()}
-        policy_docs = {}
+                p = self.principals.setdefault(p.arn, p)
+                self._named[r["module"].top, p.kind, name] = p
+                self.by_name.setdefault((p.kind, name), p)
+        policy_docs, self._instance = {}, {}  # ARN -> the document, and which instance of it
         for m, b, scope, addr in self._each("aws_iam_policy"):
             doc = self._document(m, b.attrs.get("policy"), scope, addr, "aws_iam_policy", b.file)
             arn = next(r["values"]["arn"] for r in self.resources if r["address"] == addr)
             policy_docs[arn] = doc
+            self._instance[arn] = len(doc.homes) - 1
         self.policy_docs = policy_docs
         for kind in ("role", "user", "group"):
             rtype = f"aws_iam_{kind}_policy"
             for m, b, scope, addr in self._each(rtype):
                 doc = self._document(m, b.attrs.get("policy"), scope, addr, rtype, b.file)
-                self._attach(doc, kind, self._attr(m, b, scope, kind), addr)
+                self._attach(doc, kind, self._attr(m, b, scope, kind), addr, m)
             for m, b, scope, addr in self._each(f"{rtype}_attachment"):
                 target = self._attr(m, b, scope, kind)
                 self._attach_arn(policy_docs, self._attr(m, b, scope, "policy_arn"), kind, target, addr, b, m)
@@ -735,10 +794,10 @@ class Project:
             for i, inline in enumerate(b.children("inline_policy")):
                 doc = self._document(m, inline.attrs.get("policy"), scope, f"{addr}.inline_policy[{i}]",
                                      "inline_policy", b.file)
-                self._attach(doc, "role", self.principals[role["arn"]].name, addr)
+                self._attach(doc, "role", role["arn"], addr, m)
             # Only when the code sets it: in a state file it is a copy that can be older than the code.
             for arn in as_list(role.get("managed_policy_arns")) if "managed_policy_arns" in b.attrs else ():
-                self._attach_arn(policy_docs, arn, "role", self.principals[role["arn"]].name, addr, b, m,
+                self._attach_arn(policy_docs, arn, "role", role["arn"], addr, b, m,
                                  editable=False)
         for _, _, _, addr in self._each("aws_iam_role", "aws_iam_user"):
             v = self.resource(addr)["values"]
@@ -750,8 +809,9 @@ class Project:
             groups = as_list(self._attr(m, b, scope, "groups" if many else "group"))
             for u in users:
                 for g in groups:
-                    if ("user", str(u)) in self.by_name and ("group", str(g)) in self.by_name:
-                        self.by_name[("user", str(u))].groups.append(self.by_name[("group", str(g))].arn)
+                    user, group = self.named("user", u, m), self.named("group", g, m)
+                    if user and group and group.arn not in user.groups:
+                        user.groups.append(group.arn)
 
     def resource(self, address: str) -> dict:
         if not hasattr(self, "_by_address"):
@@ -782,34 +842,44 @@ class Project:
             return parse_policy(catalog.managed_policies()[arn])
         return None
 
-    def _principal(self, kind, target):
+    def named(self, kind, target, module):
+        """The identity code in this module means by a name or an ARN."""
         if target is None:
             return None
         name = str(target)
-        return self.by_name.get((kind, name)) or self.principals.get(name)
+        return self._named.get((module.top, kind, name)) or self.principals.get(name)
 
-    def _attach(self, doc, kind, target, addr):
-        p = self._principal(kind, target)
+    def again(self, folder: Path, state: dict | None) -> "Project":
+        """The same reading of another copy of the files, such as the edited ones."""
+        account, region, gcp_project, env, others = self.given
+
+        def moved(e):
+            return replace(e, files=tuple(str(Path(folder) / os.path.relpath(f, self.root)) for f in e.files))
+        return Project(folder, state, account or self.account, region or self.region, gcp_project, moved(env), map(moved, others))
+
+    def _attach(self, doc, kind, target, addr, module, instance=None):
+        p = self.named(kind, target, module)
         if p is None:
             doc.hold = doc.hold or f"it is attached to a {kind} that is not in this code ({target})"
             self.notes.append(f"{addr}: {doc.hold}")
             return
         doc.principals.add(p.arn)
+        doc.copies.setdefault(p.arn, set()).add(len(doc.homes) - 1 if instance is None else instance)
         if doc not in p.policies:
             p.policies.append(doc)
 
     def _attach_arn(self, docs, arn, kind, target, addr, block, module, editable=True):
         arn = str(arn)
         if arn in docs:
-            self._attach(docs[arn], kind, target, addr)
+            self._attach(docs[arn], kind, target, addr, module, self._instance[arn])
             return
-        p = self._principal(kind, target)
+        p = self.named(kind, target, module)
         if arn in catalog.managed_policies():
             if p is None:
                 self.notes.append(f"{addr}: the {kind} it is attached to is not in this code")
                 return
             editable = editable and not in_json(block.file) and "for_each" not in block.attrs and "count" not in block.attrs \
-                and "[" not in module.address and len([x for x in self.modules if x.path == module.path]) == 1
+                and "[" not in module.address and len({plain(x.address) for x in self.modules if x.path == module.path}) == 1
             a = block.attrs.get(kind)
             self.managed.append(ManagedAttachment(
                 arn, p.arn, addr, block, module, editable,
@@ -858,6 +928,7 @@ class Project:
             for k in list(a.raw_resources):  # the text must mean the same thing in every instance
                 if k not in b.raw_resources:
                     a.raw_resources.pop(k)
+        old.homes += new.homes
         if len(old.statements) != len(new.statements):
             old.hold = "it has a different number of statements in different instances"
         return old

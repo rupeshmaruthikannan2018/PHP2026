@@ -162,3 +162,15 @@ entitlement tools, [AWS on remediation through the pipeline](https://aws.amazon.
 
 Gaps chosen for version 0.10.0: access creeping back after a clean-up, identities nobody uses, exceptions that never end, and nobody
 knowing whom to ask.
+
+## Traps found while checking the architecture (28 December 2026)
+
+Each was reproduced first: a change that carried the mark "passed every check" would have stopped real work.
+
+| Trap | What it does now |
+|---|---|
+| The same code runs in test and production; the logs of one place decide for both | every place is one more copy of the code; a silent place needs a person |
+| A permission added last week was never used, of course | the code of `min_days` ago is read from git; what came later needs a person |
+| Two edits are right alone and wrong together, or only some are applied | the whole result is read again with exactly the chosen edits |
+| Logs from last spring say nothing about today | a note when they ended more than 14 days ago |
+| `terraform workspace select -or-create` can create a workspace in a shared backend | the plan check sets `TF_WORKSPACE` and creates nothing |

@@ -59,7 +59,7 @@ def _owners(c) -> list:
         return [c.title if c.source.kind in ("Role", "ClusterRole") else f"ClusterRole/{c.source.name}-least-privilege"]
     if c.kind == "replace-managed":
         return [c.source.address.replace("_policy_attachment.", "_policy.")]
-    return sorted(getattr(c.source, "owners", None) or [])
+    return sorted(a for a in getattr(c.source, "owners", None) or [] if not a.startswith("("))
 
 
 def sarif(report: dict, version: str) -> dict:

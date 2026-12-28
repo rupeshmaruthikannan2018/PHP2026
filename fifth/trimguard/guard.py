@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import subprocess
 import tarfile
@@ -82,8 +83,11 @@ def _git(where: Path, *args) -> bytes:
 
 
 @contextmanager
-def older(base: str, folders: dict, given: list):
-    """{option: folder} of the older version. `base` is a folder, or a branch, tag or commit of the repository."""
+def older(base: str, folders: dict, given: list, only: Path | None = None):
+    """{option: folder} of the older version. `base` is a folder, or a branch, tag or commit of the repository.
+
+    With `only`, nothing outside that folder of the repository is unpacked.
+    """
     with TemporaryDirectory() as tmp:
         empty = Path(tmp) / "nothing"
         empty.mkdir()
@@ -110,7 +114,9 @@ def older(base: str, folders: dict, given: list):
                 pass
             root = Path(tmp) / "older"
             root.mkdir()
-            with tarfile.open(fileobj=io.BytesIO(_git(top, "archive", "--format=tar", commit))) as tar:
+            part = [only.resolve().relative_to(top).as_posix()] if only else []
+            packed = _git(top, "archive", "--format=tar", commit, *part)
+            with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
                 tar.extractall(root, filter=_safe)
             pick = lambda f: root / f.resolve().relative_to(top)
         yield {k: p if (p := pick(f)).is_dir() else empty for k, f in folders.items()}
@@ -134,11 +140,17 @@ class Version:
     findings: list
 
 
-def read(inputs, terraform, manifests, account="", gcp_project="") -> Version:
+def read(inputs, terraform, manifests, account="", light=False) -> Version:
+    """`light` leaves out what only a comparison needs."""
     state = textfile.load(inputs.state) if inputs.state else None
-    project = Project(terraform, state, inputs.account or account, inputs.region, inputs.gcp_project or gcp_project) \
-        if terraform else None
+    project = None
+    if terraform:
+        files = [Path(terraform) / os.path.relpath(f, inputs.terraform) for f in inputs.var_files]
+        project, _ = engine.read_code(replace(inputs, terraform=Path(terraform), account=inputs.account or account,
+                                              var_files=[f for f in files if f.exists()]), state, Usage(), {})
     cluster = k8s.Cluster(manifests) if manifests and "kubernetes" in inputs.clouds else None
+    if light:
+        return Version(project, cluster, {}, None, [], [])
     models = {n: engine.model_of(n, project, Usage()) for n in engine.ROLE_CLOUDS if project and n in inputs.clouds}
     view = graph.View(project if "aws" in inputs.clouds else None, cluster, (), list(models.values()))
     return Version(project, cluster, models, view, graph.attack_paths(graph.build(view, inputs.settings)),
@@ -216,7 +228,7 @@ def _aws(old: Version, new: Version, usage) -> tuple[list[Gain], int, int]:
                 p.boundary is None or not never_wider(before.boundary, p.boundary)["proved"]):
             gains.append(Gain(STOP, "access", f"The permissions boundary of {p.name} is {'gone' if p.boundary is None else 'wider'}",
                               "It was the upper limit of what this identity may do", [p.name], **place))
-        gains += _trust(before.trust if before else [], p, new.project.account, before is None, place)
+        gains += _trust(before.trust if before else [], p, arn.split(":")[4], before is None, place)
     for e in found.values():
         gains.append(_access(e, usage))
     gains += _shared_with(old.project, new.project)
@@ -365,7 +377,7 @@ def _scope(model, row) -> str:
     kind, target = model.scope(Grant([row]))
     v = row["values"]
     if kind == "project":
-        return f"project:{str(v.get('project') or model.project.gcp_project).removeprefix('projects/')}"
+        return f"project:{str(v.get('project') or row['module'].top.gcp_project).removeprefix('projects/')}"
     if kind in ("folder", "organization"):
         return f"{kind}:{v.get(kind) or v.get('org_id')}"
     return f"project:{model.place(row)[0]}/{kind}:{target}"
@@ -522,6 +534,18 @@ def run(inputs, base: str, given=(), log=lambda m: None) -> Verdict:
     notes = _accept(gains, inputs.settings)
     log(f"Compared with {base}: {len(new.project.resources) if new.project else 0} Terraform resources and {many} identities")
     return Verdict(base, gains, many, lost, notes)
+
+
+def widened(old: Project | None, new: Project | None, was: k8s.Cluster | None, now: k8s.Cluster | None, clouds) -> list[str]:
+    """What the newer code allows and the older one does not, over everything together. Used on this tool's own work."""
+    aws = "aws" in clouds
+    sides = [Version(p, c, {n: engine.model_of(n, p, Usage()) for n in engine.ROLE_CLOUDS if p and n in clouds},
+                     graph.View(p if aws else None, c), [], []) for p, c in ((old, was), (new, now))]
+    gains = _aws(*sides, None)[0] if new and aws else []
+    for n in sides[1].models:
+        gains += _roles(sides[0].models[n], sides[1].models[n])[0]
+    gains += _rbac(was, now)[0] if now else []
+    return [g.title for g in gains if g.kind != "unclear"]
 
 
 def _accept(gains, settings) -> list[str]:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import hcl, k8s, textfile
 from .refine import Change, Edit, Skipped, _line_indent, apply_edits
-from .tfmodel import Project, in_json
+from .tfmodel import in_json, several
 
 INSIDE = "container."
 
@@ -56,7 +56,7 @@ def propose(project, cluster, findings, repairs, chosen) -> tuple[list[Change], 
             risks.append(fix.get("risk", ""))
             titles.append(f["title"])
         targets = sorted({f["target"] for f, _ in found})
-        name = "Repair " + targets[0] + (f" and {len(targets) - 1} more" if len(targets) > 1 else "")
+        name = "Repair " + several(targets)
         try:
             edits = _terraform(project, thing, settings) if kind == "tf" else _yaml(cluster, thing, settings)
         except CannotRepair as err:
@@ -245,9 +245,8 @@ def _check(changes, old: set, project, cluster, state, judge) -> list[str]:
     new = apply_edits(texts, [e for c in changes for e in c.edits])
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            code = _reread(project, new, Path(tmp) / "tf", lambda p: Project(p, state, project.account, project.region,
-                                                                              project.gcp_project)) if project else None
-            pods = _reread(cluster, new, Path(tmp) / "k8s", k8s.Cluster) if cluster else None
+            code = reread(project, new, Path(tmp) / "tf", lambda p: project.again(p, state)) if project else None
+            pods = reread(cluster, new, Path(tmp) / "k8s", k8s.Cluster) if cluster else None
         except (ValueError, OSError) as err:
             return [f"the repaired files could not be read back: {err}"] * len(changes)
         after = {_key(f): f for f in judge(code, pods)}
@@ -263,7 +262,7 @@ def _check(changes, old: set, project, cluster, state, judge) -> list[str]:
     return out
 
 
-def _reread(source, new, tmp: Path, read):
+def reread(source, new, tmp: Path, read):
     top = source.root
     while not all(Path(f).is_relative_to(top) for f in source.texts):
         top = top.parent
