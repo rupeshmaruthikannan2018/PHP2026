@@ -101,6 +101,10 @@ old one must be uninstalled first.
 - Share from Chrome (2026-12-27, evening): the app takes `ACTION_SEND` with a web address (`shared`, `onNewIntent` in `MainActivity.java`). App version 1.8. On the emulated Android 37 phone: listed for sharing
   text, opens the page from closed and from open, finds an address inside a sentence, ignores text without one and `javascript:`. Not run there: the refusal while a task is going on, and Chrome itself.
 
+- Real websites with the extension's popup (2026-12-28): `tests/live_sites.cjs` runs the installed extension in Chromium or Edge with the real model on public sites, 9 of 9 on this version, 8 of 9 at first.
+  Fixed: "newest version" on a list sorted by letters got 2.19.0 instead of 2.22.0 (`_check_newest` in `site_run.py` says it once). The search of pypi.org shows a CAPTCHA to machines; the agent stops and says so.
+  Again 15 of 15 in `tests/ps11_eval.py`. 385 tests pass, 2 skipped. App version 1.8.1, extension 1.9.3. Not done: cart and order on a public shop, because this network blocks them.
+
 ## Left to do
 
 1. A full task on a real phone. The app starts and connects on rupesh's phone; no task there is reported yet.

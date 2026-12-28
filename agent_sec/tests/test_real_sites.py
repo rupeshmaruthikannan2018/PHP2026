@@ -179,6 +179,20 @@ def test_answers_that_real_sites_back_up(tmp_path):
     assert problem("What does the titanium flask cost?", "899", "Shop", [], [("Steel Kettle", "Steel Kettle ₹899")])
 
 
+def test_the_newest_of_a_list_that_is_sorted_by_letters():
+    def said(ask, answer, *names):
+        run = object.__new__(SiteRun)
+        run.gate, run.refused_finish = SimpleNamespace(unread=set(), known={}), 1
+        run.seen = [Observation(url="https://x.example/", title="Index of /io", elements=[Element(role="link", name=n) for n in names])]
+        return run._check_answer(answer, ask), run._check_answer(answer, ask)
+
+    files = [f"commons-io-{v}-src.zip" for v in ("2.19.0", "2.2", "2.20.0", "2.3")] + ["commons-io-9.0-beta-src.zip"]
+    first, again = said("What is the newest version of commons-io?", "commons-io-2.19.0-src.zip", *files)
+    assert "commons-io-2.20.0-src.zip" in first and not again, "it is said once, because the user may want a special kind"
+    assert said("What is the newest version of commons-io?", "commons-io 2.19.0", *files)[0] and not said("What is the newest version of commons-io?", "commons-io 2.20.0", *files)[0]
+    assert not said("Is commons-io 2.19.0 here?", "commons-io 2.19.0", *files)[0]
+
+
 # ----------------------------------------------------------- related addresses
 
 

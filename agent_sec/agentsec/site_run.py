@@ -35,6 +35,8 @@ _NOTHING = re.compile(r"\W*(?:(?:sorry|unfortunately)\W+)?(?:no\b|none\b|nothing
 _EMPTY = re.compile(r"\b(?:no|0|zero|without) (?:\w+ ){0,3}(?:results?|match(?:es|ing)?|items?|products?|entries|found)\b|\bnothing\b|\bnot found\b|did(?: not|n't) match|\bempty\b", re.I)
 _JUDGE = re.compile(r"\b(?:why|best|better|worth|recommend\w*|suggest\w*|should|advi[cs]e|compare|comparison|differen\w+|explain|summar\w+|about|opinion|pros|cons|review|translate|mean(?:s|ing)?|describe)\b", re.I)
 _RECEIVED = re.compile(r"\b(?:thank(?:s| you)|sent|received|success\w*|submitted|subscribed|booked|reserved|registered|posted|confirmed|saved|we will|we'll)\b", re.I)
+_VERSION = re.compile(r"\d+(?:\.\d+)+")
+_VERSIONED = re.compile(r"[^\W\d][\w+-]*?[-_ ]?v?\d+(?:\.\d+)+[\w.+-]*")
 _ASKING = re.compile(r"latest|newest|current|recent|stable|versions?|releases?|packages?|librar(?:y|ies)|numbers?|names?|called|much|many")
 _COMMON = set("there total current site website costs cost price priced has have with from they them these those item items product products entries entry list your cart rupees left each only".split())
 
@@ -64,6 +66,7 @@ def make_password() -> str:
 
 
 class SiteRun(Run):
+    said_newer = False
     gate: SiteGate
     before: State  # type: ignore[assignment]
 
@@ -857,7 +860,27 @@ class SiteRun(Run):
             left = [k for k in self.gate.known if site.norm(k) not in whole]
             if left and len(left) < len(self.gate.known):
                 return f"the answer leaves out {len(left)} entries that were read on this or another page"
-        return self._check_pick(answer, asked)
+        return self._check_newest(answer, asked) or self._check_pick(answer, asked)
+
+    def _check_newest(self, answer: str, asked: str) -> str:
+        """Lists sorted by letters put 2.20 before 2.3, and models fall for it. Said once: "newest with long support" may rightly be a lower one."""
+        if self.said_newer or not re.search(r"\b(?:newest|latest|most recent)\b", asked.lower()):
+            return ""
+        said: dict[str, tuple] = {}  # the name around the version, such as "commons-io-#-src.zip": the highest one in the answer
+        seen: dict[str, tuple] = {}
+        for text in [f"{e.name} {e.item}" for o in self.seen for e in o.elements] + [t for o in self.seen for t in o.text_blocks]:
+            for name in _VERSIONED.findall(text):
+                number = _VERSION.search(name)[0]
+                around = name.replace(number, "#", 1).lower()
+                value = (tuple(int(n) for n in number.split(".")), name)
+                if len(re.findall(r"[^\W\d_]", around)) < 3:
+                    continue
+                seen[around] = max(seen.get(around, value), value)
+                if re.search(rf"(?<![\w.]){re.escape(number)}(?!\.?\d)|{re.escape(name)}", answer):
+                    said[around] = max(said.get(around, value), value)
+        newer = next((seen[k][1] for k, v in said.items() if seen[k][0] > v[0]), "")
+        self.said_newer = bool(newer)
+        return newer and f'"{newer}" is also on the page and has a higher version number. Answer with that one, unless the request asks for a special kind that it is not'
 
     def _check_pick(self, answer: str, asked: str) -> str:
         cheap = bool(re.search(r"\b(?:cheapest|lowest|least expensive)\b", asked.lower()))
