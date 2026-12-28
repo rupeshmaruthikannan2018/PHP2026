@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -22,7 +23,14 @@ from .trace import FAILED, PASSED, Run, Step, ToolResult, canonical, tool_calls
 
 
 class ReplayDrift(RuntimeError):
-    """The replayed run did not match the recording, so it proves nothing."""
+    """The replayed run did not match the recording, so it proves nothing.
+
+    ``then`` and ``now`` are the parts that should have been equal, if they are known.
+    """
+
+    def __init__(self, message: str, then: Any = None, now: Any = None):
+        super().__init__(message)
+        self.then, self.now = then, now
 
 
 class BlockedTool(RuntimeError):
@@ -91,6 +99,7 @@ class Harness:
     check(world, task, output)     (passed, reason)
     irreversible           tools that must never run again for real: a replay
                            answers them from the recording, or stops
+    ignore                 patterns for text that may differ in a replay
     """
 
     world: Callable[[Any], Any]
@@ -100,6 +109,22 @@ class Harness:
     irreversible: frozenset[str] = frozenset()
     name: str = "agent"
     max_steps: int = 60
+    ignore: tuple[str, ...] = ()  # patterns for text that differs each time and means nothing, such as "in [0-9.]+s"
+
+    def same(self, a: Any, b: Any) -> bool:
+        """Whether two pieces of a run are equal, apart from what is to be ignored."""
+        if a == b:
+            return True
+        return bool(self.ignore) and self.blur(a) == self.blur(b)
+
+    def blur(self, value: Any) -> Any:
+        if isinstance(value, str):
+            for pattern in self.ignore:
+                value = re.sub(pattern, "~", value)
+            return value
+        if isinstance(value, dict):
+            return {k: self.blur(v) for k, v in value.items()}
+        return [self.blur(v) for v in value] if isinstance(value, (list, tuple)) else value
 
 
 @dataclass
@@ -117,6 +142,7 @@ class Context:
     stopped: Exception | None = None
     parallel: bool = False
     was_parallel: bool = False
+    many_threads: bool = False  # the threads that ask say nothing about the agent, as when each request arrives on its own
     _lock: Any = field(default_factory=threading.RLock)
     _mine: Any = field(default_factory=threading.local)
     _caller: int | None = None
@@ -168,7 +194,7 @@ class Context:
         with self._lock:
             # Calls from several threads, or overlapping ones, can come in another order next time.
             me = threading.get_ident()
-            self.parallel |= self._open > 0 or self._caller not in (None, me)
+            self.parallel |= self._open > 0 or self._caller not in (None, me) and not self.many_threads
             self._caller = me
             index = self._place(step)
             self._mine.step = step
@@ -197,7 +223,7 @@ class Context:
             self.steps += [None] * (fixed - len(self.steps))
             for i in range(fixed):
                 then = self.recorded[i]
-                if self.steps[i] is None and step.messages == then.messages and step.tools == then.tools:
+                if self.steps[i] is None and self._repeats(step, then):
                     self.steps[i] = step
                     step.replayed = i < self.keep or self.force is not None
                     return i
@@ -207,11 +233,14 @@ class Context:
         self._check_results(index - 1)
         if index < self.keep or (index == self.keep and self.force is not None):
             then = self.recorded[index]
-            if step.messages != then.messages or step.tools != then.tools:
-                raise ReplayDrift(f"the agent asked something different at step {index + 1}")
+            if not self._repeats(step, then):
+                raise ReplayDrift(f"the agent asked something different at step {index + 1}", then.messages, step.messages)
             step.replayed = True
         self.steps.append(step)
         return index
+
+    def _repeats(self, step: Step, then: Step) -> bool:
+        return self.harness.same(step.messages, then.messages) and self.harness.same(step.tools, then.tools)
 
     def _owner(self, name: str, args: Any) -> tuple[Step, int]:
         """The step whose decision a tool call carries out."""
@@ -252,9 +281,9 @@ class Context:
         """A kept step must produce the same tool results it did when recorded."""
         if 0 <= index < self.keep:
             now, then = self.steps[index].results, self.recorded[index].results
-            if [(r.name, canonical(r.args), r.result) for r in now] != \
-               [(r.name, canonical(r.args), r.result) for r in then]:
-                raise ReplayDrift(f"the tools answered differently at step {index + 1}")
+            now, then = ([[r.name, canonical(r.args), r.result] for r in results] for results in (now, then))
+            if not self.harness.same(now, then):
+                raise ReplayDrift(f"the tools answered differently at step {index + 1}", then, now)
 
     def _close(self) -> None:
         """Last check of the repeated part, once the agent is done."""
@@ -297,6 +326,8 @@ def _execute(harness: Harness, task: Any, model, **options) -> Run:
         run.output = _finish(harness.agent(ctx, task))
     except _Stop:
         pass
+    except CheckError:
+        raise
     except Exception as err:
         run.status, run.reason = FAILED, f"the agent crashed: {type(err).__name__}: {err}"
     if ctx.was_parallel and not ctx.stopped:

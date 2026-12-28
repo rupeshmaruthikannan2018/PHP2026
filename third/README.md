@@ -25,7 +25,7 @@ faultline init        # writes faultline.json and a small starter agent, my_agen
 faultline check       # can the agent be replayed, and what will a diagnosis cost?
 ```
 
-The model can be any OpenAI-compatible service. Settings live in `faultline.json`, so no flag has to be typed twice, and a flag still wins over the file. Then, in this order (each command says what comes next):
+The model can be any OpenAI-compatible service. The starter is a small Python agent; for a program you already have, see the next section. Settings live in `faultline.json`, so no flag has to be typed twice, and a flag still wins over the file. Then, in this order (each command says what comes next):
 
 ```bash
 faultline record                              # run the agent on tasks and save every run
@@ -43,15 +43,38 @@ To see it on a bigger example, use `--harness examples.shop_desk:harness --tasks
 
 The page has five parts. **Runs** lists and searches the runs; a run shows where it broke, the proof, its time and cost, a place for your own verdict, note and tags, and a box at every step to try a decision of your own. **Overview** shows pass rates, cost, time, tool errors and how reliably repeated tasks are solved. **Rules** shows what keeps going wrong and the rules that were kept or rejected. **Tests** holds the saved failures and the training files. **Comparisons** shows whether a change helped. Every run and step has its own address, so the Back button and links work. `faultline report page.html` saves it all as one file that also opens on a phone.
 
-## Record an agent you already have
+## Prove causes for an agent you already have
+
+Any program that asks a model can be recorded, replayed and diagnosed as it is, whatever language or framework it is written in. Say how to start it, what folder it works in, and how to tell whether it did well:
+
+```bash
+faultline init --program "python my_agent.py {question}" --folder shop --tasks tasks.jsonl --url https://your-model-service/v1 --model my-model
+faultline check
+```
+
+`tasks.jsonl` has one task per line, such as `{"question": "How many customers live in Sweden?", "answer": 5}`. Each part can be used in the command as `{question}`. A run passes if it prints the answer, or, with `--check "pytest -q"`, if that command succeeds in the folder afterwards. From there on every command works as described above.
+
+Each run gets a fresh copy of the folder and an address of its own in `OPENAI_BASE_URL` and `ANTHROPIC_BASE_URL`. The official libraries read these by themselves; for another program use `{url}` in the command, or `--env MY_MODEL_URL={url}`. All three common ways of asking a model are understood, streamed or not: Chat Completions, OpenAI Responses and Anthropic Messages. In a replay the program really runs again, tools included, and gets its recorded answers up to the chosen step.
+
+- Text that differs every time, such as `3 passed in 0.12s`, would stop a replay. `faultline check` finds it and suggests the pattern to `--ignore`.
+- `--keep tests` puts the tests back before the check, so an agent cannot pass by changing them.
+- `--irreversible send_email` stops a replay before the program could do that again.
+- **Only the folder is separate.** A database, mail service or website that the program reaches is reached again in every replay. Give it a test copy.
+- All questions go to the model in the settings, always as Chat Completions, whichever way the program asks. `--model "*"` keeps whichever model the program asks for. Tools that run at OpenAI or Anthropic themselves, such as web search, cannot be repeated and are refused with a message.
+
+`examples/music_store` is such an agent: an ordinary OpenAI Agents SDK program that answers questions from a shop's database.
+
+## Only record, or guard, an agent in use
 
 ```bash
 faultline listen --url https://your-model-service/v1
 ```
 
-It prints an address. Give that to your agent in place of its model's address (for the OpenAI client: `OPENAI_BASE_URL`) and change nothing else. Requests and answers pass through, streamed ones too, and every conversation becomes a run. The key passes through and is never saved. Only chat completions are recorded; other calls, such as the Responses API, pass through with a notice. OpenTelemetry traces sent to the same address as JSON (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`) are recorded too.
+It prints an address. Give that to your agent in place of its model's address and change nothing else. Requests and answers pass through, streamed ones too, and every conversation becomes a run. The key passes through and is never saved. OpenTelemetry traces sent to the same address as JSON (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`) are recorded too.
 
-Such a run has no check of its own. Say in the page whether it went well, or let a model judge the rest:
+Add `--rules rules.json` and the learned rules stand guard: an answer that breaks one is asked for again before the agent sees it. Streamed answers then arrive in one go, because they are looked at first.
+
+Recorded this way, a run has no check of its own. Say in the page whether it went well, or let a model judge the rest:
 
 ```bash
 faultline judge --rubric "The reply answers the question and names a price."
@@ -59,7 +82,7 @@ faultline judge --rubric "The reply answers the question and names a price."
 
 A judge can be wrong, so it is first measured on runs with a known outcome. If it agrees too little beyond luck, nothing is judged. Your own mark always wins. The same judge can be the check of an agent whose tasks no code can check: `Harness(..., check=JudgeCheck(model, "..."))` from `faultline.judge`.
 
-Captured runs can be read, marked, searched and grouped, and `faultline guess` can name a likely step. Proving a cause still needs the agent described as below, because only then can it be run again.
+Such runs can be read, marked, searched and grouped, and `faultline guess` can name a likely step. Proving a cause needs the agent set up as above, because only then can it be run again.
 
 ## More to use it with
 
@@ -73,9 +96,9 @@ For a hosted model, `key_env` (or `--key-env`) is the name of the environment va
 
 For a general model that was not fine-tuned for the job, add `--explain` to `faultline rules`. A blocked decision is then asked for again together with the rule it broke.
 
-## Use it on your own agent
+## Or describe the agent in Python
 
-Write a `Harness`. It says how to start a clean sandbox, how to run the agent, and how to tell whether the task was done.
+This is faster than starting a program for every replay, and tools can be answered from memory. Write a `Harness`. It says how to start a clean sandbox, how to run the agent, and how to tell whether the task was done.
 
 ```python
 from faultline import Harness
@@ -196,6 +219,14 @@ Repaired runs beat the matched control by 498 to 486 out of 800, which chance co
 
 The number of replays grows slowly, but each replay of a long run is itself long, so model calls grow roughly in line with run length. Diagnosing every failure of a long-running agent on a paid model would be expensive: pick a sample, or lower `--samples` and `--max-replays`. Storage is not the limit: 20,000 runs of 12 steps took 3.3 KB each against 20 KB as plain JSON, and a page of the list opens in about a millisecond.
 
+## Is it a sensible thing to build?
+
+The need is real. In LangChain's [2027 State of Agent Engineering](https://langchain.com/state-of-agent-engineering) survey, 87% of teams run evaluations of their agents, but only 12% are very confident they would notice a drop in quality and only 31% use production data to catch one. Another company's survey is not proof, but it fits what this tool is for: turning a failure into a test that keeps it from coming back.
+
+The method is sound as well. [ReplayRCA](https://arxiv.org/pdf/2610.41025) (October 2026) argues that replaying a run against a placebo is a better judge of a diagnosis than labels written by people. That is the check Faultline makes for every cause. The same paper shows its price: results from few replays are noisy.
+
+It is worth using when an agent does the same kind of job many times, a run can be checked, and it can be repeated on a copy. It is not worth it for a one-off chat, or for an agent whose work cannot be repeated.
+
 ## How it differs from what exists
 
 The first idea for this project was that nobody finds root causes automatically. That is not true any more, and it was checked before building. From the pages linked below, read on 24 and 25 December 2026:
@@ -214,11 +245,22 @@ The first idea for this project was that nobody finds root causes automatically.
 
 What looks new is the chain, not the links: **proven causes → readable rules → each rule proven again by re-running the agent on failed and passing runs**. We found no tool that describes all of it, but this was a search of public pages, not a proof that none exists. The second proof matters: in this test 2 of 8 sensible-looking rules did not help, and [other work](https://pith.science/paper/2607.13083) shows self-improving agents inventing rules for failures that never happened.
 
+Three more replay tools were read on 28 December 2026:
+
+| | Agent needs changes | Replays from a step | Compares with a control | Turns causes into |
+|---|---|---|---|---|
+| [Retrace](https://retraceai.tech/) (hosted) | a wrapper, or OpenTelemetry | yes, tools answered from the recording | a judge model; the page calls a difference a signal, not proof | checks for build systems |
+| [Trajectory_Causal_Attribution](https://github.com/krishddd/Trajectory_Causal_Attribution) | calls go through its `ctx`, or decorators | yes | kept step against resampled step, with intervals | tests, training pairs, a guard for one step |
+| [Laminar](https://laminar.sh/article/top-6-agent-observability-platforms)'s debugger | its tracing library | yes, for a person to look at | not described | not described |
+| **Faultline** | none: a command and a folder | yes, the program and its tools really run again | yes | tests, training runs, and rules proven on failed and passing runs |
+
+So replaying, and even causal replaying, is not unique. Two things we found nowhere else, again only by reading public pages: controlled proof for a program that is not changed at all, and rules that are proven one by one and can then guard that same unchanged program.
+
 On 28 December 2026 the feature lists of the best-known commercial and open products were read as well ([Arize's comparison of 14](https://arize.com/blog/best-ai-observability-tools-for-autonomous-agents-in-2026/), [Laminar's of 7](https://laminar.sh/article/top-6-agent-observability-platforms), [Braintrust's](https://braintrust.dev/articles/best-ai-agent-debugging-tools-2026), [Langfuse's documentation](https://langfuse.com/docs)). Most are written by one of the competitors. What nearly all of them offer, and Faultline now has:
 
 | Common in the top products | In Faultline |
 |---|---|
-| Recording without changing the agent (Helicone's changed address, OpenTelemetry) | `faultline listen` |
+| Recording without changing the agent (Helicone's changed address, OpenTelemetry) | `faultline listen`, `--program` |
 | Cost, tokens and time | runs, overview, comparisons |
 | A model as judge | `faultline judge`, `JudgeCheck`; measured against known outcomes before it is believed |
 | People's verdicts, notes and tags | in every run |
@@ -241,7 +283,7 @@ What they have and Faultline does not: hosted monitoring of live traffic, alerts
 
 ## Folders
 
-- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`, `setup.py` (settings and starter agent), `demo.py`, `listen.py` (recording by address), `assistant.py` (MCP), `reports.py`
-- `examples/` three example agents with checkable tasks: `shop_desk.py`, `expense_desk.py` and `room_desk.py`
+- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`, `setup.py` (settings and starter agent), `demo.py`, `program.py` (agents that are only a command), `dialects.py` (the three ways of asking a model), `listen.py` (recording and guarding by address), `assistant.py` (MCP), `reports.py`
+- `examples/` three example agents with checkable tasks: `shop_desk.py`, `expense_desk.py` and `room_desk.py`, and `music_store/`, a program that knows nothing about Faultline
 - `bench/` the scripts and raw results behind the numbers above
 - `tests/` run with `pytest`

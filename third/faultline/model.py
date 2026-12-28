@@ -15,8 +15,18 @@ class ModelError(RuntimeError):
     """
 
 
+def any_model(model) -> bool:
+    """Whether a client, or the one inside rules around it, was told to use whichever model the agent names."""
+    while model is not None and not isinstance(model, OpenAIModel):
+        model = getattr(model, "model", None)
+    return model is not None and model.model == "*"
+
+
 class OpenAIModel:
-    """Any OpenAI-compatible chat endpoint (llama.cpp, vLLM, Ollama, NVIDIA, OpenAI...)."""
+    """Any OpenAI-compatible chat endpoint (llama.cpp, vLLM, Ollama, NVIDIA, OpenAI...).
+
+    The name ``*`` stands for whichever model the agent itself asks for.
+    """
 
     def __init__(self, base_url: str, model: str, key_env: str | None = None,
                  temperature: float = 0.7, max_tokens: int = 512, timeout: float = 120,

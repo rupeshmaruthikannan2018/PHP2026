@@ -1,19 +1,50 @@
 """Before spending anything: can this agent be replayed? And after a change: did it help?"""
 from __future__ import annotations
 
+import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Callable
 
+from .program import Program
 from .replay import BlockedTool, CheckError, Harness, ReplayDrift, record, replay
 from .rules import _state, sign_test
 from .stats import wilson
-from .trace import PASSED, Run
+from .trace import PASSED, Run, canonical
+
+
+def difference(then: Any, now: Any) -> str:
+    """The first place where two recordings of the same step differ, in words."""
+    a, b = canonical(then), canonical(now)
+    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None)
+    return "" if at is None else f" First difference: ...{a[max(0, at - 30):at + 40]}... became ...{b[max(0, at - 30):at + 40]}..."
+
+
+def changing(then: Any, now: Any) -> str | None:
+    """A pattern for the text that changed between two recordings of the same step, if only numbers changed."""
+    if isinstance(then, str) and isinstance(now, str):
+        if then == now:
+            return None
+        for a, b in zip(then.splitlines(), now.splitlines()):
+            if a != b and re.sub(r"\d+", "0", a) == re.sub(r"\d+", "0", b):
+                start = next(i for i, (x, y) in enumerate(zip(a, b)) if x != y)
+                end = next(i for i, (x, y) in enumerate(zip(a[::-1], b[::-1])) if x != y)
+                left = re.search(r"(?:\S+\s)?\S*$", a[:start])[0]
+                right = re.match(r"\S*(?:\s\S+)?", a[len(a) - end:])[0]
+                return re.sub(r"\d+", lambda _: r"\d+", re.escape(left + a[start:len(a) - end] + right)).replace("\\ ", " ").replace("\\-", "-")
+        return None
+    if isinstance(then, dict) and isinstance(now, dict):
+        then, now = list(then.values()), list(now.values())
+    if isinstance(then, list) and isinstance(now, list):
+        return next((p for a, b in zip(then, now) if (p := changing(a, b))), None)
+    return None
 
 
 @dataclass
 class Setup:
     problems: list[str] = field(default_factory=list)  # these stop Faultline from proving anything
+    ignore: list[str] = field(default_factory=list)  # patterns that would let the runs be repeated
     notes: list[str] = field(default_factory=list)
     runs: list[Run] = field(default_factory=list)
     calls_per_failure: int = 0
@@ -31,7 +62,7 @@ def check_setup(harness: Harness, tasks: list, model, replays: int = 60, each: C
     ``replays`` is how many a typical failure needs, used for the estimate of what a diagnosis costs.
     ``each`` is called after every task, for example to show progress.
     """
-    out = Setup()
+    out, program = Setup(), isinstance(harness, Program)
 
     def problem(text: str) -> None:
         if text not in out.problems:
@@ -51,17 +82,28 @@ def check_setup(harness: Harness, tasks: list, model, replays: int = 60, each: C
         try:
             run = record(harness, task, model, seed=number)
         except CheckError as err:
-            problem(f"{err}. Make check() cope with everything an agent may leave behind.")
+            problem(str(err) if program else f"{err}. Make check() cope with everything an agent may leave behind.")
             continue
         out.runs.append(run)
         if not run.steps:
-            problem("The agent never called ctx.llm(...), so there is nothing to replay. Use ctx.llm instead of your own model client.")
+            problem(f"The program never asked a model at the address it was given. Make it read OPENAI_BASE_URL or ANTHROPIC_BASE_URL, "
+                    f"or pass it the address with {{url}}. {run.reason or 'It printed: ' + str(run.output)[:200]}" if program else
+                    "The agent never called ctx.llm(...), so there is nothing to replay. Use ctx.llm instead of your own model client.")
             continue
         if "the agent crashed" in run.reason:
             out.notes.append(f"Run {number + 1} ended because {run.reason}")
         try:
             again = [replay(harness, run, model, len(run.steps)) for _ in range(2)]
         except ReplayDrift as err:
+            pattern = program and changing(err.then, err.now)
+            if pattern:
+                if pattern not in out.ignore:
+                    out.ignore.append(pattern)
+                continue
+            if program:
+                problem(f"Repeating a run gave something else: {err}. Something the program does depends on more than its folder and the "
+                        f"model, such as the time, a random number or live data.{difference(err.then, err.now)}")
+                continue
             problem(f"Repeating a run gave something else: {err}. Usually the prompt or a tool contains the time, "
                     "a random number or live data. Read such things with ctx.value(...), or make the tool answer from the sandbox.")
             continue
@@ -75,6 +117,10 @@ def check_setup(harness: Harness, tasks: list, model, replays: int = 60, each: C
             problem("The very same decisions gave another verdict when repeated. "
                     "check() or a tool depends on something outside the sandbox.")
 
+    if out.ignore:
+        known = [*harness.ignore, *out.ignore]
+        problem("Some numbers change from run to run and stop a replay. If they mean nothing, leave them out of the comparison: "
+                f'add  "ignore": {json.dumps(known)}  to faultline.json.')
     real = [r for r in out.runs if r.steps]
     if len(real) > 1 and len({r.status for r in real}) == 1:
         out.notes.append(f"All {len(real)} runs {real[0].status}. " + (

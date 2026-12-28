@@ -17,11 +17,14 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
+from .dialects import Responses, spoken_at, stream_events
 from .importers import from_messages, from_otel
-from .trace import UNJUDGED, Run, Step, ToolResult, _arguments, action_key, canonical, text_of, tool_calls
+from .rules import broken_rules
+from .trace import UNJUDGED, Run, Step, ToolResult, action_key, canonical, text_of, tool_calls
 
 DROP = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding", "keep-alive", "proxy-connection"}
 MAX_BODY = 64_000_000
+TRIES = 6  # as in Guarded: then the last answer goes through
 
 
 def _same(message: dict) -> str:
@@ -41,11 +44,29 @@ def _plain(response: dict) -> dict:
 class Recorder:
     """Puts single model calls together into runs."""
 
-    def __init__(self, store, agent: str = "listened", keep: int = 2000):
-        self.store, self.agent, self.keep = store, agent, keep
+    def __init__(self, store, agent: str = "listened", keep: int = 2000, suffix: str = ""):
+        self.store, self.agent, self.keep, self.suffix = store, agent, keep, suffix
         self._traces: OrderedDict[str, list] = OrderedDict()
         self._open: OrderedDict[str, list[Run]] = OrderedDict()  # by everything said up to and including the last answer
+        self._said: OrderedDict[str, list[dict]] = OrderedDict()  # by answer id, for agents that then only send what is new
         self._lock = threading.Lock()
+
+    def read(self, dialect, asked: dict) -> tuple[list[dict], list[dict]]:
+        with self._lock:
+            before = self._said.get(asked.get("previous_response_id") or "")
+        return dialect.read(asked, before, strict=False)[:2]
+
+    def exchange(self, dialect, asked: dict, answer: dict, ms: int = 0) -> Run:
+        """Save one request with the answer it got, in the dialect they were spoken in."""
+        messages, tools = self.read(dialect, asked)
+        message, read, written = dialect.heard(answer)
+        run = self.add(messages, message, tools, (asked.get("model") or answer.get("model") or "") + self.suffix, ms, written, read)
+        if answer.get("object") == "response":
+            with self._lock:
+                self._said[answer["id"]] = [*(messages[1:] if asked.get("instructions") else messages), _plain(message)]
+                while len(self._said) > self.keep:
+                    self._said.popitem(last=False)
+        return run
 
     def add(self, messages: list[dict], response: dict, tools: list[dict] | None = None, model: str = "",
             ms: int = 0, tokens: int = 0, tokens_in: int = 0) -> Run:
@@ -107,34 +128,20 @@ class Recorder:
             result.result = answers.get(call["id"], result.result)
 
 
-class Stream:
-    """Puts an answer that arrives in pieces back together."""
-
-    def __init__(self):
-        self.text, self.calls, self.usage, self.model = [], {}, {}, ""
-
-    def line(self, raw: bytes) -> None:
-        if not raw.startswith(b"data:") or raw[5:].strip() == b"[DONE]":
-            return
-        try:
-            data = json.loads(raw[5:])
-        except ValueError:
-            return
-        self.usage, self.model = data.get("usage") or self.usage, data.get("model") or self.model
-        for choice in (data.get("choices") or [])[:1]:
-            delta = choice.get("delta") or {}
-            self.text.append(delta.get("content") or "")
-            for part in delta.get("tool_calls") or []:
-                call = self.calls.setdefault(part.get("index", 0), {"id": "", "function": {"name": "", "arguments": ""}})
-                call["id"] = part.get("id") or call["id"]
-                for key in ("name", "arguments"):
-                    call["function"][key] += (part.get("function") or {}).get(key) or ""
-
-    def message(self) -> dict:
-        return {"content": "".join(self.text), "tool_calls": [self.calls[i] for i in sorted(self.calls)]}
+def _answer(dialect, lines: list[bytes], kind: str) -> dict:
+    return dialect.joined(stream_events(lines)) if "event-stream" in kind else json.loads(b"".join(lines))
 
 
-def make_handler(recorder: Recorder, upstream: str, timeout: float = 600):
+def _with_note(dialect, body: bytes, note: str) -> bytes:
+    """The same request, with a last word that only the model sees."""
+    asked, said = json.loads(body), {"role": "user", "content": note}
+    key = "input" if dialect is Responses else "messages"
+    before = asked.get(key) or []
+    asked[key] = [*([{"role": "user", "content": before}] if isinstance(before, str) else before), said]
+    return json.dumps(asked).encode()
+
+
+def make_handler(recorder: Recorder, upstream: str, timeout: float = 600, rules: list | tuple = (), explain: bool = False):
     noted: set[str] = set()
 
     class Handler(BaseHTTPRequestHandler):
@@ -160,7 +167,7 @@ def make_handler(recorder: Recorder, upstream: str, timeout: float = 600):
             body, path = self.rfile.read(size), self.path.split("?")[0].rstrip("/")
             if path == "/v1/traces":
                 return self._traces(body)
-            self._forward(body, record=path.endswith("/chat/completions") and self.command == "POST")
+            self._forward(body, spoken_at(path) if self.command == "POST" else None)
 
         do_GET = do_POST = do_DELETE = _handle
 
@@ -173,62 +180,76 @@ def make_handler(recorder: Recorder, upstream: str, timeout: float = 600):
                 return self._send(400, {"error": f"these traces could not be read: {err}"})
             self._send(200, {})
 
-        def _forward(self, body: bytes, record: bool):
-            if not record and self.command == "POST" and self.path not in noted:
+        def _forward(self, body: bytes, dialect):
+            if not dialect and self.command == "POST" and self.path not in noted:
                 noted.add(self.path)
-                print(f"{self.path} is passed on but not recorded; only chat completions and traces are.", file=sys.stderr)
+                print(f"{self.path} is passed on but not recorded; only conversations and traces are.", file=sys.stderr)
             tail = self.path[3:] if self.path.startswith("/v1") else self.path
-            request = urllib.request.Request(upstream.rstrip("/") + tail, body or None, method=self.command, headers={
-                k: v for k, v in self.headers.items() if k.lower() not in DROP})
-            started = time.monotonic()
-            try:
-                reply = urllib.request.urlopen(request, timeout=timeout)
-            except urllib.error.HTTPError as err:
-                reply = err  # the agent should see the service's own answer
-            except OSError as err:
-                return self._send(502, {"error": {"message": f"the model service could not be reached: {err}"}})
-            with reply:
-                kind = reply.headers.get("Content-Type") or "application/json"
-                self.send_response(reply.status)
-                self.send_header("Content-Type", kind)
-                for name in ("Retry-After", "x-request-id"):
-                    if reply.headers.get(name):
-                        self.send_header(name, reply.headers[name])
-                self.end_headers()  # the end of the connection marks the end of the answer
-                stream, whole = Stream(), b""
-                for line in reply:
-                    self.wfile.write(line)
-                    self.wfile.flush()
-                    if not record or reply.status != 200:
-                        continue
-                    if "event-stream" in kind:
-                        stream.line(line)
-                    else:
-                        whole += line
-            if record and reply.status == 200:
+            asked, started = body, time.monotonic()
+            for left in reversed(range(TRIES if dialect and rules else 1)):
+                request = urllib.request.Request(upstream.rstrip("/") + tail, asked or None, method=self.command, headers={
+                    k: v for k, v in self.headers.items() if k.lower() not in DROP})
                 try:
-                    self._save(json.loads(body), stream, whole, int((time.monotonic() - started) * 1000))
+                    reply = urllib.request.urlopen(request, timeout=timeout)
+                except urllib.error.HTTPError as err:
+                    reply = err  # the agent should see the service's own answer
+                except OSError as err:
+                    return self._send(502, {"error": {"message": f"the model service could not be reached: {err}"}})
+                with reply:
+                    kind = reply.headers.get("Content-Type") or "application/json"
+                    lines = iter(reply)
+                    if dialect and rules and reply.status == 200:
+                        lines = list(reply)  # with rules, an answer is looked at before the agent sees any of it
+                        if left and (note := self._broken(dialect, body, lines, kind)) is not None:
+                            asked = _with_note(dialect, body, note) if explain else body
+                            continue
+                    pieces = self._pass_on(reply, kind, lines, keep=dialect and reply.status == 200)
+                break
+            if pieces:
+                try:
+                    recorder.exchange(dialect, json.loads(body), _answer(dialect, pieces, kind), int((time.monotonic() - started) * 1000))
                 except Exception as err:  # recording must never disturb the agent
                     print(f"One answer could not be recorded: {type(err).__name__}: {err}", file=sys.stderr)
 
-        def _save(self, asked: dict, stream: Stream, whole: bytes, ms: int):
-            if whole:
-                data = json.loads(whole)
-                message, usage, model = data["choices"][0]["message"], data.get("usage") or {}, data.get("model")
-            else:
-                message, usage, model = stream.message(), stream.usage, stream.model
-            recorder.add(asked["messages"], message, asked.get("tools"), asked.get("model") or model or "", ms,
-                         usage.get("completion_tokens") or 0, usage.get("prompt_tokens") or 0)
+        def _pass_on(self, reply, kind: str, lines, keep: bool) -> list[bytes]:
+            self.send_response(reply.status)
+            self.send_header("Content-Type", kind)
+            for name in ("Retry-After", "x-request-id", "request-id"):
+                if reply.headers.get(name):
+                    self.send_header(name, reply.headers[name])
+            self.end_headers()  # the end of the connection marks the end of the answer
+            pieces: list[bytes] = []
+            for line in lines:
+                self.wfile.write(line)
+                self.wfile.flush()
+                if keep:
+                    pieces.append(line)
+            return pieces
+
+        def _broken(self, dialect, body: bytes, lines: list[bytes], kind: str) -> str | None:
+            """The rules this answer breaks, in words, or None if it may go through."""
+            try:
+                messages = recorder.read(dialect, json.loads(body))[0]
+                message = _plain(dialect.heard(_answer(dialect, lines, kind))[0])
+            except Exception as err:  # what cannot be read cannot be judged either
+                print(f"The rules could not look at one answer: {type(err).__name__}: {err}", file=sys.stderr)
+                return None
+            broken = broken_rules(rules, messages, message)
+            if broken:
+                print(f"Asked again: {' '.join(r.text for r in broken)}", file=sys.stderr)
+            return " ".join(dict.fromkeys(r.text for r in broken)) if broken else None
 
     return Handler
 
 
-def listen(store, upstream: str, port: int = 8322, agent: str = "listened") -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Recorder(store, agent), upstream))
+def listen(store, upstream: str, port: int = 8322, agent: str = "listened", rules: list | tuple = (), explain: bool = False) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Recorder(store, agent, suffix=" with rules" if rules else ""), upstream, rules=rules, explain=explain))
     address = f"http://127.0.0.1:{server.server_address[1]}/v1"
     print(f"Point your agent at {address} instead of {upstream}, for example with\n\n  OPENAI_BASE_URL={address}\n\n"
           "and use it as always. Its key passes through and is not saved. Every conversation becomes a run.\n"
           "Press Ctrl+C to stop, then `faultline ui` to look at the runs.", flush=True)
+    if rules:
+        print(f"{len(rules)} rules are switched on. An answer that breaks one is asked for again, up to {TRIES} times.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

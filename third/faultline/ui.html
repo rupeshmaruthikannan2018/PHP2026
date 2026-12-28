@@ -20,6 +20,8 @@ button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:7px 13px;min-height:38px}
 button:hover:not(:disabled){border-color:var(--soft)}
 button:disabled{opacity:.55;cursor:default}
+mark{background:var(--break-wash);color:inherit;border-radius:2px;box-shadow:0 1px 0 var(--break)}
+mark.mend{background:var(--mend-wash);box-shadow:0 1px 0 var(--mend)}
 button.main{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 header{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;padding:16px 22px;border-bottom:1px solid var(--line)}
@@ -219,7 +221,7 @@ function welcome() {
     el("ol", {class: "start"},
       step("See it work first", "A made-up agent, with no model or key needed.", "faultline demo"),
       !live && step("Record an agent you already have", "Give it the address this prints in place of its model's address. Nothing else changes.", "faultline listen --url https://your-model-service/v1"),
-      !live && step("Set up your own agent for proofs", "Writes a small starter agent and a settings file, so you type things once.", "faultline init\nfaultline check"),
+      !live && step("Set up your own agent for proofs", "Any program that asks a model can be recorded and replayed as it is. Leave out --program to start from a small example in Python.", "faultline init --program \"python my_agent.py {task}\" --folder . --tasks tasks.jsonl\nfaultline check"),
       step("Record some runs", "Runs the agent on your tasks and saves each run. They appear here.", "faultline record"),
       step("Find what broke", "From this page, or for all failures at once:", "faultline diagnose --save")),
     el("button", {class: "main", onclick: () => route().catch(fail)}, "Look again")));
@@ -366,12 +368,23 @@ function long(text, cls) {
   box.append(el("button", {onclick: () => box.replaceChildren(text)}, `Show all ${text.length.toLocaleString()} characters`));
   return box;
 }
+/** Two decisions below each other, with the words marked that differ. */
+function swap(step, was, now) {
+  const words = [was, now].map(t => t.match(/[\p{L}\p{M}\p{N}_]+|\s+|[^\s]/gu) || []), rows = [];
+  const plain = was.toLowerCase() === now.toLowerCase() ? w => w : w => w.toLowerCase(), [a, b] = words.map(l => l.map(plain));  // capitals only count if nothing else differs
+  let keep = [new Set, new Set];
+  if (a.length * b.length < 1e6) {
+    for (let i = a.length; i >= 0; i--) { rows[i] = new Uint16Array(b.length + 1); if (i < a.length) for (let j = b.length - 1; j >= 0; j--) rows[i][j] = a[i] === b[j] ? rows[i + 1][j + 1] + 1 : Math.max(rows[i + 1][j], rows[i][j + 1]); }
+    for (let i = 0, j = 0; i < a.length && j < b.length;) a[i] === b[j] ? (keep[0].add(i++), keep[1].add(j++)) : rows[i + 1][j] >= rows[i][j + 1] ? i++ : j++;
+  }
+  const alike = [...keep[0]].filter(i => a[i].trim()).length > a.filter(w => w.trim()).length / 3;  // otherwise nearly all of it would be marked
+  const show = side => words[side].map((w, i) => !alike || !w.trim() || keep[side].has(i) ? w : el("mark", {class: side ? "mend" : ""}, w));
+  return el("dl", {class: "swap"}, el("dt", {}, `Step ${step + 1} was`), el("dd", {class: "mono"}, ...show(0)), el("dt", {}, "What works"), el("dd", {class: "mono"}, ...show(1)));
+}
 function evidence(r, p) {
   const arm = (label, a, n, cls) => el("div", {class: "arm"}, el("span", {}, label), el("span", {class: "count"}, `${a} of ${n} succeed`), el("div", {class: "bar " + cls}, el("i", {style: `width:${100 * a / n}%`})));
   const who = {agent: "The agent found this itself in another attempt.", helper: "A helper model suggested this.", person: "A person suggested this."}[p.found_by];
-  return [el("dl", {class: "swap"},
-      el("dt", {}, `Step ${p.step + 1} was`), el("dd", {class: "mono"}, r.steps[p.step].does),
-      el("dt", {}, "What works"), el("dd", {class: "mono"}, p.does)),
+  return [swap(p.step, r.steps[p.step].does, p.does),
     el("div", {class: "arms"}, arm("With the change", p.fixed_passes, p.fixed_runs, "mend"), arm("Without it", p.kept_passes, p.kept_runs, "")),
     el("p", {class: "muted"}, `${who} Everything else in the two groups is the same.`)];
 }
@@ -501,7 +514,7 @@ async function showLessons() {
       el("a", {href: URL.createObjectURL(new Blob([DATA.exports[format.value]])), download: `faultline-${format.value}.jsonl`}).click();
     }}, "Download")));
   const box = el("div"), line = l => el("article", {class: "lesson"},
-      el("dl", {class: "swap"}, el("dt", {}, `Step ${l.step + 1} was`), el("dd", {class: "mono"}, l.bad), el("dt", {}, "What works"), el("dd", {class: "mono"}, l.good)),
+      swap(l.step, l.bad, l.good),
       el("p", {class: "muted"}, `${l.evidence.fixed[0]} of ${l.evidence.fixed[1]} succeed with the change, ${l.evidence.kept[0]} of ${l.evidence.kept[1]} without it. The run failed because ${l.reason}.`),
       marks[l.run_id + l.step] ??= el("p", {}), hasRun(l.run_id) && el("button", {onclick: () => go(`#/runs/${l.run_id}/${l.step + 1}`)}, "Open the run"));
   let shown = 0;

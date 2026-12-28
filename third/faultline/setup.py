@@ -8,7 +8,8 @@ from pathlib import Path
 
 FILE = "faultline.json"
 KEYS = ("harness", "tasks", "url", "model", "key_env", "db", "temperature", "max_tokens", "workers", "param", "helper",
-        "helper_url", "rules", "count", "price", "rubric")
+        "helper_url", "rules", "count", "price", "rubric", "program", "folder", "check", "irreversible", "ignore", "keep", "skip", "env", "timeout")
+LISTS = ("irreversible", "ignore", "keep", "skip")
 
 STARTER = '''"""Your agent, described for Faultline. This small example works as it is: replace it piece by piece."""
 import json
@@ -86,6 +87,11 @@ def load(folder: Path | str = ".") -> dict:
             raise SystemExit(f"{FILE} has an unknown setting {key!r}." + (f" Did you mean {near[0]!r}?" if near else f" It can hold: {', '.join(KEYS)}"))
     if isinstance(saved.get("param"), dict):
         saved["param"] = [f"{k}={json.dumps(v)}" for k, v in saved["param"].items()]
+    if isinstance(saved.get("env"), dict):
+        saved["env"] = [f"{k}={v}" for k, v in saved["env"].items()]
+    for key in LISTS:
+        if isinstance(saved.get(key), str):
+            saved[key] = [saved[key]]
     if isinstance(saved.get("price"), list):
         saved["price"] = ",".join(map(str, saved["price"]))
     return {k: v for k, v in saved.items() if v is not None}
@@ -112,7 +118,7 @@ def write(folder: Path | str, settings: dict) -> list[str]:
     folder, made = Path(folder), []
     if (folder / FILE).exists():
         raise SystemExit(f"{FILE} is already here. Change it in an editor, or delete it to start again.")
-    if not settings.get("harness"):
+    if not settings.get("harness") and not settings.get("program"):
         settings = {**settings, "harness": "my_agent:harness", "tasks": settings.get("tasks") or "my_agent:make_task"}
         if not (folder / "my_agent.py").exists():
             (folder / "my_agent.py").write_text(STARTER, encoding="utf-8")

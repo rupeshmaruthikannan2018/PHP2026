@@ -448,6 +448,8 @@ def _state(value, seen: tuple = ()) -> object:
     """Everything inside a sandbox in a form that can be compared. Raises TypeError at anything it cannot look into."""
     if value is None or isinstance(value, (bool, int, float, str, bytes)):
         return value
+    if callable(getattr(value, "state", None)):  # a sandbox may say itself what is in it
+        return _state(value.state(), seen)
     if id(value) in seen:
         return "again"
     seen = (*seen, id(value))

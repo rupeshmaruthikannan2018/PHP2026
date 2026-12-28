@@ -6,6 +6,7 @@ import difflib
 import importlib
 import json
 import os
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from . import importers, judge, lessons as lessons_mod, reports, rules as rules_
 from .check import Reworded, check_setup, compare
 from .diagnose import EXPLAIN, Settings, diagnose, model_helper
 from .model import ModelError, OpenAIModel
+from .program import Program, stop_all
 from .replay import CheckError, record
 from .store import Store
 from .trace import FAILED, PASSED, UNJUDGED
@@ -28,7 +30,8 @@ GUIDE = """Faultline finds the decision that broke an AI agent run, and proves i
 New here?
   faultline demo                 see everything work in your browser: no model, key or setup needed
   faultline listen --url ADDRESS record an agent you already have, without changing its code
-  faultline init                 set it up for your own agent, once, so that causes can be proven
+  faultline init --program "COMMAND {task}" --tasks FILE     prove causes for it too: any program, in any language
+  faultline init                 or write the agent as a Python function, starting from an example
   faultline check                can your agent be replayed, and what will it cost?
 
 Then, in this order:
@@ -76,6 +79,18 @@ def load_object(spec: str):
         raise SystemExit(f"cannot load {spec}: {err}") from None
 
 
+def load_harness(args, program: str | None = None):
+    """The agent: --program is any command, --harness is an object written for Faultline."""
+    program = program or args.program
+    if not program:
+        if not args.harness:
+            raise SystemExit("say which agent with --program COMMAND or --harness module:name, or save it with `faultline init`")
+        return load_object(args.harness)
+    env = dict(item.partition("=")[::2] for item in args.env or [])
+    return Program(program, args.folder, args.check, args.name or "", args.irreversible or (), args.ignore or (), args.keep or (), args.skip or (),
+                   env, args.timeout, args.url, args.key_env)
+
+
 def extras(args) -> dict:
     out = {}
     for item in args.param or []:
@@ -97,12 +112,15 @@ def make_model(args):
     return model() if isinstance(model, type) else model
 
 
+def load_rules(path) -> tuple[list, bool]:
+    """Rules from a file, and whether they were proven with the model being told what it broke."""
+    saved = json.loads(Path(path).read_text(encoding="utf-8")) if path else []
+    return [rules_mod.Rule.from_dict(r) for r in saved], any(r.get("explain") for r in saved)
+
+
 def with_rules(model, path):
-    if not path:
-        return model
-    saved = json.loads(Path(path).read_text(encoding="utf-8"))
-    # Used the way they were proven.
-    return rules_mod.Guarded(model, [rules_mod.Rule.from_dict(r) for r in saved], explain=any(r.get("explain") for r in saved))
+    rules, explain = load_rules(path)
+    return rules_mod.Guarded(model, rules, explain=explain) if path else model
 
 
 def make_helper(args):
@@ -114,6 +132,9 @@ def make_helper(args):
 def load_tasks(args) -> list:
     if Path(args.tasks).exists():
         return [json.loads(line) for line in Path(args.tasks).read_text(encoding="utf-8").splitlines() if line.strip()][:args.count]
+    if ":" not in args.tasks:
+        raise SystemExit(f"there is no file {args.tasks}. It should hold one task per line, such as "
+                         '{"question": "How many customers live in Sweden?", "answer": 5}')
     make = load_object(args.tasks)
     return [make(i) for i in range(args.start, args.start + args.count)]
 
@@ -133,13 +154,13 @@ def summarise(path: str | None, text: str) -> None:
 
 def cmd_listen(args) -> int:
     from .listen import listen
-    listen(Store(args.db), args.url, args.port, args.name)
+    listen(Store(args.db), args.url, args.port, args.name, *load_rules(args.rules))
     return 0
 
 
 def cmd_mcp(args) -> int:
     from .assistant import serve
-    harness = load_object(args.harness) if args.harness else None
+    harness = load_harness(args) if args.harness or args.program else None
     model = make_model(args) if args.model else None
     serve(Store(args.db), harness, model, make_helper(args), args.workers)
     return 0
@@ -212,7 +233,7 @@ def cmd_overview(args) -> int:
 
 
 def cmd_check(args) -> int:
-    harness, tasks, model = load_object(args.harness), load_tasks(args), make_model(args)
+    harness, tasks, model = load_harness(args), load_tasks(args), make_model(args)
     progress = Progress("Task", len(tasks))
     result = check_setup(harness, tasks, model, each=progress.step)
     progress.clear()
@@ -233,16 +254,16 @@ def cmd_check(args) -> int:
 
 
 def cmd_compare(args) -> int:
-    if not (args.to_harness or args.to_prompt or args.to_model or args.to_url or args.to_rules or args.to_param or args.to_temperature is not None):
-        raise SystemExit("say what is new with --to-harness, --to-prompt, --to-model, --to-url, --to-rules, --to-param or --to-temperature")
+    if not (args.to_harness or args.to_program or args.to_prompt or args.to_model or args.to_url or args.to_rules or args.to_param or args.to_temperature is not None):
+        raise SystemExit("say what is new with --to-harness, --to-program, --to-prompt, --to-model, --to-url, --to-rules, --to-param or --to-temperature")
     new = argparse.Namespace(**{**vars(args), "model": args.to_model or args.model, "url": args.to_url or args.url,
                                 "param": (args.param or []) + (args.to_param or []),
                                 "temperature": args.temperature if args.to_temperature is None else args.to_temperature})
-    before = load_object(args.harness), with_rules(make_model(args), args.rules)
+    before = load_harness(args), with_rules(make_model(args), args.rules)
     fresh = make_model(new)
     if args.to_prompt:
         fresh = Reworded(fresh, Path(args.to_prompt).read_text(encoding="utf-8"))
-    after = load_object(args.to_harness or args.harness), with_rules(fresh, args.to_rules or args.rules)
+    after = load_object(args.to_harness) if args.to_harness else load_harness(args, args.to_program), with_rules(fresh, args.to_rules or args.rules)
     tasks = load_tasks(args)
     store, progress = Store(args.db), Progress("Run", 2 * len(tasks))
     save_price(args, store, before[1])
@@ -256,7 +277,7 @@ def cmd_compare(args) -> int:
     result = compare(before, after, tasks, args.workers, args.seed, each)
     progress.clear()
     changes = [f"{name} {value}" for name, value in (
-        ("agent", args.to_harness), ("prompt", args.to_prompt), ("model", args.to_model), ("address", args.to_url), ("rules from", args.to_rules),
+        ("agent", args.to_harness or args.to_program), ("prompt", args.to_prompt), ("model", args.to_model), ("address", args.to_url), ("rules from", args.to_rules),
         ("temperature", args.to_temperature), ("setting", ", ".join(args.to_param or []))) if value not in (None, "")]
     summary = result.to_dict(" and ".join(changes), store.prices())
     store.save_comparison(summary)
@@ -280,7 +301,7 @@ def cmd_compare(args) -> int:
 
 
 def cmd_record(args) -> int:
-    harness, store = load_object(args.harness), Store(args.db)
+    harness, store = load_harness(args), Store(args.db)
     model = with_rules(make_model(args), args.rules)
     save_price(args, store, model)
     tasks = load_tasks(args)
@@ -314,7 +335,7 @@ def cmd_record(args) -> int:
 
 
 def cmd_diagnose(args) -> int:
-    harness, model, store = load_object(args.harness), make_model(args), Store(args.db)
+    harness, model, store = load_harness(args), make_model(args), Store(args.db)
     settings = Settings(samples=args.samples, confirm=args.confirm, max_replays=args.max_replays, workers=args.workers)
     ids = args.runs or [r["id"] for r in store.list(verdict="none", limit=args.count)]
     if not ids:
@@ -363,10 +384,10 @@ def cmd_guess(args) -> int:
 
 
 def cmd_test(args) -> int:
-    harness, model = load_object(args.harness), with_rules(make_model(args), args.rules)
-    files = sorted(Path(args.folder).glob("*.json"))
+    harness, model = load_harness(args), with_rules(make_model(args), args.rules)
+    files = sorted(Path(args.tests).glob("*.json"))
     if not files:
-        raise SystemExit(f"no tests in {args.folder}")
+        raise SystemExit(f"no tests in {args.tests}")
     results = []
     for path in files:
         result = lessons_mod.run_lesson(json.loads(path.read_text(encoding="utf-8")), harness, model, args.samples, args.workers)
@@ -399,7 +420,7 @@ def cmd_rules(args) -> int:
               f"replays of passing runs that still pass: {p.kept_on}/{p.passing} with it, {p.kept_off}/{p.passing} without. {p.reason}",
               flush=True)
 
-    proofs = rules_mod.learn(load_object(args.harness), make_model(args), Store(args.db), args.workers, args.limit, args.explain,
+    proofs = rules_mod.learn(load_harness(args), make_model(args), Store(args.db), args.workers, args.limit, args.explain,
                             args.worth, show)
     if not proofs:
         print("the recorded runs do not suggest any rule yet")
@@ -441,7 +462,7 @@ def cmd_import(args) -> int:
 
 def cmd_ui(args) -> int:
     from .server import serve
-    harness = load_object(args.harness) if args.harness else None
+    harness = load_harness(args) if args.harness or args.program else None
     model = make_model(args) if args.model else None
     save_price(args, Store(args.db), model)
     if model is None or harness is None:
@@ -484,9 +505,22 @@ def cmd_init(args) -> int:
     ask = sys.stdin.isatty() and not args.yes
     if (Path(setup.FILE)).exists():
         setup.write(".", {})  # explains what to do
-    settings = {k: getattr(args, k) for k in ("harness", "tasks", "url", "model", "key_env")}
+    settings = {k: getattr(args, k) for k in ("harness", "program", "folder", "check", "irreversible", "ignore", "keep", "skip", "tasks", "url", "model", "key_env")}
+    settings["env"] = dict(item.partition("=")[::2] for item in args.env or []) or None
+    settings["timeout"] = args.timeout if args.timeout != 600 else None
     if ask:
         print("Press Enter to take what is in [brackets].")
+        if not settings["harness"] and not settings["program"]:
+            answer = input('Command that starts your agent, such as "python my_agent.py {task}" [none, write me an example in Python]: ').strip()
+            if answer and not answer.startswith("none"):
+                settings["program"] = answer
+        if settings["program"] and not settings["tasks"]:
+            settings["tasks"] = input("File with one task per line, as JSON [tasks.jsonl]: ").strip() or "tasks.jsonl"
+        if settings["program"] and not settings["folder"]:
+            settings["folder"] = input("Folder it works in, copied for every run [.]: ").strip() or "."
+        if settings["program"] and not settings["check"]:
+            settings["check"] = input('Command that succeeds if the agent did well, such as "pytest -q" [none, the task\'s "answer" must be printed]: ').strip()
+            settings["check"] = None if settings["check"].startswith("none") else settings["check"] or None
         for key, question, usual in (
                 ("url", "Address of an OpenAI-compatible model service", "http://127.0.0.1:8080/v1"),
                 ("model", "Name of the model", "my-model"),
@@ -494,6 +528,8 @@ def cmd_init(args) -> int:
             if not settings[key]:
                 answer = input(f"{question} [{usual}]: ").strip() or usual
                 settings[key] = None if answer == "none" else answer
+    if settings["program"] and not settings["tasks"]:
+        raise SystemExit("say what the program should be tried on with --tasks: a file with one task per line, as JSON")
     own = ":" in (settings["model"] or "") and not settings["url"]  # a model written in Python has no address
     settings["url"] = settings["url"] or (None if own else "http://127.0.0.1:8080/v1")
     settings["model"] = settings["model"] or "my-model"
@@ -501,8 +537,10 @@ def cmd_init(args) -> int:
         setup.key_name(settings["key_env"])
     for name in setup.write(".", settings):
         print(f"wrote {name}")
+    if settings["program"] and not settings["check"]:
+        print('Every task needs an "answer" that a good run prints. Or give a command that decides, with --check.')
     lines = ["faultline check        tries the agent and says what to change"]
-    if not args.harness:
+    if not args.harness and not settings["program"]:
         lines.insert(0, "my_agent.py            works as it is; put your own agent in place of the example")
     next_step(*lines)
     return 0
@@ -541,7 +579,7 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
         p.add_argument("--db", default="faultline.db", help="where runs are stored")
         if model:
             if name not in ("guess", "judge"):
-                p.add_argument("--harness", required=name not in ("ui", "mcp"), help="module:object describing your agent")
+                add_agent(p)
             p.add_argument("--model", required=name not in ("ui", "mcp"), help="model name, or module:object for your own")
             p.add_argument("--url", help="OpenAI-compatible address, for example http://127.0.0.1:8080/v1")
             p.add_argument("--key-env", help="environment variable that holds the API key")
@@ -552,6 +590,20 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
                            help="extra field for the model service, such as reasoning_effort=low; may be repeated")
             p.add_argument("--workers", type=int, default=8)
         return p
+
+    def add_agent(p):
+        p.add_argument("--harness", help="module:object describing your agent")
+        g = p.add_argument_group("an agent as it is", "any program that asks its model at OPENAI_BASE_URL or ANTHROPIC_BASE_URL")
+        g.add_argument("--program", metavar="COMMAND", help='how to start it, such as "python my_agent.py {task}"')
+        g.add_argument("--folder", help="what it works in; every run gets a fresh copy")
+        g.add_argument("--check", metavar="COMMAND", help='succeeds if the agent did, such as "pytest -q"; without it, the "answer" of a task must be printed')
+        g.add_argument("--irreversible", action="append", metavar="TOOL", help="a tool a replay must never let it use again; may be repeated")
+        g.add_argument("--ignore", action="append", metavar="PATTERN", help="text that may differ in a replay, such as 'in [0-9.]+s'")
+        g.add_argument("--keep", action="append", metavar="FILE", help="put back as it was before the check, such as the tests")
+        g.add_argument("--skip", action="append", metavar="PATTERN", help="files of the folder that are not copied, such as node_modules")
+        g.add_argument("--env", action="append", metavar="NAME=VALUE", help="environment variable for it; {url} is the model's address")
+        g.add_argument("--timeout", type=float, default=600, help="most seconds one run may take (default %(default)g)")
+        g.add_argument("--name", help="what to call the agent")
 
     def add_helper(p):
         p.add_argument("--helper", help="stronger model asked for a better decision when the agent finds none")
@@ -574,7 +626,7 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
 
     p = commands.add_parser("init", help=f"write {setup.FILE} and a starter agent, so that flags are not needed again")
     p.set_defaults(run=cmd_init)
-    p.add_argument("--harness", help="module:object describing your agent; without it a starter file is written")
+    add_agent(p)
     p.add_argument("--tasks", help="JSON Lines file, or module:function called with a number")
     p.add_argument("--url", help="OpenAI-compatible address")
     p.add_argument("--model")
@@ -589,6 +641,7 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--rules", help="rules used by both versions, unless --to-rules is given")
     p.add_argument("--to-harness", help="the new agent")
+    p.add_argument("--to-program", metavar="COMMAND", help="the new agent, as a command")
     p.add_argument("--to-prompt", metavar="FILE", help="a text file that replaces the agent's system prompt")
     p.add_argument("--to-price", metavar="READ,WRITE")
     p.add_argument("--need", type=float, help="fail if a smaller share of tasks than this passes afterwards, such as 0.8")
@@ -628,9 +681,10 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p = commands.add_parser("listen", help="record an agent you already have, by changing only the address it calls its model at")
     p.set_defaults(run=cmd_listen)
     p.add_argument("--db", default="faultline.db", help="where runs are stored")
-    p.add_argument("--url", required=True, help="the real address of the OpenAI-compatible service")
+    p.add_argument("--url", required=True, help="the real address of the model service")
     p.add_argument("--port", type=int, default=8322)
     p.add_argument("--name", default="listened", help="what to call the agent")
+    p.add_argument("--rules", help="switch these rules on for the agent (a file from `faultline rules --out`)")
 
     p = add("mcp", cmd_mcp, "let a coding assistant look at the runs and prove causes (an MCP server)", model=True)
     add_helper(p)
@@ -639,7 +693,7 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p.add_argument("runs", nargs="+")
 
     p = add("test", cmd_test, "check that old failures stay fixed", model=True)
-    p.add_argument("folder")
+    p.add_argument("tests", metavar="TESTS", help="folder with the test files from `faultline export --tests`")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--need", type=float, default=0.8, help="share of attempts that must succeed")
     p.add_argument("--rules", help="test with these rules switched on")
@@ -682,19 +736,33 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     return top
 
 
+def _interrupted(*_):
+    stop_all()  # programs do not hear Ctrl+C themselves
+    raise KeyboardInterrupt
+
+
 def main(argv=None) -> int:
-    args = parser(setup.load()).parse_args(argv)
+    saved = setup.load()
+    args = parser(saved).parse_args(argv)
+    if saved.get("program") and getattr(args, "harness", None):
+        args.program = None  # a flag wins over the file, also when it is about the other way to name an agent
     for stream in (sys.stdout, sys.stderr):  # an old Windows console cannot print every character
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     if args.command is None:
         print(GUIDE)
         return 0
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGINT, _interrupted)
+        signal.signal(signal.SIGTERM, _interrupted)
     try:
         return args.run(args)
     except KeyboardInterrupt:
         print("\nStopped. Everything finished so far is saved.", file=sys.stderr)
         return 130
+    except BrokenPipeError:  # the reader, such as `head`, has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
     except ModelError as err:
         print(f"The model could not be reached: {err}\nIs the model service running, and is its address right (--url, or \"url\" in {setup.FILE})?", file=sys.stderr)
         return 2
