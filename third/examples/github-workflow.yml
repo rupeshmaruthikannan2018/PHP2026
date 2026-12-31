@@ -1,0 +1,22 @@
+# Copy to .github/workflows/faultline.yml of the repository your agent lives in.
+# Every pull request then runs the old failures again and shows the result on the run's page.
+# Assumes faultline.json and the exported tests (`faultline export --tests cases/`) are in that repository,
+# and that MODEL_API_KEY is the name under "key_env" and a secret of the repository.
+name: Agent checks
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  faultline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ./third   # wherever Faultline is
+      # Only for agents that are programs: Ubuntu 24.04 forbids the private space they are run in unless told otherwise.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: faultline test cases/ --junit faultline.xml --summary "$GITHUB_STEP_SUMMARY"
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}

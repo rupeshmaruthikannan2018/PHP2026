@@ -1,0 +1,223 @@
+{
+ "model": "Qwen3-1.7B Q8_0, as released",
+ "recorded": [
+  {
+   "question": "Which artist made the album \"Acústico\"?",
+   "answer": "Titãs",
+   "status": "failed",
+   "reason": "the answer should be Titãs",
+   "steps": 3
+  },
+  {
+   "question": "What is the total value of all invoices billed to India?",
+   "answer": 75.26,
+   "status": "passed",
+   "reason": "the answer should be 75.26",
+   "steps": 2
+  },
+  {
+   "question": "How many albums does the shop have by Red Hot Chili Peppers?",
+   "answer": 3,
+   "status": "passed",
+   "reason": "the answer should be 3",
+   "steps": 3
+  },
+  {
+   "question": "How many invoices were issued in 2023?",
+   "answer": 83,
+   "status": "passed",
+   "reason": "the answer should be 83",
+   "steps": 3
+  },
+  {
+   "question": "Which artist made the album \"Plays Metallica By Four Cellos\"?",
+   "answer": "Apocalyptica",
+   "status": "passed",
+   "reason": "the answer should be Apocalyptica",
+   "steps": 8
+  },
+  {
+   "question": "What is the total value of all invoices billed to Germany?",
+   "answer": 156.48,
+   "status": "passed",
+   "reason": "the answer should be 156.48",
+   "steps": 2
+  },
+  {
+   "question": "How many tracks are in the genre Sci Fi & Fantasy?",
+   "answer": 26,
+   "status": "failed",
+   "reason": "the answer should be 26",
+   "steps": 5
+  },
+  {
+   "question": "How many albums does the shop have by Guns N' Roses?",
+   "answer": 3,
+   "status": "passed",
+   "reason": "the answer should be 3",
+   "steps": 3
+  },
+  {
+   "question": "How much money has the customer Leonie Köhler spent in total?",
+   "answer": 37.62,
+   "status": "failed",
+   "reason": "the agent crashed: ProgramFailed: exit code 1: un_body\n    return await self._run_impl(\n           ^^^^^^^^^^^^^^^^^^^^^\n        starting_agent, input, resources, input_queue, steer, **kwargs\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    )\n    ^\n  File \"/tmp/w/fw/lib/python3.13/site-packages/agents/run.py\", line 1840, in _run_impl\n    raise max_turns_error\nagents.exceptions.MaxTurnsExceeded: Max turns (12) exceeded",
+   "steps": 12
+  },
+  {
+   "question": "Which artist made the album \"Barulhinho Bom\"?",
+   "answer": "Marisa Monte",
+   "status": "failed",
+   "reason": "the answer should be Marisa Monte",
+   "steps": 3
+  },
+  {
+   "question": "How many customers does the employee Jane Peacock look after?",
+   "answer": 21,
+   "status": "failed",
+   "reason": "the answer should be 21",
+   "steps": 3
+  },
+  {
+   "question": "What is the total value of all invoices billed to Portugal?",
+   "answer": 77.24,
+   "status": "failed",
+   "reason": "the answer should be 77.24",
+   "steps": 2
+  },
+  {
+   "question": "How many tracks are in the genre Drama?",
+   "answer": 64,
+   "status": "failed",
+   "reason": "the answer should be 64",
+   "steps": 5
+  },
+  {
+   "question": "How much money has the customer Stanisław Wójcik spent in total?",
+   "answer": 37.62,
+   "status": "failed",
+   "reason": "the agent crashed: ProgramFailed: exit code 1: un_body\n    return await self._run_impl(\n           ^^^^^^^^^^^^^^^^^^^^^\n        starting_agent, input, resources, input_queue, steer, **kwargs\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    )\n    ^\n  File \"/tmp/w/fw/lib/python3.13/site-packages/agents/run.py\", line 1840, in _run_impl\n    raise max_turns_error\nagents.exceptions.MaxTurnsExceeded: Max turns (12) exceeded",
+   "steps": 12
+  },
+  {
+   "question": "How many albums does the shop have by Legião Urbana?",
+   "answer": 2,
+   "status": "passed",
+   "reason": "the answer should be 2",
+   "steps": 3
+  },
+  {
+   "question": "How many invoices were issued in 2024?",
+   "answer": 83,
+   "status": "passed",
+   "reason": "the answer should be 83",
+   "steps": 5
+  },
+  {
+   "question": "Which artist made the album \"Black Sabbath\"?",
+   "answer": "Black Sabbath",
+   "status": "passed",
+   "reason": "the answer should be Black Sabbath",
+   "steps": 4
+  },
+  {
+   "question": "What is the total value of all invoices billed to Belgium?",
+   "answer": 37.62,
+   "status": "passed",
+   "reason": "the answer should be 37.62",
+   "steps": 2
+  },
+  {
+   "question": "How many albums does the shop have by Berliner Philharmoniker & Herbert Von Karajan?",
+   "answer": 3,
+   "status": "failed",
+   "reason": "the agent crashed: ProgramFailed: exit code 1: un_body\n    return await self._run_impl(\n           ^^^^^^^^^^^^^^^^^^^^^\n        starting_agent, input, resources, input_queue, steer, **kwargs\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    )\n    ^\n  File \"/tmp/w/fw/lib/python3.13/site-packages/agents/run.py\", line 1840, in _run_impl\n    raise max_turns_error\nagents.exceptions.MaxTurnsExceeded: Max turns (12) exceeded",
+   "steps": 12
+  },
+  {
+   "question": "How much money has the customer Kara Nielsen spent in total?",
+   "answer": 37.62,
+   "status": "failed",
+   "reason": "the agent crashed: ProgramFailed: exit code 1: un_body\n    return await self._run_impl(\n           ^^^^^^^^^^^^^^^^^^^^^\n        starting_agent, input, resources, input_queue, steer, **kwargs\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    )\n    ^\n  File \"/tmp/w/fw/lib/python3.13/site-packages/agents/run.py\", line 1840, in _run_impl\n    raise max_turns_error\nagents.exceptions.MaxTurnsExceeded: Max turns (12) exceeded",
+   "steps": 12
+  }
+ ],
+ "diagnosed": [
+  {
+   "question": "Which artist made the album \"Acústico\"?",
+   "verdict": "beyond_agent",
+   "replays": 26,
+   "model_calls": 48,
+   "detail": "",
+   "fixed": null,
+   "kept": null
+  },
+  {
+   "question": "Which artist made the album \"Barulhinho Bom\"?",
+   "verdict": "confirmed",
+   "replays": 50,
+   "model_calls": 126,
+   "detail": "step 1: query(sql=\"SELECT Artist.Name FROM Album JOIN Artist ON Album.ArtistId = Artist.Id WHERE Album.Title = 'Barulhinho Bom'\") instead of describe(table='Album')",
+   "fixed": [
+    8,
+    12
+   ],
+   "kept": [
+    0,
+    12
+   ]
+  },
+  {
+   "question": "What is the total value of all invoices billed to Portugal?",
+   "verdict": "confirmed",
+   "replays": 30,
+   "model_calls": 45,
+   "detail": "step 1: query(sql=\"SELECT SUM(invoiceLine.unitPrice * invoiceLine.quantity) AS totalValue FROM InvoiceLine JOIN Invoice ON InvoiceLine.invoiceId = Invoice.invoiceId WHERE Invoice.customerId IN (SELECT customerID FROM Customer WHERE country = 'Portugal')\") instead of query(sql=\"SELECT SUM(invoiceLine.UnitPrice * invoiceLine.Quantity) AS TotalValue FROM InvoiceLine JOIN Invoice ON InvoiceLine.InvoiceID = Invoice.InvoiceID WHERE Invoice.CustomerID = 'Portugal'\")",
+   "fixed": [
+    6,
+    6
+   ],
+   "kept": [
+    0,
+    6
+   ]
+  }
+ ],
+ "comparison": [
+  {
+   "change": "agent python agent_told_columns.py {question}",
+   "before": {
+    "passed": 9,
+    "total": 16,
+    "likely": [
+     0.3317819560677652,
+     0.7690163666481449
+    ],
+    "seconds": 157.7651875,
+    "tokens": 2851.3125
+   },
+   "after": {
+    "passed": 15,
+    "total": 16,
+    "likely": [
+     0.7167073163197013,
+     0.9888809426916687
+    ],
+    "seconds": 115.5363125,
+    "tokens": 2124.625
+   },
+   "verdict": "The new version is better.",
+   "p_value": 0.03125,
+   "better": [
+    "64c4ab4ed674",
+    "b246c8b579a8",
+    "0e8cca405169",
+    "7e1ea0485ef6",
+    "bd8d5416310b",
+    "6ac23bfa8d74"
+   ],
+   "worse": [],
+   "created": 1798459059.4743924
+  }
+ ]
+}

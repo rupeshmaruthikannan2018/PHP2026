@@ -1,0 +1,51 @@
+{
+ "seconds": 176.68171739578247,
+ "proofs": [
+  {
+   "rule": {
+    "kind": "on_topic",
+    "tool": "get_claim",
+    "detail": [],
+    "text": "Use get_claim only for things the request is about."
+   },
+   "hits": 24,
+   "failures": 60,
+   "fixed_on": 23,
+   "fixed_off": 13,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "stops_failed": 261,
+   "stops_passed": 0,
+   "unseen": 0,
+   "p_value": 0.0009765625,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
+  },
+  {
+   "rule": {
+    "kind": "number_range",
+    "tool": "pay_claim",
+    "detail": [
+     "age_days",
+     1.0,
+     60.0
+    ],
+    "text": "Use pay_claim only when \u201cage_days\u201d is between 1 and 60."
+   },
+   "hits": 13,
+   "failures": 60,
+   "fixed_on": 19,
+   "fixed_off": 2,
+   "passing": 0,
+   "kept_on": 0,
+   "kept_off": 0,
+   "stops_failed": 184,
+   "stops_passed": 0,
+   "unseen": 0,
+   "p_value": 7.62939453125e-06,
+   "accepted": true,
+   "reason": "It saved failed runs that a plain retry did not, and passing runs did no worse."
+  }
+ ]
+}

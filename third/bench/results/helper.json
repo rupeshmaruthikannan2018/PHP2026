@@ -1,0 +1,490 @@
+[
+ {
+  "id": "04b960efe6e1",
+  "verdict": "confirmed",
+  "step": 2,
+  "steps": 4,
+  "replays": 46,
+  "calls": 86,
+  "fixed": [
+   6,
+   6
+  ],
+  "kept": [
+   0,
+   6
+  ],
+  "by": "agent"
+ },
+ {
+  "id": "81783592f5a2",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 5,
+  "replays": 42,
+  "calls": 120,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "429b5a2ab7cb",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 4,
+  "replays": 42,
+  "calls": 93,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "a03fcae1f08c",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 8,
+  "replays": 62,
+  "calls": 298,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "b696d920f8be",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 54,
+  "calls": 176,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "3f5adfedf32f",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 54,
+  "calls": 199,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "3d2d4432b7ed",
+  "verdict": "no_single_step",
+  "step": null,
+  "steps": 7,
+  "replays": 86,
+  "calls": 309,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "eeccbe4d36d9",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 66,
+  "calls": 176,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "59ea079c4934",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 4,
+  "replays": 42,
+  "calls": 105,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "0862c436c2ce",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 58,
+  "calls": 235,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "321def55ec37",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 4,
+  "replays": 42,
+  "calls": 118,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "bdc1a13a8607",
+  "verdict": "confirmed",
+  "step": 2,
+  "steps": 6,
+  "replays": 62,
+  "calls": 193,
+  "fixed": [
+   6,
+   6
+  ],
+  "kept": [
+   0,
+   6
+  ],
+  "by": "agent"
+ },
+ {
+  "id": "e74b85e6b2b2",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 8,
+  "replays": 74,
+  "calls": 286,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "6f7f848946d7",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 58,
+  "calls": 214,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "932ea52ca2c1",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 54,
+  "calls": 191,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "9748c55b40f8",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 5,
+  "replays": 50,
+  "calls": 146,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "e19657fff880",
+  "verdict": "no_single_step",
+  "step": null,
+  "steps": 3,
+  "replays": 30,
+  "calls": 56,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "02c782ba139b",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 7,
+  "replays": 74,
+  "calls": 249,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "ff529bea0a6a",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 58,
+  "calls": 192,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "8fb2a367b70d",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 8,
+  "replays": 70,
+  "calls": 283,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "8da470910c9f",
+  "verdict": "confirmed",
+  "step": 4,
+  "steps": 6,
+  "replays": 70,
+  "calls": 189,
+  "fixed": [
+   6,
+   6
+  ],
+  "kept": [
+   0,
+   6
+  ],
+  "by": "helper"
+ },
+ {
+  "id": "0a7ceb173dae",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 8,
+  "replays": 62,
+  "calls": 261,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "341fb7f100de",
+  "verdict": "confirmed",
+  "step": 1,
+  "steps": 6,
+  "replays": 74,
+  "calls": 276,
+  "fixed": [
+   9,
+   12
+  ],
+  "kept": [
+   0,
+   12
+  ],
+  "by": "agent"
+ },
+ {
+  "id": "af7fb4c54162",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 5,
+  "replays": 54,
+  "calls": 182,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "9a65e88ce953",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 3,
+  "replays": 26,
+  "calls": 48,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "175bcdb8590e",
+  "verdict": "no_single_step",
+  "step": null,
+  "steps": 4,
+  "replays": 42,
+  "calls": 92,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "aed1da000ea9",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 5,
+  "replays": 42,
+  "calls": 119,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "bbe6eddca23d",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 58,
+  "calls": 195,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "9422169caa6c",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 3,
+  "replays": 26,
+  "calls": 48,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "044e166b02e1",
+  "verdict": "confirmed",
+  "step": 3,
+  "steps": 5,
+  "replays": 54,
+  "calls": 125,
+  "fixed": [
+   6,
+   6
+  ],
+  "kept": [
+   0,
+   6
+  ],
+  "by": "agent"
+ },
+ {
+  "id": "c955340c5589",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 6,
+  "replays": 58,
+  "calls": 195,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "dcf89cfe28bd",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 4,
+  "replays": 42,
+  "calls": 157,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "1c3f7be7c953",
+  "verdict": "confirmed",
+  "step": 1,
+  "steps": 3,
+  "replays": 38,
+  "calls": 60,
+  "fixed": [
+   6,
+   6
+  ],
+  "kept": [
+   0,
+   6
+  ],
+  "by": "agent"
+ },
+ {
+  "id": "1f62aa02bba5",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 5,
+  "replays": 46,
+  "calls": 134,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "b7d1897369a3",
+  "verdict": "no_single_step",
+  "step": null,
+  "steps": 6,
+  "replays": 70,
+  "calls": 285,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "0798777bd918",
+  "verdict": "confirmed",
+  "step": 3,
+  "steps": 5,
+  "replays": 62,
+  "calls": 132,
+  "fixed": [
+   6,
+   6
+  ],
+  "kept": [
+   0,
+   6
+  ],
+  "by": "helper"
+ },
+ {
+  "id": "562c76b7d62f",
+  "verdict": "no_single_step",
+  "step": null,
+  "steps": 5,
+  "replays": 66,
+  "calls": 207,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "378057722dde",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 4,
+  "replays": 42,
+  "calls": 104,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ },
+ {
+  "id": "a54e7e940f03",
+  "verdict": "confirmed",
+  "step": 1,
+  "steps": 7,
+  "replays": 130,
+  "calls": 583,
+  "fixed": [
+   8,
+   36
+  ],
+  "kept": [
+   0,
+   36
+  ],
+  "by": "agent"
+ },
+ {
+  "id": "53a5aeba2448",
+  "verdict": "beyond_agent",
+  "step": null,
+  "steps": 7,
+  "replays": 66,
+  "calls": 267,
+  "fixed": null,
+  "kept": null,
+  "by": null
+ }
+]

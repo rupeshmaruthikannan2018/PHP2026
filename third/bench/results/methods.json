@@ -1,0 +1,170 @@
+{
+ "one wrong decision": {
+  "last step": {
+   "cases": 60,
+   "right": 3,
+   "likely": [
+    0.01714919117914121,
+    0.13700734625099836
+   ],
+   "wrong_claims": 57,
+   "model_calls": 0.0
+  },
+  "one retry": {
+   "cases": 60,
+   "right": 52,
+   "likely": [
+    0.758346054099279,
+    0.9308597302169036
+   ],
+   "wrong_claims": 8,
+   "model_calls": 161.91666666666666
+  },
+  "car": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 2590.6666666666665
+  },
+  "faultline": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 465.3333333333333
+  }
+ },
+ "two wrong decisions": {
+  "last step": {
+   "cases": 60,
+   "right": 0,
+   "likely": [
+    0.0,
+    0.060173930477932895
+   ],
+   "wrong_claims": 60,
+   "model_calls": 0.0
+  },
+  "one retry": {
+   "cases": 60,
+   "right": 55,
+   "likely": [
+    0.8193083153188752,
+    0.963880075949514
+   ],
+   "wrong_claims": 5,
+   "model_calls": 137.21666666666667
+  },
+  "car": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 2195.4666666666667
+  },
+  "faultline": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 519.85
+  }
+ },
+ "never does it right": {
+  "last step": {
+   "cases": 60,
+   "right": 0,
+   "likely": [
+    0.0,
+    0.060173930477932895
+   ],
+   "wrong_claims": 60,
+   "model_calls": 0.0
+  },
+  "one retry": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 153.68333333333334
+  },
+  "car": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 2458.9333333333334
+  },
+  "faultline": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 308.71666666666664
+  }
+ },
+ "coin toss": {
+  "last step": {
+   "cases": 60,
+   "right": 0,
+   "likely": [
+    0.0,
+    0.060173930477932895
+   ],
+   "wrong_claims": 60,
+   "model_calls": 0.0
+  },
+  "one retry": {
+   "cases": 60,
+   "right": 1,
+   "likely": [
+    0.002948083860873681,
+    0.08855338226779479
+   ],
+   "wrong_claims": 59,
+   "model_calls": 167.93333333333334
+  },
+  "car": {
+   "cases": 60,
+   "right": 0,
+   "likely": [
+    0.0,
+    0.060173930477932895
+   ],
+   "wrong_claims": 60,
+   "model_calls": 2686.9333333333334
+  },
+  "faultline": {
+   "cases": 60,
+   "right": 60,
+   "likely": [
+    0.939826069522067,
+    0.9999999999999998
+   ],
+   "wrong_claims": 0,
+   "model_calls": 0.0
+  }
+ }
+}
