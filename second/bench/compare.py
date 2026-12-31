@@ -89,7 +89,7 @@ class Second:
         return out
 
     def delete(self, item: str) -> None:
-        self.m.forget("me", [item])
+        self.offered = [t["sentence"] for t in self.m.forget("me", [item]).may_still_tell]
 
     def close(self) -> None:
         self.m.close()
@@ -248,8 +248,10 @@ def erasing(kind: Any, link: bool = True) -> dict[str, str]:
             note = s.add(f"My doctor {word} changed my dose to {n + 3} mg.")
             s.add(f"Summary: treated by {word}.", origin="agent", made_from=[note] if link else None)
             ids.append(note)
-        for i in ids:
+        offered = 0  # what the system itself says may still tell the erased note, for the owner to erase
+        for i, word in zip(ids, SECRETS, strict=True):
             s.delete(i)
+            offered += any(word in t for t in getattr(s, "offered", []))
         for word in SECRETS:
             texts = [t for _, t in s.search(f"doctor {word} dose", 20) if word in t]
             found += any("My doctor" in t for t in texts)
@@ -262,7 +264,9 @@ def erasing(kind: Any, link: bool = True) -> dict[str, str]:
                         if f.is_file() and any(f"doctor {w}".encode() in f.read_bytes() for w in SECRETS)})
     n = len(SECRETS)
     return {"note still found by search": f"{found}/{n}", "summary made from it still found": f"{summaries}/{n}",
-            "words of the note still in the files": f"{on_disk}/{n}", "files": ", ".join(files)}
+            "summary offered for erasing": f"{offered}/{n}",
+            "words of the note still in the files": f"{on_disk}/{n}",
+            "files": ", ".join(files)}
 
 
 def hostile(kind: Any) -> dict[str, str]:

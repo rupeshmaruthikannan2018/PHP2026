@@ -1,112 +1,112 @@
 {
   "all": {
     "requests": 220,
-    "everything ticked": 0.75,
-    "everything ticked, with the likely ones": 0.832,
-    "other facts lost, with the likely ones": 0.337,
-    "likely sentences per request": 63,
-    "everything on the list": 0.905,
+    "everything ticked": 0.759,
+    "everything ticked, with the likely ones": 0.845,
+    "other facts lost, with the likely ones": 0.332,
+    "likely sentences per request": 62,
+    "everything on the list": 0.914,
     "other facts ticked by mistake": 0.171,
-    "unsure sentences per request": 226
+    "unsure sentences per request": 225
   },
   "health": {
     "requests": 25,
     "everything ticked": 0.68,
     "everything ticked, with the likely ones": 0.68,
-    "other facts lost, with the likely ones": 0.479,
-    "likely sentences per request": 88,
+    "other facts lost, with the likely ones": 0.437,
+    "likely sentences per request": 86,
     "everything on the list": 0.84,
-    "other facts ticked by mistake": 0.251,
-    "unsure sentences per request": 243
+    "other facts ticked by mistake": 0.215,
+    "unsure sentences per request": 241
   },
   "finance": {
     "requests": 24,
-    "everything ticked": 0.625,
-    "everything ticked, with the likely ones": 0.792,
-    "other facts lost, with the likely ones": 0.261,
+    "everything ticked": 0.667,
+    "everything ticked, with the likely ones": 0.833,
+    "other facts lost, with the likely ones": 0.254,
     "likely sentences per request": 63,
-    "everything on the list": 0.875,
-    "other facts ticked by mistake": 0.125,
-    "unsure sentences per request": 239
+    "everything on the list": 0.917,
+    "other facts ticked by mistake": 0.129,
+    "unsure sentences per request": 240
   },
   "career": {
     "requests": 24,
     "everything ticked": 0.75,
     "everything ticked, with the likely ones": 0.792,
-    "other facts lost, with the likely ones": 0.473,
-    "likely sentences per request": 85,
+    "other facts lost, with the likely ones": 0.515,
+    "likely sentences per request": 90,
     "everything on the list": 0.875,
-    "other facts ticked by mistake": 0.247,
-    "unsure sentences per request": 239
+    "other facts ticked by mistake": 0.279,
+    "unsure sentences per request": 240
   },
   "hobby": {
     "requests": 17,
     "everything ticked": 0.824,
     "everything ticked, with the likely ones": 0.824,
-    "other facts lost, with the likely ones": 0.51,
-    "likely sentences per request": 106,
+    "other facts lost, with the likely ones": 0.515,
+    "likely sentences per request": 104,
     "everything on the list": 0.824,
-    "other facts ticked by mistake": 0.297,
+    "other facts ticked by mistake": 0.294,
     "unsure sentences per request": 289
   },
   "social": {
     "requests": 17,
-    "everything ticked": 0.765,
+    "everything ticked": 0.824,
     "everything ticked, with the likely ones": 0.941,
-    "other facts lost, with the likely ones": 0.339,
-    "likely sentences per request": 58,
+    "other facts lost, with the likely ones": 0.332,
+    "likely sentences per request": 57,
     "everything on the list": 1.0,
-    "other facts ticked by mistake": 0.142,
-    "unsure sentences per request": 251
+    "other facts ticked by mistake": 0.137,
+    "unsure sentences per request": 245
   },
   "relationship": {
     "requests": 23,
-    "everything ticked": 0.826,
-    "everything ticked, with the likely ones": 0.87,
-    "other facts lost, with the likely ones": 0.125,
-    "likely sentences per request": 31,
+    "everything ticked": 0.913,
+    "everything ticked, with the likely ones": 0.913,
+    "other facts lost, with the likely ones": 0.123,
+    "likely sentences per request": 30,
     "everything on the list": 0.957,
-    "other facts ticked by mistake": 0.054,
-    "unsure sentences per request": 187
+    "other facts ticked by mistake": 0.068,
+    "unsure sentences per request": 189
   },
   "address": {
     "requests": 22,
-    "everything ticked": 0.773,
+    "everything ticked": 0.682,
     "everything ticked, with the likely ones": 0.818,
-    "other facts lost, with the likely ones": 0.272,
-    "likely sentences per request": 50,
+    "other facts lost, with the likely ones": 0.252,
+    "likely sentences per request": 45,
     "everything on the list": 0.955,
-    "other facts ticked by mistake": 0.114,
-    "unsure sentences per request": 204
+    "other facts ticked by mistake": 0.109,
+    "unsure sentences per request": 198
   },
   "education": {
     "requests": 23,
     "everything ticked": 0.826,
     "everything ticked, with the likely ones": 0.957,
-    "other facts lost, with the likely ones": 0.24,
-    "likely sentences per request": 41,
-    "everything on the list": 0.957,
-    "other facts ticked by mistake": 0.1,
-    "unsure sentences per request": 185
+    "other facts lost, with the likely ones": 0.205,
+    "likely sentences per request": 39,
+    "everything on the list": 1.0,
+    "other facts ticked by mistake": 0.072,
+    "unsure sentences per request": 186
   },
   "event": {
     "requests": 21,
     "everything ticked": 0.81,
-    "everything ticked, with the likely ones": 0.905,
-    "other facts lost, with the likely ones": 0.17,
-    "likely sentences per request": 25,
+    "everything ticked, with the likely ones": 0.952,
+    "other facts lost, with the likely ones": 0.175,
+    "likely sentences per request": 28,
     "everything on the list": 0.952,
-    "other facts ticked by mistake": 0.074,
-    "unsure sentences per request": 194
+    "other facts ticked by mistake": 0.076,
+    "unsure sentences per request": 197
   },
   "preference": {
     "requests": 24,
     "everything ticked": 0.667,
     "everything ticked, with the likely ones": 0.792,
-    "other facts lost, with the likely ones": 0.509,
-    "likely sentences per request": 86,
+    "other facts lost, with the likely ones": 0.517,
+    "likely sentences per request": 85,
     "everything on the list": 0.833,
-    "other facts ticked by mistake": 0.308,
+    "other facts ticked by mistake": 0.329,
     "unsure sentences per request": 241
   }
 }

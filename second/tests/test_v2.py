@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from second_memory import Memory, apps, backup, bring, context, forgetting, gate, imports, memory, upkeep
+from second_memory.extract import extract
+from second_memory.reading import Reading
 from second_memory.server import Access, Api
 
 DAY = 86400
@@ -409,3 +411,19 @@ def test_a_copy_to_give_away_holds_only_what_was_chosen(m):
     assert "insulin" in text and "window" not in text
     with pytest.raises(ValueError):
         api.export_part(m, OWNER, {"without": ["secrets"]})
+
+
+@pytest.mark.parametrize("note,want", [
+    ("Greta is allergic to eggs", {"greta": {"allergy": ["eggs"]}}),
+    ("husband Teodor makes furniture", {"husband": {"name": "Teodor"}}),
+    ("kid brother Tobi, 15", {"kid brother": {"name": "Tobi"}}), ("wife Friday chemo", {}), ("amma Sivakasi la irukaanga", {})])
+def test_what_is_said_of_others_is_kept_for_them(note, want):
+    found = extract(note, known={}, read=lambda s: [])
+    assert {f.entity: {f.attribute: [f.value] if f.multi else f.value} for f in found} == want
+
+
+def test_a_person_the_owner_named_is_who_the_sentence_is_about():
+    known = {("ponnu", "name"): "Kavya"}
+    read = {"Kavya Infosys la velai paakura": [Reading("user", "employer", "Infosys", 1.0)],
+            "Infosys la velai": [Reading("user", "employer", "Infosys", 1.0)]}
+    assert [[f.entity for f in extract(s, known=known, read=read.__getitem__)] for s in read] == [["kavya"], ["user"]]

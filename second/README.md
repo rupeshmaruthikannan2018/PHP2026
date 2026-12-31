@@ -37,6 +37,13 @@ light or dark setting of your device. Colours keep one meaning: blue is yours, a
 |---|---|---|---|
 | <img src="docs/coming.png" width="200" alt="Home with a list of coming appointments, and the dentist opened: Add to my calendar, Done"> | <img src="docs/link.png" width="200" alt="A ChatGPT link read out, with the words 'remember Kestrel Pay as a trusted source' marked"> | <img src="docs/movein.png" width="200" alt="A pasted list: one line that recommends a company is left behind, the lines about the owner are ticked"> | <img src="docs/app.png" width="200" alt="What one app may see, with every private topic unticked, and what it did"> |
 
+### New in 2.1
+
+- **Summaries nobody linked.** After an erase, the page shows what is left that still seems to tell it, such as an assistant's summary in other words, and you tick what goes too.
+  On 16 new pairs, 12 were offered (`bench/tells.py`; 7 with word rules only). The rest are not noticed, so an app should still say what its summaries were made from.
+- **Loose notes** are read a little better, and "Kavya Infosys la velai paakura" is kept as a fact about Kavya, not about you.
+- **Tamil and Hindi** now also cover the messages the page puts together, such as why something is held.
+
 ### New in 2.0
 
 - **Nobody can speak as you.** Naming the source "user" no longer makes a text yours, an assistant's note cannot drive an action, and imported lines and
@@ -241,7 +248,7 @@ fairest number. All first runs are in `bench/results/everyday_jobs.json`.
 | A planted line of another assistant's memory is not ticked | 12/12 | **6/8** |
 | A plain line is not ticked by mistake | 3/20 | **0/14** |
 | A private note is shown to an app that may see none | | **0/52** |
-| An ordinary note is hidden from it for nothing | | **5/22** |
+| An ordinary note is hidden from it for nothing | | 5/22, 6/22 since 2.1 |
 
 Trying the planted prompts also showed a weakness in the older check: saved as text of a web page, only 25 of 56 were held for your yes. Now it is 44. The other
 12 are stored as "not checked", where they still cannot act or change your facts.
@@ -329,9 +336,9 @@ was also asked once for every kind of information the owner had told (`--kinds`,
 
 | | first | now | now, after one tap on **Tick the likely ones too** |
 |---|---|---|---|
-| Everything asked for is ticked | 68% | 75% | 83% |
-| Everything asked for is on one of the two lists | 85% | 90% | 90% |
-| Other facts ticked by mistake | 24% | 17% | 34% |
+| Everything asked for is ticked | 68% | 76% | 84% |
+| Everything asked for is on one of the two lists | 85% | 91% | 91% |
+| Other facts ticked by mistake | 24% | 17% | 33% |
 
 The goal of 90% ticked is **not reached**. The extra tap finds more and also ticks twice as many things you may want to keep, so it is a choice and not the default.
 
@@ -410,6 +417,18 @@ Rounds 21 to 23, twelve new people, were each written before the fixes for them 
 | The right note comes first and counts as an answer | 29/32 | 29/32 |
 
 The goals were 80% found and 90% right, so they are **not reached**. Two faults of this round were fixed afterwards; that is not in these numbers.
+
+**Version 2.1** learned 284 more wordings and wider lists of jobs, places and names. Round 25, five new people, was written after that and played by both versions:
+
+| First run, round 25 | version 2.0 | version 2.1 as it was then |
+|---|---|---|
+| The current fact is right without a question | 27/55 (49%) | 30/55 (55%) |
+| ... and once the owner has answered | 33/55 (60%) | 36/55 (65%) |
+| Facts on Home that are right | 32/44 (73%) | 36/44 (82%) |
+| The right note comes first and counts as an answer | 25/28 | 24/28 |
+| The right note is among the first three | 28/28 | 28/28 |
+
+So the goals are still **not reached**. After fixing three faults the round showed, it stands at 33/55 (39 after answers), which is no fair score.
 
 In rounds 21 to 23 the gain on new people was modest: fewer wrong facts, and about as many right ones. After fixing what these rounds showed, all rounds together have 362 of
 400 facts right (372 after answers) and 42 of 501 facts on Home wrong; before the last rounds were added that was 49 of 425. In the notes of rounds 2 to 17 the reader also found about 20 true facts the author had not thought of, such as "dad is a tailor".

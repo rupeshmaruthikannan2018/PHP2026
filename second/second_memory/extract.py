@@ -115,7 +115,8 @@ _CUT = re.compile(
     r"(?:,(?=\s+[^\d\s])|;|\s+(?:and|but|because|since|so|which|who|where|while|instead|anymore|any more|now|"
     r"these days|(?:last|this|next) (?:week(?:end)?|month|year|spring|summer|autumn|winter|\w+day)|"
     r"yesterday|today|recently|as of|starting|from now on|"
-    r"though|although|with my|for (?:work|my|a|the|our)|due to)\b|\s+[-\u2013\u2014]\s|\s\().*$",
+    r"though|although|with (?:my|a|an|some|\w+ \w+s)|from (?:this|next|now|last)|"
+    r"for (?:work|my|a|the|our)|due to)\b|\s+[-\u2013\u2014]\s|\s\().*$",
     re.I | re.S,
 )
 
@@ -123,9 +124,9 @@ _CUT = re.compile(
 # "en amma Sivakasi la" is a place.
 _CALLED = re.compile(r"\b(?i:my|our|en|enga|mer[aie]|hamar[aie])((?: [a-z]+){1,3}) ([A-Z][a-z]{2,}) "
                     r"(?!(?:la|mein|in|se|and|or)\b|[A-Z])\w")
-# "husband Teodor makes furniture": no "my" in front, so the word after the name must be an English verb.
-_CALLED_BARE = re.compile(r"^(?i:([a-z]+(?: [a-z]+)?)) ([A-Z][a-z]{2,}) "
-                          r"(?:is|has|was|does|goes|[a-z]{3,}s)\b(?! (?:la|ku|mein)\b)")
+# "husband Teodor makes furniture": no "my" in front, so the word after the name must be an English verb, an age or "ka".
+_CALLED_BARE = re.compile(r"^(?i:([a-z]+(?: [a-z]+)?)) ([A-Z][a-z]{2,})(?:, ?\d| (?:k[aieo]|ku)\b| "
+                          r"(?:is|has|was|does|goes|[a-z]{3,}s)\b(?! (?:la|ku|mein)\b))")
 _DAY = re.compile(r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|" + "|".join(MONTHS), re.I)
 _PET = re.compile(r"(?:dog|puppy|cat|kitten|parrot|bird|rabbit|hamster|horse|pony|goat|cow|tortoise|"
                   r"naai|poonai|kutt[ai]|billi)$", re.I)

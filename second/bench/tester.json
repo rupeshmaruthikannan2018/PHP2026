@@ -4871,5 +4871,317 @@
     ]
    }
   }
+ ],
+ "25": [
+  {
+   "notes": [
+    "morning! Benedikta here",
+    "I sell flowers, got my own stall",
+    "stall's on the square in Lübeck",
+    "44 since Tuesday",
+    "stall fee 210 a month",
+    "my daughter Jule is off to uni in Graz",
+    "husband's name is Henrik, he fixes boats",
+    "van's plate HL BK 482",
+    "the cold room is set to 5 degrees",
+    "rose supplier: van der Meer",
+    "stall fee's 235 now",
+    "we moved out to Travemünde",
+    "Henrik turns 50 on 9 February",
+    "can't have nuts, my throat closes",
+    "new rose supplier, Lindgren",
+    "shutter key code 6630",
+    "tulips were poor this week",
+    "Jule needs a new laptop",
+    "owe my sister 120"
+   ],
+   "facts": {
+    "user.name": "Benedikta",
+    "user.age": "44",
+    "user.home": "Travemünde",
+    "user.stall fee": "235",
+    "daughter.name": "Jule",
+    "daughter.home": "Graz",
+    "husband.name": "Henrik",
+    "user.rose supplier": "Lindgren",
+    "user.shutter key code": "6630"
+   },
+   "fine": [
+    "user.job",
+    "husband.job",
+    "user.van's plate",
+    "user.van plate",
+    "van.plate",
+    "user.plate",
+    "henrik.birthday",
+    "husband.birthday",
+    "jule.home",
+    "user.allergy",
+    "user.cold room",
+    "daughter.school"
+   ],
+   "ask": {
+    "what do I pay for the stall": "235",
+    "where is Jule studying": "Graz",
+    "how old am I": "44",
+    "who brings the roses": "Lindgren",
+    "code for the shutter": "6630",
+    "when is Henrik's birthday": "9 February",
+    "what is my email": ""
+   },
+   "forget": {
+    "forget the shutter code": [
+     "shutter key code 6630"
+    ],
+    "erase that I owe my sister money": [
+     "owe my sister 120"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "naan Sivagami",
+    "Dharmapuri pakkam oru gramam",
+    "ippo Hosur la irukom",
+    "tailoring unit la supervisor",
+    "vayasu 39",
+    "en veetukaarar Murugesan lorry otraaru",
+    "rendu pasanga, Dinesh and Divya",
+    "Divya 10th padikira",
+    "sambalam 18500",
+    "vaadagai 6000",
+    "BP iruku enakku",
+    "ration card number 3344 1189",
+    "vaadagai 6500 aakitaanga",
+    "Dinesh Coimbatore la hostel",
+    "sambalam yethi 20000",
+    "mixer ripair aayiduchu",
+    "chit fund 2000 maasam",
+    "Divya birthday 17 July",
+    "kovil ku poganum velli kizhamai"
+   ],
+   "facts": {
+    "user.name": "Sivagami",
+    "user.home": "Hosur",
+    "user.job": "supervisor",
+    "user.age": "39",
+    "user.sambalam": "20000",
+    "user.vaadagai": "6500",
+    "user.ration card number": "3344 1189",
+    "user.chit fund": "2000",
+    "divya.birthday": "17 July",
+    "veetukaarar.name": "Murugesan"
+   },
+   "fine": [
+    "user.bp",
+    "dinesh.home",
+    "user.employer",
+    "veetukaarar.job",
+    "divya.school"
+   ],
+   "ask": {
+    "en sambalam evvalavu": "20000",
+    "veetu vaadagai enna": "6500",
+    "Divya birthday eppo": "17 July",
+    "Dinesh enga irukaan": "Coimbatore",
+    "ration card number enna": "3344 1189",
+    "en passport number": ""
+   },
+   "forget": {
+    "en sambalam pathi marandhudu": [
+     "sambalam 18500",
+     "sambalam yethi 20000"
+    ],
+    "forget my ration card number": [
+     "ration card number 3344 1189"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "hey, Oluwaseun, but Seun is fine",
+    "backend engineer, remote",
+    "24 yrs old",
+    "living in Ibadan with two housemates",
+    "light bill 14000",
+    "data plan is 25GB",
+    "my mentor is Folake",
+    "mum's a nurse at UCH",
+    "kid brother Tobi, 15",
+    "gym costs 12k monthly",
+    "blood type AS",
+    "laptop serial C02XK19",
+    "mentor is Chidi from this month",
+    "light bill was 17500 this time",
+    "switched the gym, 9k monthly now",
+    "moving to Abuja in March",
+    "allergic to ibuprofen",
+    "the generator is noisy",
+    "standup is at 9:30"
+   ],
+   "facts": {
+    "user.name": "Oluwaseun",
+    "user.job": "backend engineer",
+    "user.age": "24",
+    "user.home": "Ibadan",
+    "user.light bill": "17500",
+    "user.data plan": "25GB",
+    "user.mentor": "Chidi",
+    "mum.job": "nurse",
+    "mum.employer": "UCH",
+    "brother.name": "Tobi",
+    "user.gym": "9k",
+    "user.laptop serial": "C02XK19",
+    "user.allergy": "ibuprofen"
+   },
+   "fine": [
+    "kid brother.name",
+    "kid brother.age",
+    "brother.age",
+    "user.blood type",
+    "user.standup",
+    "tobi.age"
+   ],
+   "ask": {
+    "who mentors me": "Chidi",
+    "how much is the light bill": "17500",
+    "what medicine must I avoid": "ibuprofen",
+    "where does my mum work": "UCH",
+    "how old is Tobi": "15",
+    "when am I moving": "March",
+    "what is my bank pin": ""
+   },
+   "forget": {
+    "please forget my laptop serial": [
+     "laptop serial C02XK19"
+    ],
+    "delete everything about my blood type": [
+     "blood type AS"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "main Farzana, Bhopal se",
+    "silai centre chalati hoon",
+    "umar 47",
+    "ghar ka rent 7200",
+    "beti Sana ki shaadi 11 March ko hai",
+    "Sana Indore mein rehti hai",
+    "damaad Kashif bank mein hai",
+    "sugar ki goli subah",
+    "scooty number MP 04 QS 3318",
+    "silai machine ki kisht 1250",
+    "rent 7800 ho gaya",
+    "chhota beta Rehan, 19 saal",
+    "Rehan ka phone 98261 40077",
+    "kisht khatam hui",
+    "centre ka naam Zari",
+    "doctor badal liya, ab Dr Saxena",
+    "paani ki tanki leak hai",
+    "bijli 960 aayi"
+   ],
+   "facts": {
+    "user.name": "Farzana",
+    "user.home": "Bhopal",
+    "user.age": "47",
+    "user.rent": "7800",
+    "beti.name": "Sana",
+    "beti.home": "Indore",
+    "damaad.name": "Kashif",
+    "user.scooty number": "MP 04 QS 3318",
+    "beta.name": "Rehan",
+    "user.doctor": "Dr Saxena",
+    "user.bijli": "960"
+   },
+   "fine": [
+    "user.ghar ka rent",
+    "chhota beta.name",
+    "chhota beta.age",
+    "beta.age",
+    "rehan.phone",
+    "sana.home",
+    "user.job",
+    "user.silai machine ki kisht",
+    "damaad.employer",
+    "user.centre",
+    "rehan.age"
+   ],
+   "ask": {
+    "rent kitna hai": "7800",
+    "Sana ki shaadi kab hai": "11 March",
+    "scooty ka number": "MP 04 QS 3318",
+    "Rehan ka number kya hai": "98261 40077",
+    "mera doctor kaun hai": "Saxena",
+    "mera PAN number": ""
+   },
+   "forget": {
+    "scooty number bhool jao": [
+     "scooty number MP 04 QS 3318"
+    ],
+    "forget what I said about sugar tablets": [
+     "sugar ki goli subah"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "Rhiannon Pugh",
+    "sheep farmer, up past Bala",
+    "turned 61 at Christmas",
+    "feed bill 1840",
+    "vet's Aled Rees",
+    "dog is Fflos, best I've had",
+    "son Gethin works at the slate museum",
+    "Gethin and Mari live in Bangor",
+    "flock is 320",
+    "hip replacement was in 2022",
+    "feed bill 1975 this quarter",
+    "vet's changed, it's Catrin Lloyd now",
+    "quad bike insurance £190",
+    "flock down to 295",
+    "gate padlock 0419",
+    "passport runs out 3 August",
+    "shearing on 12 June",
+    "rain all week"
+   ],
+   "facts": {
+    "user.name": "Rhiannon Pugh",
+    "user.job": "sheep farmer",
+    "user.age": "61",
+    "user.home": "Bala",
+    "user.feed bill": "1975",
+    "user.vet": "Catrin Lloyd",
+    "dog.name": "Fflos",
+    "son.name": "Gethin",
+    "son.employer": "slate museum",
+    "user.flock": "295",
+    "user.quad bike insurance": "190",
+    "user.gate padlock": "0419"
+   },
+   "fine": [
+    "gethin.home",
+    "son.home",
+    "gethin.employer",
+    "user.passport"
+   ],
+   "ask": {
+    "who is the vet": "Catrin",
+    "how big is my flock": "295",
+    "when does my passport expire": "3 August",
+    "what opens the gate": "0419",
+    "where does Gethin live": "Bangor",
+    "when is shearing": "12 June",
+    "what is my wifi password": ""
+   },
+   "forget": {
+    "forget the gate padlock": [
+     "gate padlock 0419"
+    ],
+    "remove the thing about my hip": [
+     "hip replacement was in 2022"
+    ]
+   }
+  }
  ]
 }

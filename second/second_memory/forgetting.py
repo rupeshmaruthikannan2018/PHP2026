@@ -333,6 +333,9 @@ def _plan(memory: Memory, space: str, request: str, chat: Chat | None, share: fl
         # What the assistant may be repeating and what the owner may have meant take turns on the list.
         mixed = [x for pair in zip_longest((said[n] for n in order if n not in set(sure)), perhaps) for x in pair if x]
         maybe = list({(i.id, s): (i, s) for i, s in mixed}.values())
+        if group == "family" and not unclear:  # "my spouse" or "your parents" is about them, whoever says it
+            near += [x for x in pool if x not in near and _KIN_OF.search(x[1])
+                     and any(is_relative(w) or w in _KIN_ALSO for w in _KIN_OF.findall(x[1].lower()))]
         if group == "family":  # a mother or a husband who is named belongs to the family, whatever the sentence says of them
             maybe += [x for x in said if any(is_relative(w) for w in words(x[1])) and x not in near and x not in maybe]
         if foreign:
@@ -393,6 +396,10 @@ _FILLING = frozenset(stem(w) for w in "ive id youve youd saved every each left".
 _SURE, _LIKELY, _UNSURE = 0.13, 0.06, 0.02  # shares from ``area_of``, chosen on the even BEMULA dialogues
 _ENGLISH = re.compile(r"\b(?:the|my|that|about|i|i'm|you|your|please|and|of|to|have|it|what|any|all|forget|erase|delete)\b")
 _OTHER_SCRIPT = re.compile(r"[^\W\d_a-zA-Z\u00c0-\u024f]")
+
+
+_KIN_OF = re.compile(r"\b(?:my|our|your|en|enga|mer[aie]) (in-laws|\w+)", re.I)
+_KIN_ALSO = frozenset("parents spouse in-laws kids children family relatives siblings grandparents grandchildren".split())
 
 
 def _things(request: str) -> list[str]:

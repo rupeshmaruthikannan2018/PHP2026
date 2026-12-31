@@ -55,6 +55,12 @@ and the fourth part is called Settings.
 Left out on purpose: sync between devices (the roadmap itself puts it after everything else holds), exchangeable storage (the proof of an erase depends on knowing the file), reminders
 inside the app (the calendar does it without a permission), encryption by default (the key would lie beside the file), a graph database, separate named memory blocks (pins and `brief` do it).
 Targets of the roadmap not reached: 90% of a whole topic ticked at once (75%, 83% with one more tap), 80% of facts found (65%) and 90% right (88%) on new people.
+
+**Version 2.1** (31 December 2026): `Memory._still_tells` offers texts that may still tell what was erased (`bench/tells.py`, `tells.json`), composed page messages are translated
+(`F` and `inWords` in `app.js`), the reader and the areas learned more examples, and `extract._of_whom` keeps facts with the person a sentence starts with.
+Held-out results: a whole topic ticked 76%, 84% with one more tap, 91% listed; facts of new people 55%, 65% after answers. More examples helped the practice half (81% to 85%) far more
+than the held-out half (75% to 76%), so more of the same will not reach 90%. Tester round 25 is used; write round 26 before the next fair score.
+
 Comparing needs a second Python with `mem0ai`, `aegis-memory`, `langchain-core`, `fastembed`, `spacy` and its `en_core_web_sm`.
 
 **Left**
