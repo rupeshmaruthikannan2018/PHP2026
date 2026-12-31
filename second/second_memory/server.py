@@ -17,6 +17,7 @@ from . import apps, backup, bring, chat, context, forgetting, gate, imports, lin
 from .locked import ERRORS
 from .memory import Memory, NotFound
 from .pool import MemoryPool
+from .timeparse import to_epoch
 from .trust import Origin
 
 MAX_BODY = 200_000
@@ -82,7 +83,7 @@ class Api:
             ("POST", "/api/derive"): (self.derive, False), ("POST", "/api/review"): (self.review, True),
             ("POST", "/api/pin"): (self.pin, True), ("POST", "/api/forget"): (self.forget, True),
             ("POST", "/api/verify"): (self.verify, True), ("POST", "/api/rollback"): (self.rollback, True),
-            ("GET", "/api/export"): (self.export, True),
+            ("GET", "/api/export"): (self.export, True), ("POST", "/api/export"): (self.export_part, True),
             ("GET", "/api/notes"): (self.notes, True), ("POST", "/api/correct"): (self.correct, True),
             ("POST", "/api/teach"): (self.teach, True),
             ("POST", "/api/confirm"): (self.confirm, True),
@@ -307,6 +308,12 @@ class Api:
 
     def export(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
         return m.export(a.space)
+
+    def export_part(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        """A copy to give away: some days only, or without some private topics."""
+        since, until = (to_epoch(b[k]) if b.get(k) else None for k in ("since", "until"))
+        out, left = apps.part(m, a.space, without=b.get("without", apps.PRIVATE), since=since, until=until)
+        return {"copy": out, "left_out": left}
 
     def backup(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
         return backup.make(m, a.space)

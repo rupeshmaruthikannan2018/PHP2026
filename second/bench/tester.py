@@ -14,6 +14,7 @@ from pathlib import Path
 
 from second_memory import Memory
 from second_memory.dense import SmallModel
+from second_memory.extract import attribute_name
 from second_memory.forgetting import forget_intent, is_question, plan
 
 
@@ -40,6 +41,9 @@ def main() -> None:
                 print(f"round {name}", what, *about, sep=" | ")
 
         for person in people:
+            for part in ("facts", "fine"):  # "wi-fi password" and "wifi password" are one name
+                names = [f"{who}.{attribute_name(what)}" for who, what in (x.split(".", 1) for x in person.get(part, []))]
+                person[part] = dict(zip(names, person[part].values(), strict=True)) if part == "facts" else names
             with Memory(key=b"k" * 32, embedder=model) as m:
                 unsure = []
                 for note in person["notes"]:

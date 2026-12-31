@@ -255,6 +255,28 @@ def label(m: Memory, space: str, item_id: str, given: Any) -> list[str]:
     return sorted(topics(m, m.get(space, item_id)))
 
 
+def part(m: Memory, space: str, *, without: Any = PRIVATE, since: float | None = None, until: float | None = None
+         ) -> tuple[dict[str, Any], int]:
+    """A copy to give away: only the chosen days, without the private topics in ``without``, and how many were left out.
+
+    Held back texts stay out as well. The file does not say that anything is missing. Topics are judged by a small
+    model, so the owner should look through the copy before giving it away.
+    """
+    hidden = set(_topics(without))
+    every = m.items(space, limit=10**9)
+    kept = [i for i in every if i.status in ("active", "superseded") and (since is None or i.valid_from >= since)
+            and (until is None or i.valid_from < until) and not topics(m, i) & hidden]
+    rows = []
+    known = {i.id for i in kept}
+    for i in kept:
+        row = i.to_dict()
+        row["parents"] = [p for p in i.parents if p in known]
+        if row.get("superseded_by") not in known:
+            row.pop("superseded_by", None)
+        rows.append(row)
+    return {"space": space, "exported": iso(m.clock()), "items": rows}, len(every) - len(kept)
+
+
 def may_see(m: Memory, app: App, item: Item) -> bool:
     return topics(m, item) <= set(app.sees)
 

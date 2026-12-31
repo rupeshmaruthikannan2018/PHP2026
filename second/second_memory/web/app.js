@@ -1109,7 +1109,17 @@ $("verify").addEventListener("click", (e) => busy(e.target, async () => {
   if (r.ok) localStorage.setItem("head", JSON.stringify(r.head));
 }));
 $("export").addEventListener("click", (e) => busy(e.target, async () => {
-  await saveFile("second-memory.json", JSON.stringify(await api("export"), null, 2));
+  const { on } = await api("apps");
+  const ticks = Object.entries(TOPICS).map(([id, name]) => [id, ...tick(name, true)]);
+  openSheet("Save a readable copy",
+    ...(on ? [el("p", T("To give it to someone, untick what they should not see. A small model judges what a note is about, so read the copy first.")), ...ticks.map(([, row]) => row)] : []),
+    action("Save", "primary", async () => {
+      const without = ticks.filter(([, , t]) => !t.checked).map(([id]) => id);
+      const r = without.length ? await api("export", { without }) : { copy: await api("export") };
+      await saveFile("second-memory.json", JSON.stringify(r.copy, null, 2));
+      $("sheet").close();
+      notice(r.left_out ? `${T("Saved.")} ${r.left_out} left out.` : "Saved.");
+    }));
 }));
 $("backup").addEventListener("click", (e) => busy(e.target, backUp));
 $("more").addEventListener("click", (e) => busy(e.target, () => loadList(false)));

@@ -112,10 +112,16 @@ LEAST, REPLACE = 0.65, 0.7  # how sure the reader must be of a new fact, and of 
 _NO = re.compile(r"\bno\b\.?(?=:? (?:is |[A-Z]{0,5} ?\d))", re.I)  # "roll no 7" denies nothing
 _CUT = re.compile(
     r"(?:,(?=\s+[^\d\s])|;|\s+(?:and|but|because|since|so|which|who|where|while|instead|anymore|any more|now|"
-    r"these days|(?:last|this|next) (?:week|month|year|\w+day)|yesterday|today|recently|as of|starting|from now on|"
+    r"these days|(?:last|this|next) (?:week(?:end)?|month|year|spring|summer|autumn|winter|\w+day)|"
+    r"yesterday|today|recently|as of|starting|from now on|"
     r"though|although|with my|for (?:work|my|a|the|our)|due to)\b|\s+[-\u2013\u2014]\s|\s\().*$",
     re.I | re.S,
 )
+
+# "My wife Orla teaches the harp", "en manaivi Valli ku sugar iruku".
+# "en amma Sivakasi la" is a place.
+_CALLED = re.compile(r"\b(?i:my|our|en|enga|mer[aie]|hamar[aie])((?: [a-z]+){1,3}) ([A-Z][a-z]{2,}) "
+                    r"(?!(?:la|mein|in|se|and|or)\b|[A-Z])\w")
 
 
 def attribute_name(raw: str) -> str:
@@ -167,10 +173,16 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
         """What the reader finds in one sentence, next to what the phrases found."""
         if known is None or read is None or shorthand.asks(sentence) or negated(_NO.sub("", sentence)):
             return
+        if (m := _CALLED.search(sentence)) and not is_relative(m[2]) and is_relative(m[1].split()[-1]):
+            add(m[1].strip(), "name", m[2], sentence, False)
         found = {(f.entity, f.attribute) for f in facts if f.text == sentence}  # the phrases below were surer of these
         for r in read(shorthand.greeted(sentence)):
             who, what, value = r.who, r.what, r.value
             first, _, rest = value.partition(" ")
+            named = who.split()
+            if (len(named) > 1 and is_relative(named[-2]) and named[-1].title() in re.findall(r"\w+", sentence)
+                    and not is_relative(named[-1]) and (" ".join(named[:-1]), "name") not in found):
+                add(" ".join(named[:-1]), "name", named[-1].title(), sentence, False, sure=r.sure)  # "my sister Ingrid moved"
             if who == "user" and what in ("home", "employer") and rest and r.sure < SURE and is_relative(first):
                 who, value = first, rest  # "manaivi school" is the school of the wife
             if found and (what not in SLOTS or any(value.lower() in f.value.lower() for f in facts if f.text == sentence)):

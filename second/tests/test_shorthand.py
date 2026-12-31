@@ -60,11 +60,16 @@ def test_short_notes_become_current_facts(smart, notes, whose, what, value):
     "joined the call late",
     "my room is dirty", "bus 27", "page 210", "i am a nervous wreck", "joined in the fun",
     "rice is 60 rupees", "my locker code is not 4412",
-    "my son Zayan is allergic to eggs",
     "she works at Infosys", "where is my bike no 7?"])
 @real
 def test_passing_talk_is_not_a_fact(smart, note):
     assert known(smart, note) == {}
+
+
+@real
+def test_the_allergy_of_a_child_is_not_the_owners(smart):
+    assert known(smart, "my son Zayan is allergic to eggs") == {"son": {"name": "Zayan"}}
+    assert known(smart, "my wife Orla teaches the harp")["wife"] == {"name": "Orla"}
 
 
 @real

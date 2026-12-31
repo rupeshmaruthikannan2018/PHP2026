@@ -18,6 +18,7 @@ from .ledger import load_key
 from .memory import Memory, NotFound
 from .pool import MemoryPool
 from .server import Access, make_server, new_token
+from .timeparse import to_epoch
 from .trust import Origin
 
 
@@ -131,7 +132,10 @@ def parser() -> argparse.ArgumentParser:
     c = s.add_parser("verify", help="check that nothing was changed from outside")
     c.add_argument("--head", help="a saved head, as seq:hash")
     s.add_parser("rebuild", help="recreate the tables from the signed ledger")
-    s.add_parser("export", help="print everything in this space")
+    c = s.add_parser("export", help="print everything in this space, or a part of it to give away")
+    c.add_argument("--without", nargs="+", choices=apps.PRIVATE, help="private topics to leave out")
+    c.add_argument("--since", help="first day to include, such as 2026-05-01")
+    c.add_argument("--until", help="last day to include")
     c = s.add_parser("serve", help="start the page and the API")
     c.add_argument("--host", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8765)
@@ -238,7 +242,13 @@ def run(a: argparse.Namespace) -> int:
             m.rebuild()
             _show({"ok": m.verify().ok})
         elif a.command == "export":
-            _show(m.export(a.space))
+            if a.without or a.since or a.until:
+                copy, left = apps.part(m, a.space, without=a.without or (), since=to_epoch(a.since) if a.since else None,
+                                       until=to_epoch(a.until) + 86400 if a.until else None)
+                _show(copy)
+                print(f"{left} left out. Read it before you give it away.", file=sys.stderr)
+            else:
+                _show(m.export(a.space))
         elif a.command == "serve":
             _serve(m, a)
         elif a.command == "mcp":

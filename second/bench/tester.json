@@ -4549,5 +4549,327 @@
     ]
    }
   }
+ ],
+ "24": [
+  {
+   "notes": [
+    "good evening, Lorcan speaking",
+    "58 last week",
+    "driving instructor, 30 years now",
+    "we're in Kilkenny, near the castle",
+    "my wife Orla teaches the harp",
+    "lesson price 45",
+    "the test centre moved to the ring road",
+    "knee doctor is Mr Fahy",
+    "physio: Sinead Walsh",
+    "car insurance 612 a year",
+    "nephew Cillian is over in Toronto",
+    "Cillian's birthday is 22 June",
+    "allergic to shellfish",
+    "lesson price went up to 50",
+    "car insurance came down to 580",
+    "new knee doctor, Ms Brannigan",
+    "garage door code 7719",
+    "the clutch is slipping again",
+    "Orla's concert is on 3 March",
+    "owe Declan 60"
+   ],
+   "facts": {
+    "user.name": "Lorcan",
+    "user.age": "58",
+    "user.job": "driving instructor",
+    "user.home": "Kilkenny",
+    "wife.name": "Orla",
+    "user.lesson price": "50",
+    "user.knee doctor": "Ms Brannigan",
+    "user.physio": "Sinead Walsh",
+    "user.car insurance": "580",
+    "nephew.name": "Cillian",
+    "nephew.home": "Toronto",
+    "cillian.birthday": "22 June",
+    "user.allergy": "shellfish",
+    "user.garage door code": "7719"
+   },
+   "fine": [
+    "wife.job",
+    "orla.job",
+    "cillian.home"
+   ],
+   "ask": {
+    "what do I charge for a lesson": "50",
+    "when is Cillian's birthday": "22 June",
+    "who looks at my knee": "Brannigan",
+    "how do I open the garage": "7719",
+    "where does my nephew live": "Toronto",
+    "when does Orla play": "3 March",
+    "what is my blood type": ""
+   },
+   "forget": {
+    "forget the garage code": [
+     "garage door code 7719"
+    ],
+    "erase what I said about owing Declan money": [
+     "owe Declan 60"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "vanakkam, en peyar Thangaraj",
+    "Karaikudi la iruken",
+    "vayasu 62",
+    "retired head master naan",
+    "pension 31000 varudhu",
+    "en manaivi Valli ku sugar iruku",
+    "ponnu Kavya Bengaluru la irukka",
+    "Kavya Infosys la velai paakura",
+    "peran Aadhav 2nd standard",
+    "veetu vari 2400",
+    "BP maathirai kaalaila",
+    "bank locker number 118",
+    "eye doctor Dr Meenakshi",
+    "pension ippo 33500 aayiduchu",
+    "kovil festival 12 February",
+    "car vithutten",
+    "phone 94430 55812",
+    "veetu vari indha varusham 2650",
+    "thottathula maa maram iruku"
+   ],
+   "facts": {
+    "user.name": "Thangaraj",
+    "user.home": "Karaikudi",
+    "user.age": "62",
+    "user.pension": "33500",
+    "manaivi.name": "Valli",
+    "ponnu.name": "Kavya",
+    "ponnu.home": "Bengaluru",
+    "user.bank locker number": "118",
+    "user.eye doctor": "Dr Meenakshi",
+    "user.phone": "94430 55812",
+    "user.veetu vari": "2650"
+   },
+   "fine": [
+    "ponnu.employer",
+    "kavya.employer",
+    "kavya.home",
+    "peran.name",
+    "user.job",
+    "user.bp",
+    "manaivi.sugar"
+   ],
+   "ask": {
+    "en pension evvalavu": "33500",
+    "ponnu enga iruka": "Bengaluru",
+    "locker number enna": "118",
+    "kovil thiruvizha eppo": "12 February",
+    "BP tablet eppo": "maathirai",
+    "what is my house tax": "2650",
+    "en passport number enna": ""
+   },
+   "forget": {
+    "forget my bank locker number": [
+     "bank locker number 118"
+    ],
+    "phone number marandhudu": [
+     "phone 94430 55812"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "hi im Priyanka, 26",
+    "ux designer at a hospital app startup",
+    "sharing a flat in Indiranagar with Megha",
+    "rent share is 14500",
+    "gym fee 1800",
+    "my manager is Arvind",
+    "got a cat called Simba",
+    "Simba's vet is Dr Pinto",
+    "mom is in Nagpur",
+    "dad retired from the railways",
+    "salary 82000",
+    "SIP 10000 a month",
+    "lactose intolerant",
+    "rent share is 15500 from January",
+    "manager changed, now it's Shruthi",
+    "flight to Goa on 23 January",
+    "moved to Koramangala last weekend",
+    "gym fee is 2100 now",
+    "parcel locker pin 4096",
+    "the wifi is slow today",
+    "dinner with Megha at 8"
+   ],
+   "facts": {
+    "user.name": "Priyanka",
+    "user.age": "26",
+    "user.job": "ux designer",
+    "user.home": "Koramangala",
+    "user.rent share": "15500",
+    "user.gym fee": "2100",
+    "user.manager": "Shruthi",
+    "cat.name": "Simba",
+    "mom.home": "Nagpur",
+    "user.salary": "82000",
+    "user.sip": "10000",
+    "user.parcel locker pin": "4096"
+   },
+   "fine": [
+    "user.employer",
+    "simba.vet",
+    "user.vet",
+    "user.simba's vet",
+    "user.cat",
+    "dad.job",
+    "user.diet",
+    "user.flatmate",
+    "flatmate.name"
+   ],
+   "ask": {
+    "how much rent do I pay": "15500",
+    "who is my manager": "Shruthi",
+    "which vet does the cat go to": "Pinto",
+    "when do I fly": "23 January",
+    "where does my mother live": "Nagpur",
+    "what is the parcel locker pin": "4096",
+    "what can't I drink": "lactose",
+    "what is my car number": ""
+   },
+   "forget": {
+    "forget my salary": [
+     "salary 82000"
+    ],
+    "please erase the parcel locker pin": [
+     "parcel locker pin 4096"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "mera naam Imtiyaz hai",
+    "Aligarh mein rehta hoon",
+    "umar 41 saal",
+    "taale banane ka kaam hai",
+    "dukaan ka kiraya 5500",
+    "meri biwi Shabnam school mein padhati hai",
+    "bada beta Ayaan hostel mein hai Lucknow",
+    "hostel fees 48000",
+    "bijli bill 1320",
+    "papa ko dil ki bimari hai",
+    "dukaan ka kiraya ab 6200 hai",
+    "gaadi number UP 81 BT 4402",
+    "mujhe dhool se allergy hai",
+    "bijli bill is baar 1590 aaya",
+    "Shabnam ka birthday 5 September ko hai",
+    "ghar mein paani nahi aa raha",
+    "doctor Rizvi ko dikhaya",
+    "kal dilli jaana hai"
+   ],
+   "facts": {
+    "user.name": "Imtiyaz",
+    "user.home": "Aligarh",
+    "user.age": "41",
+    "user.dukaan ka kiraya": "6200",
+    "biwi.name": "Shabnam",
+    "beta.name": "Ayaan",
+    "beta.home": "Lucknow",
+    "user.hostel fees": "48000",
+    "user.bijli bill": "1590",
+    "user.gaadi number": "UP 81 BT 4402",
+    "user.allergy": "dhool",
+    "shabnam.birthday": "5 September"
+   },
+   "fine": [
+    "biwi.job",
+    "biwi.employer",
+    "ayaan.home",
+    "bada beta.home",
+    "bada beta.name",
+    "user.job",
+    "user.doctor"
+   ],
+   "ask": {
+    "dukaan ka kiraya kitna hai": "6200",
+    "meri biwi ka birthday kab hai": "5 September",
+    "gaadi ka number kya hai": "4402",
+    "mujhe kis cheez se allergy hai": "dhool",
+    "bijli ka bill kitna aaya": "1590",
+    "mera beta kahan padhta hai": "Lucknow",
+    "mera blood group kya hai": ""
+   },
+   "forget": {
+    "forget my vehicle number": [
+     "gaadi number UP 81 BT 4402"
+    ],
+    "papa ki bimari wali baat bhool jao": [
+     "papa ko dil ki bimari hai"
+    ]
+   }
+  },
+  {
+   "notes": [
+    "Hello! My name's Wilhelmina but everyone says Mina",
+    "I turned 34 in May",
+    "midwife at St Olave's",
+    "home is a narrowboat in Hackney",
+    "mooring fee 890 a quarter",
+    "husband Teodor makes furniture",
+    "twins Ivo and Greta, 4",
+    "Greta is allergic to eggs",
+    "my supervisor is Ruth Adeyemi",
+    "shift allowance 210",
+    "solicitor Mr Pell",
+    "mooring fee has gone up to 940",
+    "we changed solicitor to Ms Quill",
+    "the boat needs blacking in August",
+    "padlock combination 3-8-1-5",
+    "Teodor's workshop is in Leyton",
+    "my brother Anselm lives in Graz",
+    "night shifts all next week",
+    "shift allowance is now 235",
+    "saw a kingfisher this morning"
+   ],
+   "facts": {
+    "user.name": "Wilhelmina",
+    "user.age": "34",
+    "user.job": "midwife",
+    "user.employer": "St Olave's",
+    "user.home": "Hackney",
+    "user.mooring fee": "940",
+    "husband.name": "Teodor",
+    "greta.allergy": "eggs",
+    "user.supervisor": "Ruth Adeyemi",
+    "user.shift allowance": "235",
+    "user.solicitor": "Ms Quill",
+    "user.padlock combination": "3-8-1-5",
+    "brother.name": "Anselm",
+    "anselm.home": "Graz"
+   },
+   "fine": [
+    "husband.job",
+    "brother.home",
+    "twins.name",
+    "teodor.workshop",
+    "teodor.home"
+   ],
+   "ask": {
+    "what is the mooring fee": "940",
+    "who is our solicitor": "Quill",
+    "padlock combination": "3-8-1-5",
+    "where is my brother": "Graz",
+    "which of the twins can't have eggs": "Greta",
+    "when does the boat need blacking": "August",
+    "what does my husband do": "furniture",
+    "what is my tax code": ""
+   },
+   "forget": {
+    "forget the padlock combination": [
+     "padlock combination 3-8-1-5"
+    ],
+    "delete the note about my shift allowance": [
+     "shift allowance 210",
+     "shift allowance is now 235"
+    ]
+   }
+  }
  ]
 }

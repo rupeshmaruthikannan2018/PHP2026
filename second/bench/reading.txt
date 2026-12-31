@@ -819,6 +819,81 @@ my {role} is called {titled}
 {who} {person} is {age}
 {label} is baar {figure} aaya
 
+{who} {person} is a {job}
+partner {person} is a {job}
+partner {person} works at {employer}
+en {who} {person} oru {job}
+en {who} {person} {employer} la irukaan
+en {who} {person} {employer} la velai paakura
+{who} {person} {employer} la irukaanga
+mera {who} {person} {employer} mein kaam karta hai
+meri {who} {person} {employer} mein hai
+mere {who} {person} {home} mein hain
+{who} {person} {home} mein rehta hai
+{who} {person} {home} la irukaan
+{who} {home} la irukaanga
+{who} {home} la iruka
+en {who} {home} la irukaru
+{who} {home} mein rehti hai
+{who} {home} mein rehte hain
+veedu {home} la dhaan
+veedu {home} la
+veedu ippo {home} la
+ghar {home} mein hai
+hamara ghar {home} mein hai
+{label} was {figure} this time
+{label} came to {figure} this time
+{label} was {figure} this month
+{label} has gone up to {figure}
+{label} crept up to {figure}
+{label} dropped to {figure}
+{label} down to {figure}
+{label} {figure} a month
+{label} {figure} per term
+{label} {figure} maasam
+{label} maasam {figure}
+{label} {figure} mahina
+{label} indha maasam {figure}
+{label} is baar {figure} aaya
+{label} ippo {figure} aayiduchu
+{label} ab {figure} ho gaya
+{label}: {figure}
+{label} = {figure}
+{label} {figure} now
+{person}'s {=birthday} is {date}
+{person} {=birthday} {date}
+{person} ka {=birthday} {date} ko hai
+{person} oda {=birthday} {date}
+{who}'s {=birthday} is {date}
+{who} ka {=birthday} {date} hai
+morning, it's {name}
+evening, {name} here
+{name} speaking
+{name} here, {age}
+hey im {name}, call me {name}
+it's {name} by the way
+my {who}, {person}, is a {job}
+my {who}, {person}, lives in {home}
+my eldest, {person}, lives in {home}
+my youngest, {person}, works at {employer}
+our {who} {person} is {age}
+{who} {person} just turned {age}
+my {who} {person} has moved to {home}
+{who}'s in {home}
+{who}s in {home}
+{who} is over in {home}
+{who} stays in {home}
+flatshare in {home}
+house share in {home}
+my {role} is {titled}
+{role}: {titled}
+new {role}: {titled}
+new {role} is {titled}
+got a new {role}, {titled}
+swapped {role}s, it's {titled} now
+my {role} is now {titled}
+{role} is {titled} from now on
+
 == none
 {age} now
 {age}
@@ -1301,6 +1376,32 @@ kal hospital mein tha
 at a wedding tomorrow
 कल शादी में जाना है
 கல்யாணத்தில் இருந்தேன்
+
+{person} retired last month
+{titled} retired, sadly
+{titled} is on holiday this week
+{person} rang about the van
+owe {person} {figure}
+lent {person} {figure}
+{person} owes me {figure}
+paid {person} {figure} back
+sold {figure} jars at the market
+bought {thing} for {figure}
+{goods} went up to {figure}
+{who} went to {home} for the day
+trip to {home} next week
+visiting {home} on {date}
+load for {home} tomorrow
+naalaiku {home} ku poren
+kal {home} jaana hai
+train to {home} at {figure}
+{person} broke her wrist
+{who} is making dinner
+{person} got the part in the play
+saw {person} at the shop
+number {figure} is broken
+machine {figure} is out of order
+bus {figure} was late
 
 == lists
 titled en: Dr Rao | Dr Meena | Ms Clark | Mr Thomas | Mrs Devi | Prof Iyer | Dr Hassan | Miss Lee | Coach Dan
