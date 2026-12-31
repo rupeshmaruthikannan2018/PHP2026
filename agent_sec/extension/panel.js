@@ -167,7 +167,7 @@
       case "step": step(m.entry); doing(THINKS); break;
       case "confirm": ask(m); break;
       case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
-      case "report": finish(m.report, m.portal, m.list, m.safety, m.named, m.receipts, m.timing); break;
+      case "report": finish(m.report, m.portal, m.list, m.safety, m.named, m.receipts, m.timing, m.read_on, m.shown); break;
       case "paused": paused(m.why); break;
       case "resumed": rested(); break;
       case "driver_call": driverCall(m); break;
@@ -541,7 +541,7 @@
     return li;
   }
 
-  function finish(report, portal, list, safety = [], named = [], receipts = [], timing = null) {
+  function finish(report, portal, list, safety = [], named = [], receipts = [], timing = null, readOn = [], shown = "") {
     running = false;
     rested();
     app?.native("show", { size: "half" });
@@ -564,10 +564,18 @@
     }
     $("report").dataset.status = report.status;
     $("report").querySelector("h2").textContent = { done: "Done", answer: "Answer" }[report.status] || "Not done";
-    $("report").querySelector("p").textContent = report.summary;
+    $("report").querySelector("p").textContent = shown || report.summary; // with the email addresses that the model never saw
     $("portal-report").textContent = portal || "";
     $("save-list").hidden = !list?.length;
     $("saved-file").textContent = "";
+    $("read-on").hidden = !readOn.length;
+    $("read-on").querySelector("ul").replaceChildren(...readOn.map(([url, title, line]) => {
+      const li = document.createElement("li");
+      const page = !app && /^https?:/.test(url) ? Object.assign(document.createElement("a"), { href: url, target: "_blank", rel: "noreferrer" }) : document.createElement("span");
+      page.textContent = title || url;
+      li.append(`“${line}” `, page);
+      return li;
+    }));
     $("receipts").hidden = !receipts.length;
     $("receipts").querySelector("ol").replaceChildren(...receipts.map(receipt));
     $("took").textContent = took(timing);

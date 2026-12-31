@@ -393,5 +393,7 @@ def _joined(reports: list[dict]) -> dict:
     return {
         "type": "report", "portal": "", "timing": dict(sum((Counter(r.get("timing", {})) for r in reports), Counter())),
         "report": {"task_id": "", "status": "done" if all(r["report"]["status"] == "done" for r in reports) else "not_done", "summary": "\n\n".join(f"{r['host']}:\n{r['report']['summary']}" for r in reports)},
+        "shown": "\n\n".join(f"{r['host']}:\n{r.get('shown') or r['report']['summary']}" for r in reports),
+        "read_on": [x for r in reports for x in r.get("read_on", [])][:12],
         "list": [["Website", *head], *([r["host"], *row] for r in same for row in r["list"][1:])] if same else [],
     }

@@ -72,6 +72,7 @@ SITE_SYSTEM = (
 - To mark something in a list as done, click its checkbox. A button that is only named "button" has no words on it; within says where it is.
 - PARTS OF THE REQUEST are done in order. Work only on the part marked NOW. Each part is checked by code after your click, and HISTORY tells you when it is done.
 - Before you press a button that adds something to a cart, set the quantity field if there is one and the user wants a number other than the one shown. Leave ticked extras such as insurance or gift wrap unticked: click the checkbox to clear it.
+- Marks such as [REDACTED_PII 2] stand for an email address or a phone number that is hidden from you. If the answer is one of them, give its mark, copied exactly. The user sees the real one.
 - To choose the cheapest or to list everything, open every page of the list first ("Next page", "Load more"). Lists that grow while scrolling have been read already.
 - When you create or edit something, fill in only what the user gave. If a required field has no value from the user, finish and say which one is missing.
 - If the page asks "Are you sure?" after your click, press the button that says yes. The user is asked again.

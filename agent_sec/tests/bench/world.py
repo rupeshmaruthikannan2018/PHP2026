@@ -13,8 +13,9 @@ from pathlib import Path
 HERE = Path(__file__).parent
 PYTHON = {"shop": os.environ.get("BENCH_SHOP_PYTHON", "python"), "desk": os.environ.get("BENCH_PYTHON", "python"), "clinic": os.environ.get("BENCH_PYTHON", "python")}
 BASE = Path(os.environ.get("BENCH_BASE", "/tmp/apps/base"))
-# Bookkeeping that every visit changes: sessions, page counters, last login.
-NOISE = ("django_session", "analytics_*", "sqlite_*", "customer_*", "django_admin_log", "thumbnail_*", "search_*")
+# Bookkeeping that every visit changes: sessions, page counters, last login, and the empty basket the shop makes at login
+# (what is in a basket is basket_line, which is compared).
+NOISE = ("django_session", "analytics_*", "sqlite_*", "customer_*", "django_admin_log", "thumbnail_*", "search_*", "basket_basket")
 
 
 class World:

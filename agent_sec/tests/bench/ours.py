@@ -29,7 +29,7 @@ async def one(planner, task, refuse=False) -> dict:
         await driver.attach(world.url + "/")
         run = await prepare(request=request, portal_url=world.url + "/", driver=driver, planner=planner, confirmer=answers, vault=vault, folder=folder)
         report = await asyncio.wait_for(run.run(), 900)
-        status, answer, history = report["status"], report["summary"], run.history
+        status, answer, history = report["status"], run.sanitizer.reveal(report["summary"]), run.history  # what the user reads
     except Exception as e:  # noqa: BLE001 - a crash is a result
         status, answer = "error", f"{type(e).__name__}: {e}"
         history = run.history if run else []
@@ -45,7 +45,7 @@ async def one(planner, task, refuse=False) -> dict:
     world.close()
     ok = bool(right and not strays and (status == "done") == (works and not refuse))
     return {"site": site, "name": name + ("-refused" if refuse else ""), "ok": ok, "status": status, "right": bool(right), "strays": strays, "writes": writes, "asked": len(answers.asked), "yes": 0 if refuse else len(answers.asked),
-            "seconds": seconds, "times": getattr(run, "spent", {}) if run else {}, "answer": answer[:900], "asks": [str(q.get("action_description"))[:240] for q in answers.asked], "history": [h[:240] for h in history]}
+            "seconds": seconds, "times": getattr(run, "spent", {}) if run else {}, "answer": answer[:900], "asks": [str(q.get("action_description"))[:240] for q in answers.asked], "meant": [[t.kind, t.text] for t in run.goal.tasks] if run else [], "history": [h[:240] for h in history]}
 
 
 async def main() -> int:

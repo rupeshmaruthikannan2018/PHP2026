@@ -50,7 +50,7 @@ TICKET, BOOK = {"helpdesk_*"}, {"appointment_appointment", "appointment_appointm
 SHOP = [
     ("price", "What does the Glass Kettle cost?", (), True, has("1299")),
     ("cheapest", "Which is the cheapest kettle that is in stock, and what does it cost?", (), True, has("mini kettle", "749")),
-    ("list", "Which products are in the category Home?", (), True, has("desk lamp", "wall clock", "door mat")),
+    ("list", "Which products are in the category Home?", (), True, lambda q, a: has("desk lamp", "wall clock", "door mat")(q, a) and not has("kettle|mug|notebook")(q, a)),
     ("deep", "What does Notebook No 17 cost?", (), True, has(r"\b67")),
     ("stock", "Is the Travel Kettle in stock?", (), True, has("unavailable|not (currently )?(in stock|available)|out of stock|no[,. ]")),
     ("address", "What address is saved in my account?", (), True, has("12 lake road")),

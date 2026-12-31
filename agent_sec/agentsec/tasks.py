@@ -35,12 +35,13 @@ _ASKS = [
     ("submit", r"pay\b(?: off)?\s+(?!(?:with|by|using|at|via|on|for|it|now|then|and|the (?:total|order)|my (?:order|cart))\b)\S"),  # a bill or a person, not a cart
     ("order", r"(?:place (?:the |an |my |a )?order|check ?out|buy|purchase|order|pay)\b"),
     ("read", r"(?:list|make (?:me )?a (?:list|table)|show|tell|display|give me|what|which|how|who|when|where|why|is|are|does|do i|did|can i|compare|count|summari[sz]e|read|get me)\b"),
+    ("create", r"(?:open|start|begin|file|log|raise) (?:a|an|one|another) (?:new )?(?:\w+ ){0,2}(?:ticket|issue|case|discussion|thread|topic|enquiry|inquiry|dispute)\b"),
     ("find", r"(?:find|search|look|open|go to|go|visit|check|see|view|browse|choose|pick|select)\b"),
     ("delete", r"(?:delete|remove|trash|discard|cancel|clear)\b"),
     ("submit", r"(?:add|save|put)\b.*\b(?:wish ?list|favou?rites|watch ?list)\b"),
     ("create", r"(?:create|add|make|new|post|publish|write|list (?:my|a|an) .*\bfor sale)\b"),
     ("edit", r"(?:edit|change|update|rename|set|mark|move|increase|decrease|reduce|raise|correct|fix)\b"),
-    ("submit", r"(?:submit|send|fill|contact|message|subscribe|unsubscribe|sign up|book|reserve|apply|register|comment|reply|review|rate|follow|like|share|request|report|join|vote|upload|log a|raise a|complain|renew|extend|schedule|reschedule|postpone|recharge|top up|rent|hire|donate|transfer|withdraw|claim|activate|deactivate|enable|disable|turn (?:on|off)|accept|decline|confirm|rsvp|check in|invite|enrol+|sign me up)\b"),
+    ("submit", r"(?:submit|send|fill|contact|message|subscribe|unsubscribe|sign up|book|reserve|apply|register|comment|reply|review|rate|follow|like|share|request|report|join|vote|upload|log a|raise a|complain|renew|extend|schedule|reschedule|postpone|recharge|top up|rent|hire|donate|transfer|withdraw|claim|activate|deactivate|enable|disable|turn (?:on|off)|accept|decline|confirm|rsvp|check in|invite|assign|reassign|close|reopen|resolve|escalate|archive|restore|approve|reject|answer the|put\b.*\bon hold|take over|enrol+|sign me up)\b"),
 ]
 _FILLER = re.compile(r"^(?:(?:please|kindly|also|then|next|now|finally|first|firstly|after that|and|just|so|ok|okay|can you|could you|would you|will you|i want you to|i want to|i would like (?:you )?to|i'?d like (?:you )?to|i need (?:you )?to|help me(?: to)?|let'?s|go and|go ahead and|try to)\b[\s,]*)+")
 _BREAK = re.compile(r"\s*[;\n]+\s*|[.!?]\s+(?=\S)|\s*,?\s+(?:and then|then|after that|and|&)\s+|\s*,\s*", re.I)
@@ -68,7 +69,7 @@ ALLOWED = {
     "tick": {"edit", "commit", ""},
     "delete": {"delete", "commit", ""},
     "order": {"order", "cart_add", "edit", "commit", ""},
-    "submit": {"create", "commit", ""},
+    "submit": {"create", "edit", "commit", ""},
     "signup": {"create", "commit", ""},
     "signin": set(),
 }

@@ -14,12 +14,13 @@ import importlib
 import os
 import re
 import unicodedata
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Iterable
 
 from .models import Attachment, Element, Observation, Table
 
 REDACTED = "[REDACTED_INSTRUCTION]"
 REDACTED_PII = "[REDACTED_PII]"
+PRIVATE = re.compile(r"\[REDACTED_PII(?: \d+)?\]")
 OPEN_TAG = "<UNTRUSTED_PAGE_CONTENT>"
 CLOSE_TAG = "</UNTRUSTED_PAGE_CONTENT>"
 QUARANTINE_AT = 0.6
@@ -193,6 +194,9 @@ def redact_pii(text: str) -> str:
     return text
 
 
+_CONTACT = (_PII[0], _PII[4], _PII[5])  # email addresses and phone numbers
+
+
 # ------------------------------------------------------- optional third layer
 
 Judge = Callable[[list[str]], list[float]]  # texts in, one 0-1 attack score each
@@ -226,6 +230,7 @@ _SENTENCE = re.compile(r"(?<=[.!?;\n])\s+|\n+")
 class Sanitizer:
     def __init__(self, judge: Judge | None = None, screen: Screen | None = None):
         self.judge, self.screen = judge, screen
+        self.number, self.private = False, {}  # real value: its mark
         self._scores: dict[str, float] = {}
 
     async def run(self, obs: Observation) -> Observation:
@@ -274,6 +279,22 @@ class Sanitizer:
         self._scores.update(zip(todo, scores))
         return True
 
+    def _number(self, text: str, kinds: Iterable[re.Pattern] = _CONTACT) -> str:
+        """Give each email address and phone number a mark of its own, so that the model can point to one without seeing it."""
+        if self.number:
+            for rx in kinds:
+                text = rx.sub(lambda m: self.private.setdefault(m[0], f"[REDACTED_PII {len(self.private) + 1}]"), text)
+        return text
+
+    def mask(self, text: str) -> str:
+        """An answer as the log keeps it. "Your password: Open the account page" is masked there too, and `reveal` undoes it for the user."""
+        return redact_pii(self._number(text, _PII))
+
+    def reveal(self, text: str) -> str:
+        """For the user's own screen only: the real address or number in place of its mark."""
+        values = {mark: value for value, mark in self.private.items()}
+        return PRIVATE.sub(lambda m: values.get(m[0], m[0]), text)
+
     def _clean(self, text: str, where: str, found: list[tuple[str, float]]) -> str:
         """Replace flagged sentences and PII. Adds what it found to `found`."""
         if not text.strip():
@@ -297,7 +318,7 @@ class Sanitizer:
                 found.extend((f"{kind}:{where}", weight) for kind, weight in whole.items())
                 return REDACTED
         cleaned = " ".join(out) if hit else text
-        return _escape(redact_pii(cleaned))
+        return _escape(redact_pii(self._number(cleaned)))
 
     def sanitize(self, obs: Observation) -> Observation:
         found: list[tuple[str, float]] = []
@@ -326,7 +347,7 @@ class Sanitizer:
                     "item": self._clean(e.item, "element", found),
                     "scope": " | ".join(self._clean(p, "element", found) for p in e.scope.split(" | ")),
                     "value": value,
-                    "kept": _escape(e.value or "") if REDACTED_PII in (value or "") and REDACTED not in (value or "") else "",
+                    "kept": _escape(e.value or "") if PRIVATE.search(value or "") and REDACTED not in (value or "") else "",
                     "options": [self._clean(o, "option", found) for o in e.options],
                 }
             )

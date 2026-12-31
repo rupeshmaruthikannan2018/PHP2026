@@ -22,6 +22,7 @@ _DUE = re.compile(rf"\b(?:total|amount|due|payable|to pay|balance|fare)\b[^\d]{{
 _PAGER = re.compile(r"(?:next|older|more|show|load|page|\d)\b|[›»>]$")
 _MAIL = r"\b(?:contact|message|feedback|newsletter|subscribe|support|enquiry|inquiry|comment)s?\b"
 _NAME_FIELD = re.compile(r"\b(?:name|title|subject|heading)\b")
+_FORM_FIRST = re.compile(r"\W*(?:book|reserve|apply|register|enrol+|rate|review|report|donate|transfer|invite|withdraw)\b")
 _FINE_TICKS = re.compile(r"terms|agree|remember|condition|privacy", re.I)
 
 
@@ -45,6 +46,8 @@ def opens_page(e: Element, firewall: bool) -> bool:
         return not url.query and bool(re.search(r"check ?out", e.name.lower()))
     if kind == "delete" and not firewall:
         return False
+    if kind == "other" and firewall and not url.query and _FORM_FIRST.match(e.name.lower()) and not any(_FORM_FIRST.match(p) for p in parts):
+        return True  # "Book eye test" at /appointment/request/2 is the way to a form; one at /book/2 may book at once
     return kind not in _ACTS or (kind == "delete" and not url.query and "edit" in parts)
 
 
@@ -231,13 +234,29 @@ class SiteGate(PolicyGate):
         if self.again and self._asks_again(e, obs):
             return self.again[0]
         if name := site.item_of(e, obs):
-            return name
+            return self._page_about(name, obs) or name
         if e.role == "textbox" and (button := self._sent_by_enter(e)[1]) and (name := site.item_of(button, obs)):
             return name
         # A button without a row belongs to the thing that the page is about.
         title = set(words(obs.title))
         about = [k for k in self.known if (w := set(words(k))) and w <= title]
         return max(about, key=len, default="")
+
+    def _page_about(self, name: str, obs: Observation) -> str:
+        """On the own page of an entry, a box called "Assigned to" is a part of that entry, not a thing of its own."""
+        w = set(words(name))
+        if len(w) > 1 and name not in self.known and len(twin := [k for k in self.known if set(words(k)) == w]) == 1:
+            return twin[0]  # "Broken chair #4" is "4. Broken chair" of the list
+        here = {_norm(x.name): x for x in site.entries(obs)}
+        box = here.get(_norm(name))
+        if box is None or box.price is not None or box.qty is not None or any(e.role == "link" and _norm(e.name) == _norm(name) for e in obs.elements) or (self.task and set(words(name)) & set(words(self.task.text))):
+            return ""
+        about = set()
+        for k in self.known:
+            w = set(words(k))
+            if len(w) > 1 and _norm(k) not in here and any(w <= (t := set(words(b))) and len(t) <= len(w) + 2 for b in [obs.title, *(b for b in obs.text_blocks if len(b) < 160)]):
+                about.add(k)
+        return about.pop() if len(about) == 1 else ""
 
     def price(self, item: str, obs: Observation) -> float | None:
         here = next((m for t in obs.text_blocks if "price" in t.lower() and (m := site.money(t)) is not None), None)
@@ -327,7 +346,7 @@ class SiteGate(PolicyGate):
             held = " ".join(_norm(v) for _, v in fields)
             there = domain.find_dates(" ; ".join([*(v for _, v in fields), obs.title, *obs.text_blocks]))
             dated = {n for d in domain.find_dates(task.text) if d in there for n in (d[:4], str(int(d[8:])), d[8:])}  # "5 January 2027" stands there as 2027-01-05
-            missing = [f for f in facts_given(task) if f not in dated and not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known)))]
+            missing = [f for f in facts_given(task) if f not in dated and not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known))) and not (task.kind == "submit" and _norm(f) in _norm(name))]
             if missing and self.fingerprint(e, []) not in self._told:
                 self._told.add(self.fingerprint(e, []))  # said once; a form with several pages cannot hold everything
                 reasons.append(f"the form does not hold {', '.join(missing)} from the request yet")

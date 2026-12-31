@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 from .drivers.base import Driver, DriverError
 from .models import Element, Observation, Table, Task
-from .sanitizer import REDACTED, Sanitizer, fold
+from .sanitizer import PRIVATE, REDACTED, Sanitizer, fold
 from .tasks import AMOUNT, CART, MARK, action_class, everything, number, stem, ticked, tokens, words
 
 NAME_COL = r"\b(?:name|title|product|item|entry|description|task|subject|note|article)s?\b"
@@ -81,6 +81,9 @@ def row_name(t: Table, row: list[str]) -> str:
     return max(worded, key=len, default="")
 
 
+_AGO = re.compile(r"\b(?:(?:\d+|an?|one|a few|less than a) (?:second|sec|minute|min|hour|hr|day|week|month|year)s?(?:,? (?:and )?\d+ \w+)? ago|just now)\b", re.I)  # changes on its own
+
+
 def entries(obs: Observation) -> list[Entry]:
     """Every row or card on the page, with the amounts the page gives for it."""
     out = []
@@ -94,8 +97,11 @@ def entries(obs: Observation) -> list[Entry]:
             continue
         for row in t.rows:
             name, text = row_name(t, row), " | ".join(c for c in row if c)
+            name = name or next((c for h, c in zip(t.headers, row) if c and re.search(r"\b(?:order|booking|ticket|invoice|receipt|reference)\b", h.lower())), "")  # a line of figures only
             if not name or REDACTED in name or (name in pressed and action_class(name)):  # a "Remove" link is no entry
                 continue
+            if t.headers[-1:] == ["details"] and norm(row[-1]) == norm(name) and any(e.name == name and e.role in ("textbox", "combobox") for e in obs.elements):
+                continue  # an empty field and its label, such as a filter above the list
             count, price, stock = _cell(row, column(t, QTY_COL)), _cell(row, column(t, PRICE_COL)), _cell(row, column(t, STOCK_COL))
             typed = next((e.value for e in fields if norm(name) in norm(f"{e.item} {e.scope}")), "") or ""
             said = re.search(r"\b(?:quantity|qty)\b\s*[:x]?\s*(\d+)|(?<![\w.])[x×]\s?(\d+)\b|\b(\d+)\s?[x×](?!\w)", text.lower())
@@ -107,7 +113,7 @@ def entries(obs: Observation) -> list[Entry]:
             left = re.search(r"\d+", stock) or (held and re.search(r"\d+", held[0]))
             gone = re.search(r"\b(?:out of stock|sold out|unavailable)\b", text.lower()) or any(norm(name) in norm(f"{e.item} {e.scope}") for e in closed)
             out.append(Entry(
-                name=name, text=norm(text), tick=next((e.value or "" for e in boxes if norm(name) in norm(f"{e.item} {e.scope} {e.name}")), ""), shown=" | ".join(c for c in row if c and (c == name or not action_class(c))) if t.headers[-1:] != ["details"] else row[-1], qty=int(amount) if amount.strip().isdigit() else None,
+                name=name, text=norm(_AGO.sub("", text)), tick=next((e.value or "" for e in boxes if norm(name) in norm(f"{e.item} {e.scope} {e.name}")), ""), shown=" | ".join(c for c in row if c and (c == name or not action_class(c))) if t.headers[-1:] != ["details"] else row[-1], qty=int(amount) if amount.strip().isdigit() else None,
                 held=amount.strip().isdigit() or mine,
                 price=money(text) if not re.search(r"\d", price) else money(price) or number(re.search(AMOUNT, price)[0]),  # type: ignore[index]
                 stock=0 if gone else int(left[0]) if left else None, cells={h.lower(): c for h, c in zip(t.headers, row)},
@@ -242,7 +248,7 @@ def _mismatch(entry: Entry, values: list[tuple[str, str]]) -> str:
     for name, value in values:
         want = _labels(name)
         for header, cell in entry.cells.items():
-            if header != "details" and cell and want & _labels(header) and not _value_in(value, cell):
+            if header != "details" and cell and not PRIVATE.search(cell) and want & _labels(header) and not _value_in(value, cell) and not (len(set(tokens(value))) > 1 and set(tokens(cell)) and set(tokens(cell)) <= set(tokens(value)) and re.match(r"\W*\d+\W+[^\W\d]", value)):  # "2" for the choice "2. High"
                 return f"{name} is {cell} instead of {value}"
     return ""
 
@@ -320,6 +326,7 @@ def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], befor
             return Result("unknown", "I had not seen your orders before this one, so I cannot tell which is new")
         old = Counter(e.text for e in before.of("orders"))
         fresh = [e for e in after.of("orders") if not old[e.text]]
+        fresh = [e for e in fresh if e.cells and "details" not in e.cells] or fresh  # lines of the table of orders, if there is one
         if len(fresh) > 1:
             return Result("wrong", f"the site recorded {len(fresh)} orders instead of one: {'; '.join(e.shown for e in fresh[:3])}")
         return Result("done", f"your orders show a new one: {fresh[0].shown}") if fresh else Result("none", "your orders show no new order")

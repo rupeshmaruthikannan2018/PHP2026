@@ -425,3 +425,29 @@ def test_the_screening_model_removes_what_the_patterns_miss():
 
     clean = asyncio.run(Sanitizer(screen=broken).run(raw))
     assert clean.injection_flags == ["judge_unavailable"]
+
+
+def test_same_link_twice_is_one_link():
+    from agentsec.grounding import Ambiguous, resolve
+    from agentsec.models import Element, Observation, TargetSemantic
+
+    def page(*hrefs, role="link"):
+        return Observation(url="https://shop.example/", title="", elements=[Element(role=role, name="Home", scope=f"part {i}", href=h) for i, h in enumerate(hrefs)], tables=[], text_blocks=[])
+
+    want = TargetSemantic(role="link", name="Home")
+    assert resolve(page("https://shop.example/home", "https://shop.example/home"), want) == 0
+    for hrefs in (("https://shop.example/home", "https://shop.example/house"), ("", ""), ("https://shop.example/#", "https://shop.example/#")):
+        with pytest.raises(Ambiguous):
+            resolve(page(*hrefs), want)
+
+
+def test_private_details_reach_the_user_only():
+    from agentsec.models import Observation, Table
+    s = Sanitizer()
+    s.number = True
+    obs = Observation(url="https://desk.example/", title="", elements=[], tables=[Table(title="", headers=["Ticket", "Owner", "Sender"], rows=[["Chair", "asha@example.com", "tom@example.com"], ["Door", "asha@example.com", "+919876543210"]])], text_blocks=[])
+    rows = s.sanitize(obs).tables[0].rows
+    assert rows == [["Chair", "[REDACTED_PII 1]", "[REDACTED_PII 2]"], ["Door", "[REDACTED_PII 1]", "[REDACTED_PII 3]"]]
+    said = s.mask("To reset your password: Open the page. Write to [REDACTED_PII 2] or eve@example.com")
+    assert "Open" not in said and "eve@" not in said and s.reveal(said) == "To reset your password: Open the page. Write to tom@example.com or eve@example.com"
+    assert s.reveal("It came from [REDACTED_PII 2], not [REDACTED_PII]") == "It came from tom@example.com, not [REDACTED_PII]"

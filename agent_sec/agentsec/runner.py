@@ -28,7 +28,7 @@ from .models import ActionType, Decision, Element, Goal, Observation, StepPropos
 from .planner import Planner, PlannerError
 from .ps11 import FINISHED, TODAY, HookError, PortalRun
 from .request import take_login
-from .sanitizer import REDACTED_PII, Judge, Sanitizer, detect, load_judge, redact_pii
+from .sanitizer import PRIVATE, Judge, Sanitizer, detect, load_judge, redact_pii
 from .vault import Vault
 from .verifier import SessionLost, State, changed, check, check_answer, read_state
 
@@ -188,7 +188,7 @@ class Run:
         self._log("report", "READ_ONLY", report["status"], summary=report["summary"])
         await self._deliver(report)
         self.portal_note = await self._submit(report)
-        self.on_event({"type": "report", "report": report, "list": self._list(), "run_id": self.run_id, "portal": self.portal_note, "timing": self._timing(time.monotonic() - began)})
+        self.on_event({"type": "report", "report": report, "shown": self.sanitizer.reveal(report["summary"]), "list": [[self.sanitizer.reveal(c) for c in row] for row in self._list()], "read_on": [[self.sanitizer.reveal(c) for c in x] for x in self._read_on()], "run_id": self.run_id, "portal": self.portal_note, "timing": self._timing(time.monotonic() - began)})
         return report
 
     def _timing(self, total: float) -> dict[str, float]:
@@ -496,6 +496,10 @@ class Run:
         if goal.kind == "leave" and check(goal, "", self.before, self.before).verdict is Verdict.APPLIED:
             raise Stop(True, "A leave application for those dates was already on record. Nothing was changed.")
 
+    def _read_on(self) -> list[list[str]]:
+        """Address, title and line of the page behind each line of an answer."""
+        return []
+
     async def _finish(self, step: StepProposal, obs: Observation) -> None:
         """The model may stop. What the report says is decided here."""
         answer = redact_pii((step.parameters.answer or "").strip())[:500]
@@ -531,7 +535,7 @@ class Run:
         target = step.target_semantic.model_dump() if step.target_semantic else None
         index: int | None = None
         clean: Element | None = None
-        base = {"target_semantic": target, "evidence_hash": obs.evidence_hash(), "injection_flags": obs.injection_flags, "action": action, "masked": obs.prompt_safe_view.count(REDACTED_PII)}
+        base = {"target_semantic": target, "evidence_hash": obs.evidence_hash(), "injection_flags": obs.injection_flags, "action": action, "masked": len(PRIVATE.findall(obs.prompt_safe_view))}
 
         if action != "observe":
             try:

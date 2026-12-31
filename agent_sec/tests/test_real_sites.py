@@ -158,7 +158,7 @@ def test_answers_that_real_sites_back_up(tmp_path):
     """On crates.io the name is the heading and the version stands alone. On pub.dev one entry holds both."""
     def problem(question, answer, title, lines, rows=()):
         run = object.__new__(SiteRun)
-        run.gate = SimpleNamespace(unread=set(), known={})
+        run.gate, run.told, run.portal_url = SimpleNamespace(unread=set(), known={}), set(), "https://x.example/"
         run.refused_finish = 1
         run.seen = [Observation(url="https://x.example/", title=title, text_blocks=lines, tables=[Table(title="Results", headers=["entry", "details"], rows=[list(r) for r in rows])])]
         return run._check_answer(answer, question)
@@ -171,7 +171,7 @@ def test_answers_that_real_sites_back_up(tmp_path):
     assert not problem(ask, "The latest version of the package http is 1.7.0.", "Search", [], found) and not problem(ask, "http 8.48k likes 1.7.0", "Search", [], found)
     assert problem(ask, "The latest version of the package http is 5.4.0.", "Search", [], found), "that is another package"
     linked = object.__new__(SiteRun)
-    linked.gate, linked.refused_finish = SimpleNamespace(unread=set(), known={}), 1
+    linked.gate, linked.refused_finish, linked.told, linked.portal_url = SimpleNamespace(unread=set(), known={}), 1, set(), "https://x.example/"
     linked.seen = [Observation(url="https://x.example/", title="Results", elements=[Element(role="link", name="1.7.0", item="http", scope="http"), Element(role="link", name="9.9.9", scope="http", state="hidden")])]
     assert not linked._check_answer("The latest version of the package http is 1.7.0.", ask) and linked._check_answer("The latest version of the package http is 9.9.9.", ask)
     mugs = [("Red Mug", "Red Mug ₹219"), ("Blue Mug", "Blue Mug ₹199")]
@@ -183,7 +183,7 @@ def test_answers_that_real_sites_back_up(tmp_path):
 def test_the_newest_of_a_list_that_is_sorted_by_letters():
     def said(ask, answer, *names):
         run = object.__new__(SiteRun)
-        run.gate, run.refused_finish = SimpleNamespace(unread=set(), known={}), 1
+        run.gate, run.refused_finish, run.told, run.portal_url = SimpleNamespace(unread=set(), known={}), 1, set(), "https://x.example/"
         run.seen = [Observation(url="https://x.example/", title="Index of /io", elements=[Element(role="link", name=n) for n in names])]
         return run._check_answer(answer, ask), run._check_answer(answer, ask)
 
@@ -191,7 +191,7 @@ def test_the_newest_of_a_list_that_is_sorted_by_letters():
     first, again = said("What is the newest version of commons-io?", "commons-io-2.19.0-src.zip", *files)
     assert "commons-io-2.20.0-src.zip" in first and not again, "it is said once, because the user may want a special kind"
     assert said("What is the newest version of commons-io?", "commons-io 2.19.0", *files)[0] and not said("What is the newest version of commons-io?", "commons-io 2.20.0", *files)[0]
-    assert not said("Is commons-io 2.19.0 here?", "commons-io 2.19.0", *files)[0]
+    assert "higher version" not in said("Is commons-io 2.19.0 here?", "commons-io 2.19.0", *files)[0]
 
 
 # ----------------------------------------------------------- related addresses

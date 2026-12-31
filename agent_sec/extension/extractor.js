@@ -540,6 +540,12 @@
       const trs = [...t.rows].filter((r) => !hidden(r, false));
       if (!trs.length) continue;
       const cells = (r) => [...r.cells].map((c) => cut(visibleText(c, hidden), 300));
+      // "Name | Asha Rao" with a heading at the start of each line: every line counts, the first one too
+      const leads = (r) => r.cells.length === 2 && r.cells[0].tagName === "TH" && r.cells[1].tagName === "TD" && r.parentNode.tagName !== "THEAD";
+      if (trs.every(leads)) {
+        out.push({ title: titleBefore(t, hidden), headers: ["entry", "details"], rows: trs.slice(0, 200).map(cells) });
+        continue;
+      }
       const hasHead = [...trs[0].cells].some((c) => c.tagName === "TH") || (trs.length > 1 && trs[0].parentNode.tagName === "THEAD");
       const headers = hasHead ? cells(trs[0]) : [...trs[0].cells].map((_, i) => `column ${i + 1}`);
       out.push({ title: titleBefore(t, hidden), headers, rows: trs.slice(hasHead ? 1 : 0, 200).map(cells) });
@@ -667,7 +673,11 @@
   function find(t) {
     const hidden = makeHiddenCheck();
     const shown = collect(hidden).filter((e) => e.state !== "hidden");
-    const hits = shown.filter((e) => e.role === t.role && e.name === t.name && e.scope === (t.scope || ""));
+    let hits = shown.filter((e) => e.role === t.role && e.name === t.name && e.scope === (t.scope || ""));
+    if (hits.length > 1 && t.href) {
+      hits = hits.filter((e) => e.node.tagName === "A" && e.node.href === t.href); // two links of one name: the address tells them apart
+      if (hits.every((e) => e.state === "visible")) hits = hits.slice(0, 1);
+    }
     return { hits, all: shown };
   }
 

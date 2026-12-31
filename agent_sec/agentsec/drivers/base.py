@@ -295,6 +295,8 @@ class BrowserDriver(Driver):
     async def goto(self, url: str) -> None:
         if self.page is None:
             self.page = await self.new_page()
+        if _ACTS.search(url) and url.split("#")[0] != self.portal_url.split("#")[0]:
+            url = self.portal_url  # the page a change was sent to, such as /cart/add/4: opening it again would repeat it
         await self.page.navigate(url)
         await self._settle()
 
@@ -350,7 +352,7 @@ class BrowserDriver(Driver):
 
     @staticmethod
     def _target(e: Element) -> dict:
-        return {"role": e.role, "name": e.name, "scope": e.scope}
+        return {"role": e.role, "name": e.name, "scope": e.scope, **({"href": e.href} if e.role == "link" and e.href else {})}
 
     @staticmethod
     def _check(result: dict) -> dict:

@@ -138,7 +138,7 @@ class PolicyGate:
 
     def _provenance(self, step: StepProposal, obs: Observation, tables: list[Table], strict: bool) -> list[str]:
         problems = []
-        if step.parameters.value is not None:
+        if step.parameters.value:  # emptying a field brings nothing in
             source = step.provenance.get("value", "untrusted")
             value = step.parameters.value
             if source == "untrusted":
