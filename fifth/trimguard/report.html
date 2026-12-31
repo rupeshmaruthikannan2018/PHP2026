@@ -139,6 +139,7 @@ function change(c){const d=el('details','');const word=c.blocked?(c.chosen?'Bloc
  const s=el('summary','',el('span','no-num','#'+c.number),tag(c.cloud),el('b','',c.title),' ',el('span','state '+(c.blocked?(c.chosen?'no':'look'):c.tier==='verified'?'ok':'look'),word),el('span','say',plain(c)));d.append(s);
  d.addEventListener('toggle',()=>{if(!d.open||d.dataset.done)return;d.dataset.done=1;const i=el('div','in');
   i.append(el('p','meta',`${c.file}:${c.line}${c.who.length?' · '+c.who.join(', '):''}`));
+  if(c.scope&&c.scope.runs&&c.scope.runs.length)i.append(el('p','','What stops if this is wrong: ',el('b','',c.scope.runs.slice(0,8).join(', ')+(c.scope.runs.length>8?` and ${c.scope.runs.length-8} more`:''))));
   if(c.ask)i.append(el('p','','Who to ask: ',el('b','',c.ask)));
   const pts=[];if(c.blocked)pts.push((c.chosen?'Blocked: ':'Left out: ')+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));(c.unread||[]).forEach(r=>pts.push('Not checked: '+r));c.notes.forEach(n=>pts.push(n));
   if(c.scope&&c.scope.from){const at=Object.entries(c.scope.active);pts.push(`Evidence: logs from ${c.scope.from} to ${c.scope.to}. `+at.slice(0,3).map(([n,d])=>`${n} was at work on ${plural(d,'day')}`).join(', ')+(at.length>3?` and ${at.length-3} more`:'')+'.')}

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, advice, guard, logs, opa, owners, pr, report, restore, start, support, textfile
+from . import __version__, advice, guard, logs, opa, others, owners, pr, receipt, report, restore, start, support, textfile
 from .engine import CLOUDS, Inputs, run
 from .refine import Settings
 from .tfmodel import ENDINGS
@@ -53,11 +53,20 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--last-accessed", type=Path, help="JSON: role ARN to its service last-accessed details")
     g.add_argument("--k8s", type=Path, help="folder with Kubernetes YAML")
     g.add_argument("--k8s-audit", type=Path, help="Kubernetes audit log (JSON lines)")
+    g.add_argument("--render", action="store_true", help="write out Helm charts and Kustomize folders with helm and kubectl first. "
+                   "What they make is judged, and has to be changed by hand")
+    g.add_argument("--values", type=Path, action="append", default=[], metavar="FILE", help="with --render: a Helm values file")
+    g.add_argument("--namespace", default="", help="with --render: the namespace Helm installs into")
+    g.add_argument("--needs", action="append", default=[], metavar="NAME=FILE", help="what the program behind an identity is known "
+                   "to need: an IAM policy, what iam-policy-autopilot printed, or one permission per line. It can stop a removal, "
+                   "never cause one")
     g.add_argument("--audit-policy", type=Path, help="the API server's audit policy file")
     g = p.add_argument_group("how to judge")
     g.add_argument("--config", type=Path, help="YAML settings, such as min_days, keep_actions, keep_principals, "
                    "sensitive, sensitive_tags, admin_ports, public_ports, accept")
     g.add_argument("--min-days", type=float, help="log history needed before a change counts as verified (90)")
+    g.add_argument("--aws-check", action="store_true", help="also ask the AWS policy simulator whether logged requests still work. "
+                   "Free and read-only, but it sends the old and new policies to the account your aws command is signed in to")
     g.add_argument("--keep-resources", action="store_true", help="only remove actions, never narrow resources")
     g.add_argument("--policy-dir", type=Path, action="append", default=[], help="extra Rego rules")
     g.add_argument("--account", default="", help="AWS account id, if the logs hold more than one")
@@ -82,6 +91,16 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--only", action="append", default=[], metavar="N,N", help="make only these changes: numbers from the "
                    "report such as 1,4-6, or a part of a name")
     g.add_argument("--skip", action="append", default=[], metavar="N,N", help="make all changes but these")
+    g.add_argument("--reject", action="append", default=[], metavar="N,N", help="do not make these changes, and remember it: they "
+                   "stay away until the logs are newer. Needs --why. Kept in trimguard-decisions.yaml beside the code")
+    g.add_argument("--approve", action="append", default=[], metavar="N,N", help="note that somebody agreed to these changes")
+    g.add_argument("--why", default="", help="the reason for --reject or --approve")
+    g.add_argument("--by", default="", metavar="NAME", help="who decided it. The default is the name git knows")
+    g.add_argument("--until", default="", metavar="DATE", help="offer a rejected change again when the logs reach this day")
+    g.add_argument("--sign", type=Path, metavar="KEY", help="sign the receipt of this run with your SSH key (ssh-keygen)")
+    g.add_argument("--check-receipt", type=Path, metavar="OUT", help="say whether the receipt in OUT still fits the code and results")
+    g.add_argument("--signers", type=Path, metavar="FILE", help="with --check-receipt: the people whose signature counts, one "
+                   "\"name key\" per line, as in an SSH allowed_signers file")
     g.add_argument("--undo", type=Path, metavar="OUT", help="take back the last --apply. OUT is the folder of its report")
     g.add_argument("--quarantine", action="store_true", help="also switch off identities that nobody used at all, without "
                    "deleting them (AWS roles and users, Google service accounts). Needs your judgement")
@@ -102,7 +121,7 @@ def _parser() -> argparse.ArgumentParser:
 def _settings(args) -> Settings:
     raw = (yaml.safe_load(textfile.read(args.config)) or {}) if args.config else {}
     unknown = set(raw) - {"min_days", "min_active_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
-                          "sensitive", "forget_days", "accept", "admin_ports", "public_ports", "sensitive_tags"}
+                          "sensitive", "forget_days", "accept", "admin_ports", "public_ports", "sensitive_tags", "keep_tags"}
     if unknown:
         raise ValueError(f"{args.config}: unknown settings {', '.join(sorted(unknown))}")
     s = Settings(**raw)
@@ -150,6 +169,11 @@ def main(argv=None) -> int:
         if args.logs_help:
             print(start.logs_help())
             return 0
+        if args.check_receipt:
+            where = args.folder[0] if args.folder else args.terraform or args.k8s or Path()
+            lines, ok = receipt.check(args.check_receipt, pr.repo_root(where.resolve()), args.signers)
+            print("\n".join(lines))
+            return 0 if ok else 1
         if args.support:
             print(support.text())
             return 0
@@ -182,6 +206,12 @@ def main(argv=None) -> int:
         return 2
     if args.guard and (args.restore or args.apply or args.open_pr or args.fix or args.quarantine):
         print("--guard only looks, so it does not go with options that change something.", file=sys.stderr)
+        return 2
+    if args.reject and not args.why:
+        print("--reject needs --why, so that the next person knows the reason.", file=sys.stderr)
+        return 2
+    if (args.reject or args.approve) and (args.restore or args.guard):
+        print("--reject and --approve belong to a normal run.", file=sys.stderr)
         return 2
     if args.fix and args.restore:
         print("--fix belongs to a normal run, not to --restore.", file=sys.stderr)
@@ -260,7 +290,21 @@ def _inputs(args, clouds, files) -> Inputs:
         last_accessed=args.last_accessed, policy_dirs=args.policy_dir, account=args.account, region=args.region,
         workers=args.workers, settings=_settings(args), verified_only=args.verified_only,
         fix=[x.strip() for f in args.fix for x in f.split(",") if x.strip()], quarantine=args.quarantine,
-        only=start.numbers(",".join(args.only)), leave=start.numbers(",".join(args.skip)))
+        decide={k: start.numbers(",".join(v)) for k, v in (("rejected", args.reject), ("approved", args.approve)) if v},
+        render=args.render, values=args.values, namespace=args.namespace, needs=_needs(args), aws_check=args.aws_check,
+        why=args.why, by=args.by, until=args.until, only=start.numbers(",".join(args.only)), leave=start.numbers(",".join(args.skip)))
+
+
+def _needs(args) -> dict:
+    out = {}
+    for item in args.needs:
+        name, eq, file = item.partition("=")
+        if not eq or not Path(file).is_file():
+            raise ValueError(f"--needs {item}: write it as NAME=FILE, with a file that exists")
+        out[name] = [*out.get(name, []), *others.needs(textfile.read(file))]
+        if not out[name]:
+            raise ValueError(f"{file} names no permission")
+    return out
 
 
 def _guard(args) -> int:
@@ -305,6 +349,15 @@ def _work(args) -> int:
     data = report.data(result, base, diff, plan)
     (args.out / "report.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
     (args.out / "timing.json").write_text(json.dumps(result.timing, indent=1), encoding="utf-8")
+    given = {n: getattr(args, n) for n in ("state", "trail", "config", "audit_policy", "last_accessed")}
+    slip = receipt.make(result, data, base, args.out, {
+        "logs": [f for some in files.values() for f in (some if isinstance(some, list) else [some]) if f], "evidence": args.evidence,
+        **{n: [f] for n, f in given.items() if f}}, __version__)
+    (args.out / receipt.NAME).write_text(json.dumps(slip, indent=1), encoding="utf-8")
+    (args.out / f"{receipt.NAME}.sig").unlink(missing_ok=True)
+    if args.sign:
+        receipt.sign(args.out, args.sign)
+        say(f"Signed: {args.out / receipt.NAME}.sig")
     if args.restore:
         say(f"What to give back: {args.out / 'pull-request.md'}")
     else:

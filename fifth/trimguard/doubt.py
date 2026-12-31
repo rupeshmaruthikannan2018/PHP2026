@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from . import k8s, schedules
+from . import k8s, live, schedules, workloads
 from .tfmodel import is_unknown, plain
 
 HOPS = 3  # from a timetable over what it starts to the role that uses: rule, target, function, role
@@ -18,10 +18,12 @@ ACCOUNT_LINKS = ("eks.amazonaws.com/role-arn", "iam.gke.io/gcp-service-account")
 def weigh(project, cluster, changes, usages: dict, policy_known: bool, cfg) -> list[str]:
     """`usages` holds the logs of each cloud. Returns notes about what no single change can say."""
     live = [c for c in changes if c.decisions]
+    runs = workloads.find(project, cluster, _value, _strings)
     for c in live:
         u = usages[c.cloud]
         c.scope = {"from": u.start[:10], "to": u.end[:10], "days": round(u.days),
-                   "active": {_name(who): len(u.active.get(who) or ()) for who in c.principals}}
+                   "active": {_name(who): len(u.active.get(who) or ()) for who in c.principals},
+                   "runs": sorted({x for who in c.principals for x in runs.get(who, ())})}
         c.review += _seldom_seen(c, usages[c.cloud], cfg)
         if c.cloud == "aws":
             c.review += _exported(c, project)
@@ -80,7 +82,7 @@ def _exported(c, project) -> list[str]:
             text = project.texts[block.file][block.start:block.end]
             if any(re.search(rf"\b{t}\.{re.escape(n)}\b", text) for t, n in names) or \
                     mine & set(_strings(m.output(name))):
-                out.append(f"the output \"{name}\" hands this policy to other code. Whoever attaches it there loses the same "
+                out.append(f"the output \"{name}\" {live.HANDED}. Whoever attaches it there loses the same "
                            "permissions")
     return list(dict.fromkeys(out))
 

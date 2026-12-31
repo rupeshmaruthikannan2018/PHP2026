@@ -115,7 +115,9 @@ def test_same_input_same_bytes(mixed):
     assert trim(mixed, "--workers", "1", out="again", seed="77").returncode == 0
     second = files(mixed, "again")
     assert first.keys() == second.keys()
-    assert [n for n in first if first[n] != second[n]] == []
+    assert [n for n in first if first[n] != second[n]] == ["receipt.json"]  # it names the exact log files
+    a, b = (json.loads(x["receipt.json"]) for x in (first, second))
+    assert a["made_from"].pop("logs") != b["made_from"].pop("logs") and a == b
 
 
 def right_answers():

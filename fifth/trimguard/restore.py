@@ -40,7 +40,7 @@ class Removed:
 def read_reports(path: Path) -> list[Removed]:
     """One report.json, or a folder that keeps the report of every run."""
     path = Path(path)
-    files = sorted(f for f in path.rglob("*.json") if f.name not in ("timing.json", "advice.json") and
+    files = sorted(f for f in path.rglob("*.json") if f.name not in ("timing.json", "advice.json", "receipt.json", "guard.json") and
                    f.parent.name != "applied") if path.is_dir() else [path]
     if not files:
         raise ValueError(f"{path} holds no report.json")
@@ -153,7 +153,7 @@ def run(inputs: Inputs, report: Path, log=lambda msg: None) -> Result:
              "days": round(max(u.days for u in [usage, audit, *parts.values()]), 1), "refused": len(late), "matched": len(matched)}
     result = Result(Path(inputs.terraform).resolve(), changes, skipped, [], [], [], files,
                     {f: texts[f] for f in files}, [], [], stats, kind="restore",
-                    timing={"all": round(time.perf_counter() - started, 2)})
+                    sources=list(texts), settings=inputs.settings.shown(), timing={"all": round(time.perf_counter() - started, 2)})
     return result
 
 
@@ -175,7 +175,7 @@ def _change(project, doc, runs, new, within, decisions, known) -> Change:
                review=["make sure this was your own job. A stolen key trying doors looks the same in the logs"])
     c.added, c.within = new, within  # statement by statement: what the policy allowed before that run
     try:
-        c.edits = add_statements(project, doc, new, known)
+        c.edits = add_statements(project, doc, new, known, max(d.last for d in decisions))
     except ValueError as err:
         c.blocked = str(err)
     size = max(len(json.dumps({"Version": "2012-10-17", "Statement": [s.to_json() for s in b]},
@@ -265,7 +265,7 @@ def _roles(model, removed: list[Removed], usage) -> tuple[list[Change], list[Ski
         c.before, c.after = ([s for pair in c.pairs for s in pair[k]] for k in (0, 1))
         c.added, c.within = named_statement(sorted(wanted)), [r.originals for r in runs]
         try:
-            c.edits = model.write_custom(role, tuple(after), sorted(wanted))
+            c.edits = model.write_custom(role, tuple(after), dict(sorted(wanted.items())))
         except (ValueError, KeyError) as err:
             c.blocked = f"it cannot be written back: {err}"
         changes.append(c)

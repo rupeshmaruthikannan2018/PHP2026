@@ -36,7 +36,7 @@ def asks(c, words):
 def test_steady_work_with_known_settings_is_verified(shop):
     c = only(shop(APP, work())[0])
     assert c.tier == "verified" and not c.unread
-    assert c.scope == {"from": "2026-08-01", "to": "2026-11-29", "days": 120, "active": {"app": 13}}
+    assert c.scope == {"from": "2026-08-01", "to": "2026-11-29", "days": 120, "active": {"app": 13}, "runs": []}
 
 
 # ---- was the identity itself seen often enough? ----

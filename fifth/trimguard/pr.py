@@ -131,6 +131,8 @@ def _change(c, base, box=False) -> list[str]:
     out = [f"{'- [ ] ' if box else '- '}**{_plain(c.title)}** ({_plain(where)})"]
     if c.ask:
         out.append(f"  - Ask: {_plain(c.ask)}")
+    if c.scope.get("runs"):
+        out.append(f"  - Works as this identity: {_short(c.scope['runs'], 6)}")
     if c.kind in ("harden", "quarantine", "lift"):
         return [*out, *(f"  - {_plain(n)}" for n in c.notes), *(f"  - Check: {_plain(r)}" for r in c.review)]
     used = sorted({d.action for d in c.decisions if d.verdict == "used"})

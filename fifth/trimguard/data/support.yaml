@@ -10,7 +10,7 @@ aws:
   - {what: Permissions boundaries, how: read, note: "They count for attack routes and the guard. One outside this code is named. Removing a permission is safe under any boundary", test: test_graph}
   - {what: Bucket and key policies, how: read, note: "Only for attack routes. They can still allow what a role loses", test: test_graph}
   - {what: Service and resource control policies; session policies; VPC endpoint policies, how: absent, note: "They can only take access away, so a removal stays safe. --aws-check asks AWS itself"}
-  - {what: Policies attached by hand or by other code, how: person, note: "Known when the policy is an output, or when --live gives the live account", test: test_doubt}
+  - {what: Policies attached by hand or by other code, how: person, note: "Known when the policy is an output, or when the account itself is given, see --logs-help", test: test_doubt}
 gcp:
   - {what: Permissions of basic and predefined roles and of custom roles, how: proved, test: test_gcp}
   - {what: Conditions on a grant, how: kept, test: test_gcp}

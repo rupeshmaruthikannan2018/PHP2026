@@ -561,7 +561,7 @@ class GcpModel(Model):
         edits = [self._role_edit(g, f"{rtype}.{name}.id"), Edit(g.file, g.block.end, g.block.end, text)]
         return after, edits, notes, row["module"].full(f"{rtype}.{name}")
 
-    def write_custom(self, role: Role, after, given=()) -> list[Edit]:
+    def write_custom(self, role: Role, after, given: dict | None = None) -> list[Edit]:
         block = role.row["block"]
         return [replace_list(self.project, block.attrs["permissions"], block.file,
                              [a for s in after[0] for a in s.actions], given)]

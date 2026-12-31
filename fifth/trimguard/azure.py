@@ -569,14 +569,14 @@ class AzureModel(Model):
         raise ValueError("Azure keeps custom roles on a resource group or higher, and this code does not say which one; "
                          "replace it by hand")
 
-    def write_custom(self, role: Role, after, given=()) -> list[Edit]:
+    def write_custom(self, role: Role, after, given: dict | None = None) -> list[Edit]:
         block = role.row["block"].children("permissions")[0]
         file, out = role.row["block"].file, []
         for old, new, keys in zip(role.planes, after, (("actions", "not_actions"), ("data_actions", "not_data_actions"))):
             for effect, key in zip(("Allow", "Deny"), keys):
                 names = [[a for s in x if s.effect == effect for a in s.actions] for x in (old, new)]
                 if names[0] != names[1]:
-                    out.append(replace_list(self.project, block.attrs[key], file, names[1], given if effect == "Allow" else ()))
+                    out.append(replace_list(self.project, block.attrs[key], file, names[1], given if effect == "Allow" else None))
         return out
 
 

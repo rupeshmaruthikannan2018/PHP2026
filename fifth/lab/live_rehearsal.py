@@ -46,6 +46,7 @@ def as_aws_words_it(parsed, **kw):
 
 class Rehearsal(live.Live):
     fault = os.environ.get("REHEARSE", "")
+    simulator = False  # Moto has no policy simulator
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -79,9 +80,12 @@ class Rehearsal(live.Live):
         return [{"CloudTrailEvent": json.dumps(e)} for e in self.recorder.events[:shown]
                 if e["eventName"] == name and e["eventTime"] >= since.strftime("%Y-%m-%dT%H:%M:%SZ")]
 
-    def trimguard(self, *args):
+    def missing_rights(self, arn):
+        return "Moto cannot say what you may do."
+
+    def trimguard(self, *args, write=True):
         before = (self.folder / "main.tf").read_text()
-        out = super().trimguard(*args)
+        out = super().trimguard(*args, write=write)
         code = (self.folder / "main.tf").read_text()
         if self.fault == "no trim":  # the tool did nothing
             (self.folder / "main.tf").write_text(before)
@@ -114,7 +118,8 @@ def play(work: Path, fault: str, stop: int | None) -> tuple[bool, str]:
     url, home = f"http://localhost:{port}", work / "home"
     work.mkdir(parents=True)
     env = {**os.environ, "AWS_ENDPOINT_URL": url, "AWS_DEFAULT_REGION": "us-east-1", "REHEARSE": fault,
-           "PYTHONPATH": str(HERE.parent), "TF_PLUGIN_CACHE_DIR": str(work.parent / "plugins")}
+           "PYTHONPATH": str(HERE.parent), "TF_PLUGIN_CACHE_DIR": str(work.parent / "plugins"),
+           "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE": "1"}  # or each run unpacks it again over the one in use
     server = subprocess.Popen([sys.executable, str(HERE / "moto_server.py"), "-p", str(port)], stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, env={**env, "MOTO_IAM_LOAD_MANAGED_POLICIES": "true"})
     try:
@@ -129,7 +134,8 @@ def play(work: Path, fault: str, stop: int | None) -> tuple[bool, str]:
         admin = Account(url, key)
 
         base = [sys.executable, __file__, "--child", "--home", str(home), "--cache", str(work / "cache")]
-        child = subprocess.Popen([*base, "--yes", "--patience", "20" if fault in ("lost record", "no trim") else "90", "--pause", "0.5"],
+        child = subprocess.Popen([*base, "--look" if fault == "only look" else "--yes",
+                                  "--patience", "20" if fault in ("lost record", "no trim") else "90", "--pause", "0.5"],
                                  env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         said = ""
         for line in child.stdout:
@@ -145,7 +151,7 @@ def play(work: Path, fault: str, stop: int | None) -> tuple[bool, str]:
             said += subprocess.run([*base, "--clean"], env=env, capture_output=True, text=True).stdout
         empty = account_is_empty(admin) and not list(home.glob("*/main.tf"))
         said += f"exit code {code}, nothing left: {empty}\n"
-        ended = code == 0 and "PASS" in said if not fault else code != 0 and "PASS" not in said
+        ended = (code == 0) == (fault in ("", "only look")) and ("PASS" in said) == (not fault) and "PASS" not in said
         return ended and empty and EXPECTED[fault] in said, said
     finally:
         server.terminate()
@@ -167,6 +173,7 @@ EXPECTED = {
     "closed early": "The test was interrupted.",
     "interrupted": "The test was interrupted.",
     "killed": "left behind: True",
+    "only look": "Nothing was built.",
 }
 
 

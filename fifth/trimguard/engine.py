@@ -10,7 +10,30 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import age, azure, catalog, dormant, doubt, envs, gcp, grants, graph, harden, history, k8s, opa, owners, repair, textfile, visibility
+from . import (
+    age,
+    awscheck,
+    azure,
+    catalog,
+    decisions,
+    dormant,
+    doubt,
+    envs,
+    gcp,
+    grants,
+    graph,
+    harden,
+    history,
+    k8s,
+    live,
+    opa,
+    others,
+    owners,
+    render,
+    repair,
+    textfile,
+    visibility,
+)
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
@@ -58,6 +81,15 @@ class Inputs:
     only: set = field(default_factory=set)  # changes to make, by number or a part of their name. Empty means all
     quarantine: bool = False  # switch off identities nobody uses
     leave: set = field(default_factory=set)  # changes not to make
+    decide: dict = field(default_factory=dict)  # decision -> changes it is about, to remember it for later runs
+    render: bool = False  # write out Helm charts and Kustomize folders first
+    values: list = field(default_factory=list)  # Helm values files
+    namespace: str = ""
+    needs: dict = field(default_factory=dict)  # identity -> permissions its program is known to need
+    aws_check: bool = False  # ask the AWS policy simulator
+    why: str = ""
+    by: str = ""
+    until: str = ""
 
 
 @dataclass
@@ -78,6 +110,8 @@ class Result:
     dormant: list = field(default_factory=list)  # identities the logs never show
     envs: tuple = ()  # the places the code runs in, see envs.py
     kind: str = "trim"  # or "restore"
+    sources: list = field(default_factory=list)  # every file of code that was read
+    settings: dict = field(default_factory=dict)
     timing: dict = field(default_factory=dict)  # kept apart: the same input gives the same report
 
     @property
@@ -119,15 +153,19 @@ def usage_of(name: str, inputs: Inputs) -> Usage:
 
 
 def _evidence(inputs: Inputs) -> dict:
-    """{cloud: [(path, content)]}"""
-    out = {"gcp": [], "azure": []}
+    """{cloud: [(path, content)]}, and under "live" what an account says about itself."""
+    out = {"gcp": [], "azure": [], "live": [], "others": []}
     for path in inputs.evidence:
         try:
             doc = textfile.load(path)
         except ValueError as err:
             raise ValueError(f"{path} is not JSON: {err}") from None
+        if live.knows(doc):
+            out["live"].append((path, doc))
+        if others.knows(doc):
+            out["others"].append((path, doc))
         owner = "gcp" if gcp.knows(doc) else "azure" if azure.knows(doc) else None
-        if owner is None and doc not in ([], {}):
+        if owner is None and doc not in ([], {}) and not live.knows(doc) and not others.knows(doc):
             raise ValueError(f"{path} is not evidence this tool knows. See the list in the README")
         if owner:
             out[owner].append((path, doc))
@@ -193,6 +231,8 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         state = textfile.load(inputs.state) if inputs.state else None
         project, found = read_code(inputs, state, usage, {n: p.usage for n, p in parts.items()})
         log(f"Read {len(project.resources)} Terraform resources and {len(project.principals)} identities")
+        if cfg.keep_tags:
+            cfg = replace(cfg, keep_principals=[*cfg.keep_principals, *_tagged(project, cfg.keep_tags)])
     coverage = _coverage(inputs, project)
     lap("read terraform")
 
@@ -211,7 +251,9 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     audit = k8s.AuditUsage()
     policy = k8s.AuditPolicy(inputs.audit_policy)
     if inputs.manifests and "kubernetes" in inputs.clouds:
-        cluster = k8s.Cluster(inputs.manifests)
+        with tempfile.TemporaryDirectory() as tmp:
+            made, taken = render.render(inputs.manifests, Path(tmp), inputs.values, inputs.namespace) if inputs.render else ({}, ())
+            cluster = k8s.Cluster(inputs.manifests, made, taken)
         notes += cluster.notes
         if inputs.k8s_audit:
             audit = k8s.read_audit(inputs.k8s_audit)
@@ -219,11 +261,18 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
             rbac = k8s.RbacRefiner(cluster, audit, policy, cfg).run()
             changes += rbac.changes
             skipped += _of("kubernetes", rbac.skipped)
+    if cluster:
+        whose = {id(c) for c in changes if c.cloud == "kubernetes"}
+        mine, held = cluster.by_hand([c for c in changes if id(c) in whose])
+        changes = [c for c in changes if id(c) not in whose] + mine
+        skipped += _of("kubernetes", held)
     if project:
         notes += project.notes
         notes += [f"{x}: this code also runs there according to the logs, so that use was counted too" for x in found.joined]
     usages = {"aws": usage, "kubernetes": audit, **{n: p.usage for n, p in parts.items()}}
     notes += doubt.weigh(project, cluster, changes, usages, not coverage.assumed, cfg)
+    notes += live.compare(evidence["live"], project, cluster, changes)
+    notes += others.compare(evidence["others"], changes) + others.declared(inputs.needs, changes)
     lap("find unused")
 
     texts = {**(project.texts if project else {}), **(cluster.texts if cluster else {})}
@@ -234,6 +283,9 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     lap("prove")
     _replay(changes, usage, audit, parts)
     lap("replay in OPA")
+    if inputs.aws_check:
+        log(awscheck.check(changes, usage))
+        lap("ask AWS")
     _backtest(project, cluster, usage, audit, coverage, policy, cfg, changes)
     for part in parts.values():
         _backtest_roles(part, cfg, changes)
@@ -273,6 +325,11 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         c.review += [f"the same code also runs as {x}, and the logs show nothing from there. Add those logs"
                      for x in found.quiet if c.cloud != "kubernetes"]
     warnings = _gate(changes, fresh, inputs.policy_dirs)
+    home = Path(inputs.terraform or inputs.manifests)
+    for word, wanted in inputs.decide.items():
+        decisions.record(home, _picked(changes, wanted), word, inputs.why, inputs.by, inputs.until)
+    decisions.recall(decisions.read(home), changes, cfg.min_days)
+    notes += decisions.given_back(texts, max(u.end for u in usages.values()), cfg.min_days)
     _choose(changes, inputs.only, inputs.leave)
     if inputs.verified_only:
         for c in changes:
@@ -295,6 +352,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     return Result(root, changes, skipped, findings, warnings, notes, files, {f: texts[f] for f in files},
                   before, after, _stats(changes, usage, audit, before, after, project, parts),
                   coverage.source, max([usage.end, *(p.usage.end for p in parts.values())]), dormant=idle, timing=timing,
+                  sources=list(texts), settings=cfg.shown(),
                   envs=(project.given[3], *project.given[4]) if project else ())
 
 
@@ -302,6 +360,16 @@ def _of(cloud: str, items: list) -> list:
     for x in items:
         x.cloud = cloud
     return items
+
+
+def _tagged(project, wanted: dict) -> list[str]:
+    """Identities that carry a tag which says to leave them alone."""
+    def hit(tags):
+        return any(str(k).lower() == str(name).lower() and str(v).lower() in {str(x).lower() for x in as_list(values)}
+                   for k, v in (tags or {}).items() for name, values in wanted.items())
+    return [a for a, p in project.principals.items() if hit(p.tags)] + [
+        r["module"]._computed(r["type"], r["address"], "principal_id", r["block"], r["scope"]) for r in project.resources
+        if r["type"] == "azurerm_user_assigned_identity" and hit(r["values"].get("tags"))]
 
 
 def _account(usage: Usage) -> str:
@@ -319,16 +387,19 @@ def _same(a: list, b: list) -> bool:
 
 def _choose(changes, only: set, leave: set):
     """Leave out what the user did not choose. The numbers are those of the report."""
-    def hit(i, c, wanted):
-        return {w for w in wanted if w == str(i) or not w.isdigit() and w.lower() in c.title.lower()}
-    known = set()
-    for i, c in enumerate(changes, 1):
-        yes, no = hit(i, c, only), hit(i, c, leave)
-        known |= yes | no
-        if not c.blocked and (only and not yes or no):
+    yes, no = ({id(c) for c in _picked(changes, x)} for x in (only, leave))
+    for c in changes:
+        if not c.blocked and (only and id(c) not in yes or id(c) in no):
             c.blocked, c.chosen = "you did not choose it", False
-    if missing := (only | leave) - known:
+
+
+def _picked(changes, wanted: set) -> list:
+    """The changes with these numbers, or with these words in their name."""
+    hit = lambda i, c: {w for w in wanted if w == str(i) or not w.isdigit() and w.lower() in c.title.lower()}
+    found = [(c, hit(i, c)) for i, c in enumerate(changes, 1)]
+    if missing := wanted - {w for _, h in found for w in h}:
         raise ValueError(f"no change is called {', '.join(sorted(missing))}. The report numbers them from 1 to {len(changes)}")
+    return [c for c, h in found if h]
 
 
 def reread(inputs, project, cluster, changes, texts):

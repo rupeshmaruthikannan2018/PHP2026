@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the live test in AWS CloudShell, where you are already signed in. It fetches the
 # programs it needs into /tmp, checks their published checksums, and starts live/run.py.
-#   bash start.sh           build, test and remove the test setup
+#   bash start.sh           look first, then build, test and remove the test setup if you type "build"
+#   bash start.sh --look    only look: what it would make, what it may do, what it would cost
 #   bash start.sh --clean   remove what an interrupted run left behind
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

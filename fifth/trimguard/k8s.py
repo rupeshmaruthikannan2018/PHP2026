@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 from . import logs, marks, textfile
-from .refine import ASSUMED, BLIND, KEEP, KEEP_MARK, UNUSED, USED, Change, Decision, Edit, Settings, Skipped
+from .refine import ASSUMED, BLIND, KEEP, UNUSED, USED, Change, Decision, Edit, Settings, Skipped
 
 WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
 # Resource names worth remembering. Pod names change on every rollout, these do not.
@@ -92,15 +92,17 @@ class AuditUsage:
 
 
 class Cluster:
-    def __init__(self, root: Path):
-        self.root = Path(root).resolve()
+    def __init__(self, root: Path, made: dict | None = None, taken=()):
+        """`made`: files that Helm or Kustomize wrote -> what they are made from. The folders in `taken` are read through them only."""
+        self.root, self.made = Path(root).resolve(), {str(k): v for k, v in (made or {}).items()}
         self.texts: dict[str, str] = {}
         self.objects: list[Obj] = []
         self.notes: list[str] = []
-        for f in sorted(p for p in self.root.rglob("*") if p.suffix in (".yaml", ".yml")):
+        own = sorted(p for p in self.root.rglob("*") if p.suffix in (".yaml", ".yml") and not any(p.is_relative_to(t) for t in taken))
+        for f in [*own, *(made or {})]:
             text = textfile.read(f)
             if "{{" in text:
-                self.notes.append(f"{f.name}: looks like a Helm template. Render it first (helm template)")
+                self.notes.append(f"{f.name}: looks like a Helm template. Add --render, or render it first (helm template)")
                 continue
             try:
                 nodes = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
@@ -125,6 +127,30 @@ class Cluster:
         clusterwide = kind in ("ClusterRole", "ClusterRoleBinding", "Namespace", "PersistentVolume")
         self.objects.append(Obj(kind, str(meta.get("name", "")), "" if clusterwide else meta.get("namespace") or "default",
                                 raw, str(f), node, node.start_mark.line + 1, listed))
+
+    def by_hand(self, changes) -> tuple[list, list[Skipped]]:
+        """Changes to what a chart makes cannot be written into the chart. They become advice, and the made files are let go."""
+        stay, held = [], []
+        for c in changes:
+            origin = self.made.get(c.file)
+            if origin is None:
+                stay.append(c)
+                continue
+            from .prove import rbac_never_wider
+            why = f"{origin.parent.name}/{origin.name} makes it, so it has to be changed there"
+            doubts = f". Look first: {'; '.join(c.review)}" if c.review else ""
+            proved = rbac_never_wider(c.before, c.after)["proved"]
+            held.append(Skipped(c.title, why + (f". The logs support the smaller rules below, proved to allow nothing new{doubts}" if proved
+                                                else ""), text=yaml.safe_dump({"rules": c.after}, sort_keys=False) if proved else ""))
+        twice = {}
+        for o in self.objects:
+            if o.file in self.made:
+                if twice.setdefault(o.title, o.raw) != o.raw:
+                    raise ValueError(f"{o.title} is made more than once and differs. Choose one environment with --k8s FOLDER")
+                o.file, o.line = str(self.made[o.file]), 1
+        for f in self.made:
+            self.texts.pop(f, None)
+        return stay, held
 
     def of(self, *kinds):
         return [o for o in self.objects if o.kind in kinds]
@@ -508,6 +534,8 @@ class RbacRefiner:
         return out
 
     def _role(self, role: Obj, grants):
+        if role.file not in self.c.texts:
+            return  # a chart makes it, and it was judged before, see by_hand
         if role.name.startswith("system:") or "aggregationRule" in role.raw:
             self.skipped.append(Skipped(role.title, "Kubernetes manages or assembles this role itself"))
             return
@@ -702,9 +730,10 @@ def give_back(cluster: Cluster, usage: AuditUsage, removed: list) -> tuple[list[
         end = _leaf_end(node)
         indent = " " * (node.value[0].start_mark.column - 2)
         before = role.raw.get("rules") or []
+        when = max(when for _, when in wanted.values())
         c = Change(role.title, role.file, role.line, sorted({a.user for a in wanted}), before, before + new,
                    [Edit(role.file, end, end, "".join(
-                       f"\n{indent}# {KEEP_MARK}: given back after a refusal\n{_dump_rule(r, indent)}" for r in new))], decisions, 0,
+                       f"\n{indent}# {marks.given_back(when)}\n{_dump_rule(r, indent)}" for r in new))], decisions, 0,
                    kind="rbac", cloud="kubernetes", source=role,
                    review=["make sure this was your own job. A stolen key trying doors looks the same in the logs"])
         c.added, c.within = [], [rules for _, _, rules, _, _ in runs]

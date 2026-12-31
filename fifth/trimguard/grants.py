@@ -425,9 +425,9 @@ def marked(text: str, block, today) -> list[str]:
             if marks.active(note, today) and e.items[i].kind == "lit"]
 
 
-def replace_list(project, attr, file: str, names: list[str], given=()) -> Edit:
+def replace_list(project, attr, file: str, names: list[str], given: dict | None = None) -> Edit:
     """New text for a list of permissions. Entries that stay keep their place and their comments.
-    The ones in `given` were given back, and get a mark so that the next run leaves them alone."""
+    The ones in `given`, with the day they were refused, were given back. A mark makes the next run leave them alone."""
     text = project.texts[file]
     if attr.expr.kind != "tup" or any(n.kind != "lit" for n in attr.expr.items):
         raise ValueError(f"{attr.name} is computed, not written out")
@@ -439,7 +439,7 @@ def replace_list(project, attr, file: str, names: list[str], given=()) -> Edit:
     lines = [spelled.get(n) or hcl.quote(n) for n in names]
     pad = _line_indent(text, attr.start)
     notes = {order[i]: c for i, c in _comments(text, attr.expr).items()}
-    notes |= {n: f"# {KEEP_MARK}: given back after the call was refused" for n in given}
+    notes |= {n: f"# {marks.given_back(when)}" for n, when in (given or {}).items()}
     if set(names) - set(order) and notes:
         rows = "".join(f"{pad}  {x},{' ' + notes[n] if n in notes else ''}\n" for n, x in zip(names, lines))
         return Edit(file, attr.expr.start, attr.expr.end, f"[\n{rows}{pad}]")

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from . import azure, gcp, logs, textfile
+from . import azure, gcp, live, logs, others, textfile
 from .tfmodel import ENDINGS
 
 STALE_DAYS = 14
@@ -148,7 +148,7 @@ def _json_kind(path: Path) -> str:
         if "format_version" in doc and "values" in doc:
             return "state"
     try:
-        return "evidence" if gcp.knows(doc) or azure.knows(doc) else ""
+        return "evidence" if gcp.knows(doc) or azure.knows(doc) or live.knows(doc) or others.knows(doc) else ""
     except (AttributeError, TypeError):
         return ""
 

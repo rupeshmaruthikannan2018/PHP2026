@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import date
 
 from . import catalog, hcl, marks
@@ -54,11 +54,18 @@ class Settings:
     public_ports: list = field(default_factory=lambda: [80, 443])  # may be open to everyone
     sensitive_tags: dict = field(default_factory=dict)  # tag name -> values that mark data as sensitive
 
+    keep_tags: dict = field(default_factory=dict)  # tag name -> values. An identity with such a tag is left alone
     accept: list = field(default_factory=list)  # what --guard may let through: what, until, why
 
     @staticmethod
     def now() -> date:
         return date.today()
+
+    def shown(self) -> dict:
+        """The settings that are not the usual ones, for the receipt."""
+        plain = {f.name: getattr(self, f.name) for f in fields(self)}
+        usual = {f.name: getattr(Settings(), f.name) for f in fields(self)}
+        return json.loads(json.dumps({k: v for k, v in plain.items() if v != usual[k] and k != "last_accessed"}, default=str))
 
     def rules(self) -> dict:
         """What the Rego rules may look at, as input.config."""
@@ -98,6 +105,7 @@ class Change:
     cloud: str = "aws"  # aws, gcp, azure, kubernetes
     notes: list = field(default_factory=list)
     review: list = field(default_factory=list)  # reasons a person must look closely
+    ruling: dict = field(default_factory=dict)  # what somebody decided about it, see decisions.py
     unread: list = field(default_factory=list)  # parts that decide about access and could not be read. They stay as they are
     scope: dict = field(default_factory=dict)  # the time the evidence covers, and on how many days each identity was at work
     proof: dict = field(default_factory=dict)
@@ -824,14 +832,14 @@ def write_document(project, doc, plan: list, known: dict) -> list[Edit]:
     return edits
 
 
-def add_statements(project, doc, new: list[Statement], known: dict) -> list[Edit]:
+def add_statements(project, doc, new: list[Statement], known: dict, when: str) -> list[Edit]:
     """Edits that put statements after the last one, marked so that a later run leaves them alone."""
     text = project.texts[doc.file]
     if doc.kind in ("heredoc", "jsonfile", "string"):
         return [_write_json(text, doc, [None] * len(doc.statements), known, new)]
     last = max(doc.statements, key=lambda s: s.end)
     pad = _line_indent(text, last.start)
-    mark = f"# {KEEP_MARK}: given back after the call was refused"
+    mark = f"# {marks.given_back(when)}"
     if doc.kind == "block":
         return [Edit(doc.file, last.end, last.end, "".join(
             f"\n\n{pad}{mark}\n{pad}{_block_statement(s, known, pad)}" for s in new))]

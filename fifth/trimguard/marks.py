@@ -31,3 +31,8 @@ def ended(text: str, today: date) -> str:
     """The date a mark in this text ran out, if none is left."""
     gone = [until for m in _KEEP.finditer(text) if (until := day(m[1])) and until < today]
     return str(max(gone)) if gone and not active(text, today) else ""
+
+
+def given_back(when: str) -> str:
+    """The mark for a permission that --restore put back. `when` is the last time it was refused."""
+    return f"{KEEP}: given back on {when[:10]} after the call was refused"
