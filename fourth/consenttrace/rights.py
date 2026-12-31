@@ -90,10 +90,10 @@ class RightsDesk:
         found = [v for v in self.store.all("visit").values() if consent_id in (None, v["consentId"])]
         return found[::-1]
 
-    def forget_visits(self):
-        """Remove entries older than a year."""
+    def forget_visits(self, days=365):
+        """Remove entries older than that."""
         for key, v in self.store.all("visit").items():
-            if self.clock() - v["at"] > 365 * DAY:
+            if self.clock() - v["at"] > days * DAY:
                 self.store.delete("visit", key)
 
     def requests(self, consent_id=None):

@@ -378,6 +378,10 @@ def check_audit(b, trust=None):
             live.pop(e["shard"], None)
         elif kind == "Release":
             active = {int(s) for s in e["models"]}
+        elif kind == "Approval":
+            about = next((r for r in log[:e["index"]] if r["index"] == e["release"]), {})
+            report.test(about.get("type") == "Release" and e["releaseHash"] == digest(about) and bool(e["rules"]) and bool(e["by"]),
+                        f"the approval in entry {e['index']} is not for a release in this log")
         elif kind == "Synthetic":
             synthetic_runs, live_synthetic = synthetic_runs + 1, e
         elif kind == "SyntheticDiscard":
@@ -595,6 +599,9 @@ def check_answer(answer, b, trust=None):
         report.test(release is not None and len(answer["models"]) > 0 and answer["at"] >= release["at"]
                     and all(release["models"].get(s) == w for s, w in answer["models"].items()),
                     "the answer names a model that was not released")
+        if contract.get("release", {}).get("approval"):
+            report.test(release is not None and any(e["type"] == "Approval" and e["releaseHash"] == digest(release) and e["at"] <= answer["at"]
+                                                    for e in b["log"]), "the model had not been approved when it gave this answer")
         now = {s: weights_hash(w) for s, w in (b.get("served") or {}).items() if w}
         if answer["models"] and all(now.get(s) == w for s, w in answer["models"].items()):  # else it was rebuilt since
             report.test(abs(answer_score(contract, [b["served"][s] for s in answer["models"]], answer["values"])

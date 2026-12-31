@@ -20,6 +20,7 @@ from . import bundle, compliance, drills, standard, verify
 from .consent import ConsentError, is_revoked
 from .coordinator import Offline, TrainingError
 from .notice import TEXT
+from .policy import PolicyError
 from .privacy import auditor_epsilon
 from .project import ProjectError, Upload
 from .provider import ProviderError
@@ -51,7 +52,9 @@ LOGGED = {
     "/api/clear": "checked training data", "/api/clear-file": "checked a training file",
     "/api/model": "registered a model", "/api/model-retire": "took a model out of the list",
     "/api/clearance": "downloaded a training check", "/api/catch-up": "brought in later withdrawals",
-    "/api/release-hold": "confirmed a restored project"}
+    "/api/release-hold": "confirmed a restored project", "/api/system-key": "gave a system a new key",
+    "/api/policy": "changed what a field is", "/api/policy-approve": "approved what the fields are",
+    "/api/release-approve": "approved a model for use"}
 BIG = {"/api/setup/files", "/api/add-file", "/api/clear", "/api/clear-file", "/api/catch-up", "/api/stop-list"}  # these may carry a whole file
 
 
@@ -149,6 +152,8 @@ class Dashboard:
             "exampleNote": run.spec.get("exampleNote", {}).get("known", "").format(1), "endingSoon": len(run.ending()),
             "rebuildBy": run.rebuild_by(),
             "synthetic": bool(live) and "synthetic" not in blockers,
+            "approval": {"needed": bool(contract.get("release", {}).get("approval")), "waiting": run.policy.waiting(),
+                         "last": run.policy.approval_of(co.last_release()), "rules": bool(run.policy.current()["approval"])},
             "held": run.held, "owed": run.owed(),
             "epsilon": co.epsilon(),
             "auditorEpsilon": auditor_epsilon(contract, worst, co.synthetic_runs()),
@@ -296,7 +301,7 @@ class Dashboard:
         if kind == "sys" and (found := self.system(key)):
             return found[0], "A system", found[1], self.TRAINS if self.runs[found[0]].systems.may(found[1], "trains") else self.SYSTEM
         if kind == "st" and (found := self.colleague(key)):
-            return found[0], found[1]["name"], None, ROLES[found[1]["role"]] | {"role": found[1]["role"]}
+            return found[0], found[1]["name"], None, ROLES[found[1]["role"]] | {"role": found[1]["role"], "staff": found[1]}
         return None
 
     def predict(self, name, body, system=None):
@@ -370,6 +375,7 @@ class Dashboard:
             "/api/events": lambda: {"events": run.systems.waiting(q["id"])},
             "/api/duties": lambda: self.duties(name),
             "/api/rules": lambda: compliance.rows(run),
+            "/api/policy": run.policy.current,
             "/api/models": lambda: run.elsewhere.named(q["name"]) if "name" in q else run.elsewhere.listing(),
             "/api/clearance": lambda: run.elsewhere.evidence(q["clearance"]),
             "/api/example-file": lambda: {"text": run.elsewhere.example()},
@@ -410,7 +416,11 @@ class Dashboard:
             "/api/stop-list": lambda: {"stop": run.stop_list([str(c) for c in list(body["consents"])])},
             "/api/catch-up": lambda: dict(zip(("new", "at"), run.catch_up(str(body["text"])))),
             "/api/release-hold": lambda: run.release_hold(str(body["reason"])) or {},
-            "/api/staff": lambda: run.staff.add(str(body["name"]), body["role"]),
+            "/api/staff": lambda: run.staff.add(str(body["name"]), body["role"], body.get("days", 90), body.get("second") is True),
+            "/api/system-key": lambda: run.systems.new_key(body["id"]),
+            "/api/policy": lambda: run.policy.change(body["field"], body.get("class"), str(body.get("question", "")), "The operator"),
+            "/api/policy-approve": lambda: run.policy.approve(body["version"], str(body["reason"]), body["who"]),
+            "/api/release-approve": lambda: run.policy.approve_release(body["release"], str(body["reason"]), body["who"]),
             "/api/staff-remove": lambda: run.staff.remove(body["id"]) or {},
             "/api/predict": lambda: self.predict(name, body, body.get("id")),
             "/api/system-remove": lambda: run.systems.remove(body["id"]) or {},
@@ -448,6 +458,8 @@ def about(entry):
         return "model released after inspection"
     if kind == "Pause":
         return f"part {', '.join(str(s + 1) for s in entry['shards'])} taken out of use{' for a rebuild, because a consent ran out' if entry.get('reason') else ' after a withdrawal'}"
+    if kind == "Approval":
+        return "model approved for use by a reviewer"
     if kind == "Rollback":
         return f"part {entry['shard'] + 1} rolled back to step {entry['toRound']}"
     if kind == "Retire":
@@ -497,7 +509,10 @@ def make_handler(dash, token, port, public=None):
                     mine = dash.guest(given)
                 if mine is None:
                     return self.reply(401, {"error": "this link is not valid. Open the newest one"})
-                if url.path not in mine[3]["POST" if post else "GET"]:
+                person = mine[3].get("staff")
+                if person and url.path != "/api/code" and dash.runs[mine[0]].staff.needs_code(person, self.headers.get("X-Sitting", "")):
+                    return self.reply(401, {"error": "enter the code from your authenticator app", "code": True})
+                if url.path not in mine[3]["POST" if post else "GET"] and not (person and post and url.path == "/api/code"):
                     return self.reply(403, {"error": "a personal link opens only your own page"
                                             if mine[3] is dash.MINE else "this key cannot do that"})
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -525,6 +540,11 @@ def make_handler(dash, token, port, public=None):
                     q["id"] = whose
                 if mine and post:
                     q["by"] = mine[1]
+                if post:  # who approves comes from the link, never from the request
+                    q["who"] = mine[3].get("staff") if mine else None
+                if url.path == "/api/code":
+                    with dash.lock:
+                        return self.reply(200, dash.runs[name].staff.enter(mine[3]["staff"], str(q["code"])) if mine and post and mine[3].get("staff") else {})
                 action = (dash.post if post else dash.get)(url.path, name, q)
                 if action is None:
                     return self.reply(404, {"error": "no such page"})
@@ -543,7 +563,7 @@ def make_handler(dash, token, port, public=None):
             except NotFound as error:
                 self.reply(404, {"error": str(error)})
             except (TrainingError, NotPossible, RightsError, ConsentError, ProviderError,
-                    SystemsError, StaffError, ProjectError) as error:
+                    SystemsError, StaffError, ProjectError, PolicyError) as error:
                 self.reply(409, {"error": str(error)})
             except Offline as error:
                 self.reply(503, {"error": str(error)})

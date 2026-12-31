@@ -230,6 +230,8 @@ class Setup:
                     consumer=guess.slug(texts["consumer"], "model-builder"), noticeShown=notices,
                     purposeText={"en": texts["purpose"][:1].lower() + texts["purpose"][1:].rstrip(".")},
                     useText={"en": texts["benefit"]}, skipBadRows=wish.get("skip") is True)
+        if wish.get("approval") is True:
+            spec["settings"] = {**spec.get("settings", {}), "releaseApproval": True}
         if texts["sector"] in ("health", "finance"):
             spec["sector"] = texts["sector"]
         spec["name"] = self._free_name(guess.slug(texts["title"], "my-project"))

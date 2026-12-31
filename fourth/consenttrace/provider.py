@@ -195,6 +195,21 @@ class Provider:
             return None, masked, "bad value"
         return record, masked, None
 
+    def new_wrap_key(self):
+        """Replace the key that locks every record's own key. All of them, or none if we are stopped."""
+        keys = self.store.get("meta", "keys")
+        fresh, rows = secrets.token_bytes(32), []
+        box = AESGCM(fresh)
+        for unit, row in self.store.all("vault").items():
+            nonce = secrets.token_bytes(12)
+            aad = canonical([self.name, unit, row["consentId"]])
+            rows.append((unit, {**row, "key": b64(nonce + box.encrypt(nonce, self._record_key(unit, row), aad))}))
+        with self.store.together():
+            self.store.put_many("vault", rows)
+            self.store.put("meta", "keys", {**keys, "wrap": fresh.hex()})
+        self._wrap = box
+        return len(rows)
+
     def _seal(self, unit, consent_id, record):
         key, nonce, wrap_nonce = (secrets.token_bytes(n) for n in (32, 12, 12))
         aad = canonical([self.name, unit, consent_id])

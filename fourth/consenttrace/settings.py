@@ -33,6 +33,9 @@ CHOICES = {
     # Rule 8(3): a year at least. Zero erases at once.
     "sealDays": ("retention", "days", lambda v: type(v) is int and (v == 0 or 365 <= v <= 3650),
                  "0, or at least 365 (rule 8(3))"),
+    "logDays": ("retention", "logDays", *_number(365, 3650)),  # rule 6(1)(e): a year at least
+    # Must a colleague say yes before a new model is used?
+    "releaseApproval": ("release", "approval", lambda v: isinstance(v, bool), "true or false"),
     "answerWithinDays": ("rights", "answerWithinDays", *_number(1, 90)),  # rule 14: 90 at most
     "privacyLimit": ("privacy", "epsilonCap", *_number(0.1, 10, False)),
     "noise": ("privacy", "noiseMultiplier", *_number(0.5, 100, False)),
@@ -80,7 +83,7 @@ def kept(contract, chosen):
     """Does the signed contract still say what the project file says?"""
     for name, value in chosen.items():
         section, key = CHOICES[name][:2]
-        there = contract[section] if key is None else contract[section].get(key)
+        there = contract.get(section) if key is None else contract.get(section, {}).get(key)
         if there != (MODELS[value] if section == "model" else value):
             return False
     return True

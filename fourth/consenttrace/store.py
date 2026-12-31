@@ -102,6 +102,26 @@ class Store:
         self._db.execute("VACUUM")  # leave no readable copy in unused parts of the file
         self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
+    def relock(self, password):
+        """Encrypt everything again under a new password, or under none of it if we are stopped."""
+        if len(password) < SHORTEST:
+            raise Locked(f"please use a password of at least {SHORTEST} characters")
+        with self._lock:
+            rows = [(k, i, self._open(k, i, body)) for k, i, body in
+                    self._db.execute("SELECT kind, id, body FROM kv WHERE kind != 'lock'").fetchall()]
+            salt, old = secrets.token_bytes(16), self._box
+            self._box = AESGCM(Scrypt(salt=salt, length=32, n=2**16, r=8, p=1).derive(password.encode()))
+            try:
+                with self.together():
+                    self._db.executemany("INSERT OR REPLACE INTO kv VALUES (?,?,?)", [
+                        *((k, i, self._close(k, i, body if isinstance(body, str) else body.decode())) for k, i, body in rows),
+                        ("lock", "check", self._close("lock", "check", '"ok"')), ("lock", "salt", salt.hex())])
+            except BaseException:
+                self._box = old
+                raise
+            self._db.execute("VACUUM")
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
     def _close(self, kind, key, body):
         if self._box is None:
             return body

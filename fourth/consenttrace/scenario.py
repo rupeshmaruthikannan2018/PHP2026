@@ -19,6 +19,7 @@ from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
 from .elsewhere import Elsewhere
 from .notice import TEXT, build_notice
+from .policy import Policy
 from .project import outside, shown_notice
 from .project import rows as own_rows
 from .provider import Provider, valid_value
@@ -46,7 +47,8 @@ DEFAULTS = {
                 # what a person can pick on the consent form, besides no limit
                 "useLimits": list(settings.DEFAULT_LIMITS)},
     # Rule 8(3) of the DPDP Rules: keep data and logs for a year. Zero days means erase at once.
-    "retention": {"days": 365, "basis": "DPDP Rules 2025, rule 8(3)"},
+    "retention": {"days": 365, "logDays": 365, "basis": "DPDP Rules 2025, rule 8(3)"},
+    "release": {"approval": False},
     # Section 9 of the Act. The health exemption covers a child's treatment, not AI training.
     "children": {"allowed": False},
     "rights": {"answerWithinDays": 90, "contact": "privacy-officer@example.com"},
@@ -87,6 +89,7 @@ class Run:
         self.desk = RightsDesk(self._store("rights-desk"), self.clock)
         self.systems = Systems(self.desk.store, self.clock)
         self.staff = Staff(self.desk.store, self.clock)
+        self.policy = Policy(self.coordinator, self.desk, self.clock)
         self.elsewhere = Elsewhere(self)
         if separate or parties:
             self._join(parties)
@@ -568,8 +571,9 @@ class Run:
             self._tell("ended", consent_id)
         self.desk.store.put("meta", "endedUntil", now)
         self._remind()
-        self.systems.tidy()
-        self.desk.forget_visits()
+        logs = self.coordinator.contract["retention"].get("logDays", 365)
+        self.systems.tidy(logs)
+        self.desk.forget_visits(logs)
         if self.desk.store.all("renewal"):
             self.finish_renewals()
             done.append("renewals")

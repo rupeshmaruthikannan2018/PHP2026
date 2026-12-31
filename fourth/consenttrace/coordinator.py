@@ -384,6 +384,21 @@ class Coordinator:
     def last_release(self):
         return next((e for e in reversed(self.log) if e["type"] == "Release"), None)
 
+    def unapproved(self):
+        """The newest release if the contract wants a second person's yes and it has none."""
+        release = self.last_release()
+        if not release or not self.contract.get("release", {}).get("approval"):
+            return None
+        mark = digest(release)
+        if any(e["type"] == "Approval" and e["releaseHash"] == mark for e in self.log[release["index"]:]):
+            return None
+        return {"index": release["index"], "hash": mark, "at": release["at"], "auc": release["auc"], "epsilon": release["epsilon"]}
+
+    def approve(self, index, rules, by):
+        """Log a reviewer's yes. `by` is a colleague's ID, since names do not belong in evidence."""
+        release = self.log[index]
+        self._append({"type": "Approval", "release": index, "releaseHash": digest(release), "rules": rules, "by": by})
+
     def model(self):
         """The weights that may be used right now: released shards with no revoked consent."""
         self._not_held()
@@ -393,6 +408,8 @@ class Coordinator:
             raise TrainingError("cannot confirm the consents behind the model") from error
         served = self.store.get("served", "models", {})
         clean = {s: w for s, w in served.items() if s not in bad}
+        if clean and self.unapproved():
+            raise TrainingError("a colleague has to approve this model before it is used")
         if not clean:
             raise TrainingError("no model may be served right now")
         return clean

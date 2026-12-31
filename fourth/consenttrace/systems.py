@@ -17,6 +17,7 @@ from .crypto import sha
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 KEEP_DAYS = 365
 FAILED_AFTER = 3  # days without a confirmation
+OVERLAP = 86400  # seconds an old key still works after it was replaced
 KINDS = ("withdrawn", "changed", "ended", "ending", "answered", "breach")
 
 
@@ -56,9 +57,21 @@ class Systems:
         for event in self._events(system_id):
             self.store.delete("event", event["id"])
 
+    def new_key(self, system_id):
+        """Replace a key. The old one works for one more day, so nothing stops while it is changed."""
+        system = self.store.get("system", system_id)
+        if system is None:
+            raise SystemsError("there is no such system")
+        secret = "sys-" + secrets.token_urlsafe(24)
+        self.store.put("system", system_id, {**system, "key": secret, "keySince": self.clock(),
+                                             "old": sha(system["key"].encode()), "oldUntil": self.clock() + OVERLAP})
+        return {"id": system_id, "key": secret}
+
     def owner(self, key):
         """Which system this key belongs to. Compared by hash, so timing tells nothing."""
-        return next((s["id"] for s in self.store.all("system").values() if sha(s["key"].encode()) == sha(key.encode())), None)
+        given, now = sha(key.encode()), self.clock()
+        return next((s["id"] for s in self.store.all("system").values()
+                     if sha(s["key"].encode()) == given or s.get("old") == given and now < s["oldUntil"]), None)
 
     def may(self, system_id, what):
         """`what` is answers (ask our model) or trains (check training data for its own models)."""
@@ -127,7 +140,7 @@ class Systems:
         for s in self.store.all("system").values():
             events = self._events(s["id"])
             open_ones = [e for e in events if not e["confirmedAt"]]
-            out.append({"id": s["id"], "name": s["name"], "url": s["url"], "answers": bool(s.get("answers")), "trains": bool(s.get("trains")), "told": len(events),
+            out.append({"id": s["id"], "name": s["name"], "url": s["url"], "answers": bool(s.get("answers")), "trains": bool(s.get("trains")), "told": len(events), "keySince": s.get("keySince", s["since"]),
                         "waiting": len(open_ones), "tries": max((e["tries"] for e in open_ones), default=0),
                         "failed": any(map(self._late, open_ones)), "since": min((e["at"] for e in open_ones), default=None)})
         return out
@@ -141,10 +154,10 @@ class Systems:
                 found.append((s, [self._public(e) for e in events]))
         return found
 
-    def tidy(self):
-        """Forget confirmed messages after a year."""
+    def tidy(self, days=KEEP_DAYS):
+        """Forget confirmed messages after that many days."""
         for e in self._events():
-            if e["confirmedAt"] and self.clock() - e["confirmedAt"] > KEEP_DAYS * 86400:
+            if e["confirmedAt"] and self.clock() - e["confirmedAt"] > days * 86400:
                 self.store.delete("event", e["id"])
 
 

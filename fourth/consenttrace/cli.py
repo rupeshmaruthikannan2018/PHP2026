@@ -1,4 +1,4 @@
-"""Command line: python -m consenttrace <serve|demo|export|new|template|add|language|backup|restore|party>"""
+"""Command line: python -m consenttrace <serve|demo|export|new|template|add|language|backup|restore|rekey|party>"""
 
 import argparse
 import getpass
@@ -12,9 +12,10 @@ from pathlib import Path
 from . import backup, bundle, compliance, guess, languages, project, settings, setup, verify
 from .coordinator import Offline, TrainingError
 from .demo_data import EXAMPLES, SCENARIOS
+from .provider import Provider
 from .remote import run_party
 from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run
-from .store import PASSWORD, SHORTEST, InUse, Locked, Store
+from .store import PASSWORD, SHORTEST, Hold, InUse, Locked, Store
 
 
 HOW = "start.bat" if os.name == "nt" else "python -m consenttrace"  # what people type here
@@ -189,6 +190,55 @@ def keep_safe(args):
     return 0
 
 
+def rekey(args):
+    """New keys for data at rest. Safe to repeat: a file that already has the new password is left as it is."""
+    def ask(name, text):
+        return os.environ[name] if name in os.environ else getpass.getpass(text)
+
+    files = sorted(Path(args.data).glob("*/*.db"))
+    if not files:
+        raise FileNotFoundError(f"there is no data in {args.data}")
+    holds, changed = [], 0
+    try:
+        for folder in sorted({f.parent for f in files}):
+            holds.append(Hold(folder.parent / f"{folder.name}.lock"))  # refuse while a program uses it
+        if args.lock:
+            old, new = ask(PASSWORD, "Old password (empty if there is none): "), ask("CONSENTTRACE_NEW_LOCK", "New password: ")
+            if "CONSENTTRACE_NEW_LOCK" not in os.environ and getpass.getpass("Again: ") != new:
+                raise Locked("the two passwords differ")
+            for file in files:
+                try:
+                    store = Store(file, new)  # a file without a password is locked by this
+                except Locked:
+                    store = Store(file, old)
+                    store.relock(new)
+                store.close()
+        else:
+            new = os.environ.get(PASSWORD)
+            if new is None and _is_locked(files):
+                new = getpass.getpass("Password for this data: ")
+        for file in files:
+            store = Store(file, new or "")
+            if "wrap" in store.get("meta", "keys", {}):
+                changed += Provider(file.stem, store).new_wrap_key()
+            store.close()
+    finally:
+        for hold in holds:
+            hold.release()
+    print(f"{changed} records have new keys" + (", and all files open with the new password only" if args.lock else ""))
+    print("Old backups still open with their own password, and hold the old keys")
+    return 0
+
+
+def _is_locked(files):
+    for file in files:
+        try:
+            Store(file, "").close()
+        except Locked:
+            return True
+    return False
+
+
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # older Windows consoles
@@ -202,7 +252,7 @@ def main(argv=None):
         argv = ["new", *argv]
     parser = argparse.ArgumentParser(prog="consenttrace")
     parser.add_argument("command", choices=["serve", "demo", "export", "new", "template", "add", "language", "backup",
-                                            "restore", "party"])
+                                            "restore", "rekey", "party"])
     parser.add_argument("code", nargs="*", help="for new: your CSV files. For language: its letters. "
                         "For add: the new CSV file. For restore: the backup")
     parser.add_argument("--label", help="for new: the column with the outcome to predict")
@@ -216,7 +266,7 @@ def main(argv=None):
     parser.add_argument("--one-process", action="store_true",
                         help="run every party inside one program")
     parser.add_argument("--open", action="store_true", help="open the dashboard in a browser")
-    parser.add_argument("--lock", action="store_true", help="encrypt all stored data with a password")
+    parser.add_argument("--lock", action="store_true", help="encrypt all stored data with a password. For rekey: change that password")
     parser.add_argument("--port", type=int, default=8740)
     parser.add_argument("--provider", help="for add: whose file it is")
     parser.add_argument("--withdrawals", help="for restore: the NAME.withdrawals.json kept next to the project")
@@ -262,6 +312,8 @@ def main(argv=None):
     try:
         if args.command in ("backup", "restore"):
             return keep_safe(args)
+        if args.command == "rekey":
+            return rekey(args)
         if args.command in ("new", "template", "language"):
             return write_example(args, parser)
         languages.load_all()

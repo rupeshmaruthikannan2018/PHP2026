@@ -222,10 +222,10 @@ const fold = (key, title, ...kids) => h("details", { open: held.open.has(key),
 
 async function api(path, params, body) {
   const res = await fetch(path + "?" + new URLSearchParams({ run, ...params }), {
-    headers: { "X-Token": token }, method: body ? "POST" : "GET", body: body && JSON.stringify(body) });
+    headers: { "X-Token": token, "X-Sitting": sessionStorage.getItem("sitting") || "" }, method: body ? "POST" : "GET", body: body && JSON.stringify(body) });
   if (path === "/api/export" && res.ok) return res.blob();
   const out = await res.json();
-  if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status, code: out.code });
   return out;
 }
 function say(text, bad) {
@@ -268,6 +268,7 @@ function hero() {
         say(`${done ? plural(done, "part") + " rebuilt with fresh noise. " : ""}${r.retired.length ? plural(r.retired.length, "part") + " dropped, because the privacy limit was reached." : ""}` || "The model is back in use.");
       }));
   }
+  if (S.approval.waiting) return card(true, "The model waits for approval", "Every batch has live consent, but nobody has approved this model yet.");
   if (!parts.length) return card(true, "No model is in use", "Every part was dropped when the privacy limit was reached.");
   return card(false, "Every batch has live consent", dropped ? `${dropped} of ${S.shards.length} parts were dropped when the privacy limit was reached.` :
     `Checked against the withdrawal list signed ${when(S.list.at)}.`,
@@ -290,6 +291,20 @@ function heldBox() {
     h("label", { style: "display:grid;gap:6px;margin:16px 0" }, "How do you know that no withdrawal is missing?", why),
     button("plain", "Confirm and use the project", "Saving…", async () => {
       await api("/api/release-hold", {}, { reason: why.value }); changed(); await reload(); draw(); say("The project is in use again. Your answer is kept with it."); }));
+}
+// The contract may ask that a colleague approves each new model.
+function approvalBox() {
+  const a = S.approval, w = a.waiting;
+  if (!a.needed || S.held) return "";
+  if (!w) return a.last ? h("section", {}, h("p", { class: "ok-t", style: "margin:0" }, `✓ ${a.last.by} approved this model on ${when(a.last.at)}`), muted(a.last.reason)) : "";
+  const why = h("input", { placeholder: "For example: checked the evidence, accuracy and groups" });
+  return h("section", { class: "ask" }, h("h2", {}, "A colleague has to approve this model"),
+    h("p", {}, `It was made ${when(w.at)}. It answers nobody until someone with a reviewer link says yes.`),
+    S.role !== "reviewer" ? muted("The operator cannot approve it. ", link("duties/team", "Give a colleague a reviewer link"), ".") :
+      !a.rules ? h("p", {}, "First ", link("proof/rules", "say what each field is"), ". Then come back here.") :
+      [muted("Look at ", link("proof", "Proof"), " and at the accuracy, privacy and fairness below before you decide."),
+        h("label", { style: "display:grid;gap:6px;margin:12px 0" }, "What did you check?", why),
+        button("act", "Approve this model", "Saving…", async () => { await api("/api/release-approve", {}, { release: w.hash, reason: why.value }); await reload(); draw(); say("Approved. The model may be used now."); })]);
 }
 function owedBox() {
   const o = S.owed, list = [o.records > 0 && `${plural(o.records, "record")} of people who left ${o.records > 1 ? "are" : "is"} not sealed yet. This is tried again every minute.`,
@@ -402,7 +417,7 @@ function joined() {
 const weak = () => S.release.auc == null || S.release.auc < 0.6;
 function askModel() {
   const a = held.answer, form = h("div", { class: "form" }, S.contract.features.map(f => h("label", {}, f.meaning || f.name, field(f, a ? a.values[f.name] : undefined))));
-  const ready = S.known && S.shards.some(s => s.inUse);
+  const ready = S.known && !S.held && !S.approval.waiting && S.shards.some(s => s.inUse);
   return h("section", {}, h("h2", {}, "Ask the model"),
     muted(ready ? "Get an estimate for one person. Each answer is signed and names the model behind it, so it can be traced to the consents. Nothing you type is stored." :
       "The model answers again once it is back in use."),
@@ -427,7 +442,7 @@ function welcome() {
     h("div", { class: "row" }, link("guide", "What the pages and words mean"), S.canSetUp && link("setup", "Use your own data"),
       h("button", { class: "plain", onclick: () => { try { localStorage.setItem("welcome", "hidden"); } catch { /* asked again next time */ } draw(); } }, "Hide this")));
 }
-const overview = () => [hero(), heldBox(), owedBox(), S.modelsDue > 0 && h("section", { class: "ask" }, h("b", {}, `${plural(S.modelsDue, "model")} from another tool ${S.modelsDue > 1 ? "need" : "needs"} training again. `), link("models", "See which")), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
+const overview = () => [hero(), heldBox(), approvalBox(), owedBox(), S.modelsDue > 0 && h("section", { class: "ask" }, h("b", {}, `${plural(S.modelsDue, "model")} from another tool ${S.modelsDue > 1 ? "need" : "needs"} training again. `), link("models", "See which")), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
   joined(), welcome(), journey(), quality(), boss() && askModel(), batchMap(), programs(),
   h("p", { class: "small muted" }, S.origin.own ? `This project uses ${S.origin.rows}.` :
     `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
@@ -662,16 +677,19 @@ function dutiesPage() {
 }
 function staff(D) {
   const name = h("input", { autocomplete: "off" }), role = h("select", {}, Object.entries(D.roles).map(([k, v]) => h("option", { value: k }, v)));
+  const lasts = h("select", {}, [[7, "A week"], [30, "A month"], [90, "Three months"], [365, "A year"]].map(([k, v]) => h("option", { value: k, selected: k === 90 }, v))), second = h("input", { type: "checkbox" });
   const redraw = async () => { await loadDuties(); draw(); };
   return h("section", {}, h("h2", {}, "People who work here"), muted("Give each colleague their own link. It opens only what their job needs, and the list below shows their name."),
-    D.staff.length > 0 && table(["Name", "Job", "Change"], D.staff.map(s => [s.name, D.roles[s.role],
+    D.staff.length > 0 && table(["Name", "Job", "Link", "Change"], D.staff.map(s => [s.name, D.roles[s.role], h("td", { class: s.over ? "bad-t" : "" }, s.over ? "Ended" : `Until ${day(s.until)}`, s.second && h("div", { class: "small muted" }, "with a code")),
       button("plain", "Remove", "Removing…", async () => { await api("/api/staff-remove", {}, { id: s.id }); held.pass = null; await redraw(); say(`The link of ${s.name} no longer works.`); })])),
     held.pass && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Link for ${held.pass.name}`), h("p", {}, "Copy it now. It is not shown again. Whoever has it can use it."),
-      h("input", { readonly: true, value: held.pass.url, "aria-label": "Link", style: "width:100%", onfocus: e => e.target.select() })),
-    fold("staff", "Add a colleague", h("div", { class: "form" }, h("label", {}, "Name", name), h("label", {}, "Job", role)),
+      h("input", { readonly: true, value: held.pass.url, "aria-label": "Link", style: "width:100%", onfocus: e => e.target.select() }),
+      held.pass.second && [h("p", { style: "margin-top:14px" }, "They also add this to an authenticator app, such as Google Authenticator. Send it another way than the link."),
+        h("input", { readonly: true, value: held.pass.second, "aria-label": "Key for the authenticator app", style: "width:100%", onfocus: e => e.target.select() }), h("p", { class: "small" }, h("a", { href: held.pass.app }, "Open in an app on this device"))]),
+    fold("staff", "Add a colleague", h("div", { class: "form" }, h("label", {}, "Name", name), h("label", {}, "Job", role), h("label", {}, "The link lasts", lasts)), h("label", { class: "tick" }, second, "Also ask for a code from an authenticator app"),
       button("act", "Create the link", "Creating…", async () => {
-        const made = await api("/api/staff", {}, { name: name.value, role: role.value });
-        held.pass = { name: made.name, url: `${location.origin}/#${made.token}` }; held.open.delete("staff"); await redraw(); })));
+        const made = await api("/api/staff", {}, { name: name.value, role: role.value, days: Number(lasts.value), second: second.checked });
+        held.pass = { ...made, url: `${location.origin}/#${made.token}` }; held.open.delete("staff"); await redraw(); })));
 }
 function systems(list) {
   const ask = h("input", { type: "checkbox" });
@@ -680,8 +698,9 @@ function systems(list) {
   return h("section", {}, h("h2", {}, "Connected systems"), muted("Your other software can ask if a consent is still live. It is told of every withdrawal, change and end, of consents that end soon, and of answers and breach notices to pass on, until it confirms."),
     list.length > 0 && table(["System", "Told", "Status", "Change"], list.map(s => [[s.name, s.url && h("div", { class: "small muted", style: "overflow-wrap:anywhere" }, s.url)], n(s.told),
       h("td", { class: s.waiting ? "bad-t" : "ok-t" }, s.waiting ? `${s.failed ? "✕ No answer. " : ""}${plural(s.waiting, "message")} waiting since ${when(s.since)}${s.tries ? `, tried ${plural(s.tries, "time")}` : ""}` : "✓ Up to date"),
-      button("plain", "Remove", "Removing…", async () => { await api("/api/system-remove", {}, { id: s.id }); held.key = null; await redraw(); say(`${s.name} can no longer ask, and is no longer told.`); })])),
-    key && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Key for ${key.name}`), h("p", {}, "Copy it now. It is not shown again. The guide in docs/CONNECT.md shows how to use it."),
+      h("td", {}, h("div", { class: "row", style: "gap:6px" }, button("plain", "New key", "…", async () => { held.key = { name: s.name, again: true, ...await api("/api/system-key", {}, { id: s.id }) }; await redraw(); }),
+      button("plain", "Remove", "Removing…", async () => { await api("/api/system-remove", {}, { id: s.id }); held.key = null; await redraw(); say(`${s.name} can no longer ask, and is no longer told.`); })))])),
+    key && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Key for ${key.name}`), h("p", {}, "Copy it now. It is not shown again. " + (key.again ? "The old key works for one more day. Messages are signed with the new one from now on." : "The guide in docs/CONNECT.md shows how to use it.")),
       h("input", { readonly: true, value: key.key, "aria-label": "Key", style: "width:100%", onfocus: e => e.target.select() })),
     fold("system", "Connect a system", h("div", { class: "form" }, h("label", {}, "System name", name), h("label", {}, "Address to send to", url)), h("label", { class: "tick" }, ask, "It may also ask the model for estimates"), h("label", { class: "tick" }, trains, "It trains its own models, and may check their data here"),
       button("act", "Create its key", "Creating…", async () => {
@@ -757,11 +776,31 @@ function attackSection() {
 }
 function rulesPage() {
   const built = held.rules.filter(r => r[2] === "Built in").length;
-  return [proofTabs(), h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Legal rules"), download("Download report", "compliance.md", "act")),
+  return [proofTabs(), fieldRules(), h("section", {}, h("div", { class: "row apart" }, h("h2", {}, "Legal rules"), download("Download report", "compliance.md", "act")),
     muted(`${built} of ${held.rules.length} rules are built in. The others also need something from you. This supports a review. It is not legal advice.`),
     held.rules.map(([source, asks, status, text]) => h("div", { class: "rule" },
       h("div", { class: "row apart", style: "flex-wrap:nowrap;align-items:flex-start" }, h("b", {}, asks), h("span", { class: "tag" + (status === "Built in" ? "" : " part") }, status === "Built in" ? "✓ Built in" : status)),
       h("div", { class: "muted small" }, source), h("div", { style: "margin-top:6px;max-width:80ch" }, text))))];
+}
+// What each field is. A colleague who did not write it approves exactly this version.
+function fieldRules() {
+  const p = held.policy, a = p.approval, again = async (r, text) => { held.policy = r; await reload(); draw(); say(text); };
+  const why = h("input", { placeholder: "For example: compared each field with the notice" });
+  const row = f => {
+    const kind = h("select", { "aria-label": `What ${f.meaning} is`, disabled: !boss() }, h("option", { value: "" }, "Not decided"), Object.entries(p.classes).map(([k, v]) => h("option", { value: k, selected: k === f.class }, v)));
+    const doubt = h("input", { value: f.question, disabled: !boss(), placeholder: "None", "aria-label": `Open question about ${f.meaning}` });
+    const keep = () => busy(null, "", async () => again(await api("/api/policy", {}, { field: f.name, class: kind.value || null, question: doubt.value }), "Saved. It needs approval again."));
+    kind.addEventListener("change", keep); doubt.addEventListener("change", keep);
+    return h("div", { class: "rule" }, h("b", {}, f.meaning), h("div", { class: "form" }, h("label", {}, "What it is", kind), h("label", {}, "Open question", doubt)));
+  };
+  return h("section", {}, h("h2", {}, "What each field is"),
+    h("p", { class: a ? "ok-t" : "muted" }, a ? `✓ ${a.by} approved this version on ${when(a.at)}: ${a.reason}` : "Not approved by a second person yet. It has not been seen by a lawyer either, unless you arranged that."),
+    muted(`Purpose: ${p.purpose}. Legal ground: ${p.basis}. Kept in ${p.place}.`),
+    fold("fields", `${plural(p.fields.length, "field")}${p.open.length ? `, ${plural(p.open.length, "point")} open` : ""}`, p.fields.map(row),
+      p.open.length > 0 && [h("h3", {}, "Still open"), h("ul", {}, p.open.map(x => h("li", {}, x)))],
+      S.role === "reviewer" && !a && !p.open.length && [h("label", { style: "display:grid;gap:6px;margin:12px 0" }, "What did you check?", why),
+        button("act", "Approve these answers", "Saving…", async () => again(await api("/api/policy-approve", {}, { version: p.version, reason: why.value }), "Approved."))],
+      muted("Any change makes a new version, which needs approval again. Version ", h("code", {}, short(p.version)), ".")));
 }
 const log = () => [proofTabs(), h("section", {}, h("h2", {}, "Recent events"), muted("From the signed log. Single training steps are left out."),
   table(null, S.log.map(e => [upper(e.about), h("td", { class: "muted", style: "text-align:right" }, when(e.at))])))];
@@ -956,6 +995,7 @@ function review(look) {
     s && h("section", {}, h("h2", {}, "In your words"), h("div", { class: "form" }, typed("title", "Name of the project", s.title), typed("purpose", "What the model is for", s.purpose),
         typed("consumer", "Who builds the model", "", "For example: city-health-lab"), typed("contact", "Where people can send questions", "", "An e-mail address or phone number"),
         typed("benefit", "What this makes possible for people, and who decides", "", "For example: Earlier checks. A doctor always decides."),
+        h("label", { class: "tick wide" }, h("input", { type: "checkbox", checked: wish.approval, onchange: e => { wish.approval = e.target.checked; } }), "A colleague must approve each model before it is used"),
         h("label", {}, "Field of work", h("select", { onchange: e => { wish.sector = e.target.value; } }, [["", "Other"], ["health", "Health"], ["finance", "Finance"]].map(([k, v]) => h("option", { value: k, selected: k === wish.sector }, v))))),
       s.languages.map(l => h("label", { style: "display:grid;gap:5px" }, `The exact text people agreed to${s.languages.length > 1 ? ` (language: ${l})` : ""}`,
         h("textarea", { oninput: e => { wish.notices[l] = e.target.value; } }, wish.notices[l] || ""))),
@@ -994,7 +1034,7 @@ async function prepare() {
   if (page === "models") held.models = await api("/api/models");
   if (page === "setup") await loadSetup();
   if (page === "duties") await loadDuties();
-  if (page === "proof" && sub === "rules" && !held.rules) held.rules = await api("/api/rules");
+  if (page === "proof" && sub === "rules") { held.policy = await api("/api/policy"); held.rules = held.rules || await api("/api/rules"); }
 }
 // Drawing replaces what had the focus. Give it back, or put it on the page's heading, so that a
 // keyboard or screen reader does not start from the top again.
@@ -1030,10 +1070,19 @@ function frame() {
   $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => k !== "setup" && may(k)).map(([k, v]) => h("a", { href: "#/" + k, "aria-current": k === page && "page", "aria-label": k === "guide" && "Guide" }, k === "guide" ? [h("span", { class: "wideonly" }, v), h("span", { class: "narrowonly" }, "?")] : v,
     k === "duties" && S.openDuties > 0 && h("b", { title: `${S.openDuties} open` }, S.openDuties), k === "models" && S.modelsDue > 0 && h("b", { title: `${S.modelsDue} to look at` }, S.modelsDue))));
 }
+// A colleague whose link has a second step enters a code before anything else.
+function askCode() {
+  const box = h("input", { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 7, style: "max-width:160px;font-size:22px;letter-spacing:.2em" });
+  const go = () => busy(null, "", async () => { sessionStorage.setItem("sitting", (await api("/api/code", {}, { code: box.value })).sitting); await show(); });
+  box.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  view.replaceChildren(h("section", {}, h("h2", {}, "One more step"), h("label", { style: "display:grid;gap:8px" }, "Enter the 6 digits from your authenticator app", box),
+    h("p", {}, h("button", { class: "act", onclick: go }, "Open")))); box.focus();
+}
 async function show() {
   const [to, rest = ""] = location.hash.slice(2).split("/");
   page = PAGES[to] ? to : "overview"; sub = rest;
   try { await reload(); if (S.empty) { page = "setup"; sub = ""; } else if (!S.me && !may(page)) { page = "overview"; sub = ""; } await prepare(); } catch (e) {
+    if (e.code) return askCode();
     if (e.status !== 503) throw e;
     if (S) frame();
     view.replaceChildren(h("section", { class: "hero bad" }, h("div", {}, h("h2", {}, "A program has stopped"), h("p", {}, upper(e.message) + ".")),
