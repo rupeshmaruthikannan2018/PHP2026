@@ -1,0 +1,99 @@
+{
+  "seeds": [
+    201,
+    240
+  ],
+  "2.0": {
+    "ours": {
+      "auc": {
+        "mean": 0.7853,
+        "low": 0.779,
+        "high": 0.7917
+      },
+      "brier": {
+        "mean": 0.1639,
+        "low": 0.1615,
+        "high": 0.1662
+      },
+      "calibration": {
+        "mean": 0.0731,
+        "low": 0.0664,
+        "high": 0.0797
+      },
+      "gap": {
+        "mean": 0.122,
+        "low": 0.1076,
+        "high": 0.1364
+      }
+    },
+    "ours minus plain": {
+      "auc": {
+        "mean": -0.0507,
+        "low": -0.0568,
+        "high": -0.0447
+      },
+      "brier": {
+        "mean": 0.0229,
+        "low": 0.0209,
+        "high": 0.0248
+      },
+      "calibration": {
+        "mean": 0.0362,
+        "low": 0.0294,
+        "high": 0.0431
+      },
+      "gap": {
+        "mean": -0.0012,
+        "low": -0.0132,
+        "high": 0.0108
+      }
+    }
+  },
+  "1.0": {
+    "ours": {
+      "auc": {
+        "mean": 0.7898,
+        "low": 0.7841,
+        "high": 0.7955
+      },
+      "brier": {
+        "mean": 0.1628,
+        "low": 0.1599,
+        "high": 0.1657
+      },
+      "calibration": {
+        "mean": 0.0764,
+        "low": 0.0692,
+        "high": 0.0837
+      },
+      "gap": {
+        "mean": 0.1289,
+        "low": 0.1091,
+        "high": 0.1487
+      }
+    },
+    "ours minus plain": {
+      "auc": {
+        "mean": -0.0447,
+        "low": -0.0486,
+        "high": -0.0409
+      },
+      "brier": {
+        "mean": 0.0223,
+        "low": 0.02,
+        "high": 0.0245
+      },
+      "calibration": {
+        "mean": 0.0394,
+        "low": 0.0316,
+        "high": 0.0472
+      },
+      "gap": {
+        "mean": 0.0022,
+        "low": -0.0116,
+        "high": 0.016
+      }
+    }
+  },
+  "change it": true
+}

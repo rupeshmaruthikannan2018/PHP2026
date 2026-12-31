@@ -1,0 +1,79 @@
+{
+  "people": 900,
+  "delay and loss": "none added (Error: Specified qdisc kind is unknown.)",
+  "checks": {
+    "trained and released over TLS": {
+      "ok": true,
+      "note": "1.2 s for 43 log entries"
+    },
+    "no party can be reached on the builder's own address": {
+      "ok": true,
+      "note": ""
+    },
+    "a certificate from another authority is refused": {
+      "ok": true,
+      "note": "hospital-a did not answer"
+    },
+    "a party that answers with another key is refused": {
+      "ok": true,
+      "note": "the reply from hospital-a was not signed by it"
+    },
+    "an address without TLS is refused": {
+      "ok": true,
+      "note": "hospital-a is on another computer, so its address must use https"
+    },
+    "a withdrawal while the hospital is cut off reports it": {
+      "ok": true,
+      "note": "hospital-a is offline, so the model is paused"
+    },
+    "no answer from the model while nobody can tell": {
+      "ok": true,
+      "note": "cannot confirm the consents behind the model"
+    },
+    "the withdrawal itself was recorded at once": {
+      "ok": true,
+      "note": ""
+    },
+    "the record is reported as still to seal": {
+      "ok": true,
+      "note": ""
+    },
+    "sealed when the cable is back, with nobody pressing anything": {
+      "ok": true,
+      "note": ""
+    },
+    "rebuilt without the person": {
+      "ok": true,
+      "note": ""
+    },
+    "no new release while a hospital behind the model cannot be asked": {
+      "ok": true,
+      "note": "hospital-c is offline, so the model is paused"
+    },
+    "rebuilt as soon as it answers again": {
+      "ok": true,
+      "note": ""
+    },
+    "no release while the auditor is gone": {
+      "ok": true,
+      "note": "data-auditor did not answer, and nothing is released without an inspection"
+    },
+    "released after the auditor came back": {
+      "ok": true,
+      "note": ""
+    },
+    "the independent checker accepts all of it": {
+      "ok": true,
+      "note": "4524 uses of a record traced"
+    },
+    "the passport holds": {
+      "ok": true,
+      "note": ""
+    }
+  },
+  "set-up seconds": 1.0,
+  "training seconds": 1.2,
+  "release seconds, with the auditor redoing every step": 0.2,
+  "rebuild seconds": 0.7,
+  "all passed": true
+}

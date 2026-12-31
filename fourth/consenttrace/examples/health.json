@@ -1,0 +1,121 @@
+{
+ "title": "Hospital mortality risk",
+ "consumer": "asha-health-ai",
+ "providers": [
+  "hospital-a",
+  "hospital-b",
+  "hospital-c"
+ ],
+ "source": [
+  "survival",
+  "flchain"
+ ],
+ "size": 7874,
+ "purpose": "Train a model that estimates mortality risk from routine blood tests",
+ "features": [
+  {
+   "name": "age",
+   "meaning": "Age",
+   "min": 50,
+   "max": 100
+  },
+  {
+   "name": "sex",
+   "meaning": "Sex",
+   "values": [
+    "F",
+    "M"
+   ],
+   "shown": [
+    "Female",
+    "Male"
+   ]
+  },
+  {
+   "name": "kappa",
+   "meaning": "Kappa (blood protein)",
+   "min": 0.01,
+   "max": 20,
+   "log": true
+  },
+  {
+   "name": "lambda",
+   "meaning": "Lambda (blood protein)",
+   "min": 0.01,
+   "max": 20,
+   "log": true
+  },
+  {
+   "name": "creatinine",
+   "meaning": "Creatinine (kidney test)",
+   "min": 0.4,
+   "max": 10,
+   "log": true,
+   "fromNote": "(?i)creatinine\\s*(?:is|was|:)?\\s*(\\d{1,2}(?:\\.\\d{1,2})?)"
+  },
+  {
+   "name": "mgus",
+   "meaning": "MGUS diagnosis",
+   "values": [
+    0,
+    1
+   ]
+  }
+ ],
+ "label": {
+  "name": "death",
+  "meaning": "Died during follow-up"
+ },
+ "groups": [
+  "sex",
+  "age"
+ ],
+ "purposeText": {
+  "en": "train an AI model that estimates health risk from routine blood tests",
+  "hi": "सामान्य रक्त जाँच से स्वास्थ्य जोखिम का अनुमान लगाने वाले AI मॉडल का प्रशिक्षण",
+  "ta": "வழக்கமான இரத்தப் பரிசோதனைகளிலிருந்து உடல்நல அபாயத்தைக் கணிக்கும் AI மாதிரியைப் பயிற்றுவித்தல்"
+ },
+ "fieldText": {
+  "en": [
+   "Age",
+   "Sex",
+   "Kappa and lambda (blood protein levels)",
+   "Creatinine (kidney test)",
+   "MGUS diagnosis",
+   "Whether the person died during the study",
+   "Doctor's note (only the creatinine value is taken, the note is discarded)"
+  ],
+  "hi": [
+   "आयु",
+   "लिंग",
+   "कप्पा और लैम्ब्डा (रक्त प्रोटीन स्तर)",
+   "क्रिएटिनिन (गुर्दे की जाँच)",
+   "MGUS निदान",
+   "अध्ययन के दौरान मृत्यु हुई या नहीं",
+   "डॉक्टर का नोट (केवल क्रिएटिनिन का मान लिया जाता है, नोट हटा दिया जाता है)"
+  ],
+  "ta": [
+   "வயது",
+   "பாலினம்",
+   "கப்பா, லாம்டா (இரத்தப் புரத அளவுகள்)",
+   "கிரியேட்டினின் (சிறுநீரகப் பரிசோதனை)",
+   "MGUS கண்டறிதல்",
+   "ஆய்வின்போது இறந்தாரா என்பது",
+   "மருத்துவர் குறிப்பு (கிரியேட்டினின் மதிப்பு மட்டும் எடுக்கப்படும், குறிப்பு அழிக்கப்படும்)"
+  ]
+ },
+ "useText": {
+  "en": "Earlier warning for patients at higher risk. A doctor always decides.",
+  "hi": "अधिक जोखिम वाले मरीज़ों के लिए पहले से चेतावनी। निर्णय हमेशा डॉक्टर लेते हैं।",
+  "ta": "அதிக அபாயமுள்ள நோயாளிகளுக்கு முன்கூட்டிய எச்சரிக்கை. முடிவை எப்போதும் மருத்துவரே எடுப்பார்."
+ },
+ "sector": "health",
+ "ageField": "age",
+ "otherPurpose": "CAREMGT",
+ "contact": "privacy-officer@example.com",
+ "exampleNote": {
+  "value": "creatinine",
+  "known": "Serum creatinine {} mg/dL.",
+  "unknown": "Creatinine not done."
+ }
+}
