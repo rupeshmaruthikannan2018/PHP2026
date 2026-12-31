@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -78,6 +79,13 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "Checkpost knows no remote server called "+name+".")
 		return
 	}
+	tail := r.URL.Query()
+	given := tail.Get(keyParam)
+	tail.Del(keyParam)
+	if !s.allowed(name, given) {
+		fail(w, http.StatusUnauthorized, "Checkpost is signed in to this server, and this address lacks its key. Copy the address from the Checkpost page.")
+		return
+	}
 	up, err := url.Parse(base)
 	if err != nil || up.Scheme != "http" && up.Scheme != "https" {
 		fail(w, http.StatusBadGateway, "The address of this server is not valid.")
@@ -88,6 +96,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	if rest := r.PathValue("rest"); rest != "" {
 		// Only the message address an HTTP+SSE server announced, on its own host.
 		target.Path, target.RawPath, target.RawQuery = "/"+rest, "", r.URL.RawQuery
+		if given != "" {
+			target.RawQuery = strings.TrimSuffix(strings.Replace(r.URL.RawQuery, keyParam+"="+given, "", 1), "&")
+		}
 		key = "sse:" + target.RequestURI()
 		s.mu.Lock()
 		known := s.remote[name+"\x00"+key] != nil
@@ -168,12 +179,37 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	token, signed := s.key(r.Context(), name, "\x00")
+	if signed {
+		if token == "" {
+			fail(w, http.StatusForbidden, "The sign-in to "+name+" has ended or could not be renewed. The user can sign in again on the Checkpost page, under Servers.")
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	sent := req.Header.Clone()
 	res, err := s.http.Do(req)
+	if err == nil && signed && res.StatusCode == http.StatusUnauthorized { // once more with a new key
+		if next, _ := s.key(r.Context(), name, token); next != "" && next != token {
+			res.Body.Close()
+			req, _ = http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(raw))
+			req.Header = sent
+			req.Header.Set("Authorization", "Bearer "+next)
+			res, err = s.http.Do(req)
+		}
+	}
 	if err != nil {
 		fail(w, http.StatusBadGateway, "The remote server could not be reached.")
 		return
 	}
 	defer res.Body.Close()
+	if signed {
+		res.Header.Del("Www-Authenticate") // the app cannot sign in here
+		if res.StatusCode == http.StatusUnauthorized {
+			fail(w, http.StatusForbidden, "The remote server no longer accepts the sign-in to "+name+". The user can sign in again on the Checkpost page, under Servers.")
+			return
+		}
+	}
 	if id := res.Header.Get("Mcp-Session-Id"); id != "" && strings.HasPrefix(key, "new:") {
 		s.mu.Lock()
 		if rc := s.remote[name+"\x00"+key]; rc != nil {
@@ -287,7 +323,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, body io.Reader, 
 			s.mu.Lock()
 			s.remote[name+"\x00sse:"+u.RequestURI()] = &remoteConn{c: conn, seen: time.Now()}
 			s.mu.Unlock()
-			out <- "event: endpoint\ndata: /mcp/" + url.PathEscape(name) + u.RequestURI() + "\n\n"
+			out <- "event: endpoint\ndata: /mcp/" + url.PathEscape(name) + withKey(u, r.URL.Query().Get(keyParam)) + "\n\n"
 			return
 		}
 		o := s.E.FromServer(conn, []byte(d))
@@ -298,6 +334,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, body io.Reader, 
 					return
 				}
 				copyHeaders(req.Header, r.Header)
+				if t, _ := s.key(context.Background(), name, "\x00"); t != "" {
+					req.Header.Set("Authorization", "Bearer "+t)
+				}
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Accept", "application/json, text/event-stream")
 				if res, err := s.http.Do(req); err == nil {
@@ -336,6 +375,18 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, body io.Reader, 
 			return
 		}
 	}
+}
+
+// withKey adds the local key to an address that the app will send messages to.
+func withKey(u *url.URL, key string) string {
+	at := u.RequestURI()
+	if key == "" {
+		return at
+	}
+	if strings.Contains(at, "?") {
+		return at + "&" + keyParam + "=" + key
+	}
+	return at + "?" + keyParam + "=" + key
 }
 
 // short is true for names and numbers, which hold no sentence.

@@ -60,8 +60,12 @@ func TestALateYesIsForOneConversation(t *testing.T) {
 // Whatever the person says while a question is open counts, not the older yes.
 func TestStopWhileAQuestionIsOpen(t *testing.T) {
 	for what, stop := range map[string]func(*Engine){
-		"stop":   func(e *Engine) { e.Pause("*", true) },
-		"a rule": func(e *Engine) { c := e.Config(); c.Rules = []Rule{{Server: "files", Tool: "*", Action: "block"}}; _ = e.SetConfig(c) },
+		"stop": func(e *Engine) { e.Pause("*", true) },
+		"a rule": func(e *Engine) {
+			c := e.Config()
+			c.Rules = []Rule{{Server: "files", Tool: "*", Action: "block"}}
+			_ = e.SetConfig(c)
+		},
 	} {
 		e := fresh(t)
 		a := e.Connect("a", "app", "files")
@@ -198,7 +202,10 @@ func TestAnotherStartCommandAsks(t *testing.T) {
 	e := fresh(t)
 	n := answer(t, e, "block")
 	ctx := context.Background()
-	start := func(client string, cmd ...string) bool { ok, _ := e.Setup(ctx, "a", client, "s", cmd, []string{"MODE=x"}); return ok }
+	start := func(client string, cmd ...string) bool {
+		ok, _ := e.Setup(ctx, "a", client, "s", cmd, []string{"MODE=x"})
+		return ok
+	}
 	if !start("A", "node", "a.js") || !start("A", "node", "a.js") || !start("B", "node", "b.js") || *n != 0 {
 		t.Fatalf("a normal start asks: %d", *n)
 	}

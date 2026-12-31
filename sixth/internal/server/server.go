@@ -71,6 +71,7 @@ type Server struct {
 	opened   time.Time
 	http     *http.Client
 	phone    phoneState
+	sign     signins
 	try      http.Handler // practice runs, or nil
 	quiet    time.Time    // since when nobody looks
 }
@@ -127,6 +128,7 @@ func Run(ctx context.Context, dir string, port int, practice http.Handler, ready
 	e.OnCard(s.popup)
 	e.OwnPort(s.Info.Port)
 	s.loadPhones()
+	s.loadSignins()
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -247,7 +249,7 @@ func (s *Server) local(next http.Handler) http.Handler {
 			http.Error(w, "wrong host", http.StatusForbidden)
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" {
+		if o := r.Header.Get("Origin"); o != "" && r.URL.Path != "/signin/done" { // there, a one-time value says who comes back
 			u, err := url.Parse(o)
 			if err != nil || u.Host != r.Host || u.Scheme != "http" {
 				http.Error(w, "wrong origin", http.StatusForbidden)
@@ -509,6 +511,8 @@ func (s *Server) routes() http.Handler {
 			reply(w, s.E.FromServer(c, raw))
 		}
 	})
+	s.signAPI(a)
+	m.HandleFunc("GET /signin/done", s.signedIn)
 	m.HandleFunc("/mcp/{server}", s.proxy)
 	m.HandleFunc("/mcp/{server}/{rest...}", s.proxy)
 	return s.local(m)

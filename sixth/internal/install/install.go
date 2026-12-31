@@ -88,6 +88,10 @@ func wrapped(e entry) bool {
 	return ok && (b == "" || strings.ContainsAny(b[:1], ".-_ (")) && len(e.Args) > 0 && e.Args[0] == "run"
 }
 
+// Ready is set by the background process. It knows the remote servers that need
+// no sign-in from the app any more, and what belongs behind their local address.
+var Ready = func(name, addr string) (tail string, ok bool) { return "", false }
+
 // Add wraps every server in t. exe is this program, port the background
 // process. remote is called for each remote server and stores its address.
 func Add(t Target, exe string, port int, all, dry bool, remote func(name, addr string) error) ([]Change, error) {
@@ -127,7 +131,8 @@ func Add(t Target, exe string, port int, all, dry bool, remote func(name, addr s
 			if addr == "" {
 				continue
 			}
-			if len(e.Headers) == 0 && !all {
+			tail, ok := Ready(name, addr)
+			if len(e.Headers) == 0 && !all && !ok {
 				return nil, "remote server that may need a browser sign-in; use --remote to guard it anyway", nil
 			}
 			if !dry {
@@ -135,7 +140,7 @@ func Add(t Target, exe string, port int, all, dry bool, remote func(name, addr s
 					return nil, "", err
 				}
 			}
-			return []edit{{m.start, m.end, text(fmt.Sprintf("http://127.0.0.1:%d/mcp/%s", port, url.PathEscape(name)))}}, "", nil
+			return []edit{{m.start, m.end, text(fmt.Sprintf("http://127.0.0.1:%d/mcp/%s", port, url.PathEscape(name)) + tail)}}, "", nil
 		}
 		return nil, "not a kind of server Checkpost knows", nil
 	})
