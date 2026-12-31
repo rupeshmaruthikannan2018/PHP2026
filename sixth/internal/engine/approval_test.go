@@ -21,11 +21,12 @@ func tries(t *testing.T, e *Engine, c *Conn, id int, tool string, a map[string]a
 func late(t *testing.T, e *Engine, a *Conn) {
 	t.Helper()
 	e.cfg.AskSeconds = 1
-	var k Card
-	e.OnCard(func(x Card) { k = x })
+	shown := make(chan Card, 20)
+	e.OnCard(func(x Card) { shown <- x })
 	if tries(t, e, a, 1, "read_text_file", sshKey) {
 		t.Fatal("it did not ask")
 	}
+	k := <-shown
 	if err := e.Answer(k.ID, k.Digest, "allow", ""); err != nil {
 		t.Fatal(err)
 	}

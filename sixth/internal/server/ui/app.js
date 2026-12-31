@@ -674,14 +674,14 @@ const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = 
 for (const x of VIEWS) $('#tab-' + x).addEventListener('click', () => show(x));
 $('#strip').addEventListener('click', () => show('home'));
 $('#more').addEventListener('click', () => { limit += 100; drawFeed(); });
-const save = shared => act(async () => {
+const download = shared => act(async () => {
   const r = await fetch('/api/report?days=7' + (shared ? '&shared=1' : ''), { headers: { 'X-Checkpost-Token': token } });
   if (!r.ok) throw new Error('The report could not be made.');
   const a = h('a', { href: URL.createObjectURL(await r.blob()), download: `checkpost-${new Date().toISOString().slice(0, 10)}.html` });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast(shared ? 'Saved. It holds names of servers and tools, times and reasons, and nothing from the calls.' : 'Saved. It holds names of tools and files, so read it before you share it.');
 });
-$('#report').addEventListener('click', save(false));
-$('#shared').addEventListener('click', save(true));
+$('#report').addEventListener('click', download(false));
+$('#shared').addEventListener('click', download(true));
 $('#search').addEventListener('input', e => { query = e.target.value.toLowerCase(); limit = 40; if (state) drawFeed(); });
 $('#filters').addEventListener('click', e => { const f = e.target.dataset.f; if (f === undefined || !state) return; filter = f; limit = 40; for (const b of $('#filters').children) b.setAttribute('aria-pressed', String(b.dataset.f === f)); drawFeed(); });
 const seen = () => { if (far) { if (wanted && document.visibilityState === 'visible') hold(); return; } if (viewer) api('POST', '/api/visible', { id: viewer, on: document.visibilityState === 'visible' }).catch(() => {}); };

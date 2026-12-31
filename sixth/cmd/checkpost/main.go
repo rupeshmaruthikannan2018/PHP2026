@@ -86,7 +86,7 @@ func find() (server.Info, error) {
 		return server.Info{}, err
 	}
 	exe, err := install.Keep(dir) // the download may be deleted while this runs
-	if err != nil { // a full disk is no reason to leave the servers without a guard
+	if err != nil {               // a full disk is no reason to leave the servers without a guard
 		self, e := os.Executable()
 		if e != nil {
 			return server.Info{}, err

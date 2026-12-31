@@ -134,7 +134,7 @@ label.f small{font-weight:400}
 .steps-now dl{margin-top:4px}.steps-now p.v{max-height:180px;overflow:auto;max-width:none}
 .end{background:var(--band);color:#fff;font-weight:600;border-radius:10px;padding:12px 14px;overflow-wrap:anywhere;white-space:pre-wrap;scroll-margin:90px;max-height:300px;overflow:auto}.end.bad{background:var(--stop)}
 .stack{display:grid;gap:18px;padding:8px 0 16px;max-width:640px}
-#toast{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:520px;width:fit-content;margin:auto;background:var(--ink);color:var(--bg);padding:13px 18px;border-radius:12px;z-index:5}
+#toast { pointer-events: none;position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:520px;width:fit-content;margin:auto;background:var(--ink);color:var(--bg);padding:13px 18px;border-radius:12px;z-index:5}
 #locked{padding:12vh 0;max-width:34em}
 #locked p{margin-top:10px}
 #map{display:block;width:100%;margin:16px 0 4px}

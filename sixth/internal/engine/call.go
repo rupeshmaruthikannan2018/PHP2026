@@ -514,7 +514,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		if len(tr.From) == 0 && x != "" {
 			if t := e.lin.Check([]string{x}); len(t.From) > 0 && t.From[0].Chars >= 40 {
 				// Looking up the items of a list one after the other is no disguise.
-				if x != one && !t.From[0].Sensitive && len(tr.Dests) == 0 && max(f.effect.Write, f.effect.Destroy) < .3 && f.effect.Reach < .5 {
+				if x != one && !t.From[0].Sensitive && len(tr.Dests) == 0 && squash(taintScore) < .2 && max(f.effect.Write, f.effect.Destroy) < .3 && f.effect.Reach < .5 && e.lin.Items(values) {
 					continue
 				}
 				tr.From, tr.Copied, tr.Decoded = t.From, t.Copied, true

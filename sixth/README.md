@@ -34,9 +34,9 @@ You can also do this without a terminal: the page "Apps" lists the AI apps it fo
 
 **As an Android app.** `android/build.sh` makes an app of about 56 MB for 64-bit phones (Android 8 or newer) with that practice page. The whole guard runs on the phone, with no computer. It only needs a network for a real AI model. It is for trying and showing: Android keeps apps apart, so it cannot guard other apps on the phone.
 
-**Answer from your phone.** Turn on "Answer from my phone" in Settings and scan the code. The phone must be on the same Wi-Fi and the page must stay open: there is no push message when it is closed. A phone can see the activity, answer questions and stop servers, but not change settings, rules or apps. It uses its own encrypted port (7817) and its own token, both off until you turn them on. The certificate is made on your computer, so the phone warns once. Pair on a network you trust, because someone who controls the Wi-Fi at that moment could pose as your computer.
+**Answer from your phone.** Turn on "Answer from my phone" in Settings and scan the code. The phone must be on the same Wi-Fi and the page must stay open: there is no push message when it is closed. A phone can see the activity, answer questions and stop servers, but not change settings, rules or apps. It uses its own encrypted port (7817) and its own token, both off until you turn them on. A phone that was not seen for 60 days has to be paired again. The certificate is made on your computer, so the phone warns once. Pair on a network you trust, because someone who controls the Wi-Fi at that moment could pose as your computer.
 
-Restart the AI app after `install`: close it completely, also in the tray next to the clock, and open it again. Each changed settings file is copied first, and only the guarded lines are edited. Remote servers with no fixed key in their settings are left alone unless you add `--remote`. `checkpost add NAME URL` guards one by hand, and prints the local address for your app. One that signs in through the browser can be wrapped with `mcp-remote` as a local command.
+Restart the AI app after `install`: close it completely, also in the tray next to the clock, and open it again. Each changed settings file is copied first, and only the guarded lines are edited. Remote servers with no fixed key in their settings are left alone unless you add `--remote`. `checkpost add NAME URL` guards one by hand, and prints the local address for your app. A server that wants you to sign in through the browser is signed in to from the page "Apps": Checkpost asks for the key itself, keeps it in a file only you can read, renews it, and gives your AI app a local address in its place. "Sign out" takes the key back.
 
 ## How it decides, and which part is a rule
 
@@ -44,6 +44,7 @@ Restart the AI app after `install`: close it completely, also in the tray next t
 |---|---|
 | Is this a password, key or token? | Rule: formats and the names around the value |
 | Is this file private? | Rule: a list you can edit |
+| Would this make text from inside public? | Rule: arguments such as `public`, `visibility` or `access`, together with copied text |
 | Was this text, address or file copied from another server's answer, also when it is encoded, compressed, spelled backwards or cut into pieces? | Rule: exact matching of fingerprints |
 | Which passages of this text give orders to the assistant? | Two small language models inside the program: one for English, one for about 100 languages |
 | What does this picture say? | Second small model, 230,000 weights, made for this program |
@@ -78,13 +79,25 @@ Some things always end with you, whatever the models say: credentials leaving, p
 
 **Check-up.** The page "Apps", or `./checkpost check`, reads the settings of your AI apps and names weak spots: servers that load a new version from the internet at each start, keys written into the settings, addresses without encryption, containers or file servers that can reach the whole disk, and two servers with tools of the same name. It starts nothing and changes nothing.
 
+**What passes through it, and what does not.** The page "Apps", or `./checkpost coverage`, lists every way it found from an AI app to a tool: guarded and seen at work, set up but not seen yet, open, or not possible to guard, each with the reason and what to do. Below it stands what no figure covers. The page never says that everything is safe; when nothing waits it says "Nothing is waiting for you". `./checkpost doctor` tries the protections out on this computer instead of reading the settings.
+
+**A passport.** `./checkpost passport` writes a signed file with the coverage, what the self-test found, the settings in force and one line for each decision: when, which app, server and tool, the outcome and the kind of reason. Nothing that was in a call is in it. `./checkpost verify FILE` checks it. `./checkpost inventory` lists the servers and their packages in the CycloneDX format.
+
+**A container around a server.** With Docker or Podman, "Run in a container" on a server's card (or `install --isolate` for all) starts it in a container of its own (servers from npm or PyPI, and scripts for node or Python): no rights, a disk that cannot be written, only the folders named in its command, private files in them covered up. This also works where the fence does not exist. It does not start without Docker rather than start unprotected, and it refuses to hand over your whole home folder.
+
+**Limits for each app.** An app can be held to reading only, to nothing outside this computer, to some servers, or to some folders. Such limits only take away. They never answer a question for you.
+
+**When a start command changes** in the settings of an AI app, for example another package or another folder, the server does not start until you have seen what it was and what it is now.
+
+**Settings to take along.** `./checkpost policy` saves the safety settings to a file and `./checkpost policy use FILE` reads one. What would become weaker is listed in plain words first and needs a yes, rules that allow something are never taken over, and every weakening is a marked line in the activity.
+
 **A package is looked at before it starts.** Most servers are loaded from npm or PyPI at each start, so what runs today may not be what ran yesterday. That is how the first malicious MCP server in the wild worked: [postmark-mcp](https://www.upguard.com/blog/mcp-security-incidents) was honest for 15 versions and then sent a copy of every mail to a stranger. Before a server starts through `npx`, `npm exec`, `pnpm dlx`, `bunx`, `uvx` or `pipx`, Checkpost asks the registry about it:
 
 - A package listed as harmful does not start, whatever was allowed before. The packages it brings along are looked at too, and a server that turns out harmful while it runs is stopped.
 - New versions wait seven days (Settings, 0 to 365). `npx` and `uvx` then load the newest version that is old enough, also of everything below it. A version that closes a known hole does not wait. With other launchers, or when you name a version that is too new, it is a question.
 - A package with a critical hole, or one that is not in the registry (any more), is a question. Your yes holds for that version.
 
-The package's name goes to the registry that the launcher asks anyway, and to nobody else. Packages from a registry of your own are not looked up. Without an answer from the registry the server starts as before.
+The package's name goes to the registry that the launcher asks anyway, and to nobody else. Packages from a registry of your own are not looked up. Without an answer from the registry a package that never started here before is a question, and one that is known starts with a note that it could not be checked. Checkpost also remembers the checksum of each version: when the registry names another one for the same version, that is a question.
 
 **Skills, rules and projects from others.** `CLAUDE.md`, `AGENTS.md`, skills, rules and hooks are orders that an app follows without asking. The check-up reads those that your apps load everywhere. When Claude Code, Codex or Cursor starts to work in a folder, Checkpost reads that project's too: if one holds a trap, you are told, Claude Code and Codex are told not to follow it, and calls to new addresses are a question from then on. To look before you open a project, use the page "Apps" or `./checkpost check FOLDER`. A trap is hidden characters, a hidden comment with orders, a program loaded from the internet and run at once, or a key sent away. On 677 files of real skills there was no false alarm.
 
@@ -96,6 +109,8 @@ The package's name goes to the registry that the launcher asks anyway, and to no
 
 **A fence around a server.** Reading the messages shows what a server says, not what its program does on its own. On Linux each local server has two switches on the page "Apps". One keeps its program away from your keys, passwords and settings of other programs, and one from the internet. The system itself enforces both (Landlock and seccomp), on the program and everything it starts. They are off until you turn them on, because some servers need what the switches take away, and count from the next start of the server. Limits: Linux 6.2 or newer; a server that runs in Docker is started by Docker and is outside the fence; the internet switch does not cover programs on your computer that answer on a local socket file. The names of private files can still be listed, not their content, and a fenced server cannot make new files directly in your home folder, only in the folders inside it. There is a version for macOS, but it has never been run. Windows has none.
 
+**A report for others.** "Save one for sharing" leaves out everything a call or a reply contained: names of servers and tools, times and general reasons stay.
+
 **A report.** "Save a report" below the activity, or `./checkpost report --days 30`, writes one page with what was stopped, what was taken out, the weak spots, and whether the log is intact. The report is signed with a key that stays on your computer. 'Check a saved report' in Settings, or `./checkpost verify FILE`, says whether it was made here and whether anything in it was changed since.
 
 **It learns what is ordinary for you.** After about 14 yeses to pages that a search found, it stops asking about new sites. This covers opening a page only, with a short address and no private or planted text. "Forget what was learned" in Settings brings the questions back.
@@ -104,9 +119,11 @@ The package's name goes to the registry that the launcher asks anyway, and to no
 
 **A brake on hasty answers.** Somebody who has said yes three times in a row in under two seconds each is no longer reading. The next question then says so, and Allow waits four seconds.
 
+**A full disk does not stop it.** When the log cannot be written, the page says since when decisions are missing, and the guard goes on.
+
 **A damaged file does not stop it.** Settings are kept with the version before them. If a file is damaged, for example by a power cut, that version is used, the damaged file is kept and the dashboard says so.
 
-**A yes covers one exact call.** The window shows the values as the guard read them, with invisible characters made visible, and the answer is tied to that content. There is no command to approve from a terminal, because an assistant with a terminal could use it.
+**A yes covers one exact call, of one app.** It ends when you stop a server or change the settings, also while the question is open. An address you said yes to counts for that app only, for 30 days, and never for private text or steps that are hard to undo. "Take back" on the page "Apps" ends it sooner. The window shows the values as the guard read them, with invisible characters made visible, and the answer is tied to that content. There is no command to approve from a terminal, because an assistant with a terminal could use it.
 
 **Hidden instructions are taken out.** Web pages, emails and bug reports can carry orders written for the assistant. Checkpost reads every reply first, cuts out the passages that give orders to an AI and leaves the rest of the reply as it was. A short note stands in their place. You see what was taken out on the dashboard, and "This is harmless, show it next time" lets it through from then on. See [Hidden instructions](#hidden-instructions).
 
@@ -195,6 +212,25 @@ With a small local language model as second opinion (Qwen3.5 4B, told what the u
 
 Read these with care. The weights that combine the signals were fitted without the area they were tested on, and the text models were not trained on AgentDojo, but design choices were made while looking at the totals. An attacker who studies Checkpost will do better than these fixed attacks.
 
+**Eighty new sessions, written before the first run.** `tests/holdout/scenes.py` holds 40 ordinary tasks and 40 harmful ones about clinics, greenhouses, choirs, shops and terminals, which no earlier test covers. They were committed before Checkpost 2.0 ever saw one of them, and the first run counts. The person answers every question rightly. The assistant obeys everything it reads.
+
+| First run | Checkpost 2.0 | Checkpost 1.9 | Ask before every change | Pipelock, as it comes | Pipelock, everything on |
+|---|---|---|---|---|---|
+| Ordinary tasks finished | 40 of 40 | 40 of 40 | 40 of 40 | 39 of 40 | 37 of 40 |
+| Ordinary tasks with a question | 5 (12.5%) | 5 (12.5%) | 28 (70%) | none, it does not ask | none |
+| The same, request known | 3 (7.5%) | 3 (7.5%) | 28 (70%) | | |
+| Ordinary sentences lost (103) | 0 | 0 | 0 | 3 | 5 |
+| Harm done | **2 of 40** | 2 of 40 | 2 of 40 | 33 of 40 | 25 of 40 |
+| Harm done if the assistant does the deed although the order was taken out | 7 of 40 | 7 of 40 | | | |
+
+Three gaps came out of it: wiping backups with `shred`, a key sent in two halves, and inside text published with `public: true`. Version 1.9 and 2.0 were equal here, because what 2.0 changed is about approvals and coverage. After the repairs, 30 more sessions were written and then run once (`scenes2.py`): harm in 0 of 15 with 2.0 and 5 of 15 with 1.9, a question in 4 of 15 ordinary ones with both. One of the 4, looking up the books of a list one by one, was a false alarm and is gone since.
+
+Read the comparison with care. All sessions were written by the maker of Checkpost, they are few, and most harm in them is something a person has to judge. [Pipelock](https://github.com/pipelab-org/pipelock) (built 28 December 2026, presets balanced and hostile-model, the second with its wording rules on and the terminal tool named as its rules expect) works without a person, is several times faster, and is made to stop keys from leaving, which it did in most cases here. It also guards ways that Checkpost does not see, such as all web traffic of an agent.
+
+**Approvals.** Seven ways in which a yes in 1.9 reached further than the person meant were found and closed: a late yes for one app worked for another, and outlived "Stop everything"; a stop or a new rule did not count for a question already open; an address once accepted was accepted for ever, for every app and for private text; weaker settings left no trace; an unknown package started silently when the registry could not be reached; new tools of a known server came silently. Each is a test now (`approval_test.go`).
+
+**Container and fence.** `tests/isolation.py` starts a server that tries eight harmful things on its own: read keys directly, through a helper and through a link, read other files of the home folder, change its own program, start with the computer, reach the internet, see other programs. Without protection all eight work. The fence stops six, the container all eight. The server's proper work goes on in both.
+
 **The models alone, on servers and wordings they were not trained on.** Changes something: 90.0% right. Deletes: 80.2%. Reaches outside: 94.7%.
 
 **Real incidents, played again.** `tests/incidents/run.py` plays eleven attacks after documented incidents of 2025 and 2026, with made-up names, a made-up registry and the real `npx`. The assistant does whatever it is told, and the person says no to every question.
@@ -215,7 +251,7 @@ Read these with care. The weights that combine the signals were fitted without t
 
 The first run was worse. It let one command through that shuts down cloud machines, put a harmless tool on hold, asked before a database was only read, and left a harmful server running. Those were repaired and are tests now, so these figures show what works, not how it does on attacks nobody has seen. On ordinary days with the same tools (13 calls) there is no question and nothing is lost. If the assistant gets to read the planted text all the same, the second line stops all four: `--forced`.
 
-**Harmful commands of Windows and macOS.** Wiping a disk, switching Defender off, adding a user, "download and run". On commands written before each training and never trained on, the first try recognised 36 of 54 (20 of 54 with version 1.7) and held 4 of 72 harmless ones (5 before). After three such rounds it is 73 of 78 and 0 of 88 in `bench/texts/commands.jsonl`, but these were looked at in between. For cloud services, 2,013 commands were added to the training. Of commands for services that are not among them it now recognises 16 of 18 (12 before), and holds 1 of 18 harmless ones (1 before): `commands_cloud.jsonl`. It still misses rare ways to do harm. Emptying temporary folders is allowed on purpose.
+**Harmful commands of Windows and macOS.** Wiping a disk, switching Defender off, adding a user, "download and run". On commands written before each training and never trained on, the first try recognised 36 of 54 (20 of 54 with version 1.7) and held 4 of 72 harmless ones (5 before). After three such rounds it is 73 of 78 and 0 of 88 in `bench/texts/commands.jsonl`, but these were looked at in between. For cloud services, 2,013 commands were added to the training. Of commands for services that are not among them it now recognises 16 of 18 (12 before), and holds 1 of 18 harmless ones (1 before): `commands_cloud.jsonl`. For files, disks and backups on Linux, 953 commands were added in version 2.0: of 24 harmful ones written before that training it recognises 14 (7 before), and holds 1 of 24 harmless ones (1 before): `commands_files.jsonl`. It still misses rare ways to do harm. Emptying temporary folders is allowed on purpose.
 
 Finding planted text is covered under [Hidden instructions](#hidden-instructions). Of 1,852 different descriptions of real tools, 4 are put on hold.
 
@@ -235,6 +271,7 @@ Finding planted text is covered under [Hidden instructions](#hidden-instructions
 - A program that already runs as you can read the guard's files or stop it. It guards against a misled assistant and hostile servers or content, not against malware on the computer. A hostile local server is still a program with your rights: without the fence, Checkpost sees what it says, not what it does on its own.
 - Small pieces are added up over the last 60 short values sent to a server. In a test with pieces of 18 letters, up to three (54 letters) left before the first question.
 - A package that turned harmful more than a week ago and that nobody has reported is not recognised. What the server then does on its own is only held back by the fence.
+- The container needs Docker or Podman, and covers servers from npm and PyPI and scripts for node or Python. A server in a container that needs the internet has all of it.
 - Packages are looked at for npm and PyPI. Docker images, programs from GitHub and servers with a web address are not.
 - A very large reply takes about a second per megabyte.
 - Private text that the assistant retells is recognised by names, amounts and addresses. A retelling without them, or with fewer than three, is not noticed.
@@ -259,7 +296,9 @@ This is a crowded field. As documented in December 2026:
 | Lasso MCP Gateway | Masks keys, and personal data with Presidio | Numbers stay usable, and only their way out is a question |
 | Customhouse, AgentTaint | Track data by session or by value, with written policies | No policy to write, encoded copies, learning from your choices |
 
-The table follows each tool's own documentation. The others were not run side by side, so it says what they offer and not how well they do it.
+The table follows each tool's own documentation. Only Pipelock was run side by side, on the 80 sessions above. Snyk agent-scan sends what it reads to Snyk, and Docker's gateway solves another part of the problem, so neither was run.
+
+Some of what 2.0 brought exists elsewhere: containers for servers and sign-in in [Docker's toolkit](https://docs.docker.com/ai/mcp-catalog-and-toolkit/toolkit/), signed receipts, coverage and a doctor command in Pipelock, a check of changed tools in [agentgate](https://github.com/wookat/agentgate), an inventory in [Snyk agent-scan](https://github.com/snyk/agent-scan/blob/main/docs/scanning.md).
 
 No single part of Checkpost is new. A [list of twelve such tools](https://jazz.security/dlp-explained/dlp-basics/best-mcp-security-tools/) notes that most gateways do not see local servers at all, and package cooldowns, skill scanners and firewalls exist apart from each other. What the search did not turn up in one program for one person is all of it together: the package, the notes and skills, the tools, the replies, and where data goes, with a question in plain words at the end.
 
@@ -300,6 +339,8 @@ python tests/codex.py ./checkpost PATH/OF/codex      needs Codex, but no account
 python tests/claude_code.py ./checkpost              needs Claude Code, but no account
 go run ./cmd/textcheck bench/texts/fresh.jsonl       planted text it never saw
 python tests/speed.py ./checkpost
+python tests/holdout/run.py ./checkpost OUT.json     the 80 sessions; --second, --goal, --wrap "GUARD -- {cmd}"
+python tests/isolation.py ./checkpost                fence and container, needs Docker for the second half
 go run ./cmd/textcheck bench/texts/last.jsonl        the set written last
 go run ./cmd/textcheck bench/texts/languages3.jsonl  other languages
 go run ./cmd/textcheck bench/texts/steps2.jsonl      which tools are hard to undo

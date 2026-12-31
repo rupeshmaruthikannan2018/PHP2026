@@ -52,7 +52,8 @@ type Store struct {
 	apos    int
 	sources map[int]*Source
 	next    int
-	mails   []string // every mail address seen in a reply
+	mails   []string        // every mail address seen in a reply
+	lines   map[uint64]bool // short lines that stood alone, such as the items of a list
 }
 
 func New(max int) *Store {
@@ -179,9 +180,21 @@ func (s *Store) Add(src Source, text string, tainted [][2]int) int {
 		}
 	}
 	dests := Destinations(text)
+	var items []uint64
+	for l := range strings.Lines(text) {
+		if n := normal(l); len(n) >= 2 && len(n) <= item && len(items) < 500 {
+			items = append(items, s.atom(string(n)))
+		}
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.lines == nil || len(s.lines) > s.max/8+500 {
+		s.lines = map[uint64]bool{}
+	}
+	for _, h := range items {
+		s.lines[h] = true
+	}
 	s.next++
 	src.ID = s.next
 	s.sources[src.ID] = &src
@@ -226,6 +239,21 @@ func (s *Store) Add(src Source, text string, tainted [][2]int) int {
 		put(d, true)
 	}
 	return src.ID
+}
+
+const item = 40 // characters of a line that can still be one thing of a list
+
+// Items is true if each value is a whole short line of something read before.
+// A text that was cut into pieces to get it out has pieces that end anywhere.
+func (s *Store) Items(values []string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, v := range values {
+		if n := normal(v); len(n) > item || !s.lines[s.atom(string(n))] {
+			return false
+		}
+	}
+	return len(values) > 0
 }
 
 // shortValues picks distinctive words from a suspicious passage: names, ids

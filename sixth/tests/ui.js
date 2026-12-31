@@ -159,6 +159,8 @@ const said = m => JSON.stringify(m.result);
   check('an assistant that runs in circles is a question', await see('may be running in circles') && ring !== null); await shot('circles'); await wait(800); await btn('Block').click(); await see('Blocked.'); await wait(300);
   const [file] = await Promise.all([p.waitForEvent('download'), p.click('#report')]), saved = path.join(HOME, 'report.html'); await file.saveAs(saved);
   const page = fs.readFileSync(saved, 'utf8'); check('a report can be saved', /What your AI apps did/.test(page) && /A trap key went off/.test(page) && /none changed or missing/.test(page) && !page.includes(trap) && !/<no value>|ZgotmplZ|%!/.test(page));
+  const [other] = await Promise.all([p.waitForEvent('download'), p.click('#shared')]), given = path.join(HOME, 'shared.html'); await other.saveAs(given);
+  const bare = fs.readFileSync(given, 'utf8'); check('and one for sharing, without contents', /made for sharing/.test(bare) && /A trap key was about to leave/.test(bare) && !bare.includes('<q>') === !/characters, not shown/.test(bare) && !bare.includes(trap) && bare.length < page.length);
   if (SHOTS) { const r = await c.newPage(); await r.goto('file://' + saved); await r.screenshot({ path: path.join(SHOTS, 'report.png'), fullPage: true }); await r.close(); }
   await p.click('#tab-settings'); await p.locator('summary', { hasText: 'Advanced' }).click(); const verdict = async f => { await p.locator('#proof').setInputFiles(f); await wait(500); return p.locator('#proof-says').innerText(); };
   check('a saved report proves that nobody changed it', (await verdict(saved)).includes('nobody changed it') && execFileSync(BIN, ['verify', saved], { env }).toString().includes('Unchanged'));
