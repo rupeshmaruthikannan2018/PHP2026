@@ -34,6 +34,7 @@ from .verifier import SessionLost, State, changed, check, check_answer, read_sta
 
 MAX_SIGN_INS = 4
 MAX_REFUSALS = 6
+MAX_CIRCLES = 5  # presses beyond the second of one control on an unchanged page
 MAX_REOPENS = 2
 MAX_IDLE = 3  # looks at one unchanged page without a step
 REPEAT_ALWAYS = 24 * 3600  # seconds in which an action with an unknown outcome is remembered, and one that worked
@@ -401,6 +402,7 @@ class Run:
         last_page = ""
         look = False
         walked: Counter[tuple] = Counter()
+        states: Counter[tuple] = Counter()  # the same press on a page that looks exactly the same
         links: dict[str, str] = {}
         been: set[str] = set()
         for n in range(1, self.goal.max_steps + 1):
@@ -467,6 +469,9 @@ class Run:
             if step.parameters.action == "click" and step.target_semantic:
                 same = (page, step.target_semantic.role, step.target_semantic.name, step.target_semantic.within)
                 walked[same] += 1
+                states[obs.evidence_hash(), *same[1:]] += 1
+                if sum(n - 2 for n in states.values() if n > 2) >= MAX_CIRCLES:
+                    raise Stop(False, self._uncertain("I tried the same controls again and again and nothing new came of it, so I stopped. What you asked for may not be possible here, or not under that name."))
                 if walked[same] == 3:
                     self.history.append(f"{step_id}: this is the third time for the same click on the same page. Going round in circles shows nothing new: act on what is known, try another control, or finish and say what is missing" + _untried(obs, walked, links, been))
             idle = idle + 1 if step.parameters.action == "observe" else 0

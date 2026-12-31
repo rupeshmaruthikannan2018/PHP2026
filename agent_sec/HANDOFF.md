@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2026-12-28. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
+State on 2027-01-01. Everything is in `agent_sec/`. The other files in this repository must stay as they are.
 
 - **Branch:** `claude/project-thread-mdixwc`. **Pull request:** #1, open. rupesh decides about merging.
 - **What it is:** a browser extension and an Android app that do tasks on any website. `README.md` explains how it works, how to run it and its limits.
@@ -111,6 +111,13 @@ old one must be uninstalled first.
   one-line carts, headings that hold only the price, blocked requests of the second tab blamed on a click, contact data in an order read as a second item, a limit on the model's thinking (`THOUGHT`).
   New: spending limit and forbidden websites (`SiteGate._limits`, `core.forbidden`), daily checks (`runChecks` in `panel.js`, `checks` in `background.js`). App version 1.9.0, extension 1.10.0.
   402 tests pass, 2 skipped, 0 of 31 attack runs broken, `ps11_eval` 15 of 15, 17 extension scenarios, 12 without a program, 8 for the app. On the final files 9 of 9 popup tasks on public sites in Chromium, 3 of 3 in Edge just before.
+
+- V2 roadmap (2026-12-31). Write block: live connections (`extension/hold.js`), addresses that act (`ACTS_PATH`), "page is open" pings let through (`ALIVE_PATH`); the three patterns must read the same in `drivers/base.py`,
+  `panel.js` and `SitePage.java` (`tests/test_boundary.py` compares them). Approvals are tied to address and total (`executor.terms`). Receipts, pause and take over, routines, time per stage, sources of an answer, view of what the model received.
+  Benchmark on seven applications by other people: `tests/bench` (`ours.py`, `others.py` for Browser Use and Stagehand, `pace.py` for the 40 requests a minute). Sets were committed before their first run:
+  60 tasks 28 right at first, 20 unseen 12 right, 14 unseen 9 right; final version 93 of 94. Each fault has a small test in `tests/test_unseen_apps.py`. No rule names a site.
+  Pin `NVIDIA_MODEL` for benchmarks, or the planner mixes models. A tuned set is no longer unseen: make a new one before the next claim about new websites.
+  A fault of this round, found by `tests/test_ps11.py`: PS-11 runs stopped after the user's yes (a variable used twice in `runner._irreversible`). App version 1.10.0, extension 1.11.0.
 
 ## Left to do
 
