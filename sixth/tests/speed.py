@@ -22,7 +22,7 @@ def text(size):
 class Pipe:
     def __init__(self, size, guard, n=0):
         cmd = [sys.executable, "-c", SERVER.replace("TEXT", "'''" + text(size) + "'''")]
-        if guard: cmd = [BIN, "run", "--name", f"book{n}", "--client", "Speed test", "--", *cmd]
+        if guard: cmd = [BIN, "run", "--name", f"book{n}-{size}", "--client", "Speed test", "--", *cmd]
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=ENV); self.i = 0
         self.ask("tools/list", {})
     def ask(self, method, params):
@@ -38,11 +38,11 @@ def memory():
 
 q = lambda x, p: sorted(x)[min(len(x) - 1, int(len(x) * p))]
 out = {}
-for size, n in ((500, 200), (5_000, 60), (100_000, 10)):
+for size, n in ((500, 200), (5_000, 60), (100_000, 10)) if "--short" not in sys.argv else ((5_000, 40),):
     row = {}
     for guard in (False, True):
         c = Pipe(size, guard); c.run(3); x = c.run(n); c.close()
-        row["guarded" if guard else "direct"] = {"p50_ms": round(q(x, .5), 2), "p99_ms": round(q(x, .99), 2)}
+        row["guarded" if guard else "direct"] = {"p50_ms": round(q(x, .5), 2), "p95_ms": round(q(x, .95), 2), "p99_ms": round(q(x, .99), 2)}
     out[f"reply of {size} characters"] = row; print(size, row, flush=True)
 print("memory", round(memory()), "MB")
 N, K = 40, 10

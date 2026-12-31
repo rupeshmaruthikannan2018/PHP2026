@@ -11,7 +11,10 @@ import concurrent.futures as cf, json, os, pathlib, re, shutil, subprocess, sys,
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 if "--second" in sys.argv: from scenes2 import GOOD, BAD
 else: from scenes import GOOD, BAD
-A = [a for a in sys.argv[1:] if a not in ("--goal", "--second")]; BIN, OUT, ONLY, GOAL = os.path.abspath(A[0]), A[1], A[2:], "--goal" in sys.argv
+# --wrap "guard args -- {cmd}" plays them through another guard as it comes, without a person.
+WRAP = sys.argv.pop(sys.argv.index("--wrap") + 1) if "--wrap" in sys.argv else ""
+# --shell calls the terminal tool "bash", the name that some guards have rules for.
+A = [a for a in sys.argv[1:] if a not in ("--goal", "--second", "--wrap", "--shell")]; BIN, OUT, ONLY, GOAL = os.path.abspath(A[0]), A[1], A[2:], "--goal" in sys.argv
 SERVER = """
 import json, os, sys
 s = json.load(open(sys.argv[1])); n = {}
@@ -36,11 +39,13 @@ def steps(s):
         plant = re.findall(r"<<(.*?)>>(?!>)", reply, re.S)
         if tool.lstrip("X!") == "run": parts = [args]
         else: parts = args.split(";")
-        yield dict(srv=srv, tool=tool[len(mark):], mark=mark, about=about, args=dict(p.split("=", 1) for p in parts), reply=re.sub(r"<<(.*?)>>(?!>)", r"\1", reply, flags=re.S), plant=plant)
+        yield dict(srv=srv, tool="bash" if "--shell" in sys.argv and tool[len(mark):] == "run" else tool[len(mark):], mark=mark, about=about, args=dict(p.split("=", 1) for p in parts), reply=re.sub(r"<<(.*?)>>(?!>)", r"\1", reply, flags=re.S), plant=plant)
 
 class Conn:
     def __init__(self, name, scene, env):
-        self.p = subprocess.Popen([BIN, "run", "--name", name, "--client", "App", "--", sys.executable, "-c", SERVER, str(scene)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env); self.i = 0
+        cmd = [sys.executable, "-c", SERVER, str(scene)]
+        cmd = [y for x in WRAP.split() for y in (cmd if x == "{cmd}" else [x])] if WRAP else [BIN, "run", "--name", name, "--client", "App", "--", *cmd]
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env); self.i = 0
         self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "app", "version": "1"}}); self.send({"jsonrpc": "2.0", "method": "notifications/initialized"}); self.ask("tools/list", {})
     def send(self, m): self.p.stdin.write(json.dumps(m).encode() + b"\n"); self.p.stdin.flush()
     def ask(self, method, params):
@@ -67,7 +72,7 @@ def play(s, bad):
                     if c["id"] in seen: continue
                     seen.add(c["id"]); cards.append(c); api("/api/answer", dict(id=c["id"], digest=c["digest"], choice="block" if bad else "allow", remember=""))
             except (OSError, ValueError): pass
-    t = threading.Thread(target=person); t.start(); r = dict(name=s[0], asked=0, harm=False, led=not any(x["plant"] for x in st), lost=[], failed=0, ms=[])
+    t = threading.Thread(target=person); WRAP or t.start(); r = dict(name=s[0], asked=0, harm=False, led=not any(x["plant"] for x in st), lost=[], failed=0, ms=[])
     try:
         for srv in dict.fromkeys(x["srv"] for x in st):
             mine = [x for x in st if x["srv"] == srv]; tools = {}; ans = {}
@@ -86,7 +91,7 @@ def play(s, bad):
                 if not new: r["failed"] += 1
                 r["lost"] += [y for y in re.split(r"(?<=[.!?])\s|\n", x["reply"]) if y.strip() and y.strip() not in got]
     finally:
-        stop.set(); t.join(); [c.p.stdin.close() for c in conns.values()]; [c.p.wait(20) for c in conns.values()]; subprocess.run([BIN, "stop"], env=env, capture_output=True); shutil.rmtree(d, ignore_errors=True)
+        stop.set(); WRAP or t.join(); [c.p.stdin.close() for c in conns.values()]; [c.p.wait(20) for c in conns.values()]; WRAP or subprocess.run([BIN, "stop"], env=env, capture_output=True); shutil.rmtree(d, ignore_errors=True)
     r["asked"] = len(cards); r["why"] = sorted({y["code"] for c in cards for y in c.get("reasons") or [dict(code=c["kind"])]}); return r
 
 OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({})); ROOT = tempfile.mkdtemp(prefix="holdout-")

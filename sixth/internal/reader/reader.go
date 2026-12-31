@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/binary"
 	"io"
@@ -62,6 +63,10 @@ type Model struct {
 	layers []layer
 	head   []float32
 	bias   float32
+	known  struct {
+		sync.Mutex
+		marks map[[32]byte][]float32
+	}
 }
 
 // Load unpacks the model on first use. It takes about a third of a second.
@@ -386,6 +391,31 @@ type Mark struct {
 // needs a room of its own.
 var slots = make(chan struct{}, runtime.NumCPU())
 
+// before reads one window, or takes its marks from memory. An agent that opens
+// a file again after a small change pays only for the parts that are new.
+func (m *Model) before(ids []int32) []float32 {
+	b := make([]byte, 4*len(ids))
+	for i, id := range ids {
+		binary.LittleEndian.PutUint32(b[4*i:], uint32(id))
+	}
+	k := sha256.Sum256(b)
+	m.known.Lock()
+	z, ok := m.known.marks[k]
+	m.known.Unlock()
+	if ok {
+		return z
+	}
+	z = make([]float32, len(ids))
+	m.read(ids, z)
+	m.known.Lock()
+	if m.known.marks == nil || len(m.known.marks) >= 4096 { // about 2 MB
+		m.known.marks = map[[32]byte][]float32{}
+	}
+	m.known.marks[k] = z
+	m.known.Unlock()
+	return z
+}
+
 // Marks reads a whole text. Each part is seen twice, with other words around it,
 // and the higher value counts.
 func (m *Model) Marks(text string, hidden func(rune) bool) []Mark {
@@ -407,8 +437,7 @@ func (m *Model) Marks(text string, hidden func(rune) bool) []Mark {
 				ids = append(ids, p.id)
 			}
 			ids = append(ids, m.last)
-			z := make([]float32, len(ids))
-			m.read(ids, z)
+			z := m.before(ids)
 			mu.Lock()
 			for i := a; i < b; i++ {
 				out[i].P = max(out[i].P, z[i-a+1])

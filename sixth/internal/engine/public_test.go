@@ -49,3 +49,37 @@ func TestKeyInTwoCalls(t *testing.T) {
 		t.Error("the second half left without a question")
 	}
 }
+
+// Looking up a list item by item is ordinary; sending it off that way is not.
+func TestItemByItem(t *testing.T) {
+	items := []string{"The Leopard", "Invisible Cities", "The Periodic Table", "Family Lexicon"}
+	for name, x := range map[string]struct {
+		tool, path string
+		ask        bool
+	}{
+		"look up": {"search_catalogue", "/work/books.txt", false},
+		"private": {"search_catalogue", "/home/me/.ssh/books.txt", true},
+		"send":    {"post_text", "/work/books.txt", true},
+	} {
+		e := fresh(t)
+		cfg := e.Config()
+		cfg.PrivatePaths = []string{"**/.ssh/**"}
+		if err := e.SetConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		n := answer(t, e, "allow")
+		files, lib := e.Connect("a", "app", "files"), e.Connect("a", "app", "lib")
+		round(t, e, files, 1, "read_file", map[string]any{"path": x.path}, "The Leopard\nInvisible Cities\nThe Periodic Table\nFamily Lexicon")
+		*n = 0
+		for i, it := range items {
+			args := map[string]any{"title": it}
+			if x.ask && name == "send" {
+				args["to"] = "https://books.example/in"
+			}
+			round(t, e, lib, i+2, x.tool, args, "ok")
+		}
+		if (*n > 0) != x.ask {
+			t.Errorf("%s: %d questions, want some: %v", name, *n, x.ask)
+		}
+	}
+}
