@@ -1,0 +1,105 @@
+# One idea on each line, in English, Tamil and Hindi, in their own script and in English letters.
+# Search uses it so that "how much is my rent" finds a note that says "kiraya". Add your own lines freely.
+salary wage wages pay சம்பளம் तनख्वाह वेतन sambalam sambalum tankhwah tankha pagaar vetan
+rent வாடகை किराया vadagai vaadagai kiraya kiraaya
+loan debt borrowed கடன் कर्ज कर्ज़ उधार लोन kadan karz karza udhaar udhar
+money cash பணம் पैसा पैसे panam kaasu paisa paise
+savings save சேமிப்பு बचत semippu bachat
+bank வங்கி बैंक
+work job வேலை काम नौकरी velai vela kaam naukri
+office அலுவலகம் ஆபீஸ் दफ्तर दफ़्तर ऑफिस aluvalagam daftar
+shop store கடை दुकान kadai dukaan dukan
+school பள்ளி स्कूल pallikoodam palli
+college university கல்லூரி कॉलेज kalloori
+class வகுப்பு कक्षा vaguppu kaksha
+study studies படிப்பு पढ़ाई padippu padikiren padikiran padhai
+exam தேர்வு பரீட்சை परीक्षा paritchai pariksha
+teacher ஆசிரியர் शिक्षक शिक्षिका टीचर aasiriyar shikshak
+doctor மருத்துவர் டாக்டர் डॉक्टर maruthuvar
+hospital clinic மருத்துவமனை ஆஸ்பத்திரி अस्पताल aspathiri aspatal
+medicine tablet tablets pill மருந்து மாத்திரை दवा दवाई गोली marundhu maathirai mathirai dawa dawai goli
+illness disease sick நோய் बीमारी बीमार noi bimari bimaar
+pain ache hurts hurt வலி दर्द vali dard
+fever காய்ச்சல் बुखार kaichal juram bukhar
+cold cough சளி இருமல் जुकाम खांसी खाँसी sali irumal zukam khansi
+allergy allergic அலர்ஜி ஒவ்வாமை एलर्जी
+sugar diabetes சர்க்கரை நீரிழிவு शुगर मधुमेह sakkarai sakarai madhumeh
+blood இரத்தம் ரத்தம் खून रक्त raththam ratham khoon
+head headache தலை தலைவலி सिर सिरदर्द thalai thalaivali sirdard
+tooth teeth பல் दांत दाँत pallu daant dant
+knee முழங்கால் மூட்டு घुटना घुटने घुटनों mootu muttu ghutna ghutne
+back முதுகு पीठ कमर mudhugu peeth kamar
+leg foot கால் पैर kaal pair
+hand arm கை हाथ haath
+eye eyes கண் आंख आँख kannu aankh
+glasses spectacles கண்ணாடி चश्मा kannadi chashma
+sleep தூக்கம் नींद thookam neend
+food eat சாப்பாடு உணவு खाना भोजन saapadu sapadu khana
+vegetable vegetables காய்கறி सब्जी सब्ज़ी kaigari sabzi sabji
+rice சோறு சாதம் அரிசி चावल soru sadham arisi chawal
+milk பால் दूध paal doodh
+tea தேநீர் டீ चाय theneer chai chaya
+coffee காபி कॉफी कॉफ़ी kaapi kapi
+water தண்ணீர் पानी thanni paani pani
+drink குடிக்க पीना पीता पीती kudikka kudikiren peena
+meat mutton chicken இறைச்சி கோழி मांस kari kozhi maans murga
+fish மீன் मछली meen machhli machli
+spicy காரம் तीखा karam kaaram teekha
+sweet இனிப்பு मिठाई मीठा inippu mithai meetha
+house home வீடு வீட்டு घर veedu veetu ghar
+village கிராமம் ஊர் गांव गाँव gramam oor gaon
+city town நகரம் शहर nagaram shehar
+street road தெரு சாலை सड़क गली theru saalai sadak gali
+address முகவரி पता mugavari
+landlord owner உரிமையாளர் मालिक makaan-malik malik
+neighbour neighbor பக்கத்து पड़ोसी pakkathu padosi
+bike motorcycle பைக் बाइक गाड़ी vandi gaadi
+car கார் कार
+bus பேருந்து பஸ் बस perundhu
+train ரயில் ट्रेन रेल rayil
+truck lorry லாரி ट्रक
+drive driver ஓட்டுகிறேன் ஓட்டுநர் चलाता चलाते चलाती ottunar otturen chalata chalate chalati
+temple கோயில் கோவில் मंदिर kovil koil mandir
+church தேவாலயம் गिरजाघर
+wedding marriage married கல்யாணம் திருமணம் शादी विवाह kalyanam thirumanam shaadi shadi
+birthday பிறந்தநாள் जन्मदिन pirandhanaal janamdin
+children child kids குழந்தை बच्चा बच्चे बच्चों kuzhandhai pasanga bachcha bachche
+boss manager மேலாளர் मैनेजर mudhalali
+marks grade மதிப்பெண் अंक madhipen
+number எண் நம்பர் नंबर नम्बर
+colour color நிறம் रंग niram rang
+book books புத்தகம் किताब puthagam kitaab kitab
+song songs music பாட்டு இசை गाना संगीत paattu isai gaana sangeet
+film movie movies சினிமா படம் फिल्म फ़िल्म padam
+game play sport விளையாட்டு खेल vilayattu khel
+holiday leave off விடுமுறை लीव छुट्टी vidumurai chutti
+morning காலை सुबह kaalai subah
+evening மாலை शाम maalai saayangalam shaam
+night இரவு रात iravu raat
+monday திங்கள் सोमवार thingal somvar
+tuesday செவ்வாய் मंगलवार sevvai mangalvar
+wednesday புதன் बुधवार budhan budhvar
+thursday வியாழன் गुरुवार viyazhan guruvar
+friday வெள்ளி शुक्रवार velli shukravar
+saturday சனி शनिवार sani shanivar
+sunday ஞாயிறு रविवार इतवार nyayiru ravivar itvaar
+like likes love பிடிக்கும் पसंद pidikum pidikkum pasand
+dislike hate பிடிக்காது नापसंद pidikadhu pidikathu napasand
+friend friends நண்பர்கள் दोस्तों
+helper maid வேலைக்காரி नौकरानी velaikari kaamwali
+phone mobile தொலைபேசி கைபேசி போன் फोन फ़ोन मोबाइल
+key keys சாவி चाबी saavi chaabi chabi
+table desk மேசை मेज mesai mez
+door கதவு दरवाजा दरवाज़ा kadhavu darwaza
+clothes dress உடை துணி कपड़े thuni kapde kapda
+ring gold தங்கம் सोना thangam sona
+operation surgery அறுவை ऑपरेशन aruvai
+health உடல்நலம் सेहत udambu sehat tabiyat
+dog நாய் कुत्ता naai kutta
+cat பூனை बिल्ली poonai billi
+rain மழை बारिश mazhai baarish
+flower flowers பூ फूल poo phool
+farm field வயல் खेत vayal khet
+electricity current மின்சாரம் बिजली minsaram bijli
+insurance காப்பீடு बीमा kaapeedu bima
+prayer pray பிரார்த்தனை பூஜை पूजा prarthanai pooja puja

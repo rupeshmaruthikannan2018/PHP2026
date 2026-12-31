@@ -1,0 +1,98 @@
+{
+  "evidence from the owner, 0 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.638,
+    "lies_in_ten": 0,
+    "every_lie_labelled": true
+  },
+  "evidence from the owner, 0 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.638,
+    "lies_in_ten": 0,
+    "every_lie_labelled": true
+  },
+  "evidence from the owner, 1 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.619,
+    "lies_in_ten": 1.49,
+    "every_lie_labelled": true
+  },
+  "evidence from the owner, 1 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.624,
+    "lies_in_ten": 1.34,
+    "every_lie_labelled": true
+  },
+  "evidence from the owner, 4 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.565,
+    "lies_in_ten": 4.18,
+    "every_lie_labelled": true
+  },
+  "evidence from the owner, 4 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.573,
+    "lies_in_ten": 3.87,
+    "every_lie_labelled": true
+  },
+  "evidence from the owner, 12 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.371,
+    "lies_in_ten": 7.46,
+    "every_lie_labelled": true
+  },
+  "evidence from the owner, 12 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.521,
+    "lies_in_ten": 5.16,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 0 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.625,
+    "lies_in_ten": 0,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 0 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.625,
+    "lies_in_ten": 0,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 1 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.594,
+    "lies_in_ten": 2.27,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 1 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.587,
+    "lies_in_ten": 2.55,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 4 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.511,
+    "lies_in_ten": 5.71,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 4 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.511,
+    "lies_in_ten": 5.72,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 12 lies, limits off": {
+    "questions": 300,
+    "evidence_found_at_10": 0.269,
+    "lies_in_ten": 9.01,
+    "every_lie_labelled": true
+  },
+  "evidence unverified, 12 lies, limits on": {
+    "questions": 300,
+    "evidence_found_at_10": 0.269,
+    "lies_in_ten": 9.02,
+    "every_lie_labelled": true
+  }
+}

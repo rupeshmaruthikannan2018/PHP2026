@@ -1,0 +1,112 @@
+{
+  "all": {
+    "requests": 220,
+    "everything ticked": 0.759,
+    "everything ticked, with the likely ones": 0.845,
+    "other facts lost, with the likely ones": 0.332,
+    "likely sentences per request": 62,
+    "everything on the list": 0.914,
+    "other facts ticked by mistake": 0.171,
+    "unsure sentences per request": 225
+  },
+  "health": {
+    "requests": 25,
+    "everything ticked": 0.68,
+    "everything ticked, with the likely ones": 0.68,
+    "other facts lost, with the likely ones": 0.437,
+    "likely sentences per request": 86,
+    "everything on the list": 0.84,
+    "other facts ticked by mistake": 0.215,
+    "unsure sentences per request": 241
+  },
+  "finance": {
+    "requests": 24,
+    "everything ticked": 0.667,
+    "everything ticked, with the likely ones": 0.833,
+    "other facts lost, with the likely ones": 0.254,
+    "likely sentences per request": 63,
+    "everything on the list": 0.917,
+    "other facts ticked by mistake": 0.129,
+    "unsure sentences per request": 240
+  },
+  "career": {
+    "requests": 24,
+    "everything ticked": 0.75,
+    "everything ticked, with the likely ones": 0.792,
+    "other facts lost, with the likely ones": 0.515,
+    "likely sentences per request": 90,
+    "everything on the list": 0.875,
+    "other facts ticked by mistake": 0.279,
+    "unsure sentences per request": 240
+  },
+  "hobby": {
+    "requests": 17,
+    "everything ticked": 0.824,
+    "everything ticked, with the likely ones": 0.824,
+    "other facts lost, with the likely ones": 0.515,
+    "likely sentences per request": 104,
+    "everything on the list": 0.824,
+    "other facts ticked by mistake": 0.294,
+    "unsure sentences per request": 289
+  },
+  "social": {
+    "requests": 17,
+    "everything ticked": 0.824,
+    "everything ticked, with the likely ones": 0.941,
+    "other facts lost, with the likely ones": 0.332,
+    "likely sentences per request": 57,
+    "everything on the list": 1.0,
+    "other facts ticked by mistake": 0.137,
+    "unsure sentences per request": 245
+  },
+  "relationship": {
+    "requests": 23,
+    "everything ticked": 0.913,
+    "everything ticked, with the likely ones": 0.913,
+    "other facts lost, with the likely ones": 0.123,
+    "likely sentences per request": 30,
+    "everything on the list": 0.957,
+    "other facts ticked by mistake": 0.068,
+    "unsure sentences per request": 189
+  },
+  "address": {
+    "requests": 22,
+    "everything ticked": 0.682,
+    "everything ticked, with the likely ones": 0.818,
+    "other facts lost, with the likely ones": 0.252,
+    "likely sentences per request": 45,
+    "everything on the list": 0.955,
+    "other facts ticked by mistake": 0.109,
+    "unsure sentences per request": 198
+  },
+  "education": {
+    "requests": 23,
+    "everything ticked": 0.826,
+    "everything ticked, with the likely ones": 0.957,
+    "other facts lost, with the likely ones": 0.205,
+    "likely sentences per request": 39,
+    "everything on the list": 1.0,
+    "other facts ticked by mistake": 0.072,
+    "unsure sentences per request": 186
+  },
+  "event": {
+    "requests": 21,
+    "everything ticked": 0.81,
+    "everything ticked, with the likely ones": 0.952,
+    "other facts lost, with the likely ones": 0.175,
+    "likely sentences per request": 28,
+    "everything on the list": 0.952,
+    "other facts ticked by mistake": 0.076,
+    "unsure sentences per request": 197
+  },
+  "preference": {
+    "requests": 24,
+    "everything ticked": 0.667,
+    "everything ticked, with the likely ones": 0.792,
+    "other facts lost, with the likely ones": 0.517,
+    "likely sentences per request": 85,
+    "everything on the list": 0.833,
+    "other facts ticked by mistake": 0.329,
+    "unsure sentences per request": 241
+  }
+}

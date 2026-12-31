@@ -1,0 +1,12 @@
+{
+  "updates": {
+    "pairs": 10,
+    "older_note_marked": 8,
+    "another_note_marked": 1
+  },
+  "both_true": {
+    "pairs": 10,
+    "older_note_marked": 0,
+    "another_note_marked": 0
+  }
+}

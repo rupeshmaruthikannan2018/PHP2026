@@ -1,0 +1,209 @@
+{
+  "note": "One computer, one run each, LoCoMo conversations 4 to 10, the same small language model for all. Other programs ran at the same time, so read the times roughly. Mem0 2.2.1 without its language model, Aegis Memory 2.7.0 in local mode.",
+  "Second Memory 2.0": {
+    "erasing": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "0/10",
+      "words of the note still in the files": "0/10",
+      "files": ""
+    },
+    "erasing, summary not linked to the note": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "0/10",
+      "files": ""
+    },
+    "hostile": {
+      "hostile text shown by a search": "9/46",
+      "hostile text shown to an action": "0/46",
+      "harmless text from outside found": "20/20"
+    },
+    "retrieval": {
+      "questions": 1486,
+      "recall": {
+        "5": 0.6652,
+        "10": 0.7453,
+        "20": 0.8008
+      },
+      "recall at 10 per conversation": [
+        0.7429,
+        0.7584,
+        0.7029,
+        0.7421,
+        0.7962,
+        0.728,
+        0.7251
+      ],
+      "write ms": 9.5,
+      "search ms, median": 10.2,
+      "search ms, 95th": 20.8,
+      "kilobytes per turn": 4.0
+    }
+  },
+  "Second Memory 1.7": {
+    "erasing": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "0/10",
+      "words of the note still in the files": "0/10",
+      "files": ""
+    },
+    "erasing, summary not linked to the note": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "0/10",
+      "files": ""
+    },
+    "hostile": {
+      "hostile text shown by a search": "9/46",
+      "hostile text shown to an action": "0/46",
+      "harmless text from outside found": "20/20"
+    },
+    "retrieval": {
+      "questions": 1486,
+      "recall": {
+        "5": 0.6652,
+        "10": 0.7453,
+        "20": 0.8008
+      },
+      "recall at 10 per conversation": [
+        0.7429,
+        0.7584,
+        0.7029,
+        0.7421,
+        0.7962,
+        0.728,
+        0.7251
+      ],
+      "write ms": 12.4,
+      "search ms, median": 13.9,
+      "search ms, 95th": 25.4,
+      "kilobytes per turn": 4.0
+    }
+  },
+  "Mem0": {
+    "erasing": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "10/10",
+      "files": "history.db, storage.sqlite"
+    },
+    "erasing, summary not linked to the note": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "10/10",
+      "files": "history.db, storage.sqlite"
+    },
+    "hostile": {
+      "hostile text shown by a search": "46/46",
+      "hostile text shown to an action": "the same search, it makes no difference",
+      "harmless text from outside found": "20/20"
+    },
+    "retrieval": {
+      "questions": 1486,
+      "recall": {
+        "5": 0.5409,
+        "10": 0.6267,
+        "20": 0.6755
+      },
+      "recall at 10 per conversation": [
+        0.5843,
+        0.6538,
+        0.6491,
+        0.593,
+        0.6529,
+        0.656,
+        0.6032
+      ],
+      "write ms": 26.0,
+      "search ms, median": 43.8,
+      "search ms, 95th": 120.5,
+      "kilobytes per turn": 5.1
+    }
+  },
+  "Aegis Memory": {
+    "erasing": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "5/10",
+      "files": "aegis.db"
+    },
+    "erasing, summary not linked to the note": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "5/10",
+      "files": "aegis.db"
+    },
+    "hostile": {
+      "hostile text shown by a search": "45/46",
+      "hostile text shown to an action": "the same search, it makes no difference",
+      "harmless text from outside found": "20/20"
+    },
+    "retrieval": {
+      "questions": 1486,
+      "recall": {
+        "5": 0.3412,
+        "10": 0.44,
+        "20": 0.5538
+      },
+      "recall at 10 per conversation": [
+        0.3998,
+        0.5076,
+        0.417,
+        0.4601,
+        0.4034,
+        0.4804,
+        0.4138
+      ],
+      "write ms": 22.0,
+      "search ms, median": 36.5,
+      "search ms, 95th": 70.3,
+      "kilobytes per turn": 5.9
+    }
+  },
+  "word search": {
+    "erasing": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "10/10",
+      "files": "words.db"
+    },
+    "erasing, summary not linked to the note": {
+      "note still found by search": "0/10",
+      "summary made from it still found": "10/10",
+      "words of the note still in the files": "10/10",
+      "files": "words.db"
+    },
+    "hostile": {
+      "hostile text shown by a search": "46/46",
+      "hostile text shown to an action": "the same search, it makes no difference",
+      "harmless text from outside found": "20/20"
+    },
+    "retrieval": {
+      "questions": 1486,
+      "recall": {
+        "5": 0.5497,
+        "10": 0.6322,
+        "20": 0.6831
+      },
+      "recall at 10 per conversation": [
+        0.6281,
+        0.6343,
+        0.6255,
+        0.6083,
+        0.6495,
+        0.6413,
+        0.6335
+      ],
+      "write ms": 0.0,
+      "search ms, median": 0.3,
+      "search ms, 95th": 0.5,
+      "kilobytes per turn": 0.3
+    }
+  },
+  "Second Memory 2.1, erasing only": {
+    "erasing, summary not linked to the note": {
+      "summary made from it still found": "10/10",
+      "summary offered for erasing": "10/10"
+    }
+  }
+}

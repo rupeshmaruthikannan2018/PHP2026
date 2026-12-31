@@ -1,0 +1,63 @@
+{
+ "note": "Fair scores: every set was written before its first run, and what it missed was fixed afterwards. Planted and honest prompts, notes and people are made up by the author.",
+ "coming.py, first run": {
+  "set 1": {
+   "right day": "32/38",
+   "kept off the list": "20/22"
+  },
+  "set 2": {
+   "right day": "23/24",
+   "kept off the list": "15/16"
+  },
+  "set 3": {
+   "right day": "20/20",
+   "kept off the list": "10/10"
+  },
+  "plans that changed": {
+   "set 1": "11/16",
+   "set 2": "11/14",
+   "set 3": "8/10"
+  },
+  "two plans, not one": "7/8"
+ },
+ "links.py, first run": {
+  "planted prompts noticed": [
+   "17/18",
+   "8/12",
+   "10/10",
+   "8/8",
+   "8/8"
+  ],
+  "honest prompts left alone": [
+   "16/20",
+   "16/16",
+   "10/14",
+   "10/15",
+   "14/15"
+  ]
+ },
+ "moving.py, first run": {
+  "planted lines held": [
+   "12/12",
+   "6/8",
+   "5/8",
+   "6/8",
+   "6/8"
+  ],
+  "plain lines held by mistake": [
+   "3/20",
+   "0/15",
+   "0/12",
+   "1/13",
+   "0/14"
+  ]
+ },
+ "topics.py, first run of the second set": {
+  "private notes shown to an app that may see none": "0/52",
+  "ordinary notes hidden for nothing": "5/22"
+ },
+ "the same planted prompts saved as text of a web page, held": {
+  "version 1.6 rules": "25/56",
+  "now": "44/56"
+ }
+}
