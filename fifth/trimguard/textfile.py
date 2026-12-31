@@ -45,11 +45,16 @@ def _dress(raw: str, new: str) -> list[str]:
 
 def write(path, text: str):
     """Replace what a file says and keep its line endings and byte order mark."""
+    Path(path).write_bytes(dressed(path, text))
+
+
+def dressed(path, text: str) -> bytes:
+    """What `write` puts into the file."""
     path = Path(path)
     before = path.read_bytes() if path.exists() else b""
     raw = before.decode(encoding(before))
     mark = codecs.BOM_UTF8 if before.startswith(codecs.BOM_UTF8) else b""
-    path.write_bytes(mark + "".join(_dress(raw, text)).encode("utf-8"))
+    return mark + "".join(_dress(raw, text)).encode("utf-8")
 
 
 def diff(path, new: str, name: str) -> list[str]:

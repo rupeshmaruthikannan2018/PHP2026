@@ -69,7 +69,8 @@ def test_a_trail_for_one_region_is_flagged(shop):
     tf = role(allow(["ec2:RunInstances", "ec2:StopInstances"]))
     for multi, tier in ((False, "review"), (True, "verified")):
         trail = {**ALL_DATA, "Trail": {"IsMultiRegionTrail": multi, "HomeRegion": "us-east-1"}}
-        assert policy_change(shop(tf, [event("app", "ec2", "StopInstances", day=d) for d in range(0, 120, 20)], trail=trail)[0]).tier == tier
+        calls = [event("app", "ec2", "StopInstances", day=d) for d in range(0, 120, 20)]
+        assert policy_change(shop(tf, calls, trail=trail)[0]).tier == tier
 
 
 # ---- who did it ------------------------------------------------------------------

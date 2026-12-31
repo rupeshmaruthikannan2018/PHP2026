@@ -134,8 +134,9 @@ def _timetables(project, cluster, changes, usages) -> list[str]:
         account = k8s.pod_spec(o).get("serviceAccountName") or "default"
         holder = next((s for s in cluster.of("ServiceAccount") if (s.namespace, s.name) == (o.namespace, account)), None)
         links = (holder.raw["metadata"].get("annotations") or {}) if holder else {}
+        outside = [("" if ":" in links[k] else "serviceAccount:") + links[k] for k in ACCOUNT_LINKS if k in links]
         for who, clouds in [(f"system:serviceaccount:{o.namespace}:{account}", ("kubernetes",)),
-                            *((("" if ":" in links[k] else "serviceAccount:") + links[k], ("aws", "gcp")) for k in ACCOUNT_LINKS if k in links)]:
+                            *((x, ("aws", "gcp")) for x in outside)]:
             for cloud in clouds:
                 if why := schedules.missed(spec.get("schedule", ""), *span(cloud)):
                     late[cloud, who].append(f"{o.title} works as {who.rsplit(':', 1)[-1]}: {why}")
@@ -176,7 +177,8 @@ def _workers(project, start) -> tuple[set, bool]:
     names = lambda r: re.compile(rf"\b{re.escape(r['type'])}\.{re.escape(r['name'])}\b")
     found, sure, seen = set(), True, set()
     todo = [start, *(r for r in here if r is not start and names(start).search(text(r)))]
-    accounts = {str(_value(r, k)): w for r in project.resources for w in [_identity(r)] if w for k in ("arn", "email", "id", "principal_id")}
+    accounts = {str(_value(r, k)): w for r in project.resources for w in [_identity(r)] if w
+                for k in ("arn", "email", "id", "principal_id")}
     for _ in range(HOPS):
         following = []
         for r in todo:

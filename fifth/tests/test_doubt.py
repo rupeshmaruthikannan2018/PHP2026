@@ -263,7 +263,8 @@ Y = date(2026, 12, 25)
     ("cron(0 0 ? * 6L *)", Y, True), ("cron(0 0 ? * FRI#4 *)", Y, True), ("cron(0 0 ? * FRI#3 *)", Y, False),
     ("cron(0 0 25W * ? *)", Y, True), ("cron(0 0 ? * 2-6 2027)", Y, False), ("0 0 * * 7", date(2026, 12, 27), True),
     ("0 0 13 * 5", Y, True), ("0 0 13 * 5", date(2026, 12, 13), True), ("0 0 */5 * *", date(2026, 12, 26), True),
-    ("TZ=Asia/Kolkata 0 0 1 4 *", date(2027, 4, 1), True), ("@yearly", date(2027, 1, 1), True), ("0 0 1 JAN,JUL *", date(2026, 7, 1), True)])
+    ("TZ=Asia/Kolkata 0 0 1 4 *", date(2027, 4, 1), True), ("@yearly", date(2027, 1, 1), True),
+    ("0 0 1 JAN,JUL *", date(2026, 7, 1), True)])
 def test_reading_timetables(text, day, runs):
     assert schedules.runs_on(text)(day) is runs
 
