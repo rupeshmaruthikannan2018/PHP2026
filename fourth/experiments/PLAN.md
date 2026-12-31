@@ -83,3 +83,13 @@ Mistakes in the scripts, found when they ran. The questions, marks and seeds sta
   old database open. They are now restored next to it.
 - `compare.py`, question 7: the model file was "swapped" by replacing the text `0.1`, which does not occur in
   every file, so for seed 5 nothing was swapped and the honest file was rightly accepted. It now changes a weight.
+
+## B2. A second try at the missed mark, written before it ran
+
+Study B missed mark B3 for the lender. We tried eight combinations of parts (1, 2, 4) and learning rate (0.5, 1, 2)
+with six seeds each (101 to 106). These six are too few to decide anything. Four parts with learning rate 1.0,
+instead of 2.0, looked best: a smaller gap and the same AUC.
+
+`fairer.py` now runs both learning rates on 40 seeds that nobody has looked at (201 to 240). The lender example
+changes to 1.0 only if its mean gap is at most 0.02 above the plain model's, and its AUC is not more than 0.01 below that
+of learning rate 2.0. Whatever comes out is reported, and the first result stays in the table.
