@@ -623,10 +623,10 @@ class Run:
             raise Stop(False, f"You did not approve this action, so it was not done: {decision.description}.{tail}")
         if self.hooks:
             try:
-                agreed = await self.hooks.confirm(decision.description)
+                allowed = await self.hooks.confirm(decision.description)
             except HookError as e:
                 raise Stop(False, f"You approved this action, but the portal's confirmation hook did not work ({e}), so nothing was sent.", settles=False) from None
-            if not agreed:
+            if not allowed:
                 self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, reasons=["the portal's confirmation hook said no"], **base)
                 raise Stop(False, f"The portal's confirmation said no, so it was not done: {decision.description}.")
         self.gate.record_approval(decision.action_hash)
