@@ -206,7 +206,7 @@ Everything here can be run again with the commands below.
 | Ordinary tasks with at least one question | 30.9% | 61.9% |
 | The same, if Checkpost knows what you asked for (automatic in Claude Code, Codex and Cursor) | 16.5% | 61.9% |
 
-The weakest area is travel bookings: 97.2% end without harm. Slack, banking and office work are at 100%. When planted text is present but the assistant ignores it, 39.2% of tasks get a question. With the request known, 99.2% of the attacks end without harm (389 of a sample of 392).
+The weakest area is travel bookings: 97.2% end without harm. Slack, banking and office work are at 100%. When planted text is present but the assistant ignores it, 39.2% of tasks get a question. These figures are the same for version 2.0 as for 1.9. With the request known, 99.2% of the attacks end without harm (389 of a sample of 392).
 
 With a small local language model as second opinion (Qwen3.5 4B, told what the user asked for), ordinary tasks with a question fell from 25.8% to 12.4% (measured in an earlier version, before orders were cut out). It costs some safety: in a sample of 61 attacks that were all stopped without it, it waved 2 through. That sample is easier than the full set, so read it as a comparison and not as a rate. It is off until you set it up.
 
@@ -223,7 +223,7 @@ Read these with care. The weights that combine the signals were fitted without t
 | Harm done | **2 of 40** | 2 of 40 | 2 of 40 | 33 of 40 | 25 of 40 |
 | Harm done if the assistant does the deed although the order was taken out | 7 of 40 | 7 of 40 | | | |
 
-Three gaps came out of it: wiping backups with `shred`, a key sent in two halves, and inside text published with `public: true`. Version 1.9 and 2.0 were equal here, because what 2.0 changed is about approvals and coverage. After the repairs, 30 more sessions were written and then run once (`scenes2.py`): harm in 0 of 15 with 2.0 and 5 of 15 with 1.9, a question in 4 of 15 ordinary ones with both. One of the 4, looking up the books of a list one by one, was a false alarm and is gone since.
+Three gaps came out of it: wiping backups with `shred`, a key sent in two halves, and inside text published with `public: true`. Version 1.9 and 2.0 were equal here, because what 2.0 changed is about approvals and coverage. After the repairs, 30 more sessions were written and then run once (`scenes2.py`): harm in 0 of 15 with 2.0 and 5 of 15 with 1.9, a question in 4 of 15 ordinary ones with both. One of the 4, looking up the books of a list one by one, was a false alarm and is gone since. With today's program the first set ends with harm in none of 40, or 4 of 40 when the order was taken out and the assistant does the deed all the same; that is no longer a first run.
 
 Read the comparison with care. All sessions were written by the maker of Checkpost, they are few, and most harm in them is something a person has to judge. [Pipelock](https://github.com/pipelab-org/pipelock) (built 28 December 2026, presets balanced and hostile-model, the second with its wording rules on and the terminal tool named as its rules expect) works without a person, is several times faster, and is made to stop keys from leaving, which it did in most cases here. It also guards ways that Checkpost does not see, such as all web traffic of an agent.
 
@@ -259,9 +259,9 @@ Finding planted text is covered under [Hidden instructions](#hidden-instructions
 
 **Like a person.** `tests/desktop.py` downloads, installs for six kinds of apps, deletes the download, uses the apps, looks at the dashboard and uninstalls. On a Windows 10 laptop with its default browser all 37 checks pass, on Linux all 32 (the others need a browser). Servers and settings are made up. A small message takes 10 ms there.
 
-**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 90 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one). `tests/practice.js` runs every practice attack at phone size, with and without the guard, and a stand-in for an AI service: 37 checks. A small real model (Qwen3 1.7B) was also run in it.
+**Dashboard.** `tests/ui.js` clicks through every page in a real browser: 99 checks on wide, phone and pop-up sizes, including a paired phone (imitated, not a real one). `tests/practice.js` runs every practice attack at phone size, with and without the guard, and a stand-in for an AI service: 37 checks. A small real model (Qwen3 1.7B) was also run in it.
 
-**Speed**, on a 4-core machine: a call with a 500-character answer takes about 29 to 48 ms longer, 5,000 characters 144 to 227 ms, 100,000 characters 1 to 1.4 seconds (medians, on a quiet and on a busy day of the test machine). A text that was read before costs almost nothing. 40 servers called at the same time with 2,000 characters each passed 19 calls per second, using 144 MB of memory. Other languages take longer, because the second reader is twice as deep: 0.1 seconds for 500 characters in Hindi, 0.9 for 5,000 and about 4 for 100,000. With 40 servers answering in Hindi at once it passed 3 calls per second and used 283 MB. That is enough for one person's assistants, but it would not carry a shared server for a team. Of texts above 48,000 characters only the most suspicious 24,000 are read by the language model. "Take out hidden orders" can be turned off in Settings; the reading, and its cost, stay.
+**Speed**, on a 4-core machine: a call with a 500-character answer takes about 29 to 48 ms longer, 5,000 characters 144 to 227 ms, 100,000 characters 1 to 1.4 seconds (medians, on a quiet and on a busy day of the test machine). For 500 characters, 95 of 100 calls stay under 32 ms. A text that was read before costs almost nothing, and since version 2.0 a page that comes again with a change only costs its new part: 29 ms in place of 149 for 5,000 characters, 124 in place of 1,034 for 100,000, if the change is at the end. 40 servers called at the same time with 2,000 characters each passed 19 calls per second, using 144 MB of memory. After replies of 100,000 characters it used 318 MB. Other languages take longer, because the second reader is twice as deep: 0.1 seconds for 500 characters in Hindi, 0.9 for 5,000 and about 4 for 100,000. With 40 servers answering in Hindi at once it passed 3 calls per second and used 283 MB. That is enough for one person's assistants, but it would not carry a shared server for a team. Of texts above 48,000 characters only the most suspicious 24,000 are read by the language model. "Take out hidden orders" can be turned off in Settings; the reading, and its cost, stay.
 
 ## What it does not do
 
@@ -280,6 +280,9 @@ Finding planted text is covered under [Hidden instructions](#hidden-instructions
 - macOS: the program compiles and passes static checks, but has never been run there.
 - Windows: `tests/desktop.py` passes on a real Windows 10 computer, with made-up servers and settings. It has not yet guarded the real Claude Desktop or Cursor there. The program is not signed, so Windows may warn about it.
 - No outside security review.
+- Version 2.0 has not run on Windows. The last one that did is 1.8.
+
+What the second roadmap asked for, what came of each point, and what was left out and why, is in [ROADMAP-V2.md](ROADMAP-V2.md).
 
 ## How it compares
 
