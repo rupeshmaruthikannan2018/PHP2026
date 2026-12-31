@@ -1,0 +1,91 @@
+# TrimGuard checked on GitHub's own machines: the tests, and the two ways it is used in a pull request.
+# It only reads. The code it judges is the built-in example, so no cloud account and no secret is involved.
+name: TrimGuard (fifth)
+on:
+  pull_request:
+    paths: ["fifth/**", ".github/workflows/fifth.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fifth-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["test_[a-c]*.py", "test_[d-h]*.py", "test_[i-q]*.py", "test_[r-z]*.py"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: open-policy-agent/setup-opa@v2
+        with: { version: 1.23.3 }
+      - run: pip install -e "./fifth[lab]"
+      - run: python -m pytest -q -rs tests/${{ matrix.part }}
+        working-directory: fifth
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install "./fifth[test]"
+      - run: trimguard --setup
+      - run: trimguard --demo
+      - run: trimguard trimguard-demo --check-receipt trimguard-out
+      - run: trimguard trimguard-demo --verified-only --apply
+      - run: trimguard trimguard-demo --check-receipt trimguard-out
+      - run: trimguard --undo trimguard-out
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: open-policy-agent/setup-opa@v2
+        with: { version: 1.23.3 }
+      - run: pip install ./fifth
+      - name: Make a repository of the example, with a pull request that adds access
+        run: |
+          mkdir shop && cp -r fifth/trimguard/demo/. shop
+          cd shop
+          git init -q -b main . && git config user.name test && git config user.email test@example.org
+          git add -A && git commit -qm "as it is"
+          git switch -qc wider
+          printf '\nresource "aws_iam_role_policy" "more" {\n  name   = "more"\n  role   = aws_iam_role.api.name\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "iam:*", Resource = "*" }] })\n}\n' >> infra/iam.tf
+          git commit -qam "more access"
+      - name: The guard stops the pull request and says why
+        working-directory: shop
+        run: |
+          code=0
+          trimguard . --guard main --out /tmp/guard --fail-on-findings || code=$?
+          cat /tmp/guard/guard.md >> "$GITHUB_STEP_SUMMARY"
+          test "$code" = 3
+          git switch -q main
+          trimguard . --guard main --out /tmp/guard-same --fail-on-findings
+      - name: The trim, its receipt, and the patch as git takes it
+        working-directory: shop
+        run: |
+          trimguard . --out /tmp/trim
+          trimguard . --check-receipt /tmp/trim
+          git apply --check /tmp/trim/changes.patch
+          head -c 60000 /tmp/trim/pull-request.md >> "$GITHUB_STEP_SUMMARY"
+          python -c "import json; r = json.load(open('/tmp/trim/report.sarif'))['runs'][0]; print(len(r['results']), 'results in the SARIF file'); assert r['results']"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trimguard-report
+          path: |
+            /tmp/trim
+            /tmp/guard
+          retention-days: 7

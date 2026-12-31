@@ -1,0 +1,30 @@
+# Copy to .github/workflows/trimguard-guard.yml in the repository that holds your Terraform or Kubernetes YAML.
+# It looks at every pull request and says what access, attack routes and risky settings it adds. It needs no cloud
+# account, no logs and no secrets, so it also works for pull requests from forks.
+# The job turns red only for what should be settled first. To accept such a thing, add it to `accept` in trimguard.yaml
+# with an end date. Let CODEOWNERS protect that file, or a pull request could accept itself.
+name: No new access unseen
+on:
+  pull_request:
+    paths: ["**.tf", "**.tofu", "**.tf.json", "**.yaml", "**.yml"]
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # the older version is needed too
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: open-policy-agent/setup-opa@v2
+      - name: Install
+        run: pip install ./tools/trimguard # wherever you keep this folder
+      - name: Compare
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          code=0
+          trimguard infra --guard "$BASE" --out /tmp/tg --fail-on-findings || code=$?
+          if [ -f /tmp/tg/guard.md ]; then cat /tmp/tg/guard.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$code"

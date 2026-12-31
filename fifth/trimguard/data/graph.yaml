@@ -1,0 +1,31 @@
+# What the graph of routes knows beyond the action catalogue. Settings can add to the sensitive tags.
+
+# Tags or labels that mark data as sensitive, and the values that do so.
+sensitive_tags: [sensitivity, dataclass, classification, data-classification, data_classification, data-sensitivity,
+                 confidentiality]
+sensitive_values: [high, sensitive, confidential, restricted, pii, phi, pci, secret]
+
+# Sensitive without a tag.
+always_sensitive: [aws_secretsmanager_secret]
+
+# The calls that hand over the data. Any type not named here is looked up in the catalogue by its ARN.
+reads:
+  aws_s3_bucket: {actions: ["s3:GetObject"], inside: /any}
+  aws_dynamodb_table: {actions: ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:Query"]}
+  aws_secretsmanager_secret: {actions: ["secretsmanager:GetSecretValue"]}
+  aws_ssm_parameter: {actions: ["ssm:GetParameter"]}
+
+# Passing a role to a service and getting code to run as it, after Rhino Security Labs' list and pathfinding.cloud.
+# Every other call that takes a role comes from the AWS service models (tools/build_catalog.py).
+pass_role:
+  - {service: lambda.amazonaws.com, needs: ["lambda:CreateFunction"],
+     one_of: ["lambda:InvokeFunction", "lambda:AddPermission", "lambda:CreateEventSourceMapping"]}
+  - {service: ec2.amazonaws.com, needs: ["ec2:RunInstances"]}
+  - {service: cloudformation.amazonaws.com, needs: ["cloudformation:CreateStack"]}
+  - {service: glue.amazonaws.com, needs: ["glue:CreateDevEndpoint"]}
+  - {service: glue.amazonaws.com, needs: ["glue:CreateJob", "glue:StartJobRun"]}
+  - {service: sagemaker.amazonaws.com, needs: ["sagemaker:CreateNotebookInstance",
+                                               "sagemaker:CreatePresignedNotebookInstanceUrl"]}
+  - {service: ecs-tasks.amazonaws.com, needs: ["ecs:RegisterTaskDefinition", "ecs:RunTask"]}
+  - {service: codebuild.amazonaws.com, needs: ["codebuild:CreateProject", "codebuild:StartBuild"]}
+  - {service: datapipeline.amazonaws.com, needs: ["datapipeline:CreatePipeline", "datapipeline:PutPipelineDefinition"]}

@@ -1,0 +1,102 @@
+{
+ "aws_iam_role_policy.cond": {
+  "Version": "2012-10-17",
+  "Statement": [
+   {
+    "Action": [
+     "s3:GetObject",
+     "s3:PutObject"
+    ],
+    "Effect": "Allow",
+    "Resource": [
+     "arn:aws:s3:::acme-raw/*",
+     "arn:aws:s3:::acme-clean/*"
+    ]
+   }
+  ]
+ },
+ "aws_iam_role_policy.dyn": {
+  "Version": "2012-10-17",
+  "Statement": [
+   {
+    "Action": "sqs:SendMessage",
+    "Effect": "Allow",
+    "Resource": "*",
+    "Sid": "One"
+   },
+   {
+    "Action": [
+     "dynamodb:PutItem",
+     "dynamodb:GetItem"
+    ],
+    "Effect": "Allow",
+    "Resource": "arn:aws:dynamodb:*:*:table/orders",
+    "Sid": "Orders"
+   },
+   {
+    "Action": "dynamodb:Scan",
+    "Effect": "Allow",
+    "Resource": "arn:aws:dynamodb:*:*:table/people",
+    "Sid": "People"
+   }
+  ]
+ },
+ "aws_iam_role_policy.loop": {
+  "Version": "2012-10-17",
+  "Statement": [
+   {
+    "Action": [
+     "dynamodb:GetItem",
+     "dynamodb:PutItem"
+    ],
+    "Effect": "Allow",
+    "Resource": "arn:aws:dynamodb:us-east-1:111122223333:table/orders"
+   },
+   {
+    "Action": [
+     "dynamodb:Scan"
+    ],
+    "Effect": "Allow",
+    "Resource": "arn:aws:dynamodb:us-east-1:111122223333:table/people"
+   }
+  ]
+ },
+ "aws_iam_role_policy.tpl": {
+  "Version": "2012-10-17",
+  "Statement": [
+   {
+    "Action": [
+     "sqs:ReceiveMessage",
+     "sqs:DeleteMessage"
+    ],
+    "Effect": "Allow",
+    "Resource": "arn:aws:sqs:*:*:jobs"
+   }
+  ]
+ },
+ "module.kid[\"orders\"].aws_iam_user_policy.p": {
+  "Version": "2012-10-17",
+  "Statement": [
+   {
+    "Action": [
+     "dynamodb:GetItem",
+     "dynamodb:PutItem"
+    ],
+    "Effect": "Allow",
+    "Resource": "*"
+   }
+  ]
+ },
+ "module.kid[\"people\"].aws_iam_user_policy.p": {
+  "Version": "2012-10-17",
+  "Statement": [
+   {
+    "Action": [
+     "dynamodb:Scan"
+    ],
+    "Effect": "Allow",
+    "Resource": "*"
+   }
+  ]
+ }
+}
