@@ -116,7 +116,8 @@ in a training file, linking a model to the consents behind it, or a proof that a
 **Read for V2, on 31 December 2026.**
 
 - [RevokeGraph](https://devpost.com/software/revokegraph) (a hackathon entry of August 2026) is the closest new neighbour. It follows a
-  withdrawal to the affected models, binds an approval to hashes, and gives a receipt after five gates. We found
+  withdrawal to the affected models, rebuilds the affected part, binds an approval to hashes, blocks a release on
+  five checks and gives a receipt. We found
   no privacy budget, no training at separate organisations and no way for an outsider to recompute the model.
 - [A fail-closed gate with signed, fresh evidence](https://arxiv.org/abs/2610.27672) and
   [AIBoMGen](https://arxiv.org/abs/2601.05703), which signs what a training run used. Both prove what happened in a
