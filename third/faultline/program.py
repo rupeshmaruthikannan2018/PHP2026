@@ -318,7 +318,8 @@ class Program(Harness):
         words = [w for w in self.command if "{" not in w and not w.startswith("-")]
         super().__init__(world=self._world, agent=self._run, call_tool=self._no_tool, check=self._check, irreversible=frozenset(irreversible),
                          name=name or Path(words[-1] if words else "agent").stem, max_steps=max_steps, ignore=tuple(ignore),
-                         network=True)  # for this side, which only talks to the model
+                         network=True,  # for this side, which only talks to the model
+                         sees_clock=True)
 
     @staticmethod
     def _split(command: str, folder: str | None) -> list[str]:

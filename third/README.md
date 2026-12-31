@@ -59,7 +59,8 @@ Each run gets a fresh copy of the folder and an address of its own in `OPENAI_BA
 - Text that differs every time, such as `3 passed in 0.12s`, would stop a replay. `faultline check` finds it and suggests the pattern to `--ignore`.
 - `--keep tests` puts the tests back before the check, so an agent cannot pass by changing them.
 - `--irreversible send_email` stops a replay before the program could do that again.
-- **Only the folder is separate.** A database, mail service or website that the program reaches is reached again in every replay. Give it a test copy.
+- **It is kept apart while it runs.** It can write only to its copy of the folder, sees none of your other files or secret variables, and reaches nothing over the network but its model. So a replay cannot send an email or change a real database, also when the agent crashes or runs too long. If it needs something from outside, allow it by name: `--readable FILE`, `--pass-env NAME`, or `--service "python fake_api.py=9000"` for a stand-in started beside it.
+- This needs Linux (on Windows, use WSL). On Ubuntu 24.04 run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` first. Where it is not possible Faultline refuses to start the program. `--isolation off` switches it off: then everything outside the folder is reached again in every replay.
 - All questions go to the model in the settings, always as Chat Completions, whichever way the program asks. `--model "*"` keeps whichever model the program asks for. Tools that run at OpenAI or Anthropic themselves, such as web search, cannot be repeated and are refused with a message.
 
 `examples/music_store` is such an agent: an ordinary OpenAI Agents SDK program that answers questions from a shop's database.
@@ -71,6 +72,8 @@ faultline listen --url https://your-model-service/v1
 ```
 
 It prints an address. Give that to your agent in place of its model's address and change nothing else. Requests and answers pass through, streamed ones too, and every conversation becomes a run. The key passes through and is never saved. OpenTelemetry traces sent to the same address as JSON (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`) are recorded too.
+
+For busy agents, `--sample 0.1` keeps one run in ten, `--redact` replaces email addresses, phone and card numbers and keys before anything is saved, and `--keep-days 30` removes old runs that nobody marked. Patterns do not catch every name or address, so look at a few runs first.
 
 Add `--rules rules.json` and the learned rules stand guard: an answer that breaks one is asked for again before the agent sees it. Streamed answers then arrive in one go, because they are looked at first.
 
@@ -89,8 +92,13 @@ Such runs can be read, marked, searched and grouped, and `faultline guess` can n
 - **Cost:** put `"price": [0.15, 0.60]` in `faultline.json`: what a million tokens cost to read and to write (or `"₹12,₹50"`). Runs, comparisons and the estimate of `faultline check` then show money.
 - **Reliability:** `faultline record --repeat 5` runs every task five times and says how many are solved always, now and then, or never.
 - **Another prompt:** `faultline compare --to-prompt new.txt` tries a new system prompt without touching the agent.
-- **Pull requests:** `faultline test cases/ --junit out.xml --summary out.md` and `faultline compare ... --need 0.8` fail the build when old mistakes return. `examples/github-workflow.yml` is a ready example for GitHub (not yet run there).
-- **Coding assistants:** `faultline mcp` lets an assistant list runs, prove causes and test decisions. For Claude Code: `claude mcp add faultline -- faultline mcp`, in the folder with `faultline.json`.
+- **Pull requests:** `faultline test cases/ --junit out.xml --summary out.md` and `faultline compare ... --need 0.8` fail the build when old mistakes return. `examples/github-workflow.yml` is a ready example for GitHub (not yet run there). Both report the difference with its 95% interval, and `--json` gives everything to a script.
+- **Coding assistants:** `faultline mcp` lets an assistant list runs, prove causes and test decisions. It can only look, unless you start it with `--allow-replays`, and then stops at `--max-calls`. For Claude Code: `claude mcp add faultline -- faultline mcp`, in the folder with `faultline.json`.
+- **Spending limits:** `faultline diagnose --max-calls 500` or `--max-cost 0.20` for each failure.
+- **Rule versions:** `faultline rulebook try 1` tries a set of rules on tasks it was not learned from, `approve 1` puts it in use for 90 days and for the model it was tried with, `undo` takes it back. Rules without that proof can be approved only with a written reason.
+- **Task collections:** `faultline dataset` keeps versions of your tasks and sets 30% aside. Rules are never learned from that part.
+- **Show somebody else:** `faultline bundle RUN` puts a proven cause into one file, without personal details. `faultline verify FILE` repeats the run without a model and says whether it fits; with a model it checks the whole claim again.
+- **Other tools:** `faultline export --traces` writes OpenTelemetry, `faultline import` also reads OpenInference (Phoenix).
 
 For a hosted model, `key_env` (or `--key-env`) is the name of the environment variable that holds the key. The key itself is never stored. Rate limits are waited out. Extra settings go in `--param`, for example `--param reasoning_effort=low`.
 
@@ -144,7 +152,7 @@ A blocked decision is asked for again, up to 6 times. Then it goes through, so r
 
 1. **Record.** Every model call and tool result is saved. Messages are stored once by content, so long runs do not blow up the database.
 2. **Replay.** The agent's own code runs again in a fresh sandbox and is handed its recorded decisions up to step *t*. After that it is live. If a repeated tool or request differs from the recording, Faultline stops and says so.
-3. **Search.** The agent is restarted 8 times from several steps. The success rate falls at the damaging decision. Long runs are narrowed down in rounds.
+3. **Search.** The agent is restarted 4 times from several steps, and more often only where that leaves a doubt. The success rate falls at the damaging decision. Long runs are narrowed down in rounds. First the recorded result is checked 20 times without a model: if the check itself changes its mind, no cause is named.
 4. **Find a better decision.** Restarts that succeeded contain one. If the agent never finds one, an optional stronger model (`--helper`) or you, in the browser, can suggest one.
 5. **Prove it.** 6 to 36 fresh replays with the decision replaced, and as many with it kept. The difference must be at least 20 points and pass a one-sided Fisher exact test at 5%, shared across all suspects and looks at the data. Clear cases stop after 6.
 6. **Find patterns and rules.** Proven mistakes of the same kind are grouped. Rules are filled in from 13 fixed templates by contrasting proven mistakes with good decisions, with no model involved. Two kinds need no proven mistake and are suggested as guesses. One is "look before you act", for a tool the agent has but does not use first. Whether a tool only looks is found by trying it in a sandbox and comparing the sandbox before and after, not by its name. The other is "do not just say it, do it", built from the words failed runs end with much more often than good ones. Nothing in the rules is tied to the examples or to English: the tests find the same shop policy with the key words in Tamil, in Chinese and Thai written without spaces, and with plain numbers as order codes. Each rule is then replayed on the runs where it would have stepped in, with it on and off, once each and then three more times if that is promising but not enough. It is kept only if it saves failed runs that a plain retry does not (one-sided sign test at 5%, shared across all rules and looks), and at least four of them for every good run it spoils.
@@ -164,6 +172,17 @@ Tested on SmolLM2-135M, a small language model taught the example shop desk from
 | Retry once from each step, blame the last one a retry fixed | 43 |
 | Always blame the last step | 23 |
 | Pick at random (expected) | 17 |
+
+**Next to a published tool, on the same failures.** [causal-agent-replay](https://pypi.org/project/causal-agent-replay/) 0.0.1 was installed and given the same made-up agent, model and check, 60 failures of each kind. Its headline method retries 16 times from every step and names the last one that helps.
+
+| Right answer, of 60 (model calls per failure) | One wrong decision | Two wrong decisions | Agent never does it right | Result is a coin toss |
+|---|---|---|---|---|
+| Faultline | 60 (465) | 60 (520) | 60 (309) | **60** (0) |
+| causal-agent-replay | 60 (2,591) | 60 (2,195) | 60 (2,459) | 0 (2,687) |
+| Retry once from each step | 52 (162) | 55 (137) | 60 (154) | 1 (168) |
+| Always blame the last step | 3 (0) | 0 (0) | 0 (0) | 0 (0) |
+
+So on clear failures it is as good at naming the step, and Faultline is about 4 to 8 times cheaper. The other difference is the coin toss, where the right answer is that there is no cause in the run: only Faultline says so. These are made-up failures with clear answers, chosen by this project; the last two kinds test exactly what Faultline was built to refuse. For two wrong decisions the expected answer in the script was first wrong (it said "none") and was corrected to the earlier one, which counts the same for every method. tracefork was read but not run.
 
 **Real failures: about half get a proven cause.** Of 300 failures, 156 got a proven cause, 49 had no single provable step, and in 95 the agent did not recover from any point. The first 80 were re-checked with 64 fresh replays per claim. Faultline made 40 claims and all 40 held up. The single-retry method made 25 and 24 held up, so its claims are mostly sound too, but it finds fewer.
 
@@ -218,16 +237,16 @@ Repaired runs beat the matched control by 498 to 486 out of 800, which chance co
 
 ## Does it scale?
 
-| Run length | Replays per failure | Model calls per failure |
+| Run length | Model calls per failure | In version 0.1 |
 |---|---|---|
-| 5 steps | 54 | 136 |
-| 25 steps | 91 | 1,294 |
-| 100 steps | 127 | 6,820 |
-| 200 steps | 143 | 14,209 |
+| 5 steps | 76 | 136 |
+| 25 steps | 661 | 1,294 |
+| 100 steps | 3,054 | 6,820 |
+| 200 steps | 5,650 | 14,209 |
 
-(From a scripted agent with one planted mistake; the right step was found 10 out of 10 times at each length.)
+(From a scripted agent with one planted mistake; the right step was found 10 out of 10 times at each length, before and now.)
 
-The number of replays grows slowly, but each replay of a long run is itself long, so model calls grow roughly in line with run length. Diagnosing every failure of a long-running agent on a paid model would be expensive: pick a sample, or lower `--samples` and `--max-replays`. Storage is not the limit: 20,000 runs of 12 steps took 3.3 KB each against 20 KB as plain JSON, and a page of the list opens in about a millisecond.
+About 75 replays are enough at any length above 50 steps, but each replay of a long run is itself long, so model calls still grow roughly in line with run length. Diagnosing every failure of a long-running agent on a paid model would be expensive: pick a sample, or set `--max-cost`. Storage is not the limit: 20,000 runs of 12 steps took 3.3 KB each against 20 KB as plain JSON, and a page of the list opens in about a millisecond.
 
 ## Is it a sensible thing to build?
 
@@ -246,7 +265,7 @@ The first idea for this project was that nobody finds root causes automatically.
 | [LangSmith Engine](https://docs.langchain.com/langsmith/engine-overview.md) | yes | not described | yes | prompt or code pull request | [replays up to five traces](https://dev.to/shubhampalriwala/tools-that-turn-ai-agent-failures-into-pull-requests-2026-1h1l) (beta, cloud) | no |
 | [AgentDebugX](https://pypi.org/project/agentdebugx/) | yes | not described, [one rerun per task in its paper](https://www.alphaxiv.org/abs/2607.18754.md) | not described | suggestion for a retry | not described | yes |
 | [causal-agent-replay](https://github.com/jaineet17/causal-agent-replay) | yes | repeated replays with intervals | not described | no | not described | yes |
-| [tracefork](https://pypi.org/project/tracefork/1.0.0/) | yes | repeated replays with intervals | not described | no | not described | yes |
+| [tracefork](https://pypi.org/project/tracefork/1.0.0/) | yes | repeated replays with intervals, tested on planted faults | not described | no, but compares changes you write | not described | yes |
 | [culprit](https://github.com/Lkumar209/culprit-agent-rca) | yes | by replaying with a repaired step | not described | no | not described | yes |
 | [AgentCheck](https://arxiv.org/html/2607.11098v1) | shows where runs split | same fault with and without the fix | by fault type | general mitigations such as retry | not described | paper |
 | [AgentGuard](https://www.alphaxiv.org/abs/2609.16287.md) | from reviewed traces | no | yes | rules added to the prompt | tested as a set, 19% over-refusal | paper |
@@ -264,7 +283,7 @@ Three more replay tools were read on 28 December 2026:
 | [Laminar](https://laminar.sh/article/top-6-agent-observability-platforms)'s debugger | its tracing library | yes, for a person to look at | not described | not described |
 | **Faultline** | none: a command and a folder | yes, the program and its tools really run again | yes | tests, training runs, and rules proven on failed and passing runs |
 
-So replaying, and even causal replaying, is not unique. Two things we found nowhere else, again only by reading public pages: controlled proof for a program that is not changed at all, and rules that are proven one by one and can then guard that same unchanged program.
+So replaying, and even causal replaying, is not unique. The closest tool is [tracefork](https://pypi.org/project/tracefork/1.0.0/), read again on 31 December: bit-exact replay, forks, blame with intervals, a proxy for programs in any language, hiding of secrets, OpenTelemetry and shareable files. For exact replay and framework plugins it is ahead of Faultline. What we did not find described there, or anywhere else we read: running the unchanged program in a closed space so that its tools really run again without reaching real systems, saying "the check is unstable" before naming a step, and rules that are proven one by one on failed and passing runs and can then guard the same program.
 
 On 28 December 2026 the feature lists of the best-known commercial and open products were read as well ([Arize's comparison of 14](https://arize.com/blog/best-ai-observability-tools-for-autonomous-agents-in-2026/), [Laminar's of 7](https://laminar.sh/article/top-6-agent-observability-platforms), [Braintrust's](https://braintrust.dev/articles/best-ai-agent-debugging-tools-2026), [Langfuse's documentation](https://langfuse.com/docs)). Most are written by one of the competitors. What nearly all of them offer, and Faultline now has:
 
@@ -277,14 +296,17 @@ On 28 December 2026 the feature lists of the best-known commercial and open prod
 | Dashboard | Overview |
 | Data sets and experiments | tasks and `faultline compare`, with a test for luck |
 | Checks on pull requests | `--junit`, `--summary`, `--need` |
-| Access for coding assistants | `faultline mcp` |
+| Access for coding assistants | `faultline mcp`, look-only unless allowed |
+| Keeping a sample, hiding personal details, removing old runs | `faultline listen --sample --redact --keep-days` |
+| Versions with approval and roll-back | `faultline rulebook`, for rules |
 
-What they have and Faultline does not: hosted monitoring of live traffic, alerts, sampling of very large traffic, pull requests against your code, prompt versions with roll-back, simulated users, many more framework plugins, team accounts.
+What they have and Faultline does not: hosted monitoring of live traffic, alerts, pull requests against your code, prompt versions, simulated users, many more framework plugins, team accounts.
 
 ## Limits
 
 - To prove causes, the agent must be repeatable in a sandbox. Success must be checkable by code or by a judge good enough to trust. The judge was tried on one easy rule with Qwen3-1.7B (right on 16 of 16 runs); hard rules need a stronger model.
-- Replays cost model calls, about 59 replays and 166 model calls per real failure in the test above, before the early stop was added.
+- Replays cost model calls, see "Does it scale?".
+- The closed space keeps an agent from doing harm by accident. It shares the kernel with your computer, so it is not made for running hostile programs. An agent written in Python as a `Harness` runs inside Faultline itself: there only its network is blocked during replays, not its files.
 - Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task, and one of them on the database agent above. Rules were not tried on that agent: they need more good runs than it had. Large hosted models have not been tried.
 - Rules can only say what the 13 templates can say. In languages written without spaces, such as Chinese, Japanese and Thai, groups of 2 to 4 characters stand in for words, so a rule may quote part of a word. That was tested on translated tickets, not on a real agent in those languages.
 - Agents that call the model from several threads can be replayed, but not if the threads change shared things in an order that matters, or send word-for-word identical requests at once. Faultline then says the run is not replayable.
@@ -293,7 +315,7 @@ What they have and Faultline does not: hosted monitoring of live traffic, alerts
 
 ## Folders
 
-- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`, `setup.py` (settings and starter agent), `demo.py`, `program.py` (agents that are only a command), `dialects.py` (the three ways of asking a model), `listen.py` (recording and guarding by address), `assistant.py` (MCP), `reports.py`
-- `examples/` three example agents with checkable tasks: `shop_desk.py`, `expense_desk.py` and `room_desk.py`, and `music_store/`, a program that knows nothing about Faultline
+- `faultline/` the tool: `replay.py`, `diagnose.py`, `lessons.py`, `rules.py`, `check.py`, `langchain.py`, `store.py`, `importers.py`, `judge.py`, `server.py`, `ui.html`, `cli.py`, `setup.py` (settings and starter agent), `demo.py`, `program.py` (agents that are only a command), `isolation.py` and `inside.py` (the closed space they run in), `rulebook.py`, `datasets.py`, `bundle.py`, `redact.py`, `dialects.py` (the three ways of asking a model), `listen.py` (recording and guarding by address), `assistant.py` (MCP), `reports.py`
+- `examples/` three example agents with checkable tasks: `shop_desk.py`, `expense_desk.py` and `room_desk.py`, and `music_store/` and `coding_agent/`, for programs that know nothing about Faultline
 - `bench/` the scripts and raw results behind the numbers above
 - `tests/` run with `pytest`

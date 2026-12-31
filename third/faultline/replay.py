@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from .clock import without_now
 from .model import ModelError, about_model
 from .trace import FAILED, PASSED, VERSION, Run, Step, ToolResult, canonical, mark, tool_calls
 
@@ -158,6 +159,7 @@ class Harness:
     max_steps: int = 60
     network: bool = False
     ignore: tuple[str, ...] = ()  # patterns for text that differs each time and means nothing, such as "in [0-9.]+s"
+    sees_clock: bool = False  # it reads the time by itself, so two texts may differ in the moment they were made
 
     def about(self, world: Any) -> dict:
         """What a run should remember about the agent, so that a later change can be noticed."""
@@ -195,6 +197,8 @@ class Context:
     values: list = field(default_factory=list)
     recorded_values: list = field(default_factory=list)
     answered_by: list[str] = field(default_factory=list)  # the names the service gave itself, which can say more than the one asked for
+    recorded_at: float = 0
+    started: float = field(default_factory=time.time)
     stopped: Exception | None = None
     parallel: bool = False
     was_parallel: bool = False
@@ -302,7 +306,16 @@ class Context:
         return index
 
     def _repeats(self, step: Step, then: Step) -> bool:
-        return self.harness.same(step.messages, then.messages) and self.harness.same(step.tools, then.tools)
+        return self._same(step.messages, then.messages) and self.harness.same(step.tools, then.tools)
+
+    def _same(self, now: Any, then: Any) -> bool:
+        if self.harness.same(now, then):
+            return True
+        if not self.harness.sees_clock:
+            return False
+        waited = sum(s.ms for s in self.recorded) / 1000 + 3600  # when a recording ended is known only roughly: tools take time too
+        return self.harness.same(without_now(now, self.started - 60, time.time() + 60),
+                                 without_now(then, self.recorded_at - 60, self.recorded_at + waited))
 
     def _owner(self, name: str, args: Any) -> tuple[Step, int]:
         """The step whose decision a tool call carries out."""
@@ -344,7 +357,7 @@ class Context:
         if 0 <= index < self.keep:
             now, then = self.steps[index].results, self.recorded[index].results
             now, then = ([[r.name, canonical(r.args), r.result] for r in results] for results in (now, then))
-            if not self.harness.same(now, then):
+            if not self._same(now, then):
                 raise ReplayDrift(f"the tools answered differently at step {index + 1}", then, now)
 
     def _close(self) -> None:
@@ -447,6 +460,6 @@ def replay(harness: Harness, run: Run, model, keep: int, force: dict | None = No
     if force is not None and keep == len(run.steps):
         raise ValueError("there is no step left to replace")
     branch = _execute(harness, run.task, model, seed=seed, recorded=run.steps, keep=keep, force=force,
-                      recorded_values=run.values, was_parallel=run.parallel)
+                      recorded_values=run.values, was_parallel=run.parallel, recorded_at=run.created)
     branch.source = f"replay:{run.id}:{keep}"
     return branch
