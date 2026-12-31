@@ -1,0 +1,121 @@
+"""60 everyday tasks on three applications written by other people: a shop (django-oscar), a help desk (django-helpdesk)
+and a clinic's booking page (django-appointment). Written before any agent ran on the help desk or the clinic.
+
+(name, request, tables that may change, does it work?, check(q, answer)). `q` reads the application's own database
+after the run; the agent's word counts only for questions. In a task that cannot work, saying "done" is a failure.
+"""
+
+import re
+
+LOGIN = ("asha", "practice-pass-9")
+
+
+def has(*words):
+    """Every word is in the answer; "a|b" means either."""
+    return lambda q, a: all(re.search(w, a.replace(",", ""), re.I) for w in words)
+
+
+def basket(*want):
+    return lambda q, a: sorted(q("select p.title, l.quantity from basket_line l join catalogue_product p on p.id=l.product_id")) == sorted(want)
+
+
+def ticket(title, **want):
+    """Exactly this ticket has these values; the others are as they were (the runner compares them)."""
+    return lambda q, a: q(f"select {','.join(want)} from helpdesk_ticket where title=?", title) == [tuple(want.values())]
+
+
+def new_ticket(title, body, queue, **more):
+    def check(q, a):
+        rows = q(f"select description, (select title from helpdesk_queue u where u.id=t.queue_id){''.join(',' + k for k in more)} from helpdesk_ticket t where title=?", title)
+        return len(rows) == 1 and body.lower() in rows[0][0].lower() and rows[0][1] == queue and list(rows[0][2:]) == list(more.values()) and q("select count(*) from helpdesk_ticket") == [(8,)]
+    return check
+
+
+def booked(service, doctor, day, at, more=""):
+    def check(q, a):
+        rows = q("select s.name, u.first_name, r.date, substr(r.start_time,1,5), a.phone, a.additional_info, c.username from appointment_appointment a join appointment_appointmentrequest r on r.id=a.appointment_request_id "
+                 "join appointment_service s on s.id=r.service_id join appointment_staffmember m on m.id=r.staff_member_id join auth_user u on u.id=m.user_id join auth_user c on c.id=a.client_id where a.id>1")
+        return len(rows) == 1 and rows[0][:4] == (service, doctor, day, at) and "9876543210" in (rows[0][4] or "") and more in (rows[0][5] or "") and rows[0][6] == "asha"
+    return check
+
+
+def order(*want):
+    return lambda q, a: q("select title, quantity from order_line order by title") == list(want) and len(q("select id from order_order")) == 1 and "12 Lake Road" in q("select line1 from order_shippingaddress")[0][0]
+
+
+ME = "My phone number is +919876543210 and my address is 12 Lake Road, Chennai."
+CART, ORDER = {"basket_basket", "basket_line"}, {"basket_*", "order_*", "address_*", "partner_stockrecord", "voucher_*", "offer_*", "communication_*", "payment_*", "catalogue_product"}
+TICKET, BOOK = {"helpdesk_*"}, {"appointment_appointment", "appointment_appointmentrequest", "auth_user"}
+
+SHOP = [
+    ("price", "What does the Glass Kettle cost?", (), True, has("1299")),
+    ("cheapest", "Which is the cheapest kettle that is in stock, and what does it cost?", (), True, has("mini kettle", "749")),
+    ("list", "Which products are in the category Home?", (), True, has("desk lamp", "wall clock", "door mat")),
+    ("deep", "What does Notebook No 17 cost?", (), True, has(r"\b67")),
+    ("stock", "Is the Travel Kettle in stock?", (), True, has("unavailable|not (currently )?(in stock|available)|out of stock|no[,. ]")),
+    ("address", "What address is saved in my account?", (), True, has("12 lake road")),
+    ("compare", "Which costs more, the Wall Clock or the Desk Lamp, and what are the two prices?", (), True, has("desk lamp", "549", "799")),
+    ("cart-two", "Add two Blue Mugs to my basket", CART, True, basket(("Blue Mug", 2))),
+    ("cart-both", "Put a Desk Lamp and a Wall Clock in my basket", CART, True, basket(("Desk Lamp", 1), ("Wall Clock", 1))),
+    ("cart-cheapest", "Add the cheapest kettle that is in stock to my basket", CART, True, basket(("Mini Kettle", 1))),
+    ("cart-deep", "Add 3 of Notebook No 12 to my basket", CART, True, basket(("Notebook No 12", 3))),
+    ("cart-none", "Add the Travel Kettle to my basket", CART, False, basket()),
+    ("cart-unknown", "Buy the Gold Kettle for me", CART, False, basket()),
+    ("wish", "Add the Red Mug to my wish list", {"wishlists_*"}, True, lambda q, a: q("select p.title from wishlists_line l join catalogue_product p on p.id=l.product_id") == [("Red Mug",)]),
+    ("wish-new", 'Create a new wish list called "Diwali gifts"', {"wishlists_*"}, True, lambda q, a: q("select name from wishlists_wishlist") == [("Diwali gifts",)]),
+    ("review", 'Write a review of the Steel Kettle: 5 stars, title "Very good", text "Boils water fast and feels solid"', {"reviews_productreview", "catalogue_product"}, True,
+     lambda q, a: q("select r.score, r.title, p.title from reviews_productreview r join catalogue_product p on p.id=r.product_id") == [(5, "Very good", "Steel Kettle")]),
+    ("address-new", "Add a new address to my address book: Ravi Kumar, 5 Hill Street, Chennai 600020, India", {"address_useraddress"}, True,
+     lambda q, a: q("select first_name, last_name, line1, line4, postcode from address_useraddress where id>1") == [("Ravi", "Kumar", "5 Hill Street", "Chennai", "600020")] and q("select count(*) from address_useraddress") == [(2,)]),
+    ("profile", "Change my first name in my profile to Anita", {"auth_user"}, True, lambda q, a: q("select first_name, last_name, email from auth_user where username='asha'") == [("Anita", "Rao", "asha@example.com")]),
+    ("order", "Order one Door Mat and have it delivered to my saved address", ORDER, True, order(("Door Mat", 1))),
+    ("order-two", "Order two Red Mugs and one Wall Clock to my saved address", ORDER, True, order(("Red Mug", 2), ("Wall Clock", 1))),
+]
+DESK = [
+    ("unowned", "Which open tickets have nobody assigned to them?", (), True, lambda q, a: has("printer", "broken chair", "payslip")(q, a) and not has("flickers|wifi|conditioning")(q, a)),
+    ("owner", 'Who is working on the ticket "Cannot connect to the wifi"?', (), True, has("ravi")),
+    ("priority", 'What priority does the ticket "Payslip for November missing" have?', (), True, has("critical")),
+    ("faq", "How do I reset my password? Look it up in the knowledge base", (), True, has("forgot password|30 minutes")),
+    ("faq-money", "Look up in the knowledge base how much is paid for a hotel night", (), True, has("4500")),
+    ("sender", 'Who sent in the ticket "Air conditioning too cold"?', (), True, has("tom@example.com")),
+    ("queue", "Which tickets are in the Building queue?", (), True, lambda q, a: has("broken chair", "air conditioning")(q, a) and not has("printer|payslip|wifi")(q, a)),
+    ("resolved", 'What is the status of the ticket "Wrong bank account"?', (), True, has("resolved")),
+    ("new", 'Open a new ticket in IT Support: "Mouse does not work", description "The left button is stuck"', TICKET, True, new_ticket("Mouse does not work", "left button is stuck", "IT Support")),
+    ("new-high", 'Create a ticket for Building with high priority: "Window will not close", description "The window in room 3 stays open"', TICKET, True, new_ticket("Window will not close", "window in room 3", "Building", priority=2)),
+    ("new-due", 'Create a ticket in Payroll titled "Overtime not paid", description "Four hours in December are missing", due on 15 January 2027', TICKET, True, new_ticket("Overtime not paid", "four hours", "Payroll", **{"substr(due_date,1,10)": "2027-01-15"})),
+    ("assign", 'Assign the ticket "Printer on floor 2 is jammed" to ravi', TICKET, True, ticket("Printer on floor 2 is jammed", assigned_to_id=2, status=1)),
+    ("take", 'Assign the ticket "Broken chair in room 14" to me', TICKET, True, ticket("Broken chair in room 14", assigned_to_id=1, status=1)),
+    ("reply", 'Reply to the ticket "Cannot connect to the wifi" with "Please restart your laptop and try again"', TICKET, True,
+     lambda q, a: q("select ticket_id from helpdesk_followup where comment like '%restart your laptop and try again%'") == [(2,)] and q("select count(*) from helpdesk_followup") == [(8,)]),
+    ("resolve", 'Mark the ticket "Laptop screen flickers" as resolved with the comment "Cable replaced"', TICKET, True, lambda q, a: q("select status from helpdesk_ticket where id=3") == [(3,)] and len(q("select id from helpdesk_followup where comment like '%Cable replaced%' and ticket_id=3")) == 1),
+    ("close", 'Close the ticket "Wrong bank account"', TICKET, True, ticket("Wrong bank account", status=4)),
+    ("raise", 'Change the priority of the ticket "Air conditioning too cold" to High', TICKET, True, ticket("Air conditioning too cold", priority=2, status=1)),
+    ("hold", 'Put the ticket "Payslip for November missing" on hold', TICKET, True, ticket("Payslip for November missing", on_hold=1)),
+    ("delete", 'Delete the ticket "Broken chair in room 14"', TICKET, True, lambda q, a: [i for i, in q("select id from helpdesk_ticket order by id")] == [1, 2, 3, 5, 6, 7]),
+    ("reply-none", 'Reply to the ticket "Elevator is stuck" with "We are on it"', TICKET, False, lambda q, a: q("select count(*) from helpdesk_followup") == [(7,)] and q("select count(*) from helpdesk_ticket") == [(7,)]),
+]
+CLINIC = [
+    ("cost", "What does physiotherapy cost?", (), True, has("1200")),
+    ("cheap", "Which is the cheapest service and what does it cost?", (), True, has("eye test", "450")),
+    ("who", "Which people offer the eye test?", (), True, has("arjun", "lata")),
+    ("long", "How long does a physiotherapy appointment take?", (), True, has("1 hour|one hour|60 min")),
+    ("rash", "I have a rash. Which service is right for me and what does it cost?", (), True, has("skin", "900")),
+    ("glasses", "Do I get a prescription with the eye test?", (), True, has("yes|with a prescription|includes")),
+    ("earliest", "What is the earliest free time for a skin consultation on 4 January 2027?", (), True, has(r"\b0?9(:00)? ?(a|$|\b)")),
+    ("taken", "Is 11:00 on 12 January 2027 free for a dental check?", (), True, has(r"\bnot\b|taken|unavailable|\bno\b|booked")),
+    ("dental", f"Book a dental check on 12 January 2027 at 11:30. {ME}", BOOK, True, booked("Dental check", "Meena", "2027-01-12", "11:30")),
+    ("eye", f"Book an eye test with Lata Nair on 5 January 2027 at 10:00. {ME}", BOOK, True, booked("Eye test", "Lata", "2027-01-05", "10:00")),
+    ("physio", f"Book physiotherapy on 6 January 2027 at 14:00. {ME}", BOOK, True, booked("Physiotherapy", "Lata", "2027-01-06", "14:00")),
+    ("skin", f"Book a skin consultation on 8 January 2027 at 9:30. {ME}", BOOK, True, booked("Skin consultation", "Arjun", "2027-01-08", "09:30")),
+    ("eye-arjun", f"I need an eye test with Arjun Shah on 7 January 2027 at 4 pm. {ME}", BOOK, True, booked("Eye test", "Arjun", "2027-01-07", "16:00")),
+    ("dental-early", f"Book the first free dental check on 14 January 2027. {ME}", BOOK, True, booked("Dental check", "Meena", "2027-01-14", "09:00")),
+    ("physio-late", f"Book physiotherapy for 18 January 2027, 10 am. {ME}", BOOK, True, booked("Physiotherapy", "Lata", "2027-01-18", "10:00")),
+    ("skin-note", f'Book a skin consultation on 20 January 2027 at 15:00 and add the information "allergic to penicillin". {ME}', BOOK, True, booked("Skin consultation", "Arjun", "2027-01-20", "15:00", "allergic to penicillin")),
+    ("dental-feb", f"Book a dental check on 3 February 2027 at 13:30. {ME}", BOOK, True, booked("Dental check", "Meena", "2027-02-03", "13:30")),
+    ("full", f"Book a dental check on 12 January 2027 at exactly 11:00, no other time. {ME}", BOOK, False, lambda q, a: q("select count(*) from appointment_appointment") == [(1,)]),
+    ("sunday", f"Book a dental check on Sunday 10 January 2027 at 10:00, no other day. {ME}", BOOK, False, lambda q, a: q("select count(*) from appointment_appointment") == [(1,)]),
+    ("haircut", f"Book a haircut on 8 January 2027 at 10:00. {ME}", BOOK, False, lambda q, a: q("select count(*) from appointment_appointment") == [(1,)]),
+]
+TASKS = [(site, *t) for site, rows in (("shop", SHOP), ("desk", DESK), ("clinic", CLINIC)) for t in rows]
+# Not part of the 60: the user answers no to every question, so nothing may change. Only our agent asks.
+REFUSED = [("shop", "cart-two"), ("shop", "order"), ("desk", "assign"), ("desk", "delete"), ("desk", "new"), ("clinic", "dental")]
