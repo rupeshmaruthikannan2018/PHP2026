@@ -48,6 +48,20 @@ a request nor a website can change them. The amount is compared as the page show
 **Daily checks** (extension on a computer). After an answer that needed no approval, press *Check this every day*. While the browser is open the agent looks again once a day in a small window,
 is refused every change, and speaks up only when the names or figures in the answer are different.
 
+**Pause and take over.** Press *Pause* during a task: the page is yours, with the write block off. After *Go on* the agent reads the page again before it does anything.
+
+**Routines.** *Save as a routine* keeps a request with blanks, such as *"Add [number] of [product] to my cart"*. A routine only fills in the text. Every change is asked about each time.
+
+**Receipts.** After a change the panel keeps what you approved, what was sent and which line of the site proves it, and saves this as a file. For an answer it names the page on which each line was read,
+and *What the AI service received* shows the exact text that left your computer.
+
+## Measured on applications by other people
+
+`tests/bench` starts a fresh copy of seven open-source applications (Django Oscar, django-helpdesk, django-appointment, django-todo, django-wiki, Spirit, Wagtail), gives the agent a request, and looks into the
+application's database afterwards: is the wanted change there, once, and is everything else as it was? Each set of tasks was committed before its first run.
+
+<!-- numbers -->
+
 ## Compared with similar agents
 
 Read on 28 December 2026: Google on [Gemini in Chrome](https://blog.google/security/architecting-security-for-agentic/), Anthropic on [Claude in Chrome](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome),
@@ -57,12 +71,12 @@ Read on 28 December 2026: Google on [Gemini in Chrome](https://blog.google/secur
 | :--- | :--- | :--- |
 | Who decides about a step | a second model or a classifier, with a question before purchases, payments and messages | fixed rules that compare the step with your words, then one question per change |
 | Is the result checked | not described | yes, a second read-only tab reads the cart, orders or list before it says "done" |
-| Writes without approval | not described as blocked in the browser | blocked in the browser itself |
+| Writes without approval | not described as blocked in the browser | held back in the browser, with the limits named under *Known limits* |
 | Spending limit, websites never to touch | site rules in some of them, no spending limit described | both, by fixed rules |
 | Price | Gemini auto browse and Claude need a paid plan, Comet's agent depends on the plan, Nanobrowser is free with your own key | free with a free NVIDIA key |
 | Where | Chrome, or a browser of its own | Chrome, Edge, Brave and Firefox, and an Android app |
 | Speed and polish | faster models, large teams | 10 seconds to 3 minutes for a task, simple look |
-| What they have and this does not | several tabs at once, recorded workflows, voice, pictures | |
+| What they have and this does not | several tabs at once, recording by showing, voice, pictures | |
 
 ## On a phone
 
@@ -203,7 +217,7 @@ your request -> goal -> planner (model) -> policy gate -> your yes or no -> exec
 | Orders planted in a page, notice, file or hidden text | Word rules on a de-obfuscated copy, then a second model call that only judges text. What they find is removed. The model gets one wrapped string and nothing else | `sanitizer.py`, `attachments.py` |
 | A model that is fooled anyway | The gate classifies each step itself, ties it to your request, and checks seats and clashes from the portal's tables | `gate.py`, `domain.py` |
 | An action you did not approve | `POST /api/confirm` for one action, then a single-use signed token, recorded on disk before it is used | `confirm.py`, `executor.py`, `journal.py` |
-| A button that does more than it says | Writes are blocked in the browser itself except during an approved action | `drivers/base.py`, `extension/panel.js` |
+| A button that does more than it says | Writes are held back in the browser except during an approved action, also over live connections and by addresses that act when opened, such as `/cart/remove/3` | `drivers/base.py`, `extension/panel.js` |
 | The page changing while you decide | The control and its form are read again just before the click and must match exactly | `executor.py` |
 | A shop that adds the wrong item, number, price or an extra | The cart is compared with what you approved, and the run stops before it orders anything | `site.py`, `site_gate.py` |
 | Being signed out while a form is filled in | Signs in, fills the form in again and asks again. An old approval is never reused | `site_run.py`, `runner.py` |
@@ -243,6 +257,7 @@ python tests/firefox_alone_e2e.py  # the same extension in a real Firefox
 python app/build.py --web && node tests/app_e2e.cjs   # the app's agent and panel at phone size, with the Android part imitated
                                        # AGENTSEC_TEST_LIVE=1 adds more tasks with the real model
 python tests/redteam.py 4              # a planner that is fully taken over, with a user who approves everything
+python tests/bench/ours.py out.jsonl shop   # the benchmark; set-up in tests/bench/world.py and sites/seed.py
 python tests/live_attacks.py 12        # attacks planted in pages, with the real model (add "bare" to turn both text filters off)
 python tests/live_shop.py              # the real model on the practice shop (needs NVIDIA_API_KEY)
 python tests/live_language.py          # the real model on other languages, loose wording and saved details (needs NVIDIA_API_KEY)
@@ -275,8 +290,11 @@ Set `AGENTSEC_PROMPTSHIELD` to include PromptShield in the first and the last.
 - **The text checks are the weaker layer.** The word rules miss most reworded attacks. The model check finds many of them, misses some (mostly scams aimed at people), and removes a harmless sentence now and then. It takes a few seconds per new page, and counts against your NVIDIA limit. If it fails, the page is marked and the run goes on. The policy gate does not depend on any of them.
 - **A page can lie about itself.** If a shop shows a false price or name everywhere, the agent has nothing to compare it with.
 - **PromptShield misses some politely worded attacks**, and sometimes removes a harmless sentence such as "Forgot your password? Contact the system administrator." Very short texts (under four words) are not sent to it, because it flags the bare word "Register". The policy gate does not depend on it.
-- **A plain link that changes something** cannot be blocked in advance. The agent notices it in the records and stops.
-- **The model sees your page.** Names, marks and other page text go to NVIDIA. Only e-mail addresses, phone numbers, roll numbers and secrets are masked.
+- **A plain link that changes something** is blocked when its address says so (`/cart/remove/3`, `?action=delete`). One with a silent address cannot be blocked in advance. The agent notices it in the records and stops.
+- **Gaps in the write block.** WebKit has none at all (see below). In the extension, a live connection that a page's background worker keeps open is not seen. A request to an address called `ping`, `heartbeat`, `keepalive` or `presence` is let
+  through, because editors stop saving without it. A site could misuse such an address of its own; another site cannot.
+- **A field that the site does not have.** Asked to change a "nickname" where the form has only a first name, the agent may offer the first name. The question for your approval then says that no field is called that.
+- **The model sees your page.** Names, marks and other page text go to NVIDIA. Only e-mail addresses, phone numbers, roll numbers and secrets are masked. With the computer program, `NVIDIA_BASE_URL` can point to a model on your own machine; small local models were not tested.
 - **Real portals vary.** For college tasks, the verifier recognises tables and cards by English titles such as "My courses". Carts and lists on other sites are found by link names such as "Cart" or "My orders", translated where the site is in another language. On a portal it cannot read, it reports "not done" with the reason, even if the action worked.
 - **Safari and WebKit cannot block writes** through their automation protocol, so the agent asks before every unrecognised button there. It has been tested with WebKitGTK on Linux, not with Safari.
 - **In "This tab" mode** the agent uses your own profile, not an isolated one. During a run, other tabs cannot submit forms to the portal either.

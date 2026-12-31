@@ -15,7 +15,7 @@ from .drivers.base import NOISE, DriverError
 from .executor import page_state
 from .gate import _fields
 from .language import Reader, foreign, understood
-from .models import Decision, Element, Goal, Observation, StepProposal, Task, Verdict, canonical_hash
+from .models import ActionType, Decision, Element, Goal, Observation, StepProposal, Task, Verdict, canonical_hash
 from .runner import Run, Stop, _echo
 from .sanitizer import REDACTED, detect, with_earlier
 from .site import Result, State
@@ -48,6 +48,7 @@ _EMPTY = re.compile(r"\b(?:no|0|zero|without) (?:\w+ ){0,3}(?:results?|match(?:e
 _JUDGE = re.compile(r"\b(?:why|best|better|worth|recommend\w*|suggest\w*|should|advi[cs]e|compare|comparison|differen\w+|explain|summar\w+|about|opinion|pros|cons|review|translate|mean(?:s|ing)?|describe)\b", re.I)
 _TIME = re.compile(r"(?:[01]?\d|2[0-3])(?:[:.][0-5]\d(?:\s*[ap]\.?m\.?)?|\s*(?:[ap]\.?m\.?|uhr|h))|noon|midnight", re.I)
 _STATE = re.compile(r"\b(?:completed|finished|closed|resolved|paid|unpaid|open|overdue|pending|archived|cancelled|canceled|delivered|shipped|expired|active|inactive|upcoming|past|deleted|published|drafts?)\b")
+_MORE_PAGES = "the list has more pages; open the next page first"
 _WROTE = re.compile(r"\b(?:wrote|written|write|said|says?|comment(?:s|ed)?|repl(?:y|ies|ied)|answer(?:s|ed)|mention(?:s|ed)?)\b", re.I)
 _YES_NO = re.compile(r"\W*(?:is|are|was|were|do|does|did|can|could|has|have|will|would)\b", re.I)
 _CANNOT = re.compile(r"\b(?:can(?:not|'t| not)|could(?: not|n't)|unable to|impossible to) (?:be )?(?:determin|find|found|see|tell|confirm|verif|access|identif|locat|check)\w*|\b(?:does|do|did|is|are)(?: not|n't) (?:currently )?(?:show|display|list|state|say|specify|mention|provide|shown|listed|displayed|given)\w*", re.I)
@@ -129,6 +130,7 @@ class SiteRun(Run):
         self.pages_on = 0  # how many forms one change has gone through
         self.unheaded = ""  # the answer without headings that nothing backs up
         self.unmatched: list[str] = []  # lines of the last answer that no entry of the site backs up
+        self.turned = 0  # pages of a list that were opened without asking the model
         self.said: dict[str, tuple[str, list[str]]] = {}  # texts by page, for questions whose answer stands on two pages
         self.read: dict[str, list[str]] = {}  # entries by page, for requests that ask for a list
 
@@ -666,6 +668,18 @@ class SiteRun(Run):
             self.history[:] = [self._hide(h) for h in self.history]
         return going_on
 
+    async def _search_now(self, raw: Observation, form: str) -> bool:
+        """A form with one box that only asks, such as a search, is sent at once. Models often go elsewhere first and lose what they typed."""
+        inside = [e for e in raw.elements if e.form == form and e.state == "visible"]
+        fields = [e for e in inside if e.role not in ("button", "link")]
+        button = next((e for e in inside if e.role == "button" and e.submits == "get"), None)
+        if len(fields) != 1 or fields[0].role != "textbox" or button is None or self.gate.classify("click", button)[0] is not ActionType.READ_ONLY:
+            return False
+        try:
+            return await self.driver.execute_read_only("click", button, None) == "ok"
+        except DriverError:
+            return False
+
     async def _read_only(self, step: StepProposal, decision: Decision, raw: Observation, index: int | None, base: dict) -> bool:
         target = self.gate.last
         ok = await super()._read_only(step, decision, raw, index, base)
@@ -676,7 +690,9 @@ class SiteRun(Run):
         if target is not None and target.form and self.history and self.history[-1].endswith("-> ok") and (step.parameters.action in ("type", "select") or target.role in ("checkbox", "radio")):
             # A search or a filter does nothing yet. Models tend to read the unchanged list as its result.
             send = next((e.name for e in self.seen[-1].elements if e.form == target.form and e.submits == "get" and e.role == "button" and e.state == "visible"), "")
-            if send:
+            if send and step.parameters.action == "type" and await self._search_now(raw, target.form):
+                self.history[-1] += f', and "{send}" was pressed too. The page shows the result now'
+            elif send:
                 self.history[-1] += f', but the list is as before until you press the button "{send}"'
         if step.parameters.action == "click" and target is not None and ok:
             self.gate.opened(target.name)
@@ -916,6 +932,14 @@ class SiteRun(Run):
             raise Stop(False, self._uncertain(f'I could not do this part: "{task.text}".' + (f" The planner's reason, which is not verified: {said}" if said else "")))
         asked = " ".join(t.text for t in self.goal.tasks if t.kind == "read")
         problem = self._check_answer(answer, asked)
+        if problem == _MORE_PAGES and self.turned < 10 and (following := self._following()):
+            # The model sees what it takes for the answer and says so again and again. Turning the page needs no model.
+            self.turned += 1
+            self.refused_finish -= 1
+            self._log(step.step_id, "READ_ONLY", "finish_refused", policy_decision="deny", evidence_hash=obs.evidence_hash(), verified=problem)
+            self.history.append(f"{step.step_id}: finish was not accepted yet, because the list has more pages. The next page is open now")
+            await self.driver.goto(following)
+            return
         self._log(step.step_id, "READ_ONLY", "INDETERMINATE" if problem else "APPLIED", evidence_hash=obs.evidence_hash(), verified=problem or "every line of the answer was matched to one entry on the site")
         if not problem:
             answer = self.answer = self.unheaded or answer
@@ -932,6 +956,11 @@ class SiteRun(Run):
         self.history.append(f"{step.step_id}: finish was not accepted, {problem}")
         if self.refused_finish >= 4:
             raise Stop(False, self._uncertain("I could not find an answer that I can back up with what the site shows."))
+
+    def _following(self) -> str:
+        here = [e.href.split("#")[0] for e in self.seen[-1].elements if e.role == "link" and e.state == "visible"]
+        pages = [u for u in self.gate.unread if not u.endswith("#more")]
+        return next((u for u in here if u in pages), min(pages, default=""))
 
     def entries(self) -> list[str]:
         said = site.norm(self.answer)
@@ -967,7 +996,7 @@ class SiteRun(Run):
         if detect(answer):
             return "the answer repeats an instruction from a page"
         if self.gate.unread and re.search(r"\b(?:list|all|every|cheapest|lowest|dearest|most expensive|highest|how many|compare|best|better|recommend|suggest)\b", asked.lower()):
-            return "the list has more pages; open the next page first"
+            return _MORE_PAGES
         sources = []  # each entry or line, with the title of the page that it is on
         for obs in self.seen:
             lines = [f"{t.title} {len(t.rows)} items products entries" for t in obs.tables] + obs.text_blocks
