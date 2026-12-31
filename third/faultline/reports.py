@@ -37,6 +37,15 @@ def amount(value: float, currency: str = "$") -> str:
     return f"{currency}{value:.{digits}f}"
 
 
+def by_scenario(c: dict) -> list[tuple[str, int, int, int]]:
+    """For every kind of task: how many passed before and after, and how many there are."""
+    groups: dict[str, list[dict]] = {}
+    for pair in c.get("pairs") or []:
+        if pair.get("scenario") is not None:
+            groups.setdefault(pair["scenario"], []).append(pair)
+    return [(name, sum(p["before"]["passed"] for p in g), sum(p["after"]["passed"] for p in g), len(g)) for name, g in sorted(groups.items())]
+
+
 def comparison_markdown(c: dict) -> str:
     before, after = c["before"], c["after"]
     rows = [("Passed", *(f"{s['passed']} of {s['total']}" for s in (before, after))),
@@ -47,6 +56,8 @@ def comparison_markdown(c: dict) -> str:
     lines = [f"### Faultline: {_cell(c['change'] or 'before and after')}", "", f"**{c['verdict']}** {len(c['better'])} tasks newly pass, "
              f"{len(c['worse'])} newly fail (p = {c['p_value']:.2g}).", "", "| | Before | After |", "|---|---|---|",
              *(f"| {a} | {b} | {d} |" for a, b, d in rows), ""]
+    if groups := by_scenario(c):
+        lines += ["| Kind of task | Before | After |", "|---|---|---|", *(f"| {_cell(name)} | {was} of {n} | {now} of {n} |" for name, was, now, n in groups), ""]
     if c["worse"]:
         lines += ["<details><summary>Newly failing</summary>", "", *(f"- {_cell(w['reason'])}" for w in c["worse"][:50]), "", "</details>", ""]
     return "\n".join(lines) + "\n"

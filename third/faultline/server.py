@@ -12,10 +12,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .diagnose import EXPLAIN, Settings, diagnose, try_fix
+from . import rulebook
 from .lessons import FORMATS, make_lesson, run_lesson, to_jsonl, training_rows
 from .rules import learn, patterns
+from .datasets import LockedTask, locked
 from .store import Store, title
-from .trace import describe, text_of
+from .trace import describe, mark, text_of
 
 PAGE = Path(__file__).with_name("ui.html")
 MAX_BODY = 1_000_000
@@ -60,7 +62,9 @@ def lessons_view(store: Store) -> list[dict]:
 
 
 def rules_view(store: Store) -> dict:
-    return {"patterns": patterns(store.lessons()), "rules": store.rules()}
+    books = [{**{k: b.get(k) for k in ("number", "created", "state", "agent", "trials", "until", "history")},
+              "rules": [r.text for r in rulebook.rules_of(b)], "ready": any(rulebook.helped(t) for t in b["trials"])} for b in store.rulebooks()]
+    return {"patterns": patterns(store.lessons()), "rules": store.rules(), "books": books}
 
 
 def static_page(store: Store, count: int = 200) -> str:
@@ -102,6 +106,8 @@ class App:
 
     def diagnose(self, run_id: str):
         run = self.store.get(run_id)
+        if mark(run.task) in locked(self.store):
+            raise LockedTask("this task is set aside for tests in a dataset, so nothing may be learned from it")
         result = diagnose(self.harness, run, self.model, self.settings, self.helper)
         self.store.save_diagnosis(result)
         return result.verdict
@@ -112,7 +118,8 @@ class App:
 
     def diagnose_waiting(self, job: dict, count: int) -> dict:
         """Look into failures nobody has looked into yet, one after the other, and keep what is proven."""
-        rows = self.store.list(verdict="none", limit=count)
+        aside = locked(self.store)
+        rows = [r for r in self.store.list(verdict="none", limit=count + len(aside)) if mark(r["task"]) not in aside][:count]
         done = proven = 0
         for row in rows:
             job["done"], job["total"] = done, len(rows)
@@ -248,6 +255,12 @@ def make_handler(app: App):
                     return self._replay(lambda job: app.diagnose_waiting(job, count), "Looking into failures")
                 if parts[:2] == ["api", "jobs"] and len(parts) == 4 and parts[3] == "stop" and parts[2] in app.jobs:
                     app.jobs[parts[2]]["stop"] = True
+                    return self._send(200, {"ok": True})
+                if parts[:2] == ["api", "rulebook"] and len(parts) == 3:
+                    if parts[2] == "undo":
+                        rulebook.undo(app.store)
+                    else:
+                        rulebook.approve(app.store, int(parts[2]), anyway=str(body.get("anyway") or ""))
                     return self._send(200, {"ok": True})
                 if parts == ["api", "rules", "learn"]:
                     return self._replay(lambda job: len(learn(app.harness, app.model, app.store, app.settings.workers)), "Trying out rules")

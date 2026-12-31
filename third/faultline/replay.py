@@ -9,9 +9,11 @@ memory therefore end up exactly where they were, with nothing to snapshot.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import inspect
 import json
+import platform
 import re
 import sys
 import threading
@@ -20,8 +22,8 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from .model import ModelError
-from .trace import FAILED, PASSED, Run, Step, ToolResult, canonical, tool_calls
+from .model import ModelError, about_model
+from .trace import FAILED, PASSED, VERSION, Run, Step, ToolResult, canonical, mark, tool_calls
 
 
 class ReplayDrift(RuntimeError):
@@ -78,6 +80,19 @@ def _no_network(ctx: "Context"):
         _watching = True
         sys.addaudithook(_watch)
     return _replaying.set(ctx)
+
+
+@contextlib.contextmanager
+def offline(harness: "Harness"):
+    """Hold back the network for tools that are tried out, as in a replay."""
+    held = None if harness.network else _no_network(Context(harness, None, None))
+    try:
+        yield
+    except _Stop:
+        raise BlockedTool("a tool tried to use the network") from None
+    finally:
+        if held is not None:
+            _replaying.reset(held)
 
 
 def _finish(value):
@@ -144,6 +159,13 @@ class Harness:
     network: bool = False
     ignore: tuple[str, ...] = ()  # patterns for text that differs each time and means nothing, such as "in [0-9.]+s"
 
+    def about(self, world: Any) -> dict:
+        """What a run should remember about the agent, so that a later change can be noticed."""
+        try:
+            return {"code": mark(open(inspect.getsourcefile(inspect.unwrap(self.agent)), encoding="utf-8", errors="replace").read())}
+        except (TypeError, OSError):
+            return {}
+
     def same(self, a: Any, b: Any) -> bool:
         """Whether two pieces of a run are equal, apart from what is to be ignored."""
         if a == b:
@@ -172,6 +194,7 @@ class Context:
     steps: list[Step] = field(default_factory=list)
     values: list = field(default_factory=list)
     recorded_values: list = field(default_factory=list)
+    answered_by: list[str] = field(default_factory=list)  # the names the service gave itself, which can say more than the one asked for
     stopped: Exception | None = None
     parallel: bool = False
     was_parallel: bool = False
@@ -247,6 +270,8 @@ class Context:
         finally:
             with self._lock:
                 self._open -= 1
+        if response.get("_by") and response["_by"] not in self.answered_by:
+            self.answered_by.append(response["_by"])
         step.response = {k: v for k, v in response.items() if not k.startswith("_")}
         step.tokens, step.tokens_in = response.get("_tokens", 0), response.get("_tokens_in", 0)
         return dict(step.response)
@@ -369,7 +394,9 @@ def _execute(harness: Harness, task: Any, model, **options) -> Run:
 
 def _carry_out(ctx: Context, harness: Harness, task: Any, model) -> Run:
     world = ctx.world = harness.world(task)
-    run = Run(task=task, agent=harness.name, model=getattr(model, "name", ""))
+    run = Run(task=task, agent=harness.name, model=getattr(model, "name", ""),
+              made={"seed": ctx.seed, "faultline": VERSION, "python": platform.python_version(), "system": f"{platform.system()} {platform.machine()}",
+                    **about_model(model), **harness.about(world)})
     try:
         run.output = _finish(harness.agent(ctx, task))
     except _Stop:
@@ -380,6 +407,8 @@ def _carry_out(ctx: Context, harness: Harness, task: Any, model) -> Run:
         run.status, run.reason = FAILED, f"the agent crashed: {type(err).__name__}: {err}"
     if ctx.was_parallel and not ctx.stopped:
         ctx._close()
+    if ctx.answered_by:
+        run.made["answered_by"] = sorted(ctx.answered_by)
     run.steps, run.values = [s for s in ctx.steps if s is not None], ctx.values
     run.parallel = ctx.parallel or ctx.was_parallel
     if ctx.stopped:  # looked at even if the agent carried on: what came after means nothing

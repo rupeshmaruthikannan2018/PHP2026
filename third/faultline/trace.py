@@ -5,18 +5,25 @@ calls the agent made because of it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+VERSION = "0.2.0"
 PASSED, FAILED, ERROR = "passed", "failed", "error"
 UNJUDGED = "unjudged"  # captured from outside, and nobody has said yet whether it went well
 
 
 def canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def mark(value: Any) -> str:
+    """A short text that is the same for the same value, and different as soon as anything in it changes."""
+    return hashlib.sha256((value if isinstance(value, str) else canonical(value)).encode(errors="replace")).hexdigest()[:16]
 
 
 def _arguments(raw: Any) -> Any:
@@ -99,6 +106,7 @@ class Run:
     source: str = "recorded"
     parallel: bool = False  # model calls overlapped, so their order can change from run to run
     values: list = field(default_factory=list)  # [step, name, value] of each ctx.value(...)
+    made: dict = field(default_factory=dict)  # what produced it: seed, versions, settings, and marks of the code and files
 
     @property
     def passed(self) -> bool:

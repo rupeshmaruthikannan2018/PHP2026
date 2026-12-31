@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY, body BLOB) WITHOUT ROWID
 CREATE TABLE IF NOT EXISTS runs(
   id TEXT PRIMARY KEY, created REAL, agent TEXT, model TEXT, status TEXT, reason TEXT,
   source TEXT, steps INTEGER, task TEXT, output TEXT, outside TEXT DEFAULT '[]',
-  parallel INTEGER DEFAULT 0);
+  parallel INTEGER DEFAULT 0, made TEXT DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS runs_by_time ON runs(created DESC);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs(status, created DESC);
 CREATE TABLE IF NOT EXISTS steps(
@@ -35,6 +35,9 @@ CREATE INDEX IF NOT EXISTS diagnoses_by_verdict ON diagnoses(verdict);
 CREATE TABLE IF NOT EXISTS lessons(
   run_id TEXT, step INTEGER, created REAL, body TEXT, PRIMARY KEY(run_id, step));
 CREATE TABLE IF NOT EXISTS rules(n INTEGER PRIMARY KEY, body TEXT);
+CREATE TABLE IF NOT EXISTS rulebooks(n INTEGER PRIMARY KEY, created REAL, state TEXT, body TEXT);
+CREATE TABLE IF NOT EXISTS datasets(name TEXT, version INTEGER, created REAL, body TEXT, PRIMARY KEY(name, version));
+CREATE TABLE IF NOT EXISTS dataset_uses(name TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS comparisons(n INTEGER PRIMARY KEY, created REAL, body TEXT);
 CREATE TABLE IF NOT EXISTS marks(run_id TEXT PRIMARY KEY, created REAL, verdict TEXT, note TEXT, tags TEXT);
 CREATE TABLE IF NOT EXISTS judgements(run_id TEXT PRIMARY KEY, created REAL, verdict TEXT, reason TEXT);
@@ -76,7 +79,7 @@ class Store:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
-        for table, name, kind in (("runs", "outside", "TEXT DEFAULT '[]'"), ("runs", "parallel", "INTEGER DEFAULT 0"),
+        for table, name, kind in (("runs", "outside", "TEXT DEFAULT '[]'"), ("runs", "parallel", "INTEGER DEFAULT 0"), ("runs", "made", "TEXT DEFAULT '{}'"),
                                   ("steps", "tokens_in", "INTEGER DEFAULT 0")):
             if name not in {c["name"] for c in self._db.execute(f"PRAGMA table_info({table})")}:  # made by an older version
                 self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
@@ -96,7 +99,7 @@ class Store:
         rows, steps = [], []
         for run in runs:
             rows.append((run.id, run.created, run.agent, run.model, run.status, run.reason.encode(errors="replace").decode(), run.source,
-                         len(run.steps), dump(run.task), dump(run.output), dump(run.values), int(run.parallel)))
+                         len(run.steps), dump(run.task), dump(run.output), dump(run.values), int(run.parallel), dump(run.made)))
             previous: list[str] = []
             for n, step in enumerate(run.steps):
                 keys = [self._put(m, blobs) for m in step.messages]
@@ -111,11 +114,31 @@ class Store:
             self._db.executemany("INSERT OR IGNORE INTO blobs VALUES(?,?)", packed)
             for run in runs:
                 self._db.execute("DELETE FROM steps WHERE run_id=?", (run.id,))
-            self._db.executemany("INSERT OR REPLACE INTO runs(id,created,agent,model,status,reason,source,steps,task,output,outside,parallel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            self._db.executemany("INSERT OR REPLACE INTO runs(id,created,agent,model,status,reason,source,steps,task,output,outside,parallel,made) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             self._db.executemany("INSERT INTO steps(run_id,n,extends,messages,tools,response,results,ms,tokens,replayed,tokens_in) VALUES(?,?,?,?,?,?,?,?,?,?,?)", steps)
             for run in runs:
                 if run.source != "recorded" and any((s or {}).get("verdict") for s in self.said(run.id).values()):
                     self._settle(run.id)  # saved again as it grows: keep what was said about it
+
+    def prune(self, days: float, also_failed: bool = False, dry_run: bool = False) -> int:
+        """Remove runs older than this. What a person marked, what is proven and what became a test stays."""
+        where = "" if also_failed else " AND r.status<>'failed'"
+        with self._lock, self._db:
+            old = [r["id"] for r in self._db.execute(
+                f"""SELECT r.id FROM runs r WHERE r.created<?{where} AND NOT EXISTS(SELECT 1 FROM marks m WHERE m.run_id=r.id)
+                    AND NOT EXISTS(SELECT 1 FROM lessons l WHERE l.run_id=r.id)
+                    AND NOT EXISTS(SELECT 1 FROM diagnoses d WHERE d.run_id=r.id AND d.verdict='confirmed')""", (time.time() - days * 86400,))]
+            if dry_run or not old:
+                return len(old)
+            for table, column in (("steps", "run_id"), ("diagnoses", "run_id"), ("judgements", "run_id"), ("runs", "id")):
+                self._db.executemany(f"DELETE FROM {table} WHERE {column}=?", [(i,) for i in old])
+            used: set[str] = set()
+            for s in self._db.execute("SELECT messages, tools, response FROM steps"):
+                used.update(json.loads(s["messages"]), (s["tools"], s["response"]))
+            self._db.executemany("DELETE FROM blobs WHERE hash=?", [(b["hash"],) for b in self._db.execute("SELECT hash FROM blobs").fetchall() if b["hash"] not in used])
+        with self._lock:
+            self._db.execute("VACUUM")
+        return len(old)
 
     def _blob(self, key: str, cache: dict):
         if key not in cache:
@@ -131,7 +154,7 @@ class Store:
             run = Run(task=json.loads(row["task"]), status=row["status"], reason=row["reason"],
                       output=json.loads(row["output"]), id=row["id"], created=row["created"],
                       agent=row["agent"], model=row["model"], source=row["source"],
-                      values=json.loads(row["outside"]), parallel=bool(row["parallel"]))
+                      values=json.loads(row["outside"]), parallel=bool(row["parallel"]), made=json.loads(row["made"] or "{}"))
             cache: dict = {}
             keys: list[str] = []
             for s in self._db.execute("SELECT * FROM steps WHERE run_id=? ORDER BY n", (run_id,)):
@@ -218,6 +241,51 @@ class Store:
         with self._lock:
             rows = self._db.execute("SELECT body FROM rules ORDER BY n").fetchall()
         return [json.loads(r["body"]) for r in rows]
+
+    def save_rulebook(self, book: dict, number: int | None = None) -> int:
+        """Add a version of the rules, or change what is known about one."""
+        body = dump({k: v for k, v in book.items() if k not in ("number", "created")})
+        with self._lock, self._db:
+            if number is None:
+                return self._db.execute("INSERT INTO rulebooks(created, state, body) VALUES(?,?,?)", (time.time(), book["state"], body)).lastrowid
+            self._db.execute("UPDATE rulebooks SET state=?, body=? WHERE n=?", (book["state"], body, number))
+            return number
+
+    def rulebooks(self, where: str = "1", *args) -> list[dict]:
+        """Newest first."""
+        with self._lock:
+            rows = self._db.execute(f"SELECT * FROM rulebooks WHERE {where} ORDER BY n DESC", args).fetchall()
+        return [{**json.loads(r["body"]), "number": r["n"], "created": r["created"]} for r in rows]
+
+    def rulebook(self, number: int) -> dict | None:
+        return next(iter(self.rulebooks("n=?", number)), None)
+
+    def approved_rulebook(self) -> dict | None:
+        return next(iter(self.rulebooks("state='approved'")), None)
+
+    # --- collections of tasks
+
+    def save_dataset(self, name: str, version: int, tasks: list) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO datasets VALUES(?,?,?,?)", (name, version, time.time(), dump(tasks)))
+
+    def dataset_versions(self, name: str) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM datasets WHERE name=? ORDER BY version", (name,)).fetchall()
+        return [{"name": name, "version": r["version"], "created": r["created"], "tasks": json.loads(r["body"])} for r in rows]
+
+    def dataset(self, name: str, version: int | None = None) -> dict | None:
+        found = [v for v in self.dataset_versions(name) if version in (None, v["version"])]
+        return found[-1] if found else None
+
+    def datasets(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._db.execute(
+                "SELECT name, MAX(version) AS version, (SELECT COUNT(*) FROM dataset_uses u WHERE u.name=d.name) AS uses FROM datasets d GROUP BY name ORDER BY name")]
+
+    def count_use(self, name: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO dataset_uses VALUES(?,?)", (name, time.time()))
 
     # --- what people and the judge say about runs
 

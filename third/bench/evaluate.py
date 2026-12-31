@@ -84,6 +84,7 @@ def cmd_plant(args, model, store):
             continue
         broken = replay(harness, run, model, step, force=wrong_decision(run, step, rng), seed=n)
         if not broken.passed:
+            broken.source = "recorded"  # it stands for a run that went wrong by itself
             planted.append((broken, step))
         if len(planted) == args.count:
             break
@@ -106,7 +107,8 @@ def cmd_plant(args, model, store):
             "always_first_right": sum(r["truth"] == 0 for r in rows),
             "always_last_right": sum(r["truth"] == r["steps"] - 1 for r in rows),
             "random_expected": sum(1 / r["steps"] for r in rows),
-            "mean_replays": sum(r["replays"] for r in rows) / n}
+            "mean_replays": sum(r["replays"] for r in rows) / n,
+            "mean_model_calls": sum(r["model_calls"] for r in rows) / n}
 
 
 def cmd_diagnose(args, model, store):

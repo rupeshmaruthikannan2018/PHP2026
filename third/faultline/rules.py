@@ -22,8 +22,9 @@ from dataclasses import asdict, dataclass, field
 from math import comb
 from typing import Callable, Iterable
 
-from .replay import BlockedTool, CheckError, Harness, ReplayDrift, _finish, replay
-from .trace import UNJUDGED, Run, _arguments, text_of, tool_calls
+from .datasets import locked
+from .replay import BlockedTool, CheckError, Harness, ReplayDrift, _finish, offline, replay
+from .trace import UNJUDGED, Run, _arguments, mark, text_of, tool_calls
 
 
 # --- reading a conversation
@@ -328,13 +329,21 @@ class Guarded:
     agent but never leaves it without an answer. ``blocked`` counts the stops.
     """
 
-    def __init__(self, model, rules: list[Rule], tries: int = 6, explain: bool = False):
+    def __init__(self, model, rules: list[Rule], tries: int = 6, explain: bool = False, look: Callable[[list], None] | None = None):
         self.model, self.rules, self.tries, self.explain = model, list(rules), tries, explain
         self.name = f"{getattr(model, 'name', '')} with rules".strip()
+        self.look = look  # is shown the agent's tools once, to say whether the rules still fit them
         self.blocked: Counter = Counter()
         self._lock = threading.Lock()
 
+    def about(self) -> dict:
+        return {"rules": [r.text for r in self.rules], "explain": self.explain}
+
     def __call__(self, messages, tools=None, seed=None, **params) -> dict:
+        with self._lock:
+            look, self.look = self.look, None
+        if look:
+            look(tools or [])
         note: list[dict] = []
         for attempt in range(self.tries):
             again = seed if seed is None or not attempt else seed + attempt * 1_000_003
@@ -474,11 +483,12 @@ def only_looks(harness: Harness, task, tool: str, args: dict, actor: str, actor_
         return False
     world = harness.world(task)
     try:
-        before = _state(world)
-        _finish(harness.call_tool(world, tool, args))
-        between = _state(world)
-        _finish(harness.call_tool(world, actor, actor_args))
-        return before == between != _state(world)
+        with offline(harness):
+            before = _state(world)
+            _finish(harness.call_tool(world, tool, args))
+            between = _state(world)
+            _finish(harness.call_tool(world, actor, actor_args))
+            return before == between != _state(world)
     except Exception:
         return False
 
@@ -575,6 +585,7 @@ class RuleProof:
     stops_failed: int = 0         # recorded failed runs in which it would have stepped in
     stops_passed: int = 0         # the same for runs that passed
     unseen: int = 0               # pairs left out because one side could not be replayed
+    spoiled: list[str] = field(default_factory=list)  # good runs that failed with it and not without it
     p_value: float = 1.0
     accepted: bool = False
     reason: str = ""
@@ -642,6 +653,7 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
             broken, good = saved[:len(failed)], saved[len(failed):]
             proof.fixed_on, proof.fixed_off, proof.failures = (sum(c[i] for c in broken) for i in range(3))
             proof.kept_on, proof.kept_off, proof.passing = (sum(c[i] for c in good) for i in range(3))
+            proof.spoiled = [run.id for (run, _), c in zip(cases[len(failed):], good) if c[0] < c[1]][:20]
             # Replays of one run are alike, so each run gets one vote however often it was replayed.
             proof.p_value = sign_test(sum(a > b for a, b, _ in broken), sum(b > a for a, b, _ in broken))
             total = proof.unseen + proof.failures + proof.passing
@@ -671,8 +683,11 @@ def prove(harness: Harness, model, suggestions: list[dict], runs: list[Run], lim
 def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, explain: bool = False,
           worth: float = WORTH, each: Callable | None = None) -> list[RuleProof]:
     """Suggest and prove rules from everything in a store, and save the outcome there."""
-    runs = [store.get(row["id"]) for row in store.list(limit=5_000) if row["status"] != UNJUDGED]
-    found = suggest(store.lessons(), [r for r in runs if r.passed], failed=[r for r in runs if not r.passed],
+    from .rulebook import propose
+
+    aside = locked(store)
+    runs = [store.get(row["id"]) for row in store.list(limit=5_000) if row["status"] != UNJUDGED and mark(row["task"]) not in aside]
+    found = suggest([l for l in store.lessons() if mark(l["prefix"]["task"]) not in aside], [r for r in runs if r.passed], failed=[r for r in runs if not r.passed],
                     harness=harness)
     done: list[RuleProof] = []
 
@@ -685,7 +700,9 @@ def learn(harness: Harness, model, store, workers: int = 16, limit: int = 60, ex
     if not found:
         store.save_rules([])
     # Runs captured from outside can suggest a rule, but only recorded ones can be replayed to prove it.
-    return prove(harness, model, found, [r for r in runs if r.source == "recorded"], limit, workers=workers, explain=explain, worth=worth, each=finished)
+    proofs = prove(harness, model, found, [r for r in runs if r.source == "recorded"], limit, workers=workers, explain=explain, worth=worth, each=finished)
+    propose(store, [p.to_dict() for p in proofs], runs, explain)
+    return proofs
 
 
 def accepted(proofs: list[dict]) -> list[Rule]:

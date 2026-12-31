@@ -6,6 +6,7 @@ from .program import Program
 from .replay import BlockedTool, Context, Harness, ReplayDrift, record, replay
 from .rules import Guarded, Rule
 from .store import Store
+from .trace import VERSION as __version__
 from .trace import Run, Step, ToolResult
 
 __all__ = ["BlockedTool", "Context", "Diagnosis", "Guarded", "Harness", "ModelError", "OpenAIModel", "Program",

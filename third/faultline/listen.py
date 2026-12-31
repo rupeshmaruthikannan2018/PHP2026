@@ -14,13 +14,14 @@ import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from .dialects import Responses, spoken_at, stream_events
 from .importers import from_messages, from_otel
 from .rules import broken_rules
-from .trace import UNJUDGED, Run, Step, ToolResult, action_key, canonical, text_of, tool_calls
+from .trace import UNJUDGED, Run, Step, ToolResult, action_key, canonical, mark, text_of, tool_calls
 
 DROP = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding", "keep-alive", "proxy-connection"}
 MAX_BODY = 64_000_000
@@ -39,6 +40,30 @@ def _plain(response: dict) -> dict:
         out["tool_calls"] = [{"id": c.get("id") or "", "type": "function", "function": {
             "name": c["function"].get("name") or "", "arguments": c["function"].get("arguments") or "{}"}} for c in response["tool_calls"]]
     return out
+
+
+class Sampled:
+    """A store that keeps a share of the runs, and only without what a redactor finds.
+
+    Every run has the same chance, whatever became of it, so pass rates stay
+    right; rare failures are missed as often as everything else.
+    """
+
+    def __init__(self, store, share: float = 1.0, redactor=None):
+        self.store, self.share, self.redactor = store, share, redactor
+
+    def __getattr__(self, name):
+        return getattr(self.store, name)
+
+    def add(self, *runs: Run) -> None:
+        for run in runs:
+            if int(mark(run.id), 16) >= self.share * 16 ** 16:  # by its name, so that every step of a run is treated alike
+                continue
+            if self.redactor:
+                run = self.redactor.run(run)
+            if self.share < 1:
+                run = replace(run, made={**run.made, "share": self.share})
+            self.store.add(run)
 
 
 class Recorder:

@@ -32,7 +32,7 @@ from . import isolation
 from .dialects import Messages, Unsupported, error, spoken_at
 from .model import any_model
 from .replay import BlockedTool, CheckError, Context, Harness, _Stop
-from .trace import ToolResult, canonical, text_of, tool_calls
+from .trace import ToolResult, canonical, mark, text_of, tool_calls
 
 HERE = "/sandbox"  # what the model sees instead of the folder's real address, which is new in every replay
 ASKING = ("/embeddings", "/completions", "/rerank", "/moderations", "/tokenize", "/detokenize")  # what only computes, and leaves nothing behind
@@ -342,6 +342,10 @@ class Program(Harness):
             raise CheckError(f"this program was not started, because it cannot be kept away from real systems here: {why}. "
                              'If nothing it does outside its folder matters, allow that with "isolation": "off"')
         return Folder(self._source(task), self.skip)
+
+    def about(self, world: Folder) -> dict:
+        return {"command": shlex.join(self.command), "check": self.verify and shlex.join(self.verify), "files": mark(world.state()),
+                "isolation": "on" if self.isolated else "off", "variables": sorted({*self.env, *self.pass_env})}
 
     @staticmethod
     def _no_tool(world, name, args):

@@ -11,7 +11,8 @@ from .program import Program
 from .replay import BlockedTool, CheckError, Harness, ReplayDrift, record, replay
 from .rules import _state, sign_test
 from .stats import wilson
-from .trace import PASSED, Run, canonical
+from .store import title
+from .trace import PASSED, Run, canonical, mark
 
 
 def difference(then: Any, now: Any) -> str:
@@ -168,13 +169,24 @@ class Comparison:
         return min(1.0, 2 * sign_test(many, few))
 
     @property
+    def difference(self) -> tuple[float, float, float]:
+        """How much the pass rate changed, and between which values the true change likely lies."""
+        n, up, down = len(self.before), len(self.better), len(self.worse)
+        if not n:
+            return 0.0, -1.0, 1.0
+        more, b, c = n + 2, up + 0.5, down + 0.5  # Agresti and Min's interval for pairs, which holds for few of them
+        middle, spread = (b - c) / more, 1.96 * ((b + c) - (b - c) ** 2 / more) ** 0.5 / more
+        return (up - down) / n, max(-1.0, middle - spread), min(1.0, middle + spread)
+
+    @property
     def verdict(self) -> str:
         if self.p_value > 0.05:
             return "No clear difference. Luck could explain it; more tasks may settle it."
         return "The new version is better." if len(self.better) > len(self.worse) else "The new version is worse."
 
-    def to_dict(self, change: str = "", prices: dict | None = None) -> dict:
-        """What a page needs to show it. ``change`` says in words what is new. ``prices`` are by model name."""
+    def to_dict(self, change: str = "", prices: dict | None = None, scenario: Callable[[Any], str] | None = None) -> dict:
+        """What a page needs to show it. ``change`` says in words what is new. ``prices`` are by model name.
+        ``scenario`` names the kind of a task, to see where a change helps and where it does not."""
         def side(runs: list[Run]) -> dict:
             out = {"passed": sum(r.passed for r in runs), "total": len(runs), "likely": self.interval(runs),
                    "seconds": sum(r.seconds for r in runs) / max(1, len(runs)),
@@ -184,7 +196,11 @@ class Comparison:
                 out["cost"], out["currency"] = sum(r.cost(price) for r in runs) / len(runs), price[2]
             return out
 
-        return {"change": change, "before": side(self.before), "after": side(self.after), "verdict": self.verdict,
+        pairs = [{"title": title(a.task), "scenario": scenario(a.task) if scenario else None,
+                  **{name: {"id": r.id, "passed": r.passed, "reason": r.reason, "steps": len(r.steps), "seconds": r.seconds,
+                            "tokens": sum(s.tokens + s.tokens_in for s in r.steps)} for name, r in (("before", a), ("after", b))}}
+                 for a, b in zip(self.before, self.after)]
+        return {"change": change, "pairs": pairs, "difference": self.difference, "before": side(self.before), "after": side(self.after), "verdict": self.verdict,
                 "p_value": self.p_value, "better": [self.after[i].id for i in self.better],
                 "worse": [{"id": self.after[i].id, "reason": self.after[i].reason} for i in self.worse]}
 
@@ -198,6 +214,9 @@ class Reworded:
     def __init__(self, model, prompt: str):
         self.model, self.prompt = model, prompt
         self.name = f"{getattr(model, 'name', '')} with another prompt".strip()
+
+    def about(self) -> dict:
+        return {"prompt": mark(self.prompt)}
 
     def __call__(self, messages, **options) -> dict:
         system = {"role": "system", "content": self.prompt}

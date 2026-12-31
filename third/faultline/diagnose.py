@@ -12,11 +12,12 @@
 from __future__ import annotations
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
-from .model import ModelError
+from .model import LimitReached, Meter, ModelError
 from .replay import BlockedTool, CheckError, Harness, ReplayDrift, replay
 from .stats import fisher_greater, wilson
 from .trace import UNJUDGED, Run, action_key, describe
@@ -38,9 +39,14 @@ EXPLAIN = {
 }
 
 
+CLEAR = 0.5  # a difference in success rate that a few restarts are enough to see
+
+
 @dataclass
 class Settings:
-    samples: int = 8          # restarts per point while searching
+    first: int = 4            # restarts per point at first; enough when the fall is clear
+    samples: int = 8          # restarts per point when it is not
+    repeats: int = 20         # exact repeats to see whether the outcome is stable; these ask no model
     confirm: int = 12         # fresh replays per arm when confirming; half may be enough
     confirm_more: int = 24    # added to each arm once if the first look is promising but not enough
     grid: int = 7             # points compared at once; longer runs are narrowed in rounds
@@ -49,6 +55,8 @@ class Settings:
     min_effect: float = 0.2   # smallest gain in success rate worth calling a cause
     helper_steps: int = 8     # how many steps a helper model is asked about
     max_replays: int = 600
+    max_calls: int | None = None     # most model calls one diagnosis may make
+    max_cost: float | None = None    # most money it may cost, in the currency of the price
     workers: int = 8
 
 
@@ -80,6 +88,10 @@ class Diagnosis:
     proofs: list[Proof] = field(default_factory=list)
     replays: int = 0
     model_calls: int = 0
+    tokens: int = 0
+    tokens_in: int = 0
+    made: dict = field(default_factory=dict)  # settings, seed and versions it was made with
+    notes: list[str] = field(default_factory=list)  # what should be known when reading it
 
     @property
     def confirmed(self) -> bool:
@@ -108,9 +120,12 @@ class _OutOfBudget(RuntimeError):
 class Prober:
     """Runs replays in parallel, counts them, and never reuses a random seed."""
 
-    def __init__(self, harness: Harness, run: Run, model, settings: Settings, seed: int = 1):
-        self.harness, self.run, self.model, self.settings = harness, run, model, settings
-        self.replays = self.model_calls = 0
+    def __init__(self, harness: Harness, run: Run, model, settings: Settings, seed: int = 1, price: tuple | None = None):
+        self.meter = Meter(settings.max_calls, settings.max_cost, price)
+        self.harness, self.run, self.model, self.settings = harness, run, self.meter.wrap(model), settings
+        self.replays = 0
+        self.made: dict = {}
+        self.seen: dict[int, list[Run]] = {}  # restarts of the search, by point
         self._seed = seed * 100_000
         self._lock = threading.Lock()
 
@@ -118,7 +133,7 @@ class Prober:
         keep, force, seed = job
         branch = replay(self.harness, self.run, self.model, keep, force, seed)
         with self._lock:
-            self.model_calls += sum(not s.replayed for s in branch.steps)
+            self.made = branch.made
         return branch
 
     def batch(self, jobs: list[tuple[int, dict | None, int]]) -> list[list[Run]]:
@@ -134,9 +149,12 @@ class Prober:
                 flat.append((keep, force, self._seed))
                 owners.append(owner)
         grouped: list[list[Run]] = [[] for _ in jobs]
-        with ThreadPoolExecutor(self.settings.workers) as pool:
+        pool = ThreadPoolExecutor(self.settings.workers)
+        try:
             for owner, branch in zip(owners, pool.map(self._one, flat)):
                 grouped[owner].append(branch)
+        finally:
+            pool.shutdown(cancel_futures=True)  # after a problem the rest would only cost
         return grouped
 
 
@@ -169,29 +187,51 @@ def _confirm(prober: Prober, step: int, fix: dict, alpha: float, found_by: str) 
     return Proof(step, fix, a, n, b, n, p, good, found_by, repaired)
 
 
-def _search(prober: Prober, length: int) -> dict[int, list[Run]]:
-    """Sample recovery rates, narrowing towards the largest fall on long runs."""
+def _look(prober: Prober, seen: dict[int, list[Run]], points: list[int], enough: int) -> None:
+    """Restart from each point until it has been tried ``enough`` times."""
+    jobs = [(p, None, enough - len(seen.get(p, []))) for p in points if len(seen.get(p, [])) < enough]
+    run = prober.run
+    for (point, *_), branches in zip(jobs, prober.batch(jobs) if jobs else []):
+        for branch in branches:
+            seen.setdefault(point, []).append(branch)
+            # A restart that happened to repeat the recorded decision is just as good a restart from the next step.
+            at = point + 1
+            while not run.parallel and at < min(len(run.steps), len(branch.steps)) and prober.harness.same(branch.steps[at].messages, run.steps[at].messages):
+                seen.setdefault(at, []).append(branch)
+                at += 1
+
+
+def _search(prober: Prober, length: int) -> tuple[dict[int, list[Run]], list[int]]:
+    """Sample recovery rates, narrowing towards the largest fall on long runs.
+
+    A few restarts per point show a clear fall. Only where they do not, the
+    points are tried more often before anything is concluded. Also returns the
+    points of the last round, which lie next to each other.
+    """
     settings = prober.settings
-    seen: dict[int, list[Run]] = {}
+    first = min(settings.first, settings.samples)
+    seen = prober.seen
     low, high = 0, length
     while True:
         width = high - low
         points = sorted({low + round(width * i / settings.grid) for i in range(settings.grid + 1)})
-        fresh = [p for p in points if p not in seen and p < length]
-        for point, branches in zip(fresh, prober.batch([(p, None, settings.samples) for p in fresh])):
-            seen[point] = branches
-        if width <= settings.grid:
-            return seen
+        inside = [p for p in points if p < length]
 
         def rate(point):
             return _passes(seen[point]) / len(seen[point]) if point in seen else 0.0
 
-        # Ties go to the later interval: after the damage the rate stays low,
-        # so an equal earlier fall would have to be followed by a recovery.
-        low, high = max(zip(points, points[1:]), key=lambda pair: (rate(pair[0]) - rate(pair[1]), pair[0]))
+        def fall(pair):  # ties go to the later interval: after the damage the rate stays low,
+            return rate(pair[0]) - rate(pair[1]), pair[0]  # so an equal earlier fall would have to be followed by a recovery
+
+        _look(prober, seen, inside, first)
+        if width <= settings.grid:
+            return seen, inside
+        if max(map(fall, zip(points, points[1:])))[0] < CLEAR:
+            _look(prober, seen, inside, settings.samples)
+        low, high = max(zip(points, points[1:]), key=fall)
 
 
-def _suspects(run: Run, seen: dict[int, list[Run]]) -> list[tuple[int, dict]]:
+def _suspects(run: Run, seen: dict[int, list[Run]], least: float = 0.0) -> list[tuple[int, dict]]:
     """Steps ranked by how much better the agent did when it chose differently there.
 
     Each comes with the alternative decision that recovered most reliably.
@@ -217,7 +257,7 @@ def _suspects(run: Run, seen: dict[int, list[Run]]) -> list[tuple[int, dict]]:
             score = (_passes(best) + 1) / (len(best) + 2) - kept
             ranked.append((score, step, best[0].steps[step].response))
     ranked.sort(key=lambda item: (-item[0], item[1]))
-    return [(step, fix) for score, step, fix in ranked if score > 0]
+    return [(step, fix) for score, step, fix in ranked if score > least]
 
 
 def _helper_suspects(prober: Prober, helper: Callable, tried: set) -> list[tuple[int, dict]]:
@@ -227,6 +267,7 @@ def _helper_suspects(prober: Prober, helper: Callable, tried: set) -> list[tuple
     points = sorted({round(i * (count - 1) / max(1, min(count, limit) - 1)) for i in range(min(count, limit))})
     ideas = []
     for step in points:
+        prober.meter.take()
         for fix in helper(run, step):
             if action_key(fix) != action_key(run.steps[step].response) and (step, action_key(fix)) not in tried:
                 ideas.append((step, fix))
@@ -239,8 +280,11 @@ def _helper_suspects(prober: Prober, helper: Callable, tried: set) -> list[tuple
 
 
 def diagnose(harness: Harness, run: Run, model, settings: Settings | None = None,
-             helper: Callable | None = None, seed: int = 1) -> Diagnosis:
-    """Diagnose a failed run. ``helper(run, step)`` may return suggested decisions."""
+             helper: Callable | None = None, seed: int = 1, price: tuple | None = None) -> Diagnosis:
+    """Diagnose a failed run. ``helper(run, step)`` may return suggested decisions.
+
+    ``price`` is what a million tokens cost to read and to write, for a limit on money.
+    """
     settings = settings or Settings()
     if run.passed:
         raise ValueError("this run passed; there is nothing to diagnose")
@@ -251,49 +295,78 @@ def diagnose(harness: Harness, run: Run, model, settings: Settings | None = None
                          "`faultline guess` can name a likely step. For proof, describe the agent with `faultline init`.")
     if not run.steps:
         return Diagnosis(run.id, NOT_REPLAYABLE, "the run has no recorded steps")
-    prober = Prober(harness, run, model, settings, seed)
+    prober = Prober(harness, run, model, settings, seed, price)
     result = Diagnosis(run.id, UNCONFIRMED)
+    started = time.monotonic()
     try:
-        repeats = prober.batch([(len(run.steps), None, 2)])[0]
+        repeats: list[Run] = []
+        for extra in (2, settings.repeats - 2):  # two show most problems at once
+            if extra > 0 and not _passes(repeats):
+                repeats += prober.batch([(len(run.steps), None, extra)])[0]
         if _passes(repeats):
             result.verdict = UNSTABLE
             if any(r.name in harness.irreversible for s in run.steps for r in s.results):
                 result.verdict = NOT_REPLAYABLE
                 result.detail = "the check depends on a tool that cannot be run again"
+            else:
+                result.detail = f"{_passes(repeats)} of {len(repeats)} exact repeats succeeded"
             return result
-        seen = _search(prober, len(run.steps))
-        for point in sorted(seen):
-            wins, n = _passes(seen[point]), len(seen[point])
-            low, high = wilson(wins, n)
-            result.curve.append({"step": point, "passes": wins, "runs": n, "low": low, "high": high})
-        result.curve.append({"step": len(run.steps), "passes": 0, "runs": len(repeats), "low": 0.0, "high": 0.0})
-
         rounds = 2 if helper else 1
         alpha = settings.alpha / (settings.candidates * rounds)
-        suspects = [(s, f, "agent") for s, f in _suspects(run, seen)[:settings.candidates]]
-        tried = set()
-        for round_number in range(rounds):
-            if round_number:
-                suspects = [(s, f, "helper") for s, f in
-                            _helper_suspects(prober, helper, tried)[:settings.candidates]]
-            for step, fix, found_by in suspects:
+        tried: set = set()
+
+        def prove(suspects: list[tuple[int, dict]], found_by: str, left: int) -> bool:
+            for step, fix in [s for s in suspects if (s[0], action_key(s[1])) not in tried][:left]:
                 tried.add((step, action_key(fix)))
                 proof = _confirm(prober, step, fix, alpha, found_by)
                 result.proofs.append(proof)
                 if proof.confirmed:
                     result.verdict, result.step = CONFIRMED, step
-                    result.detail = (f"step {step + 1}: {describe(fix)} instead of "
-                                     f"{describe(run.steps[step].response)}")
-                    return result
+                    result.detail = f"step {step + 1}: {describe(fix)} instead of {describe(run.steps[step].response)}"
+                    return True
+            return False
+
+        try:
+            seen, near = _search(prober, len(run.steps))
+            # A clear suspect goes to the proof straight away. Only without one are the points tried more often.
+            # Either way no more than ``candidates`` are put to the test, so ``alpha`` holds.
+            if prove(_suspects(run, seen, CLEAR), "agent", settings.candidates):
+                return result
+            _look(prober, seen, near, settings.samples)
+            if prove(_suspects(run, seen), "agent", settings.candidates - len(result.proofs)):
+                return result
+        finally:
+            for point in sorted(prober.seen):
+                wins, n = _passes(prober.seen[point]), len(prober.seen[point])
+                low, high = wilson(wins, n)
+                result.curve.append({"step": point, "passes": wins, "runs": n, "low": low, "high": high})
+            low, high = wilson(0, len(repeats))
+            result.curve.append({"step": len(run.steps), "passes": 0, "runs": len(repeats), "low": low, "high": high})
+        if helper and prove(_helper_suspects(prober, helper, tried), "helper", settings.candidates):
+            return result
         if not result.proofs and not any(p["passes"] for p in result.curve):
             result.verdict = BEYOND
     except (ReplayDrift, BlockedTool, CheckError) as err:
         result.verdict, result.detail = NOT_REPLAYABLE, str(err)
     except _OutOfBudget:
-        result.verdict = BUDGET
+        result.verdict, result.detail = BUDGET, f"the limit of {settings.max_replays} replays is reached"
+    except LimitReached as err:
+        result.verdict, result.detail = BUDGET, str(err)
     finally:
-        result.replays, result.model_calls = prober.replays, prober.model_calls
+        result.replays, result.model_calls = prober.replays, prober.meter.calls
+        result.tokens, result.tokens_in = prober.meter.tokens, prober.meter.tokens_in
+        result.made = {**prober.made, "seed": seed, "settings": asdict(settings), "seconds": round(time.monotonic() - started, 1)}
+        result.notes = _changed(run.made, prober.made)
     return result
+
+
+def _changed(then: dict, now: dict) -> list[str]:
+    """What is no longer as it was when the run was recorded. The replays ran with what is there now."""
+    named = {"code": "the agent's code", "files": "the agent's folder", "command": "the command", "check": "the check", "model": "the model",
+             "answered_by": "the version the model service reports", "temperature": "the temperature", "prompt": "the prompt",
+             "rules": "the rules", "isolation": "the isolation"}
+    return [f"{text[0].upper()}{text[1:]} changed since this run was recorded." for key, text in named.items()
+            if then and now and key in then | now and then.get(key) != now.get(key) and (key != "answered_by" or key in now)]
 
 
 def try_fix(harness: Harness, run: Run, model, step: int, fix: dict,
