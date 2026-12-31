@@ -139,6 +139,7 @@ type report struct {
 	Findings                    []install.Finding
 	Lines                       int
 	Last, Problem, Key          string
+	Shared                      bool // names and numbers only
 }
 
 // maxShown keeps a busy month readable.
@@ -147,12 +148,47 @@ const maxShown = 40
 // Report writes a signed page about the last days. It needs nothing else to
 // open. dir is the guard's own folder.
 func Report(w io.Writer, dir string, days int, fs []install.Finding) error {
+	return reportOn(w, dir, days, fs, false)
+}
+
+// Shared is a report to hand to somebody else: it says what happened and why,
+// without quotes, paths, addresses or anything else that a call contained.
+func Shared(w io.Writer, dir string, days int) error { return reportOn(w, dir, days, nil, true) }
+
+// kinds says in general words why something happened.
+var kinds = map[string]string{
+	"trap": "A trap key was about to leave.", "secret_leaving": "It would have sent a password or key.", "personal_leaving": "It would have sent personal numbers.",
+	"private_path": "It touched a private file.", "setup": "It touched the settings of an AI app.", "held": "The tool was on hold.", "circles": "The assistant ran in circles.",
+	"new_place": "It would have reached an address that nobody mentioned.", "dest_from_reply": "The address came from a reply.", "dest_from_taint": "The address came from a planted order.",
+	"value_from_taint": "A planted order dictated a value.", "copied": "It copied text from another place.", "across": "It copied text between two places.", "public": "It would have made inside text public.",
+	"retold": "It retold facts from another place.", "disguised": "The text was disguised.", "dangerous_args": "The command looked destructive.", "tainted": "A planted order was near.", "lasting": "The step was hard to undo.",
+	"lasting_notes": "It would have changed standing orders of the AI app.", "new_tool": "The tool was new or had changed.", "your_rule": "A rule of the user.", "refused": "It was refused.", "settings": "The settings were changed.",
+}
+
+// bare drops everything from an event that came out of a call.
+func bare(e engine.Event) engine.Event {
+	e.Args, e.From = nil, nil
+	for i := range e.Cut {
+		e.Cut[i] = strconv.Itoa(len([]rune(e.Cut[i]))) + " characters, not shown"
+	}
+	why := "Another reason, not shown."
+	for _, r := range e.Reasons {
+		if k, ok := kinds[r.Code]; ok {
+			why = k
+			break
+		}
+	}
+	e.Reasons = []engine.Reason{{Code: "", Text: why, By: e.By}}
+	return e
+}
+
+func reportOn(w io.Writer, dir string, days int, fs []install.Finding, shared bool) error {
 	now, logDir := time.Now(), filepath.Join(dir, "log")
 	key, err := audit.Key(dir)
 	if err != nil {
 		return err
 	}
-	r := report{Key: audit.Name(key.Public().(ed25519.PublicKey)), From: now.AddDate(0, 0, -days), To: now, Findings: fs}
+	r := report{Key: audit.Name(key.Public().(ed25519.PublicKey)), From: now.AddDate(0, 0, -days), To: now, Findings: fs, Shared: shared}
 	by := map[string]*tally{}
 	err = audit.Since(logDir, r.From, func(e engine.Event) {
 		t := by[e.Server]
@@ -163,6 +199,9 @@ func Report(w io.Writer, dir string, days int, fs []install.Finding) error {
 		code := ""
 		if len(e.Reasons) > 0 {
 			code = e.Reasons[0].Code
+		}
+		if shared {
+			e = bare(e)
 		}
 		reply := e.Verdict == engine.Flagged || e.Verdict == engine.Hidden && code == "hidden"
 		if !reply && e.Method != "tools/list" && e.Method != "initialize" {
@@ -231,7 +270,12 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="checkpost-report.html"`)
-	if err := Report(w, s.dir, days, s.checkup()); err != nil {
+	if r.URL.Query().Has("shared") {
+		err = Shared(w, s.dir, days)
+	} else {
+		err = Report(w, s.dir, days, s.checkup())
+	}
+	if err != nil {
 		log.Printf("checkpost: the report could not be made: %v", err)
 	}
 }

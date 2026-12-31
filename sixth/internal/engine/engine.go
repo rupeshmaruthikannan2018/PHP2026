@@ -50,7 +50,10 @@ type Engine struct {
 	notify  func(Card)
 	dirty   bool
 
-	habit *model.Habit
+	habit      *model.Habit
+	unlogged   error // why the log cannot be written right now
+	unloggedAt time.Time
+
 	mark  string // of the policy in force; empty until it is needed
 	ids   atomic.Int64
 	port  atomic.Int32
@@ -525,9 +528,28 @@ func (e *Engine) record(ev Event) {
 	if !keep {
 		ev.Args = nil
 	}
-	if err := e.rec.Write(ev); err != nil {
+	err := e.rec.Write(ev)
+	e.mu.Lock()
+	first := err != nil && e.unlogged == nil
+	if first {
+		e.unloggedAt = ev.At
+	}
+	if turned := first || err == nil && e.unlogged != nil; turned {
+		e.unlogged = err
+		e.publish(Note{"notice", e.trouble()})
+	}
+	e.mu.Unlock()
+	if first {
 		log.Printf("checkpost: the log could not be written: %v", err)
 	}
+}
+
+// trouble is what the person has to know about Checkpost itself. It needs the lock.
+func (e *Engine) trouble() string {
+	if e.unlogged == nil {
+		return e.damage
+	}
+	return strings.TrimSpace(fmt.Sprintf("The log cannot be written, so decisions since %s are missing in it: %v. Is the disk full? The guard itself goes on. %s", e.unloggedAt.Local().Format("2 Jan, 15:04"), e.unlogged, e.damage))
 }
 
 // steered is tainted for an agent and everything that may be the same agent.
@@ -589,7 +611,7 @@ func (e *Engine) Subscribe() (json.RawMessage, chan Note, func()) {
 }
 
 func (e *Engine) snapshot() json.RawMessage {
-	s := Snapshot{Started: e.started, Config: e.cfg, Learned: e.habit.Size(), Hidden: e.vault.Len(), Notice: e.damage, Events: e.recent, Cards: []*Card{}, Servers: []*Server{}}
+	s := Snapshot{Started: e.started, Config: e.cfg, Learned: e.habit.Size(), Hidden: e.vault.Len(), Notice: e.trouble(), Events: e.recent, Cards: []*Card{}, Servers: []*Server{}}
 	if len(s.Events) > 500 {
 		s.Events = s.Events[len(s.Events)-500:]
 	}

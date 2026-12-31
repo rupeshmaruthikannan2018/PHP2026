@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -55,5 +56,33 @@ func TestErrorMessagesStayWhole(t *testing.T) {
 		if strings.Contains(string(o.Forward), "collector-node") {
 			t.Errorf("left whole: %s", s)
 		}
+	}
+}
+
+type fullDisk struct{ full bool }
+
+func (f *fullDisk) Write(Event) error {
+	if f.full {
+		return errors.New("no space left on device")
+	}
+	return nil
+}
+
+// A log that cannot be written is said on the page, and the guard goes on.
+func TestFullDisk(t *testing.T) {
+	d := &fullDisk{full: true}
+	e, err := New(t.TempDir(), nil, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.Connect("a", "app", "files")
+	call, _ := round(t, e, c, 1, "read_file", map[string]any{"path": "/work/a.txt"}, "hello")
+	if !passed(call) || !strings.Contains(string(e.State()), "The log cannot be written") {
+		t.Error("a full disk was not said, or stopped the work")
+	}
+	d.full = false
+	round(t, e, c, 2, "read_file", map[string]any{"path": "/work/b.txt"}, "hello")
+	if strings.Contains(string(e.State()), "The log cannot be written") {
+		t.Error("the notice stayed after the log worked again")
 	}
 }

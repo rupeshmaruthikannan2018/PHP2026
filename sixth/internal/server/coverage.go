@@ -58,6 +58,9 @@ func (s *Server) coverage() Coverage {
 	c := Coverage{Ways: []Way{}, Limits: slices.Clone(limits)}
 	var st engine.Snapshot
 	_ = json.Unmarshal(s.E.State(), &st)
+	if st.Notice != "" { // such as a log that cannot be written
+		c.Limits = append([]string{st.Notice}, c.Limits...)
+	}
 	by := map[string]*engine.Server{}
 	for _, v := range st.Servers {
 		by[v.Name] = v

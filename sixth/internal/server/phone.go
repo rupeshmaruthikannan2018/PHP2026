@@ -43,6 +43,12 @@ type phone struct {
 	ctx   context.Context
 }
 
+// longUnseen is how long a paired phone may stay away. A phone that was sold,
+// lost or forgotten must not be able to answer for its owner for ever.
+const longUnseen = 60 * 24 * time.Hour
+
+func (x *phone) old() bool { return time.Since(x.Seen) > longUnseen }
+
 type phoneState struct {
 	On     bool              `json:"on"`
 	Port   int               `json:"port"`
@@ -59,7 +65,11 @@ func (s *Server) loadPhones() {
 	if p.Phones == nil {
 		p.Phones = map[string]*phone{}
 	}
-	for _, x := range p.Phones {
+	for id, x := range p.Phones {
+		if x.old() {
+			delete(p.Phones, id)
+			continue
+		}
 		x.ctx, x.stop = context.WithCancel(context.Background())
 	}
 	p.codes = map[string]time.Time{}
@@ -180,10 +190,20 @@ func (s *Server) phoneRoutes(port int) http.Handler {
 			h := hash(r.Header.Get("X-Checkpost-Token"))
 			s.mu.Lock()
 			var x *phone
-			for _, y := range s.phone.Phones {
-				if y.Hash == h {
-					x = y
-					x.Seen = time.Now()
+			for id, y := range s.phone.Phones {
+				if y.Hash != h {
+					continue
+				}
+				if y.old() {
+					y.stop()
+					delete(s.phone.Phones, id)
+					_ = s.savePhones()
+					continue
+				}
+				kept := y.Seen
+				x, y.Seen = y, time.Now()
+				if time.Since(kept) > 24*time.Hour { // so that a restart does not forget it
+					_ = s.savePhones()
 				}
 			}
 			s.mu.Unlock()

@@ -260,7 +260,7 @@ function row(e) {
   return li;
 }
 function drawFeed() {
-  $('#report').hidden = far || practice || !state.events.length;
+  $('#report').hidden = $('#shared').hidden = far || practice || !state.events.length;
   const all = state.events.filter(matches).reverse(), list = all.slice(0, limit), feed = $('#feed');
   // Rows already on the page are not touched, so an open one keeps its place.
   list.forEach((e, i) => { const li = row(e); if (feed.children[i] !== li) feed.insertBefore(li, feed.children[i] || null); });
@@ -674,12 +674,14 @@ const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = 
 for (const x of VIEWS) $('#tab-' + x).addEventListener('click', () => show(x));
 $('#strip').addEventListener('click', () => show('home'));
 $('#more').addEventListener('click', () => { limit += 100; drawFeed(); });
-$('#report').addEventListener('click', act(async () => {
-  const r = await fetch('/api/report?days=7', { headers: { 'X-Checkpost-Token': token } });
+const save = shared => act(async () => {
+  const r = await fetch('/api/report?days=7' + (shared ? '&shared=1' : ''), { headers: { 'X-Checkpost-Token': token } });
   if (!r.ok) throw new Error('The report could not be made.');
   const a = h('a', { href: URL.createObjectURL(await r.blob()), download: `checkpost-${new Date().toISOString().slice(0, 10)}.html` });
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast('Saved. It holds names of tools and files, so read it before you share it.');
-}));
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast(shared ? 'Saved. It holds names of servers and tools, times and reasons, and nothing from the calls.' : 'Saved. It holds names of tools and files, so read it before you share it.');
+});
+$('#report').addEventListener('click', save(false));
+$('#shared').addEventListener('click', save(true));
 $('#search').addEventListener('input', e => { query = e.target.value.toLowerCase(); limit = 40; if (state) drawFeed(); });
 $('#filters').addEventListener('click', e => { const f = e.target.dataset.f; if (f === undefined || !state) return; filter = f; limit = 40; for (const b of $('#filters').children) b.setAttribute('aria-pressed', String(b.dataset.f === f)); drawFeed(); });
 const seen = () => { if (far) { if (wanted && document.visibilityState === 'visible') hold(); return; } if (viewer) api('POST', '/api/visible', { id: viewer, on: document.visibilityState === 'visible' }).catch(() => {}); };
@@ -695,6 +697,7 @@ function take(n) {
     case 'closed': state.cards = state.cards.filter(c => c.id !== n.data); drawNow(); if (asked && !state.cards.length) { asked = false; if (view === 'home') { show('try'); $('.steps-now')?.scrollIntoView({ block: 'center' }); } } break;
     case 'server': put(state.servers, n.data, 'name'); listDirty = true; break;
     case 'config': state.config = n.data; break;
+    case 'notice': state.notice = n.data; drawNow(); break;
   }
   later();
 }

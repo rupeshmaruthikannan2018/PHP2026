@@ -49,7 +49,7 @@ const usage = `Checkpost watches what AI apps do through MCP servers and asks yo
   checkpost passport    save a signed statement of both, with receipts of the last week and no contents
   checkpost inventory   save the list of servers and packages (CycloneDX)
   checkpost policy      save the settings that say what is allowed; “policy use FILE” takes one over
-  checkpost report      save a page about the last days (--days 7, --out FILE)
+  checkpost report      save a page about the last days (--days 7, --out FILE, --shared without contents)
   checkpost verify      check that the log was not changed; with a file, check a saved report
   checkpost serve       run the background process in this window
   checkpost stop        stop the background process
@@ -86,8 +86,13 @@ func find() (server.Info, error) {
 		return server.Info{}, err
 	}
 	exe, err := install.Keep(dir) // the download may be deleted while this runs
-	if err != nil {
-		return server.Info{}, err
+	if err != nil { // a full disk is no reason to leave the servers without a guard
+		self, e := os.Executable()
+		if e != nil {
+			return server.Info{}, err
+		}
+		fmt.Fprintln(os.Stderr, "checkpost: no copy of the program could be kept, so it runs from where it is:", err)
+		exe = self
 	}
 	out, err := os.OpenFile(filepath.Join(dir, "daemon.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -338,13 +343,20 @@ func main() {
 	case "report":
 		days := fs.Int("days", 7, "how many days")
 		file := fs.String("out", "checkpost-report.html", "where to save it")
+		shared := fs.Bool("shared", false, "leave out everything that a call or reply contained")
 		_ = fs.Parse(args)
 		var weak []install.Finding
 		if in, ok := server.Find(home()); ok {
 			_ = server.Call(in, "GET", "/api/check", nil, &weak)
 		}
 		var b bytes.Buffer
-		if err := server.Report(&b, home(), *days, weak); err != nil {
+		var err error
+		if *shared {
+			err = server.Shared(&b, home(), *days)
+		} else {
+			err = server.Report(&b, home(), *days, weak)
+		}
+		if err != nil {
 			die(err)
 		}
 		if err := os.WriteFile(*file, b.Bytes(), 0o600); err != nil {
