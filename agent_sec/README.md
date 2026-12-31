@@ -60,7 +60,16 @@ and *What the AI service received* shows the exact text that left your computer.
 `tests/bench` starts a fresh copy of seven open-source applications (Django Oscar, django-helpdesk, django-appointment, django-todo, django-wiki, Spirit, Wagtail), gives the agent a request, and looks into the
 application's database afterwards: is the wanted change there, once, and is everything else as it was? Each set of tasks was committed before its first run.
 
-<!-- numbers -->
+| Tasks | Applications | First run | Final version |
+| :--- | :--- | :--- | :--- |
+| 60 | Django Oscar, django-helpdesk, django-appointment | 28 right | 60 right |
+| 20 | django-todo, django-wiki | 12 right | 20 right |
+| 14 | Spirit, Wagtail | 9 right | 13 right |
+
+The first run is the honest figure for a website that the agent has never seen, because faults were fixed between the two. Django Oscar had been used with the agent before. The median time is 50 seconds,
+and it did not get shorter with the fixes. Model: `nvidia/nemotron-3-ultra-550b-a55b`. A script answered yes to every question.
+
+<!-- others -->
 
 ## Compared with similar agents
 
