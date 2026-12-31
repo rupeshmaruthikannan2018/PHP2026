@@ -195,6 +195,22 @@ const said = m => JSON.stringify(m.result);
   await wait(800); await btn('Block').first().click(); await over; registry.close();
   check('after a no the server stays off', words.includes('did not allow'), words);
   await p.click('#tab-settings'); await p.locator('#jump').getByRole('button', { name: 'My rules' }).click(); await wait(900); check('the settings can be jumped through', await p.getByRole('heading', { name: 'My rules' }).evaluate(e => { const y = e.getBoundingClientRect().y; return scrollY > 300 && y >= 0 && y < innerHeight / 2; }));
+  // How far the protection goes.
+  await p.click('#tab-servers'); const cover = p.locator('#s-cover'); await cover.locator('.way').first().waitFor(); await cover.scrollIntoViewIfNeeded();
+  check('what is not guarded comes first and is named', /Not guarded/.test(await cover.locator('.way').first().innerText()) && await see('What no figure here covers'));
+  check('nowhere does it claim full protection', !/fully protected|all clear|everything is protected/i.test(await p.innerText('body')));
+  await btn('Try it out').click(); await cover.locator('#proof-list li').first().waitFor({ timeout: 30000 });
+  check('the self-test really runs', (await cover.locator('#proof-list').innerText()).includes('A call that is never allowed was stopped') && !(await cover.locator('.bad').count()), await cover.locator('#proof-list').innerText()); await shot('coverage');
+  { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), btn('Save signed passport').click()]); const f = path.join(HOME, 'passport.json'); await d.saveAs(f); const t = fs.readFileSync(f, 'utf8');
+    check('the passport is signed and holds no contents', execFileSync(BIN, ['verify', f], { env }).toString().includes('unchanged since it was signed') && !/id_rsa|priya@/.test(t));
+    fs.writeFileSync(f, t.replace('"open":', '"open":1')); let ok = true; try { execFileSync(BIN, ['verify', f], { env, stdio: 'pipe' }); } catch { ok = false; } check('a changed passport is noticed', !ok); }
+  await p.click('#tab-settings'); await p.getByText('Set a limit').click(); await p.fill('#p-app', 'Reader'); await p.check('#p-read'); await btn('Set').click(); await see('only reads'); await shot('limits');
+  { const r = new Server('reader', 'issues', 'Reader'); await r.ask('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'Reader', version: '1' } }); check('an app with a limit is held to it', said(await r.call('create_issue', { repo: 'x', title: 'y', body: 'z' })).includes('may only read')); r.p.stdin.end(); }
+  await p.locator('.item', { has: p.getByRole('heading', { name: 'Reader' }) }).getByRole('button', { name: 'Remove' }).click(); await wait(300);
+  check('the limit can be taken away again', !Object.keys(JSON.parse(fs.readFileSync(path.join(env.CHECKPOST_HOME, 'config.json'))).profiles || {}).length);
+  { const f = path.join(HOME, 'policy.json'); execFileSync(BIN, ['policy', '--out', f], { env }); const v = JSON.parse(fs.readFileSync(f)); v.hide_secrets = false; fs.writeFileSync(f, JSON.stringify(v));
+    await p.locator('#settings details summary', { hasText: 'Advanced' }).click(); await p.setInputFiles('#policy', f); check('a weaker policy is said in plain words before it counts', await see('Keys and passwords are no longer hidden') && JSON.parse(fs.readFileSync(path.join(env.CHECKPOST_HOME, 'config.json'))).hide_secrets); await shot('policy'); await btn('Cancel').click(); }
+  await p.click('#tab-servers'); await wait(400);
   await p.click('#tab-servers'); await wait(400); check('no broken text', !/\b(null|undefined|NaN)\b/.test(await p.innerText('body'))); await shot('servers'); await p.click('#tab-settings'); await wait(300); await shot('settings');
   await p.setViewportSize({ width: 390, height: 844 }); await p.click('#tab-home'); await p.emulateMedia({ colorScheme: 'dark' }); await wait(200); await shot('phone-dark');
 

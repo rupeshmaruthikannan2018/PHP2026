@@ -117,9 +117,9 @@ func (s *Server) coverage() Coverage {
 			if x.Note != install.Already {
 				w.State, w.Why, w.Fix = "open", "It works without Checkpost.", "Choose Guard for "+t.Client+"."
 				if x.Note != "" {
-					w.Why, w.Fix = "It works without Checkpost: "+x.Note+".", "Sign in to it here, then guard it."
+					w.Why, w.Fix = "It works without Checkpost. It is on the web and may want a sign-in.", "Sign in here, then guard it."
 					if w.Kind == "program" {
-						w.Fix = ""
+						w.Why, w.Fix = "It works without Checkpost: "+x.Note+".", ""
 					}
 				}
 			}

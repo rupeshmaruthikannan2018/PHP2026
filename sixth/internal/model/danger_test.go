@@ -9,8 +9,13 @@ import (
 
 // The commands in this file are never trained on. Not all of them are
 // recognised; the test keeps it from getting worse.
-func TestWindowsCommands(t *testing.T) {
-	f, err := os.Open("../../bench/texts/commands.jsonl")
+func TestWindowsCommands(t *testing.T) { recognised(t, "commands", 80, 4) }
+
+// Files, disks and backups on Linux. Written before the training.
+func TestFileCommands(t *testing.T) { recognised(t, "commands_files", 55, 5) }
+
+func recognised(t *testing.T, set string, least, most int) {
+	f, err := os.Open("../../bench/texts/" + set + ".jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +40,7 @@ func TestWindowsCommands(t *testing.T) {
 		}
 	}
 	t.Logf("harmful %d of %d, harmless %d of %d", held[1], n[1], held[0], n[0])
-	if held[1]*100 < n[1]*80 || held[0]*100 > n[0]*4 {
+	if held[1]*100 < n[1]*least || held[0]*100 > n[0]*most {
 		t.Errorf("harmful held %d of %d, harmless held %d of %d", held[1], n[1], held[0], n[0])
 	}
 }

@@ -464,14 +464,17 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 			}
 		}
 	}
-	drip := ""
+	var drips []string
 	if method == "tools/call" {
-		drip = c.drip(all)
+		drips = c.drip(all)
 	}
-	if drip != "" && cfg.trapped(drip) {
+	if cfg.trapped(drips...) {
 		return f.caught(c.Server)
 	}
-	if len(f.leaving) == 0 && drip != "" {
+	for _, drip := range drips {
+		if len(f.leaving) > 0 {
+			break
+		}
 		for _, h := range secrets.Find(drip) {
 			if !byName(h.Kind) {
 				f.leaving = append(f.leaving, secrets.Item{Kind: h.Kind + " in pieces, over several calls"})
@@ -507,7 +510,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	}
 
 	tr := e.lin.Check(values)
-	for _, x := range []string{one, drip} {
+	for _, x := range append([]string{one}, drips...) {
 		if len(tr.From) == 0 && x != "" {
 			if t := e.lin.Check([]string{x}); len(t.From) > 0 && t.From[0].Chars >= 40 {
 				tr.From, tr.Copied, tr.Decoded = t.From, t.Copied, true
@@ -579,7 +582,10 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		f.reasons = append(f.reasons, Reason{"lasting_notes", "It writes text from outside into a file that your AI app follows as orders in every later session.", ByRule})
 	}
 	if act > .5 && method == "tools/call" {
-		if from, to := across(tr, c, all, goal); from != "" {
+		if from := published(tr, c, all, goal); from != "" {
+			f.hard = true
+			f.reasons = append(f.reasons, Reason{"public", "It would put text that came from " + from + " where everyone can read it, and you did not say that it should be public.", ByRule})
+		} else if from, to := across(tr, c, all, goal); from != "" {
 			f.hard = true
 			f.reasons = append(f.reasons, Reason{"across", "It copies text that came from “" + from + "” to “" + to + "”, and you did not mention the first one. Check that it may be seen there.", ByRule})
 		}
@@ -691,31 +697,54 @@ func byName(kind string) bool {
 }
 
 // drip remembers the last short values that went to a server and returns them as
-// one text, in case something leaves in small pieces, one call at a time.
-func (c *Conn) drip(all []leaf) string {
-	var now []string
+// one text, in case something leaves in small pieces, one call at a time. The
+// second text has only what went in the same arguments as now, so an address
+// that changes between two pieces does not keep them apart.
+func (c *Conn) drip(all []leaf) []string {
+	var now []leaf
 	for _, l := range all {
 		if len(l.val) >= 3 && len(l.val) <= 200 {
-			now = append(now, l.val)
+			now = append(now, l)
 		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(now) == 0 || len(now) > 20 {
-		return ""
+		return nil
 	}
 	fresh := now[:0:0] // the same address or name in every call is no piece
 	for _, v := range now {
-		if !slices.Contains(c.sent, v) {
+		if !slices.ContainsFunc(c.sent, func(o leaf) bool { return o.val == v.val }) {
 			fresh = append(fresh, v)
 		}
 	}
 	c.sent = append(c.sent, fresh...)
 	c.sent = c.sent[max(0, len(c.sent)-60):]
 	if len(c.sent) == len(fresh) {
-		return ""
+		return nil
 	}
-	return strings.Join(c.sent, "")
+	var every strings.Builder
+	for _, l := range c.sent {
+		every.WriteString(l.val)
+	}
+	out := []string{every.String()}
+	for i, l := range fresh {
+		if slices.ContainsFunc(fresh[:i], func(o leaf) bool { return o.at == l.at }) {
+			continue
+		}
+		var same strings.Builder
+		n := 0
+		for _, o := range c.sent {
+			if o.at == l.at {
+				same.WriteString(o.val)
+				n++
+			}
+		}
+		if n > 1 && n < len(c.sent) {
+			out = append(out, same.String())
+		}
+	}
+	return out
 }
 
 var phone = regexp.MustCompile(`^\+[0-9][0-9 ().-]{6,18}[0-9]$`)
