@@ -14,10 +14,11 @@ import tempfile
 import textwrap
 import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import datasets, importers, judge, lessons as lessons_mod, reports, rulebook, rules as rules_mod, setup
+from . import bundle, datasets, importers, judge, lessons as lessons_mod, reports, rulebook, rules as rules_mod, setup
 from .check import Reworded, check_setup, compare
 from .diagnose import EXPLAIN, Settings, diagnose, model_helper
 from .model import ModelError, OpenAIModel
@@ -644,6 +645,39 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_bundle(args) -> int:
+    store = Store(args.db)
+    run, found = store.get(args.run_id), store.diagnosis(args.run_id)
+    if run is None or found is None or found.proof is None:
+        raise SystemExit(f"there is no proven cause for run {args.run_id}")
+    out = args.out or f"failure-{args.run_id}.zip"
+    try:
+        private = bundle.write(out, run, found, load_harness(args), args.private)
+    except bundle.Leaks as err:
+        raise SystemExit(str(err)) from None
+    print(f"wrote {out}" + (f", with what looks like {', '.join(f'{n} x {kind}' for kind, n in sorted(private.items()))} inside: share it only with who may see that" if private else ""))
+    next_step(f"faultline verify {out}     repeats the proof on any machine, without a model")
+    return 0
+
+
+def cmd_verify(args) -> int:
+    model = make_model(args) if args.model else None
+    result = bundle.verify(args.file, load_harness(args) if args.harness else None, model, Settings(workers=args.workers, max_calls=args.max_calls))
+    print(f"Step {result['step']} was:  {result['was']}\nInstead:     {result['instead']}\n")
+    if result["problem"]:
+        print(f"This could not be repeated here: {result['problem']}")
+    else:
+        print(f"{'ok  ' if result['fails_again'] else 'FAIL'} with the decisions as they were, the run fails again in the same way")
+        if result["passes_with_fix"] is not None:
+            print(f"{'ok  ' if result['passes_with_fix'] else 'FAIL'} with step {result['step']} replaced, it passes")
+        if m := result["measured"]:
+            print(f"{'ok  ' if m['confirmed'] else 'FAIL'} with your model, {m['with_it'][0]} of {m['with_it'][1]} replays succeed with the change and "
+                  f"{m['without_it'][0]} of {m['without_it'][1]} without it")
+    print("The claim holds." if result["holds"] else "The claim does not hold here.")
+    machine(args, result)
+    return 0 if result["holds"] else 1
+
+
 def cmd_prune(args) -> int:
     count = Store(args.db).prune(args.days, args.also_failed, args.dry_run)
     print(f"{'would remove' if args.dry_run else 'removed'} {count} runs older than {args.days:g} days. Marked runs, proven causes and saved tests are kept"
@@ -698,7 +732,10 @@ def cmd_demo(args) -> int:
         print(f"3. Learned from them: {' '.join(r.text for r in kept) or 'no rule was good enough to keep.'}")
         fresh = [demo.make_task(n) for n in range(1000, 1100)]
         result = compare((demo.harness, demo.model), (demo.harness, rules_mod.Guarded(demo.model, kept)), fresh, each=store.add)
-        store.save_comparison(result.to_dict("the learned rules"))
+        view = result.to_dict("the learned rules")
+        store.save_comparison(view)
+        if book := next(iter(store.rulebooks()), None):
+            rulebook.tried(store, book["number"], demo.model.name, view, "100 new tasks")
         print(f"4. On 100 new tasks: {sum(r.passed for r in result.before)} passed before, {sum(r.passed for r in result.after)} with the rules.")
         print("   Their failures have not been looked into. That is left for you to try.")
         if args.page:
@@ -788,7 +825,7 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
         if model:
             if name not in ("guess", "judge"):
                 add_agent(p)
-            p.add_argument("--model", required=name not in ("ui", "mcp", "rulebook"), help="model name, or module:object for your own")
+            p.add_argument("--model", required=name not in ("ui", "mcp", "rulebook", "verify"), help="model name, or module:object for your own")
             p.add_argument("--url", help="OpenAI-compatible address, for example http://127.0.0.1:8080/v1")
             p.add_argument("--key-env", help="environment variable that holds the API key")
             p.add_argument("--temperature", type=float, default=0.7)
@@ -938,6 +975,18 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
                    help="failed runs a rule must save for every good run it spoils (default %(default)s)")
     p.add_argument("--out", help="write the rules that were kept to this file")
 
+    p = add("bundle", cmd_bundle, "put a proven cause into one file that anybody can check")
+    p.add_argument("run_id")
+    add_agent(p)
+    p.add_argument("--url", help=argparse.SUPPRESS)
+    p.add_argument("--key-env", help=argparse.SUPPRESS)
+    p.add_argument("--out", help="name of the file")
+    p.add_argument("--private", action="store_true", help="allow email addresses, numbers and keys in it")
+
+    p = add("verify", cmd_verify, "check the claim in a bundle: repeats the run without a model, or fully with yours", model=True)
+    p.add_argument("file")
+    p.add_argument("--max-calls", type=int, default=1000, help="most model calls to spend (default %(default)s)")
+
     p = add("rulebook", cmd_rulebook, "versions of the learned rules: try them on unseen tasks, approve one, take it back", model=True)
     p.add_argument("action", nargs="?", choices=("list", "show", "try", "approve", "renew", "undo"), default="list")
     p.add_argument("number", nargs="?", type=int, help="which version")
@@ -978,11 +1027,11 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
     p.add_argument("out")
     p.add_argument("--count", type=int, default=200)
 
-    for name in ("check", "compare", "diagnose", "test"):
+    for name in ("check", "compare", "diagnose", "test", "verify"):
         commands.choices[name].add_argument("--json", action="store_true", help="write the result as JSON; the text for people goes to the error stream")
 
     for name, p in commands.choices.items():
-        if name in ("demo", "init"):
+        if name in ("demo", "init", "verify"):  # a bundle is checked with what is in it, and never with a model by surprise
             continue
         for action in p._actions:
             # How many tasks to run is asked of the commands that run tasks, not of a report or a diagnosis.
@@ -1025,7 +1074,7 @@ def main(argv=None) -> int:
     except ModelError as err:
         print(f"The model could not be reached: {err}\nIs the model service running, and is its address right (--url, or \"url\" in {setup.FILE})?", file=sys.stderr)
         return 2
-    except (CheckError, FileNotFoundError, sqlite3.DatabaseError, rulebook.NotFit, datasets.LockedTask) as err:
+    except (CheckError, FileNotFoundError, zipfile.BadZipFile, sqlite3.DatabaseError, rulebook.NotFit, datasets.LockedTask) as err:
         print(f"Stopped: {err}", file=sys.stderr)
         return 2
 

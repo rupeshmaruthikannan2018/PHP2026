@@ -91,8 +91,9 @@ details summary{cursor:pointer;color:var(--soft);padding:4px 0}
 .note{padding:10px 14px;background:var(--mend-wash);margin:12px 0}.note.bad{background:var(--break-wash)}
 .tag{display:inline-block;border:1px solid var(--line);border-radius:4px;padding:0 6px;font-size:12px;color:var(--soft);margin-right:4px}
 .mark{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
-.mark button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.mark button[aria-pressed=true],.row button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .mark input{padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);flex:1 1 200px;min-width:0;min-height:38px}
+.wide.text th,.wide.text td{text-align:left;vertical-align:top}.wide.text td:not(.short){white-space:normal;min-width:110px}.wide.text td.mono{min-width:180px;overflow-wrap:break-word}@media(max-width:560px){.rule dl.swap{grid-template-columns:1fr}.rule dl.swap dd{margin-bottom:8px}}.wide.text button{white-space:nowrap}tr.part td{background:var(--panel);font-weight:600}
 .wide{overflow-x:auto;margin:10px 0}table{border-collapse:collapse;font-size:14px;width:100%}
 th,td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
 th{color:var(--soft);font-weight:500}th:first-child,td:first-child{text-align:left;padding-left:0}td .bar{min-width:90px}
@@ -320,6 +321,7 @@ async function openRun(id, step) {
     if (proof && !DATA) row.append(r.saved.includes(proof.step)
       ? el("button", {onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/forget`, {step: proof.step}), again)}, "Remove from tests")
       : el("button", {class: "main", onclick: e => act(e.target, msg, "", () => post(`/api/runs/${id}/save`, {proof: good}), again)}, "Save as test and training example"));
+    if (d) box.append(...method(r, d).filter(Boolean));
     box.append(row, msg); main.append(box);
   }
   if (!DATA || r.mark || r.judge) main.append(marking(r));
@@ -386,7 +388,25 @@ function evidence(r, p) {
   const who = {agent: "The agent found this itself in another attempt.", helper: "A helper model suggested this.", person: "A person suggested this."}[p.found_by];
   return [swap(p.step, r.steps[p.step].does, p.does),
     el("div", {class: "arms"}, arm("With the change", p.fixed_passes, p.fixed_runs, "mend"), arm("Without it", p.kept_passes, p.kept_runs, "")),
-    el("p", {class: "muted"}, `${who} Everything else in the two groups is the same.`)];
+    el("p", {class: "muted"}, `${who} Everything else in the two groups is the same. ${p.fixed_likely ? `The true rates are likely ${range(p.fixed_likely)} with the change and ${range(p.kept_likely)} without it. ` : ""}${luck(p.p_value)}`)];
+}
+const range = ([a, b]) => `between ${Math.round(100 * a)}% and ${Math.round(100 * b)}%`;
+const luck = p => `A difference this big happens by luck ${p < .001 ? "less than once in 1,000 tries" : p > .99 ? "nearly always" : `in about ${(100 * p).toPrecision(2)}% of tries`}.`;
+/** What else was tested, what it cost, and with what it was made: folded, for whoever wants to check it. */
+function method(r, d) {
+  const others = d.proofs.filter(p => !p.confirmed), made = d.made || {}, set = made.settings || {}, was = r.made || {};
+  const name = {seed: "Seed", model: "Model", service: "Service", answered_by: "Model as the service names it", temperature: "Temperature", max_tokens: "Longest reply", rules: "Rules", code: "Mark of the agent's code", files: "Mark of the agent's folder",
+    command: "Command", check: "Check", isolation: "Isolation", faultline: "Faultline", python: "Python", system: "System"};
+  const list = o => Object.entries(name).filter(([k]) => o[k] != null && o[k] !== "").flatMap(([k, t]) => [el("dt", {}, t), el("dd", {class: "mono"}, Array.isArray(o[k]) ? o[k].join(", ") || "none" : String(o[k]))]);
+  return [d.notes?.length > 0 && el("p", {class: "note"}, d.notes.join(" ")),
+    others.length > 0 && el("details", {}, el("summary", {}, `${many(others.length, "other suspect")} tested and not proven`), el("div", {class: "wide text"}, el("table", {},
+      el("tr", {}, ["Step", "Decision tried", "With it", "Without it", "By luck"].map(t => el("th", {}, t))),
+      others.map(p => el("tr", {}, el("td", {}, String(p.step + 1)), el("td", {class: "mono"}, p.does), el("td", {}, `${p.fixed_passes} of ${p.fixed_runs}`), el("td", {}, `${p.kept_passes} of ${p.kept_runs}`), el("td", {}, p.p_value < .001 ? "under 0.1%" : (100 * p.p_value).toPrecision(2) + "%")))))),
+    el("details", {}, el("summary", {}, "How this was found"),
+      el("p", {}, `${many(d.replays, "replay")}, ${many(d.model_calls, "model call")}` + (d.tokens ? `, ${(d.tokens + d.tokens_in).toLocaleString()} tokens` : "") + (d.cost != null ? `, ${money(d.cost, r.currency)}` : "") + (made.seconds ? `, ${secs(made.seconds)}` : "") + "." +
+        (set.alpha ? ` At most ${set.candidates} suspects are tested, and together they may confirm something false in ${100 * set.alpha}% of cases. The change has to lift the success rate by ${Math.round(100 * set.min_effect)} points or more.` : "")),
+      Object.keys(was).length > 0 && [el("b", {}, "The run was recorded with"), el("dl", {class: "swap"}, ...list(was))],
+      Object.keys(made).length > 0 && [el("b", {}, "The replays ran with"), el("dl", {class: "swap"}, ...list(made))])];
 }
 function timeline(r, d, live) {
   const at = Object.fromEntries((d?.curve || []).map(c => [c.step, c])), broke = d?.verdict === "confirmed" ? d.step : null;
@@ -464,7 +484,7 @@ async function showOverview() {
     el("p", {class: "muted"}, "Broke a run counts calls made in a step that was proven to be the cause of a failure."));
 }
 async function showRules() {
-  const here = state.at, {patterns, rules} = await get("/api/rules"), main = el("main"), msg = el("div"), s = state.summary;
+  const here = state.at, {patterns, rules, books = []} = await get("/api/rules"), main = el("main"), msg = el("div"), s = state.summary;
   if (here !== state.at) return;
   $("#view").replaceChildren(main);
   main.append(el("h2", {}, "What keeps going wrong"));
@@ -483,13 +503,31 @@ async function showRules() {
   if (s.can_replay) main.append(el("div", {class: "row"}, el("button", {class: rules.length ? "" : "main", onclick: e =>
     act(e.target, msg, "Replaying runs with and without each rule…", () => job("/api/rules/learn"), n => here === location.hash && (n ? showRules() : msg.replaceChildren(say("The recorded runs do not suggest any rule yet. More proven causes and more passed runs help."))))}, rules.length ? "Learn again" : "Learn rules")), msg);
   else if (!rules.length) main.append(el("p", {}, "No rules have been learned yet."));
-  if (rules.some(r => r.accepted) && !DATA) main.append(el("p", {class: "muted", style: "margin-top:14px"}, "To use the kept rules in your agent, save them with ", el("code", {}, "faultline rules --out rules.json"), " and wrap your model in ", el("code", {}, "Guarded"), ". The README shows how."));
+  if (books.length) main.append(...versions(books));
+  if (rules.length && books.length) main.append(el("h3", {}, "How the newest rules did when they were learned"));
   const row = (label, on, off, n, plain) => n > 0 && [el("dt", {}, label), el("dd", {}, `${on} of ${n} with the rule, ${off} of ${n} ${plain}`)];
   main.append(...rules.sort((a, b) => b.accepted - a.accepted).map(p => el("article", {class: "rule" + (p.accepted ? "" : " off")},
     el("b", {}, p.rule.text), el("dl", {class: "swap"},
       row("Replays of failed runs that succeeded", p.fixed_on, p.fixed_off, p.failures, "by a plain retry"),
       row("Replays of good runs that stayed good", p.kept_on, p.kept_off, p.passing, "without it")),
     el("p", {class: "muted"}, (p.accepted ? "Kept. " : "Rejected. ") + p.reason))));
+}
+/** Versions of the rules, newest first: what they did on unseen tasks, and which one is in use. */
+function versions(books) {
+  const word = {proposed: "Not in use yet", approved: "In use", replaced: "Replaced by a newer version", withdrawn: "Taken back"}, day = t => new Date(t * 1000).toLocaleDateString();
+  const one = b => { const msg = el("div"), send = (label, path, main) => el("button", {class: main ? "main" : "", onclick: e => act(e.target, msg, "", () => post(path), () => showRules())}, label);
+    return el("article", {class: "rule" + (b.state === "approved" ? "" : " off")}, el("b", {}, `Version ${b.number}: ${word[b.state].toLowerCase()}`),
+      el("p", {class: "muted"}, `Learned ${day(b.created)}` + (b.state === "approved" && b.until ? `. Approved until ${day(b.until)}, then it has to be tried again.` : ".")),
+      el("ul", {}, b.rules.map(t => el("li", {}, t))),
+      b.trials.length ? el("div", {class: "wide text"}, el("table", {}, el("tr", {}, ["On unseen tasks", "Without them", "With them", "Tasks spoiled", ""].map(t => el("th", {}, t))),
+        b.trials.map(t => el("tr", {}, el("td", {}, t.model || "model"), el("td", {}, `${t.before.passed} of ${t.before.total}`), el("td", {}, `${t.after.passed} of ${t.after.total}`),
+          el("td", {}, t.worse.length ? el("span", {class: "links"}, t.worse.slice(0, 5).map((w, i) => hasRun(w.id) ? el("button", {title: w.reason, onclick: () => go("#/runs/" + w.id)}, `Run ${i + 1}`) : `${i + 1} `), t.worse.length > 5 && ` and ${t.worse.length - 5} more`) : "0"), el("td", {class: "muted"}, t.verdict)))))
+        : el("p", {}, "Not tried on unseen tasks yet, so it cannot be approved. Run ", el("code", {}, `faultline rulebook try ${b.number} --tasks TASKS --start 100000`), "."),
+      !DATA && b.state !== "approved" && b.ready && el("div", {class: "row"}, send("Approve this version", `/api/rulebook/${b.number}`, true)),
+      !DATA && b.state === "approved" && el("div", {class: "row"}, send("Take it back", "/api/rulebook/undo")),
+      b.state === "approved" && el("p", {class: "muted"}, "Commands use it with ", el("code", {}, "--rules approved"), "."), msg); };
+  return [el("h3", {}, "Versions"), el("p", {class: "muted"}, "Rules guide the agent; they do not make it safe. Limits on what it may do belong in the tools themselves."), ...books.slice(0, 3).map(one),
+    books.length > 3 && el("details", {}, el("summary", {}, `${books.length - 3} older versions`), books.slice(3).map(one))].filter(Boolean);
 }
 const saveAll = (msg, then) => { const here = location.hash; return el("button", {onclick: e => act(e.target, msg, "", () => post("/api/lessons/save-all"), () => here === location.hash && then())}, `Save all ${state.summary.unsaved} proven causes as tests`); };
 const FORMATS = [["repaired", "Whole runs, repaired (recommended)"], ["dpo", "Better and worse decision side by side (DPO)"], ["sft", "Better decision only (SFT)"], ["openai-dpo", "Side by side, for OpenAI fine-tuning"]];
@@ -535,9 +573,37 @@ async function showComparisons() {
     el("p", {class: "muted"}, `What is new: ${c.change || "not noted"}. ${new Date(c.created * 1000).toLocaleString()}`),
     el("div", {class: "arms"}, arm("Before", c.before, ""), arm("After", c.after, "mend")),
     c.before.seconds != null && el("p", {class: "muted"}, "Each run took " + [c.before, c.after].map(v => [v.seconds >= .1 && secs(v.seconds), v.tokens >= 1 && Math.round(v.tokens).toLocaleString() + " tokens", v.cost != null && money(v.cost, v.currency)].filter(Boolean).join(", ")).map(t => t || "no measurable time").join(" before and ") + " after."),
+    c.difference && el("p", {}, `The pass rate changed by ${points(c.difference[0])} points, likely between ${points(c.difference[1])} and ${points(c.difference[2])}.`),
     el("p", {}, `${many(c.better.length, "task")} newly pass${c.better.length === 1 ? "es" : ""}, ${c.worse.length} newly fail${c.worse.length === 1 ? "s" : ""}. `,
-      el("span", {class: "muted"}, `A difference this big happens by luck ${c.p_value < .001 ? "less than once in 1,000 tries" : `in about ${(100 * c.p_value).toPrecision(2)}% of tries`}.`)),
-    links("Tasks that newly fail", c.worse), links("Tasks that newly pass", c.better.map(id => ({id}))))));
+      el("span", {class: "muted"}, luck(c.p_value))),
+    ...(c.pairs?.length ? pairs(c) : [links("Tasks that newly fail", c.worse), links("Tasks that newly pass", c.better.map(id => ({id})))]))));
+}
+const points = v => (v >= 0 ? "+" : "−") + Math.abs(Math.round(100 * v));
+/** Every task of a comparison with both outcomes, and two runs next to each other. */
+function pairs(c) {
+  const kinds = {worse: ["Newly fail", p => p.before.passed && !p.after.passed], better: ["Newly pass", p => !p.before.passed && p.after.passed], bad: ["Fail in both", p => !p.before.passed && !p.after.passed], all: ["All tasks", () => true]};
+  const groups = [...new Set(c.pairs.map(p => p.scenario).filter(s => s != null))].sort(), box = el("div"), side = el("div");
+  let kind = c.worse.length ? "worse" : c.better.length ? "better" : "all", shown = 10;
+  const word = r => el("span", {class: r.passed ? "good" : "bad", title: r.reason}, r.passed ? "Passed" : "Failed"), change = (a, b, f) => a === b ? f(a) : `${f(a)} → ${f(b)}`;
+  const draw = () => { const rows = c.pairs.filter(kinds[kind][1]);
+    box.replaceChildren(el("div", {class: "row"}, Object.entries(kinds).map(([k, [t, f]]) => el("button", {"aria-pressed": String(k === kind), onclick: () => { kind = k; shown = 10; side.replaceChildren(); draw(); }}, `${t} (${c.pairs.filter(f).length})`))),
+      rows.length ? el("div", {class: "wide text"}, el("table", {}, el("tr", {}, ["Task", "Before", "After", "Steps", "Tokens", ""].map(t => el("th", {}, t))),
+        rows.slice(0, shown).map(p => el("tr", {}, el("td", {}, p.title), el("td", {}, word(p.before)), el("td", {}, word(p.after)), el("td", {}, change(p.before.steps, p.after.steps, String)), el("td", {}, change(p.before.tokens, p.after.tokens, n => n.toLocaleString())),
+          el("td", {}, hasRun(p.before.id) && hasRun(p.after.id) && el("button", {onclick: () => beside(side, p).catch(e => side.replaceChildren(say(e.message, true)))}, "Compare steps")))))) : el("p", {class: "muted"}, "No tasks like this."),
+      rows.length > shown && el("button", {onclick: () => { shown += 50; draw(); }}, `Show more (${rows.length - shown} left)`)); };
+  draw();
+  return [groups.length > 1 && el("div", {class: "wide text"}, el("table", {}, el("tr", {}, ["Kind of task", "Before", "After"].map(t => el("th", {}, t))), groups.map(g => { const of = c.pairs.filter(p => p.scenario === g);
+    return el("tr", {}, el("td", {}, g), ["before", "after"].map(s => el("td", {}, `${of.filter(p => p[s].passed).length} of ${of.length}`))); }))),
+    el("details", {open: c.worse.length > 0}, el("summary", {}, "Task by task"), side, box)].filter(Boolean);
+}
+async function beside(box, p) {
+  const [a, b] = await Promise.all([p.before, p.after].map(r => get("/api/runs/" + r.id))), n = Math.max(a.steps.length, b.steps.length);
+  const first = [...Array(n).keys()].find(i => a.steps[i]?.does !== b.steps[i]?.does), cell = (r, i) => el("td", {class: "mono"}, r.steps[i] ? r.steps[i].does : "ended");
+  box.replaceChildren(el("h3", {tabindex: -1}, p.title), el("p", {class: "muted"}, first === undefined ? "Both did the same." : `They part ways at step ${first + 1}.`),
+    el("div", {class: "wide text"}, el("table", {}, el("tr", {}, ["", "Before", "After"].map(t => el("th", {}, t))),
+      [...Array(n).keys()].map(i => el("tr", {class: i === first ? "part" : ""}, el("td", {}, String(i + 1)), cell(a, i), cell(b, i))),
+      el("tr", {}, el("td"), [a, b].map(r => el("td", {}, r.status === "passed" ? "Passed" : "Failed: " + r.reason, " ", el("button", {onclick: () => go("#/runs/" + r.id)}, "Open")))))));
+  box.scrollIntoView({block: "nearest"}); box.firstChild.focus({preventScroll: true});
 }
 route().then(() => {
   const j = state.summary.job; // the page was reloaded while something was running

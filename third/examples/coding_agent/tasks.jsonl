@@ -1,0 +1,16 @@
+{"file": "prices", "issue": "In prices.py, total([100, 100], 10) should take 10 percent off and return 180, but it returns 190."}
+{"file": "names", "issue": "In names.py, initials('ada king lovelace') crashes. It should return 'AKL'. It must work for any number of names."}
+{"file": "dates", "issue": "In dates.py, is_leap(1900) returns True. Years that divide by 100 are only leap years if they also divide by 400."}
+{"file": "stock", "issue": "In stock.py, low() also lists items that are exactly at the limit, and the names are not sorted. It should list only items below the limit, sorted by name."}
+{"file": "words", "issue": "In words.py, longest('one two six') returns 'six'. If several words are equally long it should return the first one, 'one'."}
+{"file": "average", "issue": "In average.py, average([1, 2]) returns 1 but should return 1.5, and average([]) crashes but should return None."}
+{"file": "temperature", "issue": "In temperature.py, to_celsius(212) should be 100.0 but it is 194.2."}
+{"file": "pages", "issue": "In pages.py, pages(11, 5) returns 2, but 3 pages are needed because the last item needs a page too."}
+{"file": "emails", "issue": "In emails.py, domain('Ann@Shop.COM') returns 'Ann'. It should return 'shop.com'."}
+{"file": "cart", "issue": "In cart.py, Calling add('tea') and then add('milk') gives ['tea', 'milk'] the second time. Without a cart given, each call should start a new empty cart."}
+{"file": "scores", "issue": "In scores.py, top([3, 9, 5], 2) returns [3, 5]. It should return the highest scores, highest first: [9, 5]."}
+{"file": "clock", "issue": "In clock.py, add_minutes(23, 50, 20) returns (24, 10). After midnight the hour should start again at 0, so it should be (0, 10)."}
+{"file": "unique", "issue": "In unique.py, unique([3, 1, 3, 2]) loses the order. It should return [3, 1, 2]."}
+{"file": "vowels", "issue": "In vowels.py, vowels('APPLE') returns 0. Capital letters should be counted too, so it should return 2."}
+{"file": "money", "issue": "In money.py, parse('$1,250.50') crashes because of the comma. It should return 1250.5."}
+{"file": "ranges", "issue": "In ranges.py, between(1, 3) returns [1, 2]. The last number should be included: [1, 2, 3]."}

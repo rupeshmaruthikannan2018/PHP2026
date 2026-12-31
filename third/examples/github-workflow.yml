@@ -15,6 +15,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ./third   # wherever Faultline is
+      # Only for agents that are programs: Ubuntu 24.04 forbids the private space they are run in unless told otherwise.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: faultline test cases/ --junit faultline.xml --summary "$GITHUB_STEP_SUMMARY"
         env:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}

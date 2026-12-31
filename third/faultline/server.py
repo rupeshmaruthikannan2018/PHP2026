@@ -16,6 +16,7 @@ from . import rulebook
 from .lessons import FORMATS, make_lesson, run_lesson, to_jsonl, training_rows
 from .rules import learn, patterns
 from .datasets import LockedTask, locked
+from .stats import wilson
 from .store import Store, title
 from .trace import describe, mark, text_of
 
@@ -40,13 +41,15 @@ def run_view(store: Store, run_id: str) -> dict | None:
     price = store.prices().get(run.model)
     view = {"id": run.id, "agent": run.agent, "model": run.model, "status": run.status, "reason": run.reason,
             "created": run.created, "source": run.source, "seconds": run.seconds, "cost": price and run.cost(price), "currency": price and price[2],
-            **store.said(run_id), "steps": steps, "diagnosis": None,
+            **store.said(run_id), "steps": steps, "diagnosis": None, "made": run.made,
             "saved": store.lesson_steps(run_id),
             "tools": list(dict.fromkeys(t["function"]["name"] for s in run.steps for t in s.tools or [] if "name" in t.get("function", {})))}
     if diagnosis:
         view["diagnosis"] = diagnosis.to_dict()
+        view["diagnosis"]["cost"] = price and (diagnosis.tokens_in * price[0] + diagnosis.tokens * price[1]) / 1e6
         for shown, proof in zip(view["diagnosis"]["proofs"], diagnosis.proofs):
             shown["does"] = describe(proof.fix)
+            shown["fixed_likely"], shown["kept_likely"] = wilson(proof.fixed_passes, proof.fixed_runs), wilson(proof.kept_passes, proof.kept_runs)
             del shown["repaired"]
     return view
 
