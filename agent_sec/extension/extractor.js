@@ -643,12 +643,15 @@
   /** The password box of the sign-in form. Sign-in pages often show a form for new customers next to it. */
   function signInBox(els) {
     const boxes = els.filter((e) => e.node.type === "password" && e.state === "visible");
-    if (boxes.length < 2) return boxes[0] && !signsUp(els, boxes) ? boxes[0] : null;
+    const pictures = (b) => b.node.form && [...b.node.form.elements].some((n) => n.type === "file"); // a profile, not a way in
+    if (boxes.length < 2) return boxes[0] && !signsUp(els, boxes) && !pictures(boxes[0]) ? boxes[0] : null;
     if (!/log-?in|sign-?in|account/i.test(location.pathname)) return null;
     const signIn = boxes.filter((b) => b.node.form && boxes.filter((o) => o.node.form === b.node.form).length === 1 &&
       els.some((e) => e.role === "button" && e.node.form === b.node.form && /^(?:log|sign)[ -]?in$/i.test(e.name)));
     if (signIn.length === 1) return signIn[0];
-    const old = boxes.filter((b) => b.node.autocomplete === "current-password");
+    // Old and new password in one form change the password. That is a page of somebody who is signed in, and nothing is typed there.
+    const enters = els.some((e) => e.role === "button" && e.state !== "hidden" && ENTER.test(e.name));
+    const old = boxes.filter((b) => b.node.autocomplete === "current-password" && (b.node.form ? boxes.filter((o) => o.node.form === b.node.form).length === 1 : enters));
     return old.length === 1 ? old[0] : null;
   }
 

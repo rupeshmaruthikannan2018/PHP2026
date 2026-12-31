@@ -3,6 +3,7 @@
 import asyncio
 import threading
 from collections import Counter
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -197,37 +198,75 @@ PAGE = """<!doctype html><title>New page</title><h1>New page</h1>
 <script>t.onkeyup = () => s.value = t.value.toLowerCase().replace(/ /g, "-")</script>"""
 
 
-@pytest.mark.skipif(not browser("chromium"), reason="needs Chromium")
-def test_the_page_hears_the_keys_and_tells_what_a_tab_opens(tmp_path):
+ACCOUNT = """<!doctype html><title>Account</title><h1>Account</h1>
+<form method=post><label>Name <input name=name></label><label>Picture <input type=file name=p></label>
+<label>Old password <input type=password autocomplete=current-password></label><label>New password <input type=password autocomplete=new-password></label>
+<label>Again <input type=password autocomplete=new-password></label><button>Save</button></form>"""
+SIGN_IN = """<!doctype html><title>Account</title><form method=post><label>Name <input name=user></label>
+<label>Password <input type=password autocomplete=current-password></label><button>Go on</button></form>
+<form method=post><label>Mail <input name=m></label><label>New password <input type=password autocomplete=new-password></label><button>Register</button></form>"""
+
+
+@contextmanager
+def serve(pages):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            self.wfile.write(PAGE.encode())
+            self.wfile.write(pages.get(self.path, "").encode())
 
         def log_message(self, *_):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
 
-    async def go():
+
+@pytest.mark.skipif(not browser("chromium"), reason="needs Chromium")
+def test_the_page_hears_the_keys_and_tells_what_a_tab_opens(tmp_path):
+    async def go(url):
         d = create(browser("chromium"), tmp_path, headless=True)
         try:
-            await d.attach(f"http://127.0.0.1:{server.server_port}/")
+            await d.attach(url + "/")
             obs = await d.snapshot()
             tab = next(e for e in obs.elements if e.role == "tab")
             assert "New status (Open; Closed)" in tab.opens and "Attach" in tab.opens
             title = next(e for e in obs.elements if e.name == "Title")
             assert await d.execute_read_only("type", title, "Packing list") == "ok"
-            return {e.name: e.value for e in (await d.snapshot()).elements}
+            values = {e.name: e.value for e in (await d.snapshot()).elements}
+            assert values["Address"] == "packing-list"
+            # a page that changes the password is no sign-in, so the saved password is never typed there
+            await d.goto(url + "/account")
+            assert not (await d.snapshot()).login_required
+            await d.goto(url + "/account/login")
+            assert (await d.snapshot()).login_required
         finally:
             await d.close()
 
-    values = asyncio.run(go())
-    server.shutdown()
-    assert values["Address"] == "packing-list"
+    with serve({"/": PAGE, "/account": ACCOUNT, "/account/login": SIGN_IN}) as url:
+        asyncio.run(go(url))
+
+
+def test_publish_it_is_how_a_change_is_saved():
+    text = 'Change the intro of the page "Opening hours" to "Open five days" and publish it'
+    assert [t.kind for t in plan(text).tasks] == ["edit"]
+    assert [t.kind for t in plan("Add a mug to my cart and order it").tasks] == ["cart_add", "order"]
+
+
+def test_a_field_that_the_form_does_not_have_is_said():
+    gate, task = gate_for("Change my nickname in the forum to Asha R", "edit")
+    save = Element(role="button", name="Save", submits="post", form="1")
+    gate._obs = look(save, Element(role="textbox", name="First name", value="Asha R", form="1"))
+    notes = []
+    assert "nickname" in gate._form(task, "edit", save, notes)[0]
+    gate._form(task, "edit", save, notes)  # pressed again: the user decides, and reads why it is doubtful
+    assert "nickname" in notes[0]
+    gate, task = gate_for("Change my nickname in the forum to Asha R", "edit")
+    gate._obs = look(save, Element(role="textbox", name="Nickname:", value="Asha R", form="1"))
+    assert gate._form(task, "edit", save) == []
 
 
 def test_the_line_of_the_ticket_itself_is_the_proof():

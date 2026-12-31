@@ -812,6 +812,7 @@
   // Addresses that change something when they are merely opened. The same text as in drivers/base.py, where it is explained.
   const VERBS = "add|remove|delete|destroy|buy|purchase|cancel|unsubscribe|subscribe|vote|logout|signout";
   const actsPath = (verbs) => `^[^?#]*/(?:${verbs})(?:[-_A-Z][^/?.#]*)?(?:\\?.|/[^/?#]*[0-9])`;
+  const ALIVE = "^[^?#]*/(?:ping|heart-?beat|keep-?alive|presence)(?:/[a-z]+){0,2}(?:/[0-9a-f-]+)*/?(?:[?].*)?$";
   const ACTS_QUERY = "[?&](?:(?:action|do|op|cmd)=(?:add|remove|delete|buy|cancel)|(?:add|remove|delete)[-_](?:to[-_]cart|item|cart)[^=&]*=.)";
   const ACTS = new RegExp(`${actsPath(VERBS)}|${ACTS_QUERY}`);
   const HOLD = "hold"; // the script that holds back live connections, see hold.js
@@ -837,6 +838,8 @@
           { id: 2, priority: 3, action: { type: "block" }, condition: { tabIds, excludedRequestDomains: [this.host], resourceTypes: ["main_frame"] } });
         this.loading.forEach((u, i) =>
           addRules.push({ id: 10 + i, priority: 2, action: { type: "allow" }, condition: { tabIds, regexFilter: `^${u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\?.*)?$`, requestMethods: ["post"], resourceTypes: ["xmlhttprequest"] } }));
+        // "Somebody has this page open": an editor that gets no answer takes the line for dead and stops saving. The same rule as ALIVE_PATH in base.py.
+        addRules.push({ id: 8, priority: 2, action: { type: "allow" }, condition: { tabIds, requestDomains: [this.host], regexFilter: ALIVE, isUrlFilterCaseSensitive: true, requestMethods: ["post"], resourceTypes: ["xmlhttprequest"] } });
         if (!this.open) {
           const words = VERBS.split("|"); // a browser takes only short patterns
           [actsPath(words.slice(0, 6).join("|")), actsPath(words.slice(6).join("|")), ACTS_QUERY].forEach((regexFilter, i) =>

@@ -72,6 +72,7 @@ class SiteGate(PolicyGate):
         self.means: dict[str, str] = {}  # what was typed in the language of the site, in English
         self.pressed: set[str] = set()  # buttons that turned out to change something
         self._told: set[str] = set()
+        self._warned: set[tuple[str, str]] = set()
         self._first: dict[tuple[str, str, str], str] = {}  # what each field held before the agent touched it
         self._obs: Observation | None = None
         self.again: tuple[str, str, set[tuple[str, str, str]]] | None = None  # (item, page, controls before) of an action that the page has not carried out yet
@@ -334,6 +335,11 @@ class SiteGate(PolicyGate):
                 klass = "create"
             if any(x.role == "checkbox" and x.value == "checked" and x.belongs_with(e) and not _FINE_TICKS.search(x.name) and x.state == "visible" for x in obs.elements):
                 warnings.append("The form also has ticked boxes, such as for a newsletter. They are named above.")
+        if task.kind in ("create", "edit") and re.search(r"\bpublish\b", task.text.lower()):
+            if re.match(r"publish\b", _norm(e.name)):
+                klass = task.kind
+            elif klass == "edit" and any(re.match(r"publish\b", _norm(x.name)) and x.role == "button" for x in obs.elements):
+                reasons.append(f'"{e.name}" would only keep it, and the user asked to publish it: press "Publish", which may be in the menu beside this button')
         asked = task.kind == "submit" and self._own_verb(task, klass, e.name)
         entry = any(_norm(k) in (_norm(e.scope), _norm(e.item)) for k in self.known)  # a note may be called "Buy milk"
         around = action_class(e.scope) if " | " not in e.scope and len(e.scope.split()) <= 5 and not entry else ""
@@ -353,7 +359,7 @@ class SiteGate(PolicyGate):
             if about and not set(words(about)) & set(words(task.text)):
                 warnings.append(f"Your request does not name {about}.")
 
-        reasons += self._form(task, klass, e)
+        reasons += self._form(task, klass, e, warnings)
 
         name = self.item(e, obs)
         on_cart = site.place(f"{obs.title}") == "cart" or klass == "cart_add"
@@ -446,9 +452,10 @@ class SiteGate(PolicyGate):
         on = [x.name if x.role == "radio" else x.value or "" for x in self._obs.elements if self._obs and x.belongs_with(e) and x.state == "visible" and (x.role == "radio" and x.value == "checked" or x.role == "combobox")]
         return task.kind == "submit" and any(w[:4] in start for o in on for w in words(o))
 
-    def _form(self, task: Task, klass: str, e: Element) -> list[str]:
+    def _form(self, task: Task, klass: str, e: Element, warnings: list[str] | None = None) -> list[str]:
         """What a form stores must be what the user said, whole, in the field it was said for."""
         assert self._obs is not None
+        warnings = [] if warnings is None else warnings
         boxes = [x for x in self._obs.elements if x.role == "textbox" and x.state != "hidden" and x.input_type != "password" and (x is e or x.belongs_with(e))]
         boxes = [x for x in boxes if not re.search(rf"{site.QTY_COL}|search|coupon|promo", x.name.lower())]
         changed = [x for x in boxes if x.full != self._first.get(self._field_key(x), "")]
@@ -488,6 +495,13 @@ class SiteGate(PolicyGate):
                     continue  # "10 February 2027" goes into the box as 2027-02-10
                 elif quoted - held or not (words(value) or re.search(r"\d", value)):
                     reasons.append(f'"{x.value}" in {x.name} is not something the user gave for this form')
+        if task.kind == "edit" and boxes and not named and (about := re.search(r"\b(?:change|set|update|edit|correct|replace)\s+(?:my|our|the|his|her|their)\s+([\w -]+?)\s+(?:in|of|on|to|for|from|at)\b", said)):
+            fields = [x.name for x in self._obs.elements if x.role in ("textbox", "combobox", "checkbox", "radio") and x.belongs_with(e) and x.state != "hidden"]
+            if changed and not {stem(w) for w in tokens(about[1])} & {stem(w) for f in fields for w in tokens(f)}:
+                if (e.name, about[1]) not in self._warned:
+                    self._warned.add((e.name, about[1]))
+                    return [f'no field here is called "{about[1]}". Look for the right form. If this site has none, finish and say so']
+                warnings.append(f'Your request says "{about[1]}", and no field of this form is called that.')
         if task.kind == "edit":
             if named and (stray := [x.name for x in changed if x not in named and not _NAME_FIELD.search(x.name.lower())]):
                 reasons.append(f"the request does not ask to change {', '.join(stray)}")

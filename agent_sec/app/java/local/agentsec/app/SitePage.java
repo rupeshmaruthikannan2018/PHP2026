@@ -158,6 +158,7 @@ final class SitePage extends WebView {
         // Addresses that change something when they are merely opened. The same text as in drivers/base.py, where it is explained.
         private static final Pattern ACTS = Pattern.compile("^[^?#]*/(?:add|remove|delete|destroy|buy|purchase|cancel|unsubscribe|subscribe|vote|logout|signout)(?:[-_A-Z][^/?.#]*)?(?:\\?.|/[^/?#]*[0-9])"
             + "|[?&](?:(?:action|do|op|cmd)=(?:add|remove|delete|buy|cancel)|(?:add|remove|delete)[-_](?:to[-_]cart|item|cart)[^=&]*=.)");
+        private static final Pattern ALIVE = Pattern.compile("^[^?#]*/(?:ping|heart-?beat|keep-?alive|presence)(?:/[a-z]+){0,2}(?:/[0-9a-f-]+)*/?(?:[?].*)?$");
         volatile boolean on;
         volatile boolean open;
         volatile boolean rest; // the page is the person's while the agent is paused
@@ -241,7 +242,7 @@ final class SitePage extends WebView {
             Uri to = r.getUrl();
             boolean page = r.isForMainFrame();
             boolean acts = reads && !open && !(page ? outside(to) : !related(to)) && ACTS.matcher(to.toString()).find();
-            if (reads ? !(page && outside(to)) && !acts : (open && (page ? !outside(to) : related(to))) || (!page && loading.contains(plain(to)))) return null;
+            if (reads ? !(page && outside(to)) && !acts : (open && (page ? !outside(to) : related(to))) || (!page && (loading.contains(plain(to)) || method.equals("POST") && related(to) && ALIVE.matcher(to.toString()).find()))) return null;
             if (!page && blocked.size() < 200) blocked.add(method + " " + plain(to));
             return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", Collections.<String, String>emptyMap(), new ByteArrayInputStream(new byte[0]));
         }

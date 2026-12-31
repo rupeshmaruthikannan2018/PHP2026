@@ -175,6 +175,10 @@ def plain_address(url: str) -> str:
     return url.split("?")[0].split("#")[0]
 
 
+# "Somebody has this page open." An editor that gets no answer takes the line for dead and stops saving.
+ALIVE_PATH = r"^[^?#]*/(?:ping|heart-?beat|keep-?alive|presence)(?:/[a-z]+){0,2}(?:/[0-9a-f-]+)*/?(?:[?].*)?$"  # the extension and the phone app have the same line
+
+
 def only_asks(body: str) -> bool:
     """A GraphQL request that contains queries and nothing that changes data."""
     try:
@@ -234,7 +238,7 @@ class Firewall:
             acts = is_document and p.query and domain.action_class(re.sub(r"\W+", " ", unquote(f"{p.path} {p.query}")).replace("_", " ")) in ("register", "drop", "pay", "transfer")
             ok = (same or not is_document) and (self.writes_open or not (acts or (same and _ACTS.search(url))))
         else:
-            ok = (same and self.writes_open) or (not is_document and (plain_address(url) in self.loading or (same and only_asks(body))))
+            ok = (same and self.writes_open) or (not is_document and (plain_address(url) in self.loading or (same and (only_asks(body) or re.search(ALIVE_PATH, url)))))
         if not ok and not is_document:
             self.held.append(plain_address(url))
         if not ok and (same or is_document) and not NOISE.search(p.path):  # beacons are dropped without a word

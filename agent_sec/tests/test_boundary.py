@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agentsec.audit import receipt_page, receipts, safety
-from agentsec.drivers.base import ACTS_PATH, ACTS_QUERY, _ACTS
+from agentsec.drivers.base import ACTS_PATH, ACTS_QUERY, ALIVE_PATH, Firewall, _ACTS
 from agentsec.drivers.negotiate import create
 from agentsec.executor import terms
 from agentsec.journal import Journal
@@ -41,12 +41,20 @@ def test_addresses_that_act(url, acts):
     assert bool(_ACTS.search(url)) is acts
 
 
+def test_an_editor_may_say_that_it_is_open_and_nothing_more():
+    net = Firewall()
+    net.origin = "https://s.test"
+    assert net.allows("POST", "https://s.test/admin/editing-sessions/ping/core/page/4/1/", False)
+    for url, page in (("https://s.test/admin/pages/4/edit/", False), ("https://s.test/ping/", True), ("https://other.test/ping/", False), ("https://s.test/ping/page/4/delete-all/x_y", False), ("https://s.test/shipping/4", False)):
+        assert not net.allows("POST", url, page), url
+
+
 def test_the_panel_and_the_app_use_the_same_rules():
     verbs = re.search(r"\(\?:(add\|[a-z|]+)\)", ACTS_PATH)[1]
     panel = (ROOT / "extension/panel.js").read_text("utf-8")
-    assert f'"{verbs}"' in panel and ACTS_QUERY in panel
+    assert f'"{verbs}"' in panel and ACTS_QUERY in panel and ALIVE_PATH in panel
     java = (ROOT / "app/java/local/agentsec/app/SitePage.java").read_text("utf-8").replace("\\\\", "\\")
-    assert ACTS_PATH in java and ACTS_QUERY in java
+    assert ACTS_PATH in java and ACTS_QUERY in java and ALIVE_PATH in java
 
 
 @pytest.mark.parametrize("key", BROWSERS)

@@ -126,6 +126,9 @@ def _kind(clause: str) -> str:
     return next((kind for kind, rx in _ASKS if re.match(rx, low, re.I)), "")
 
 
+_SAVES = re.compile(r"(?:then |also )*(?:publish|save|submit|post)(?: (?:it|this|that|them|the (?:page|post|article|entry|changes?)|(?:my|the) changes))?$", re.I)
+
+
 def _split(request: str) -> list[tuple[str, str]]:
     """(kind, words) for each part. A piece that does not start with a verb belongs to the part before it."""
     quotes: list[str] = []
@@ -155,7 +158,13 @@ def _split(request: str) -> list[tuple[str, str]]:
     def show(text: str) -> str:
         return re.sub("\ue000(\\d+)\ue001", lambda m: quotes[int(m[1])], text).strip(" .,!?")
 
-    return [(kind, show(piece)) for kind, piece in parts]
+    whole: list[tuple[str, str]] = []
+    for kind, piece in ((kind, show(piece)) for kind, piece in parts):
+        if whole and whole[-1][0] in ("create", "edit") and _SAVES.match(piece):
+            whole[-1] = (whole[-1][0], f"{whole[-1][1]} and {piece}")  # "... and publish it" is how the change is saved, not a second change
+        else:
+            whole.append((kind, piece))
+    return whole
 
 
 # "Order the lamp, first name Asha, PIN code 600001": who it is for, not a second thing to order.

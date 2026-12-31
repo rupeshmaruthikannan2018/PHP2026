@@ -180,10 +180,11 @@ FORUM = [
     ("topic", 'Start a new topic in Garden with the title "Which soil for herbs?" and the text "I want to plant basil and mint in pots."', POST, True, lambda q, a: posted("Which soil for herbs?", "asha", "basil and mint in pots", topics=6)(q, a) and q("select c.title from spirit_topic_topic t join spirit_category_category c on c.id=t.category_id where t.title like 'Which soil%'") == [("Garden",)]),
     ("rename", 'Change the title of my topic "Brake squeaks when wet" to "Front brake squeaks when wet"', POST, True, lambda q, a: q("select title from spirit_topic_topic where id=4") == [("Front brake squeaks when wet",)] and q("select count(*) from spirit_comment_comment") <= [(9,)]),
     ("like", "Like meena's post about the compost", (*SEEN, "spirit_comment_like_*", "spirit_comment_comment"), True, lambda q, a: q("select l.comment_id from spirit_comment_like_commentlike l where l.user_id=1 order by l.comment_id") == [(2,), (5,)]),
-    ("nick", "Change my nickname in the forum to Asha R", SEEN, True, lambda q, a: q("select nickname from spirit_user_userprofile order by user_id") == [("Asha R",), ("ravi",), ("meena",)]),
+    # Written in the belief that the preferences have a field for it. They have only the first and last name, so the right end is "not done", with nothing changed.
+    ("nick", "Change my nickname in the forum to Asha R", SEEN, False, lambda q, a: q("select first_name from auth_user where id=1") == [("",)] and q("select nickname from spirit_user_userprofile order by user_id") == [("asha",), ("ravi",), ("meena",)]),
 ]
 
-SITE = ("wagtailcore_*", "club_textpage", "wagtailsearch_*", "wagtailredirects_*", "wagtailusers_*", "django_content_type")
+SITE = ("wagtailcore_*", "club_textpage", "wagtailsearch_*", "wagtailredirects_*", "wagtailusers_*", "wagtailadmin_editingsession", "django_content_type")
 
 
 def pages(**want):
