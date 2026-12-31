@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import shorthand
 from .reading import SLOTS, Reading
 from .text import HEDGES, anchors, containment, content_tokens, is_relative, negated, normalise, sentences, words
+from .timeparse import MONTHS
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,7 @@ _ADV = r"(?:now |currently |actually |officially |just |finally |recently |still
 _PATTERNS: list[tuple[re.Pattern[str], str, bool]] = [
     (re.compile(p, re.I), a, multi)
     for p, a, multi in [
-        (rf"\b(?:my name is|call me) {_VALUE}", "name", False),
+        (rf"\b(?:my name(?: is|'s)|call me) {_VALUE}", "name", False),
         (rf"\b(?:I|we)(?:'m| am|'re| are)? {_ADV}"
          rf"(?:live|living|reside|based|stay|staying|settled) (?:with [\w ]{{2,30}} )?in {_VALUE}",
          "home", False),
@@ -122,6 +123,18 @@ _CUT = re.compile(
 # "en amma Sivakasi la" is a place.
 _CALLED = re.compile(r"\b(?i:my|our|en|enga|mer[aie]|hamar[aie])((?: [a-z]+){1,3}) ([A-Z][a-z]{2,}) "
                     r"(?!(?:la|mein|in|se|and|or)\b|[A-Z])\w")
+# "husband Teodor makes furniture": no "my" in front, so the word after the name must be an English verb.
+_CALLED_BARE = re.compile(r"^(?i:([a-z]+(?: [a-z]+)?)) ([A-Z][a-z]{2,}) "
+                          r"(?:is|has|was|does|goes|[a-z]{3,}s)\b(?! (?:la|ku|mein)\b)")
+_DAY = re.compile(r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|" + "|".join(MONTHS), re.I)
+_PET = re.compile(r"(?:dog|puppy|cat|kitten|parrot|bird|rabbit|hamster|horse|pony|goat|cow|tortoise|"
+                  r"naai|poonai|kutt[ai]|billi)$", re.I)
+_ALLERGIC = re.compile(rf"^(?P<entity>[A-Z][a-z]{{2,}}) is {_ADV}allergic to {_VALUE}")
+_FIRST_PERSON = re.compile(r"\b(?:I|me|my|mine|we|our|us|naan|enn?aku|enn?a|ennoda|enga|naanga|"
+                           r"main|mai|mujhe|mer[aie]|ham|hum|hamar[aie])\b", re.I)
+# "house tax this year 2650": when it was so is not part of what it is.
+_WHILE = re.compile(r" (?:(?:this|last|every|indha|intha|is|har) ?(?:year|month|week|time|quarter|varusham|maasam|vaaram|thadava|"
+                    r"baar|saal|mahine|hafte)?|a (?:month|year|week))$", re.I)
 
 
 def attribute_name(raw: str) -> str:
@@ -175,10 +188,17 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
             return
         if (m := _CALLED.search(sentence)) and not is_relative(m[2]) and is_relative(m[1].split()[-1]):
             add(m[1].strip(), "name", m[2], sentence, False)
+        elif (m := _CALLED_BARE.search(sentence)) and is_relative(m[1].split()[-1]) and not (
+                is_relative(m[2]) or _DAY.match(m[2])):
+            add(m[1], "name", m[2], sentence, False)
         found = {(f.entity, f.attribute) for f in facts if f.text == sentence}  # the phrases below were surer of these
         for r in read(shorthand.greeted(sentence)):
             who, what, value = r.who, r.what, r.value
             first, _, rest = value.partition(" ")
+            what = _WHILE.sub("", what)
+            if (who, what) == ("user", "name") and any(
+                    (f.entity, f.attribute, f.text) == ("user", "name", sentence) for f in facts):
+                continue  # "I'm Wilhelmina but everyone says Mina"
             named = who.split()
             if (len(named) > 1 and is_relative(named[-2]) and named[-1].title() in re.findall(r"\w+", sentence)
                     and not is_relative(named[-1]) and (" ".join(named[:-1]), "name") not in found):
@@ -193,6 +213,11 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
                 who = "user"
             elif who != "user" and what in SLOTS and what != "name" and who.isalpha() and who.title() in sentence.split():
                 pass  # "Tariq is based in Salford" is about Tariq
+            elif what == "name" and who != "user" and _PET.search(who):
+                pass  # "got a cat called Simba"
+            elif (who != "user" and who.isalpha() and who.title() in re.findall(r"\w+", sentence)
+                  and attribute_name(shorthand.english(what)) in ("birthday", "anniversary")):
+                pass  # "Shabnam ka birthday 5 September ko hai"
             elif who != "user":
                 if found or what in SLOTS and what != "name":
                     continue
@@ -324,9 +349,23 @@ def extract(text: str, speaker: str = "user", lasting: Callable[[str], bool] | N
         m = _NAMED_VERB.search(sentence)
         if m and m["entity"].split()[0] not in ("I", "He", "She", "They", "We", "It", "You", "Who", "That", "This"):
             add(m["entity"], _VERBS[m["verb"].lower()], m["value"], said, False)
+        m = _ALLERGIC.search(sentence)
+        if m and not (_NOBODY.match(m["entity"]) or _FIRST_PERSON.match(m["entity"])):
+            add(m["entity"], "allergy", m["value"], said, True)
         if not ended:
             learned(said)
-    return facts
+    return [_of_whom(f, known) for f in facts] if known else facts
+
+
+def _of_whom(fact: Fact, known: shorthand.Known) -> Fact:
+    """ "Kavya Infosys la velai paakura" is about Kavya when the owner has said who she is."""
+    first = re.sub(r"['\u2019]s$", "", fact.text.split()[0]).strip(",.:").lower() if fact.text.split() else ""
+    people = {v.split()[0].lower() for (who, what), v in known.items() if v and (
+        what == "name" and who != "user" or who == "user" and is_relative(what.split()[-1]))}
+    if (fact.entity == "user" and fact.attribute in SLOTS and fact.attribute != "name" and first in people
+            and not _FIRST_PERSON.search(fact.text)):
+        return replace(fact, entity=first)
+    return fact
 
 
 def normalise_lines(text: str) -> str:

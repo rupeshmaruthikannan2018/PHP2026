@@ -26,6 +26,8 @@ ALSO = {  # taught as
     "person": "who", "role": "who", "titled": "name",
     "what": "label", "exam": "label", "number": "label", "code": "label", "thing": "figure", "date": "figure"}
 
+JOINED = 0.2  # the share of examples that get a second one behind them
+
 
 def lines() -> tuple[list[str], list[str], dict[tuple[str, str], list[str]]]:
     part, found = "", defaultdict(list)
@@ -98,7 +100,15 @@ def fill(line: str, lists: dict, rng: random.Random, fact: bool) -> tuple[list[s
 
 def examples(chosen: list[tuple[str, bool]], lists: dict, times: int, seed: int) -> list[tuple[list[str], list[int]]]:
     rng = random.Random(seed)
-    return [fill(line, lists, rng, fact) for line, fact in chosen for _ in range(times)]
+    made = [fill(line, lists, rng, fact) for line, fact in chosen for _ in range(times)]
+    kinds = [language(line) for line, _ in chosen for _ in range(times)]
+    for n in range(len(made)):  # people put two things in one note: "58 last week, still a driving instructor"
+        m = rng.randrange(len(made))
+        if rng.random() < JOINED and kinds[n] == kinds[m]:
+            (first, tags), (second, more) = made[n], made[m]
+            joint = [*first[:-1], first[-1].rstrip(".") + ","] if kinds[n] != "en" or rng.random() < 0.6 else [*first, "and"]
+            made[n] = joint + second, tags + [0] * (len(joint) - len(first)) + more
+    return made
 
 
 def table(model: SmallModel, made: list) -> tuple[np.ndarray, np.ndarray]:
