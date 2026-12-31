@@ -129,6 +129,7 @@ class EraseReport:
     verified: bool
     checks: dict[str, bool]
     receipt: dict[str, Any] = field(default_factory=dict)  # which stores were looked at, and what lies beyond them
+    may_still_tell: list[dict[str, Any]] = field(default_factory=list)  # sentences left that seem to say it too, likeliest first
 
 
 @dataclass
@@ -1662,6 +1663,7 @@ class Memory:
                 mentions: list[str] | None = None) -> EraseReport:
         """What was erased, each store that was looked at, and the places outside this file that may still hold it."""
         checks = self._prove_erased(space, erased, texts, left)
+        tells = self._still_tells(space, texts, left)
         held, self._held = self._held, {}
         with self._lock:
             now = self._count(space, erased)
@@ -1680,9 +1682,49 @@ class Memory:
         receipt: dict[str, Any] = {
             "made": iso(self.clock()), "erased": sorted(erased),
             "stores": [{"store": label, "held": held.get(t, 0), "left": now[t]} for t, label in _STORES.items()],
-            "checks": checks, "still_mentioned_by": mentions or [], "outside": outside, "limits": list(_LIMITS)}
+            "checks": checks, "still_mentioned_by": mentions or [], "may_still_tell": sorted({t["id"] for t in tells}),
+            "outside": outside, "limits": list(_LIMITS)}
         receipt["seal"] = self.ledger.mac("erase", canonical(receipt))
-        return EraseReport(sorted(erased), mentions or [], all(checks.values()), checks, receipt)
+        return EraseReport(sorted(erased), mentions or [], all(checks.values()), checks, receipt, tells)
+
+    def _still_tells(self, space: str, texts: list[str], left: list[Item]) -> list[dict[str, Any]]:
+        """Sentences that are left and seem to tell what was erased, such as a summary that nobody linked to its note.
+
+        Likeness is no proof, so nothing is erased on this ground. The owner sees them and decides.
+        """
+        gone = list(dict.fromkeys(s for t in texts for s in tx.sentences(tx.normalise(t)) if tx.content_tokens(s)))[:_TOLD]
+        pool = [(i, s) for i in left if i.kind != "fact" for s in tx.sentences(i.text)]
+        if not gone or not pool:
+            return []
+        said = [tx.content_tokens(s) for _, s in pool]
+        seen = Counter(t for ts in said for t in ts)
+        score = [0.0] * len(pool)
+        for told in gone:
+            wanted = tx.content_tokens(told)
+            weight = {t: math.log(1 + len(pool) / seen[t]) if t in seen else math.log(1 + len(pool)) for t in wanted}
+            full = sum(weight.values())
+            # A name or a number that hardly any other sentence has.
+            marks = {t for w in _MARK.findall(told) for t in tx.content_tokens(w) if 0 < seen[t] <= 2}
+            for n, ts in enumerate(said):
+                if both := wanted & ts:
+                    part = sum(weight[t] for t in both) / full if len(both) > 1 else 0.0
+                    score[n] = max(score[n], part if part >= 0.5 else 0.0, 0.5 if marks & ts else 0.0)
+        if self.mind and self.embedder:
+            np = self.mind.np
+            asked = self.mind.vectors(gone)
+            rows = {r[0]: r[1] for r in self.db.execute(
+                "SELECT v.id, v.v FROM vectors v JOIN items i ON i.id=v.id WHERE i.space=? AND i.kind!='fact'", (space,))}
+            if ids := [i.id for i in left if i.id in rows]:
+                close = (np.frombuffer(b"".join(rows[n] for n in ids), np.float32).reshape(len(ids), -1) @ asked.T).max(1)
+                near = {ids[n] for n in np.argsort(-close)[:_NEAR]}  # reading every sentence of a large memory takes long
+                few = [n for n, (i, _) in enumerate(pool) if i.id in near][: 4 * _NEAR]
+                vectors = self.sentence_vectors(space, [(pool[n][0].id, pool[n][1]) for n in few])
+                likes = (np.frombuffer(b"".join(vectors), np.float32).reshape(len(few), -1) @ asked.T).max(1)
+                for n, like in zip(few, likes, strict=True):
+                    if like >= _LIKE:
+                        score[n] = max(score[n], float(like)) + (0.2 if score[n] else 0.0)
+        order = sorted((n for n in range(len(pool)) if score[n]), key=lambda n: -score[n])[:_TELLS]
+        return [{"id": pool[n][0].id, "sentence": pool[n][1], "origin": pool[n][0].origin} for n in order]
 
     def check_receipt(self, receipt: Any, kind: str = "erase") -> bool:
         """Was this receipt made here, and is it unchanged?"""
@@ -1831,6 +1873,11 @@ def _pieces(text: str) -> list[str]:
     if len(stored) <= 120:
         return [stored]
     return [stored[at : at + 60] for at in range(0, len(stored) - 59, max(60, len(stored) // 20))]
+
+
+_MARK = re.compile(r"(?<!^)\b[A-Z][\w'-]{2,}|[^\W\d]*\d[\d,.:-]*\d[^\W\d]*")
+_TOLD, _NEAR, _TELLS = 40, 40, 8  # erased sentences that are looked for, memories read closely, and sentences offered
+_LIKE = 0.45  # chosen on twelve pairs in bench/tells.json
 
 
 def _mentions(item: Item, needle: str) -> bool:

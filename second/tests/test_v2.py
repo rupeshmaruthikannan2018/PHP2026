@@ -343,12 +343,38 @@ def test_translations_name_sentences_that_the_page_really_shows():
     web = Path(__file__).parents[1] / "second_memory" / "web"
     shown = (web / "app.js").read_text(encoding="utf-8") + (web / "index.html").read_text(encoding="utf-8").replace("&amp;", "&")
     shown += "\n".join([*memory._LIMITS, *(name[:1].upper() + name[1:] for name in memory._STORES.values())])
+    shown += "\n".join((web.parent / f"{name}.py").read_text(encoding="utf-8") for name in ("gate", "screen", "memory"))
+    shown = shown.replace("; your saved {attribute} is", "; your saved {name} is")
     rows = re.findall(r'^    \["((?:[^"\\]|\\.)+)",\s*"((?:[^"\\]|\\.)+)",\s*"((?:[^"\\]|\\.)+)"\],$',
                       (web / "lang.js").read_text(encoding="utf-8"), re.M)
     assert len(rows) > 250 and len({r[0] for r in rows}) == len(rows)
     for english, tamil, hindi in rows:
         assert english in shown or english.replace('\\"', '"') in shown, english
         assert re.search("[\u0b80-\u0bff]", tamil) and re.search("[\u0900-\u097f]", hindi), english
+        gaps = [sorted(re.findall(r"\{\w+\}", text)) for text in (english, tamil, hindi)]
+        assert gaps[0] == gaps[1] == gaps[2], english
+    known = {r[0].replace('\\"', '"') for r in rows}
+    page = (web / "app.js").read_text(encoding="utf-8")
+    composed = re.findall(r'"([^"\n]*\{\w+\}[^"\n]*)"', re.sub(r"//.*", "", page))
+    composed += re.findall(r"'([^'\n]*\{\w+\}[^'\n]*)'", page)
+    missing = [t for t in composed if t not in known and "${" not in t and not any(t in k for k in known)]
+    assert len(composed) > 40 and not missing
+
+
+@pytest.mark.parametrize("words", [["I owe my cousin Bala 40,000 rupees.", "Summary: an open debt of 40,000 to Bala."],
+                                   ["My locker code at the gym is 7718.", "Gym locker opens with 7718."]])
+def test_a_summary_nobody_linked_is_offered_and_not_erased_by_itself(m, words):
+    for text in ("I take the train every morning.", "The office moved to Guindy.", "The quarterly report is due Friday."):
+        m.remember("s", text, origin="user")
+    note = m.remember("s", words[0], origin="user").id
+    summary = m.remember("s", words[1], origin="agent").id
+    report = m.forget("s", [note])
+    if summary in report.erased:  # an exact value goes at once
+        return
+    assert [t["id"] for t in report.may_still_tell] == [summary] and report.receipt["may_still_tell"] == [summary]
+    assert m.get("s", summary).text == words[1]
+    again = m.cut("s", {t["id"]: [t["sentence"]] for t in report.may_still_tell})
+    assert again.verified and not again.may_still_tell and m.check_receipt(report.receipt)
 
 
 @pytest.mark.parametrize("name,said", [

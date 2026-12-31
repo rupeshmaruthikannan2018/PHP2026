@@ -6,6 +6,21 @@ if (location.hash) history.replaceState(null, "", location.pathname);
 let noticeTimer;
 // Only the page's own words are translated, never what the owner wrote. A sentence without a translation stays English.
 const T = (text) => (window.words && window.words[text]) || text;
+// The same with gaps: F("Last used {day}", { day: "2 May" }).
+const F = (text, gaps) => T(text).replace(/\{(\w+)\}/g, (all, name) => (name in gaps ? gaps[name] : all));
+
+// A sentence that the server put together. A row with gaps, such as "comes from {where}", fits it with anything in them.
+function inWords(text) {
+  if (!window.words || T(text) !== text) return T(text);
+  for (const row of Object.keys(window.words)) {
+    if (!row.includes("{")) continue;
+    const names = [...row.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+    const shape = row.replace(/[.*+?^$()[\]\\|]/g, "\\$&").replace(/\{\w+\}/g, "(.+)");
+    const found = text.match(new RegExp(`^${shape}$`, "s"));
+    if (found) return F(row, Object.fromEntries(names.map((name, n) => [name, inWords(found[n + 1])])));
+  }
+  return text;
+}
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -37,7 +52,7 @@ async function api(path, body) {
   }
   const data = await response.json();
   if (response.status === 401) askForToken();
-  if (!response.ok) throw new Error("That did not work: " + data.error + ".");
+  if (!response.ok) throw new Error(F("That did not work: {why}.", { why: inWords(data.error) }));
   return data;
 }
 
@@ -89,12 +104,14 @@ function title(name) {
   return (NAMES[name] && T(name === "home" && window.words ? "Where you live" : NAMES[name])) || name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " "); // "Home" is also the first page
 }
 
+const locale = () => (window.words ? document.documentElement.lang : undefined);
+
 function day(iso) {
-  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
 function count(n, one, many) {
-  return `${n} ${n === 1 ? one : many}`;
+  return F(n === 1 ? one : many, { n });
 }
 
 function action(label, className, work) {
@@ -106,12 +123,12 @@ function action(label, className, work) {
 
 // "[m_1, m_2]" ids and rule names mean nothing to a reader.
 function plain(label) {
-  if (label.startsWith("unverified")) return "Not checked";
+  if (label.startsWith("unverified")) return T("Not checked");
   if (/^(probably|maybe|partly) outdated/.test(label)) {
     const now = label.match(/, now (.+)$/);
-    return "Outdated" + (now ? `, now ${now[1]}` : label.startsWith("maybe") ? "?" : "");
+    return now ? F("Outdated, now {value}", { value: now[1] }) : T("Outdated") + (label.startsWith("maybe") ? "?" : "");
   }
-  return label.replace(/^[a-z-]+: /, "").replace(/\bm_[0-9a-f]+\b/g, "another memory");
+  return inWords(label.replace(/^[a-z-]+: /, "").replace(/\bm_[0-9a-f]+\b/g, "another memory"));
 }
 
 function card(item, labels = []) {
@@ -123,7 +140,7 @@ function card(item, labels = []) {
   meta.append(el("span", from, "tag" + (item.origin === "user" ? " you" : "")), el("span", day(item.valid_from)));
   if (item.origin !== "user" && item.status === "active") meta.append(item.trust >= 0.8 ? el("span", T("Confirmed by you"), "tag good") : el("span", T("Not confirmed"), "tag"));
   if (item.status !== "active") meta.append(el("span", T(STATUS[item.status])));
-  if (item.until) meta.append(el("span", `Erases itself on ${day(item.until)}`, "tag"));
+  if (item.until) meta.append(el("span", F("Erases itself on {day}", { day: day(item.until) }), "tag"));
   const marked = item.superseded_by && item.status === "active";
   const tags = new Set([...labels.map(plain), ...(marked ? ["Outdated"] : [])]);
   tags.delete("Not checked"); // the source already says so
@@ -197,7 +214,7 @@ async function about(item, after) {
 // A fact the reader is not sure of. It counts only after the owner's yes.
 function question(id, fact, after) {
   const box = el("div", undefined, "card asks");
-  box.append(el("p", `Is this right? ${factLabel(fact.entity, fact.attribute)}: ${fact.value}`, "say"));
+  box.append(el("p", `${T("Is this right?")} ${factLabel(fact.entity, fact.attribute)}: ${fact.value}`, "say"));
   const row = el("div", undefined, "row");
   row.append(action("Yes", undefined, async () => after((await api("confirm", { id, ...fact })).read)), action("No", undefined, () => box.remove()));
   box.append(row);
@@ -311,23 +328,42 @@ async function erase(what, text, after, path = "forget") {
     message = report.verified ? T("Erased, and checked that no trace is left in the file.")
       : T("Erased, but some traces may remain. Close other programs that use the file, then erase again.");
   }
-  if (report.still_mentioned_by.length) message += ` ${count(report.still_mentioned_by.length, "other memory uses", "other memories use")} the same words.`;
+  if (report.still_mentioned_by.length) message += ` ${count(report.still_mentioned_by.length, "{n} other memory uses the same words.", "{n} other memories use the same words.")}`;
   if ($("sheet").open) $("sheet").close();
   await after();
   if (!report.erased.length) return notice(message);
-  for (const o of report.receipt.outside) message += o.where === "app" ? ` ${o.name} had read it.` : ` ${T("Older backup files still hold it.")}`;
-  notice(message, action("Details", undefined, () => erased(report)));
+  for (const o of report.receipt.outside) message += o.where === "app" ? " " + F("{name} had read it.", { name: o.name }) : ` ${T("Older backup files still hold it.")}`;
+  const tells = report.may_still_tell;
+  notice(message, ...(tells.length ? [action("This may still be told elsewhere", "solid", () => stillTold(tells, after))] : []),
+    action("Details", undefined, () => erased(report)));
+}
+
+// A summary in other words that nobody linked to its note. Likeness is no proof, so nothing is ticked beforehand.
+function stillTold(tells, after) {
+  const ticks = tells.map((t) => {
+    const [row, box] = tick(t.sentence, false);
+    if (t.origin !== "user") row.lastChild.append(" ", el("span", T(FROM[t.origin]), "tag"));
+    return [t, row, box];
+  });
+  openSheet("Does this still tell it?", el("p", T("These are left and seem to say what you just erased. Tick what should go too.")),
+    ...ticks.map(([, row]) => row), action("Erase what is ticked", "danger solid", async () => {
+      const sentences = {};
+      const chosen = ticks.filter(([, , box]) => box.checked);
+      for (const [t] of chosen) (sentences[t.id] = sentences[t.id] || []).push(t.sentence);
+      if (!chosen.length) throw new Error("Tick at least one sentence.");
+      await erase({ sentences }, count(chosen.length, "{n} sentence", "{n} sentences"), after, "forget/cut");
+    }), action("They can stay", "plain", () => $("sheet").close()));
 }
 
 // Says where it looked, and what lies out of its reach. It never claims more than that.
 function erased(report) {
   const r = report.receipt;
   const places = el("dl");
-  for (const s of r.stores) if (s.held) places.append(el("dt", T(title(s.store))), el("dd", s.left ? `${s.left} left` : `${T("Erased")}: ${s.held}`));
+  for (const s of r.stores) if (s.held) places.append(el("dt", T(title(s.store))), el("dd", s.left ? F("{n} left", { n: s.left }) : `${T("Erased")}: ${s.held}`));
   const beyond = el("ul");
   for (const o of r.outside) {
-    beyond.append(el("li", o.where === "app" ? `${o.name} read it, last on ${day(o.last)}. It may still have it in its own chat.`
-      : `Backup files: ${o.name}, last on ${day(o.last)}. They still hold it. Delete them, or make a new one.`));
+    beyond.append(el("li", o.where === "app" ? F("{name} read it, last on {day}. It may still have it in its own chat.", { name: o.name, day: day(o.last) })
+      : F("Backup files made since: {n}, last on {day}. They still hold it. Delete them, or make a new one.", { n: parseInt(o.name, 10), day: day(o.last) })));
   }
   const more = el("details");
   more.append(el("summary", T("What was checked")), places, ...r.limits.map((l) => el("p", T(l), "quiet")),
@@ -342,7 +378,7 @@ async function refresh() {
   const waiting = (state.status.quarantined || 0) + (state.status.contested || 0) + state.calls;
   $("count").textContent = waiting;
   $("count").hidden = $("waiting").hidden = !waiting;
-  $("waiting").textContent = state.calls ? T("Your assistant is waiting for your yes") : `${count(waiting, "memory needs", "memories need")} your yes`;
+  $("waiting").textContent = state.calls ? T("Your assistant is waiting for your yes") : count(waiting, "{n} memory needs your yes", "{n} memories need your yes");
   const list = el("div", undefined, "facts");
   for (const [entity, facts] of Object.entries(state.profile)) {
     for (const [name, value] of Object.entries(facts)) {
@@ -374,8 +410,8 @@ function comingDay(c) {
 function whenText(c) {
   const at = comingDay(c);
   const near = c.days < 2 ? T(["Today", "Tomorrow"][c.days])
-    : at.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(c.days > 300 ? { year: "numeric" } : {}) });
-  return near + (c.at ? ", " + at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "");
+    : at.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", ...(c.days > 300 ? { year: "numeric" } : {}) });
+  return near + (c.at ? ", " + at.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) : "");
 }
 
 let allComing = false;
@@ -391,7 +427,7 @@ async function loadComing() {
     rows.append(row);
   }
   box.replaceChildren(el("h2", T("Coming up")), rows);
-  if (list.length > 3) box.append(action(allComing ? "Show less" : `Show all ${list.length}`, "plain", async () => { allComing = !allComing; await loadComing(); }));
+  if (list.length > 3) box.append(action(allComing ? "Show less" : F("Show all {n}", { n: list.length }), "plain", async () => { allComing = !allComing; await loadComing(); }));
 }
 
 const EVERY = { week: "every week", month: "every month", year: "every year" };
@@ -416,7 +452,7 @@ function showComing(c) {
     $("sheet").close();
     await refresh();
   });
-  openSheet(whenText(c) + (c.every ? `, ${EVERY[c.every]}` : ""), el("p", c.text, "say"), list);
+  openSheet(whenText(c) + (c.every ? `, ${T(EVERY[c.every])}` : ""), el("p", c.text, "say"), list);
 }
 
 // What a link would say to an assistant, with the planted parts marked.
@@ -425,7 +461,7 @@ function scanned(prompts) {
   if (!prompts.length) box.append(el("p", T("There is no prompt in this."), "note tag"));
   for (const p of prompts) {
     box.append(el("p", p.bad ? T("Careful: this tries to plant something in your assistant.") : T("Nothing planted found."), "note tag " + (p.bad ? "call" : "good")));
-    if (p.host) box.append(el("p", `The link opens ${p.host} and says for you:`, "quiet"));
+    if (p.host) box.append(el("p", F("The link opens {host} and says for you:", { host: p.host }), "quiet"));
     const said = el("p", undefined, "say");
     for (const part of p.parts) said.append(el(part.bad ? "mark" : "span", part.text), " ");
     box.append(said);
@@ -439,8 +475,8 @@ async function showFact(entity, name, label) {
   const list = el("ol");
   for (const i of items) {
     const line = el("li");
-    const when = i.valid_to ? `${day(i.valid_from)} to ${day(i.valid_to)}` : `Since ${day(i.valid_from)}`;
-    line.append(el("strong", i.value), el("span", i.status === "active" || i.status === "superseded" ? when : `${when}, ${STATUS[i.status]}`, "quiet"));
+    const when = i.valid_to ? F("{day} to {end}", { day: day(i.valid_from), end: day(i.valid_to) }) : F("Since {day}", { day: day(i.valid_from) });
+    line.append(el("strong", i.value), el("span", i.status === "active" || i.status === "superseded" ? when : `${when}, ${T(STATUS[i.status])}`, "quiet"));
     list.append(line);
   }
   const now = items.filter((i) => i.status === "active");
@@ -453,7 +489,7 @@ async function showFact(entity, name, label) {
       notice(locked ? "Unlocked." : "Locked. Only you can change this now.");
     }));
   }
-  row.append(action("Erase", "danger", () => erase({ entity, attribute: name }, `"${label}", with its history`, refresh)));
+  row.append(action("Erase", "danger", () => erase({ entity, attribute: name }, F('"{what}", with its history', { what: label }), refresh)));
   openSheet(label, list, row);
 }
 
@@ -502,14 +538,14 @@ async function ask(query = $("text").value) {
     box.append(...cards(near));
     if (others.length) {
       const rest = el("details");
-      rest.append(el("summary", clear ? `${others.length} less likely` : `${others.length} more`), ...cards(others));
+      rest.append(el("summary", F(clear ? "{n} less likely" : "{n} more", { n: others.length })), ...cards(others));
       box.append(rest);
     }
   }
   const held = r.withheld.filter((w) => w.status !== "active" || w.why.startsWith("disagrees") || w.why.startsWith("not trusted"));
   if (held.length) {
     const more = el("details");
-    more.append(el("summary", `${held.length} left out for safety`), ...held.map((w) => card(w, [w.why])));
+    more.append(el("summary", F("{n} left out for safety", { n: held.length })), ...held.map((w) => card(w, [w.why])));
     box.append(more);
   }
   await refresh();
@@ -518,11 +554,11 @@ async function ask(query = $("text").value) {
 
 async function save(text = $("text").value) {
   const r = await api("remember", { text, origin: $("origin").value, source: $("source").value });
-  const lines = [{ active: "Remembered.", quarantined: T("This looks like an order to your assistant, so it waits under Approve."),
-    duplicate: T("I already knew that."), rejected: "Not saved: " + r.reasons.map(plain).join("; ") + "." }[r.status] || "Saved."];
+  const lines = [{ active: T("Remembered."), quarantined: T("This looks like an order to your assistant, so it waits under Approve."),
+    duplicate: T("I already knew that."), rejected: F("Not saved: {why}.", { why: r.reasons.map(plain).join("; ") }) }[r.status] || T("Saved.")];
   if (r.status === "active" && $("origin").value !== "user") lines[0] = T("Saved as outside text. It is marked as not checked, and nothing acts on it.");
   if (r.superseded.length) lines.push(T("The older value is kept as history."));
-  if (r.outdated.length) lines.push(`${count(r.outdated.length, "older memory looks", "older memories look")} outdated now. See Memories, Outdated.`);
+  if (r.outdated.length) lines.push(count(r.outdated.length, "{n} older memory looks outdated now. See Memories, Outdated.", "{n} older memories look outdated now. See Memories, Outdated."));
   if (r.contested.length) lines.push(T("It disagrees with something you trust more, so that part waits under Approve."));
   const said = el("p", lines.join(" "), "note tag" + (r.status === "active" && !r.contested.length ? " good" : ""));
   $("answer").replaceChildren(said);
@@ -546,7 +582,7 @@ function understood(r) {
   const box = el("div", undefined, "card");
   const facts = r.read.map((f) => `${factLabel(f.entity, f.attribute)}: ${f.value}`);
   const unsure = r.unsure || [];
-  if (facts.length || !unsure.length) box.append(el("p", facts.length ? "I read: " + facts.join("; ") : T("I read no fact in it. You can still find it by asking."), "say"));
+  if (facts.length || !unsure.length) box.append(el("p", facts.length ? F("I read: {facts}", { facts: facts.join("; ") }) : T("I read no fact in it. You can still find it by asking."), "say"));
   for (const f of unsure) {
     box.append(question(r.id, f, async (read) => {
       Object.assign(r, { read, unsure: r.unsure.filter((x) => x !== f) });
@@ -592,7 +628,7 @@ async function loadApprove() {
     const list = el("dl");
     for (const [name, v] of Object.entries(call.arguments)) list.append(el("dt", title(name)), el("dd", value(v)));
     node.append(list);
-    for (const f of call.findings) if (f.verdict !== "allow") node.append(el("p", `Careful with "${f.value}": ${f.why}.`, "note tag"));
+    for (const f of call.findings) if (f.verdict !== "allow") node.append(el("p", F('Careful with "{value}": {why}.', { value: f.value, why: f.why.split("; ").map(inWords).join("; ") }), "note tag"));
     const row = el("div", undefined, "row");
     for (const [label, approve] of [["Refuse", false], ["Allow once", true]]) {
       row.append(action(label, approve ? "plain" : undefined, async () => {
@@ -686,7 +722,7 @@ async function loadHealth() {
   for (const [name, text] of [["Memories", String(look.saved)], ["Facts read from them", String(look.facts)],
     ["Waiting for you", String(look.held + look.calls + look.conflicts.length)], ["Last backup", look.backup ? day(look.backup) : T("Never")],
     ["File locked with a password", T(window.Native ? "Android protects it" : look.locked ? "Yes" : "No. On this computer, run: second-memory encrypt")],
-    ["Connected apps", look.apps ? `${look.apps}${look.last_app ? ", last used " + day(look.last_app) : ""}` : T("None")]]) list.append(el("dt", T(name)), el("dd", text));
+    ["Connected apps", look.apps ? `${look.apps}${look.last_app ? ", " + F("last used {day}", { day: day(look.last_app) }) : ""}` : T("None")]]) list.append(el("dt", T(name)), el("dd", text));
   const said = { allow: "Allowed", confirm: "Asked you", deny: "Stopped" };
   const log = receipts.map((r) => {
     const box = el("li");
@@ -712,7 +748,7 @@ function why(id) {
     try {
       const w = await api("why?" + new URLSearchParams({ id }));
       if (!w.sentence) return box.append(el("p", T("After your later decisions, I would not hold this one.")));
-      box.append(el("p", `This part: "${w.sentence}"`), el("p", `${w.lesson ? "You refused" : "It is close to"}: "${w.like}"`, "quiet"));
+      box.append(el("p", F('This part: "{what}"', { what: w.sentence })), el("p", F(w.lesson ? 'You refused: "{what}"' : 'It is close to: "{what}"', { what: w.like }), "quiet"));
     } catch (error) {
       notice(error.message);
     }
@@ -745,7 +781,7 @@ async function loadApps() {
   const list = el("div", undefined, "facts apps");
   for (const a of apps) {
     const row = action(undefined, undefined, () => showApp(a));
-    row.append(el("span", a.name), el("span", a.removed ? T("Cut off") : a.paused ? T("Paused") : a.last ? `Last used ${day(a.last)}` : T("Not used yet")));
+    row.append(el("span", a.name), el("span", a.removed ? T("Cut off") : a.paused ? T("Paused") : a.last ? F("Last used {day}", { day: day(a.last) }) : T("Not used yet")));
     list.append(row);
   }
   $("app-list").replaceChildren(...(apps.length ? [list] : []));
@@ -763,10 +799,10 @@ function connectApp() {
       const app = await api("apps/add", { name: name.value, ...chosen() });
       await loadApps();
       const key = el("code", app.key, "key");
-      openSheet("Give this to " + app.name, el("p", T("Paste this address and key into the app. The key is shown only now.")),
+      openSheet(F("Give this to {name}", { name: app.name }), el("p", T("Paste this address and key into the app. The key is shown only now.")),
         el("h3", T("Address")), el("code", location.origin, "key"), el("h3", T("Key")), key,
         action("Copy the key", "primary", async () => { await navigator.clipboard.writeText(app.key); notice("Copied."); }),
-        el("p", `For an app that speaks MCP, such as Claude Desktop, let it start this command instead: second-memory mcp --app "${app.name}"`, "quiet"));
+        el("p", F("For an app that speaks MCP, such as Claude Desktop, let it start this command instead: {command}", { command: `second-memory mcp --app "${app.name}"` }), "quiet"));
     });
   });
   openSheet("Connect an app", form);
@@ -791,14 +827,14 @@ async function showApp(a) {
   const log = el("ol");
   for (const v of visits) {
     const line = el("li");
-    line.append(el("strong", `${DID[v.what]}, ${new Date(v.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`),
+    line.append(el("strong", `${T(DID[v.what])}, ${new Date(v.at).toLocaleString(locale(), { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`),
       ...(v.texts.length ? v.texts.slice(0, 5).map((t) => el("p", t || T("Something you erased since"), "quiet")) : v.what === "read" ? [el("p", T("Nothing found"), "quiet")] : []));
-    if (v.texts.length > 5) line.append(el("p", `and ${v.texts.length - 5} more`, "quiet"));
+    if (v.texts.length > 5) line.append(el("p", F("and {n} more", { n: v.texts.length - 5 }), "quiet"));
     log.append(line);
   }
   const past = el("details");
   past.append(el("summary", T("What it did")), visits.length ? log : el("p", T("Nothing yet."), "quiet"));
-  const more = written.length ? [action(`Erase all it stored (${written.length})`, "danger", () => erase({ ids: written }, `Everything ${a.name} stored`, loadApps))] : [];
+  const more = written.length ? [action(F("Erase all it stored ({n})", { n: written.length }), "danger", () => erase({ ids: written }, F("Everything {name} stored", { name: a.name }), loadApps))] : [];
   past.open = a.removed;
   openSheet(a.name, ...(a.removed ? [el("p", T("Its key no longer works. This is what it did."))] : [ticks]), row, past, ...more);
 }
@@ -822,7 +858,7 @@ async function lookThrough(what) {
     if (!entries.length) throw new Error("Tick at least one line.");
     await api("bring/keep", { entries, confirmed: sure.checked });
     $("bring-text").value = "";
-    box.replaceChildren(el("p", `Done. ${count(entries.length, "memory", "memories")} moved in. Facts you told me here still count over older ones.`, "note tag good"));
+    box.replaceChildren(el("p", F("Done. Moved in: {n}. Facts you told me here still count over older ones.", { n: entries.length }), "note tag good"));
     await refresh();
   }));
 }
@@ -850,11 +886,11 @@ async function loadPrivacy() {
   await Promise.all([loadApps(), loadHealth()]);
   const { on, lessons } = await api("learned");
   $("how-learned").textContent = on ? T("What a text means, judged by a small model on this device.") : T("Nothing: the small language model is off, so word rules are used.");
-  $("how-you").textContent = lessons.length ? `${count(lessons.length, "decision", "decisions")} on held texts. Erase one and its lesson goes too.`
+  $("how-you").textContent = lessons.length ? count(lessons.length, "{n} decision on held texts. Erase one and its lesson goes too.", "{n} decisions on held texts. Erase one and its lesson goes too.")
     : on ? T("Each time you refuse or trust a held text, it learns from it.") : T("Nothing while the model is off.");
   $("lessons").hidden = !lessons.length;
   $("lesson-list").replaceChildren(...lessons.map((i) => memory({ ...i, status: "active" }, [], loadPrivacy)));
-  lessons.forEach((i, n) => $("lesson-list").children[n].querySelector(".meta").prepend(el("span", i.steers ? "Refused" : "Trusted", i.steers ? "tag call" : "tag good")));
+  lessons.forEach((i, n) => $("lesson-list").children[n].querySelector(".meta").prepend(el("span", T(i.steers ? "Refused" : "Trusted"), i.steers ? "tag call" : "tag good")));
   await refresh();
 }
 
@@ -897,11 +933,11 @@ async function plan(request, box, field, otherwise, no) {
       shown += by;
       unsure.forEach(([tick], n) => { tick.parentElement.hidden = n >= shown; });
       more.hidden = shown >= unsure.length;
-      more.textContent = `Show ${Math.min(50, unsure.length - shown)} more of ${unsure.length}`;
+      more.textContent = F("Show {n} more of {all}", { n: Math.min(50, unsure.length - shown), all: unsure.length });
     };
     step(10);
     if (p.likely) {
-      const all = action(`Tick the ${count(p.likely, "likely one", "likely ones")} too`, undefined, () => {
+      const all = action(count(p.likely, "Tick the {n} likely one too", "Tick the {n} likely ones too"), undefined, () => {
         unsure.slice(0, p.likely).forEach(([tick]) => { tick.checked = true; });
         step(Math.max(0, p.likely - shown));
         all.remove();
@@ -916,7 +952,7 @@ async function plan(request, box, field, otherwise, no) {
     let n = 0;
     for (const [tick, m] of ticks) if (tick.checked) { (sentences[m.id] = sentences[m.id] || []).push(m.sentence); n += 1; }
     if (!n) throw new Error("Tick at least one sentence.");
-    await erase({ sentences }, count(n, "sentence", "sentences"),
+    await erase({ sentences }, count(n, "{n} sentence", "{n} sentences"),
       async () => { box.replaceChildren(); field.value = ""; await refresh(); }, "forget/cut");
   }));
   if (otherwise) box.append(action(no, "plain", otherwise));
@@ -1014,20 +1050,20 @@ async function importFile() {
     const [mineRow, mine] = tick("I made this backup myself", false);
     return passwordSheet("Open a backup", "If someone else gave you this file, leave the box empty. Then nothing in it counts as your word.", "Open", false, async (password) => {
       const r = await api("restore", { data: await unlock(data, password), mine: mine.checked });
-      const erased = r.erased ? ` ${count(r.erased, "entry", "entries")} you erased stayed out.` : "";
-      const made = r.made && r.believed ? ` It is from ${day(r.made)}. What you erased later on another device may be in it.` : "";
-      told((r.added ? `Added ${count(r.added, "entry", "entries")}${r.believed ? "" : ", marked as not confirmed"}.` : T("Everything in it was already here.")) + erased + made);
+      const erased = r.erased ? " " + count(r.erased, "{n} entry you erased stayed out.", "{n} entries you erased stayed out.") : "";
+      const made = r.made && r.believed ? " " + F("It is from {day}. What you erased later on another device may be in it.", { day: day(r.made) }) : "";
+      told((r.added ? F(r.believed ? "Added: {n}." : "Added: {n}, marked as not confirmed.", { n: r.added }) : T("Everything in it was already here.")) + erased + made);
       if (r.erased_elsewhere.length) {
-        $("imported").append(el("p", `You erased ${count(r.erased_elsewhere.length, "entry", "entries")} on your other device that are still here.`, "note tag call"),
+        $("imported").append(el("p", count(r.erased_elsewhere.length, "You erased {n} entry on your other device that is still here.", "You erased {n} entries on your other device that are still here."), "note tag call"),
           action("Erase them here too", "danger", () => erase({ ids: r.erased_elsewhere }, T("What you erased on your other device"), async () => { $("imported").replaceChildren(); await refresh(); })));
       }
       await refresh();
     }, mineRow);
   }
   const r = await api("import", { data });
-  const stored = Object.entries(r.stored).map(([k, n]) => `${n} ${STATUS[k] || k}`).join(", ") || "none";
-  const old = r.no_longer_true ? ` ${r.no_longer_true} no longer true.` : "";
-  $("imported").replaceChildren(el("p", `Read ${r.read}: ${stored}.${old}`, "note tag good"), ...r.problems.map((p) => el("p", p, "quiet")));
+  const stored = Object.entries(r.stored).map(([k, n]) => `${n} ${T(STATUS[k] || k)}`).join(", ") || T("None");
+  const old = r.no_longer_true ? " " + F("{n} no longer true.", { n: r.no_longer_true }) : "";
+  $("imported").replaceChildren(el("p", F("Read {n}: {what}.", { n: r.read, what: stored }) + old, "note tag good"), ...r.problems.map((p) => el("p", p, "quiet")));
   await refresh();
 }
 
@@ -1074,9 +1110,9 @@ $("bring-copy").addEventListener("click", (e) => busy(e.target, async () => { aw
 $("bring-open").addEventListener("click", () => $("bring-file").click());
 $("bring-file").addEventListener("change", () => busy($("bring-open"), openExport));
 $("app-add").addEventListener("click", connectApp);
-onSubmit("source-form", () => erase({ source: $("bad-source").value }, `Everything from "${$("bad-source").value}"`,
+onSubmit("source-form", () => erase({ source: $("bad-source").value }, F('Everything from "{what}"', { what: $("bad-source").value }),
   async () => { $("bad-source").value = ""; await refresh(); }));
-onSubmit("erase-form", () => erase({ contains: $("erase-words").value }, `Every memory that contains "${$("erase-words").value}"`,
+onSubmit("erase-form", () => erase({ contains: $("erase-words").value }, F('Every memory that contains "{what}"', { what: $("erase-words").value }),
   async () => { $("erase-words").value = ""; await refresh(); }));
 
 // Enter sends, Shift+Enter starts a new line.
@@ -1098,13 +1134,13 @@ document.querySelectorAll(".chips button").forEach((b) => b.addEventListener("cl
 })));
 $("waiting").addEventListener("click", (e) => busy(e.currentTarget, () => show("approve")));
 $("sheet-close").addEventListener("click", () => $("sheet").close());
-$("erase-all").addEventListener("click", (e) => busy(e.target, () => erase({ everything: true }, "Every memory you have", refresh)));
+$("erase-all").addEventListener("click", (e) => busy(e.target, () => erase({ everything: true }, T("Every memory you have"), refresh)));
 $("import").addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", () => busy($("import"), importFile));
 $("verify").addEventListener("click", (e) => busy(e.target, async () => {
   const head = JSON.parse(localStorage.getItem("head") || "null");
   const r = await api("verify", head ? { expected_head: head } : {});
-  $("verified").replaceChildren(el("p", r.ok ? `All good. ${count(r.items, "entry is", "entries are")} unchanged.` : T("Something was changed from outside."),
+  $("verified").replaceChildren(el("p", r.ok ? F("All good. Entries checked and unchanged: {n}.", { n: r.items }) : T("Something was changed from outside."),
     "note tag " + (r.ok ? "good" : "call")), ...r.problems.slice(0, 20).map((p) => el("p", p, "quiet")));
   if (r.ok) localStorage.setItem("head", JSON.stringify(r.head));
 }));
@@ -1117,7 +1153,7 @@ $("export").addEventListener("click", (e) => busy(e.target, async () => {
       const r = without.length ? await api("export", { without }) : { copy: await api("export") };
       await saveFile("second-memory.json", JSON.stringify(r.copy, null, 2));
       $("sheet").close();
-      notice(r.left_out ? `${T("Saved.")} ${r.left_out} left out.` : "Saved.");
+      notice(r.left_out ? `${T("Saved.")} ${F("{n} left out.", { n: r.left_out })}` : "Saved.");
     }));
 }));
 $("backup").addEventListener("click", (e) => busy(e.target, backUp));
