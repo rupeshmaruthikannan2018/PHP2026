@@ -68,6 +68,8 @@ def check_setup(harness: Harness, tasks: list, model, replays: int = 60, each: C
         if text not in out.problems:
             out.problems.append(text)
 
+    if program and not harness.isolated:
+        out.notes.append("Isolation is off: whatever this program does to files, databases and services elsewhere, every replay does again.")
     for number, task in enumerate(tasks):
         if number and each:
             each()
@@ -79,19 +81,26 @@ def check_setup(harness: Harness, tasks: list, model, replays: int = 60, each: C
             note = f"The sandbox cannot be compared ({err}), so checks the agent never makes will not be suggested."
             if note not in out.notes:
                 out.notes.append(note)
+        except CheckError as err:
+            problem(str(err))
+            break
         try:
             run = record(harness, task, model, seed=number)
         except CheckError as err:
             problem(str(err) if program else f"{err}. Make check() cope with everything an agent may leave behind.")
             continue
         out.runs.append(run)
+        if program and harness.isolated and number == 0 and (links := harness.world(task).leaving()):
+            out.notes.append(f"Links in the folder lead out of it ({', '.join(list(links)[:3])}). What they lead to can be read, but not changed.")
         if not run.steps:
             problem(f"The program never asked a model at the address it was given. Make it read OPENAI_BASE_URL or ANTHROPIC_BASE_URL, "
                     f"or pass it the address with {{url}}. {run.reason or 'It printed: ' + str(run.output)[:200]}" if program else
                     "The agent never called ctx.llm(...), so there is nothing to replay. Use ctx.llm instead of your own model client.")
             continue
         if "the agent crashed" in run.reason:
-            out.notes.append(f"Run {number + 1} ended because {run.reason}")
+            out.notes.append(f"Run {number + 1} ended because {run.reason}" + (
+                ". If it lacks something from outside its folder: files are named under \"readable\", variables under \"pass_env\", "
+                "and a stand-in for a service under \"service\"." if program and harness.isolated else ""))
         try:
             again = [replay(harness, run, model, len(run.steps)) for _ in range(2)]
         except ReplayDrift as err:

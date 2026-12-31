@@ -88,7 +88,19 @@ def load_harness(args, program: str | None = None):
         return load_object(args.harness)
     env = dict(item.partition("=")[::2] for item in args.env or [])
     return Program(program, args.folder, args.check, args.name or "", args.irreversible or (), args.ignore or (), args.keep or (), args.skip or (),
-                   env, args.timeout, args.url, args.key_env)
+                   env, args.timeout, args.url, args.key_env, isolation=args.isolation, readable=args.readable or (),
+                   services=services(args.service), pass_env=args.pass_env or ())
+
+
+def services(items) -> dict[str, int]:
+    """"python fake_api.py=9000": a command, and the port it answers on."""
+    out = {}
+    for item in items or []:
+        command, _, port = item.rpartition("=")
+        if not command or not port.isdigit():
+            raise SystemExit(f'write the service {item!r} as COMMAND=PORT, such as "python fake_api.py=9000"')
+        out[command] = int(port)
+    return out
 
 
 def extras(args) -> dict:
@@ -505,7 +517,8 @@ def cmd_init(args) -> int:
     ask = sys.stdin.isatty() and not args.yes
     if (Path(setup.FILE)).exists():
         setup.write(".", {})  # explains what to do
-    settings = {k: getattr(args, k) for k in ("harness", "program", "folder", "check", "irreversible", "ignore", "keep", "skip", "tasks", "url", "model", "key_env")}
+    settings = {k: getattr(args, k) for k in ("harness", "program", "folder", "check", "irreversible", "ignore", "keep", "skip", "readable", "service", "pass_env", "tasks", "url", "model", "key_env")}
+    settings["isolation"] = args.isolation if args.isolation == "off" else None
     settings["env"] = dict(item.partition("=")[::2] for item in args.env or []) or None
     settings["timeout"] = args.timeout if args.timeout != 600 else None
     if ask:
@@ -602,6 +615,11 @@ def parser(saved: dict | None = None) -> argparse.ArgumentParser:
         g.add_argument("--keep", action="append", metavar="FILE", help="put back as it was before the check, such as the tests")
         g.add_argument("--skip", action="append", metavar="PATTERN", help="files of the folder that are not copied, such as node_modules")
         g.add_argument("--env", action="append", metavar="NAME=VALUE", help="environment variable for it; {url} is the model's address")
+        g.add_argument("--pass-env", action="append", metavar="NAME", help="variable of your environment it may see; the others are kept back")
+        g.add_argument("--isolation", choices=("on", "off"), default="on", help="on: it can only change its copy of the folder, and has no network. "
+                       "off: every replay can do again whatever it does to real systems")
+        g.add_argument("--readable", action="append", metavar="PATH", help="file or folder elsewhere that it may read")
+        g.add_argument("--service", action="append", metavar="COMMAND=PORT", help="stand-in to start beside it, such as a pretend API and the port it answers on")
         g.add_argument("--timeout", type=float, default=600, help="most seconds one run may take (default %(default)g)")
         g.add_argument("--name", help="what to call the agent")
 

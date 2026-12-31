@@ -8,8 +8,9 @@ from pathlib import Path
 
 FILE = "faultline.json"
 KEYS = ("harness", "tasks", "url", "model", "key_env", "db", "temperature", "max_tokens", "workers", "param", "helper",
-        "helper_url", "rules", "count", "price", "rubric", "program", "folder", "check", "irreversible", "ignore", "keep", "skip", "env", "timeout")
-LISTS = ("irreversible", "ignore", "keep", "skip")
+        "helper_url", "rules", "count", "price", "rubric", "program", "folder", "check", "irreversible", "ignore", "keep", "skip", "env", "timeout",
+        "isolation", "readable", "service", "pass_env")
+LISTS = ("irreversible", "ignore", "keep", "skip", "readable", "service", "pass_env")
 
 STARTER = '''"""Your agent, described for Faultline. This small example works as it is: replace it piece by piece."""
 import json

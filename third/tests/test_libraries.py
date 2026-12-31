@@ -153,7 +153,7 @@ def test_listening_to_a_library(script, tmp_path):
         threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         address = f"http://127.0.0.1:{listener.server_address[1]}"
-        agent = Program(f'"{sys.executable}" agent.py', str(script.parent), timeout=60, env={
+        agent = Program(f'"{sys.executable}" agent.py', str(script.parent), timeout=60, isolation="off", env={
             "OPENAI_BASE_URL": address + "/v1", "ANTHROPIC_BASE_URL": address, "OPENAI_AGENTS_DISABLE_TRACING": "1"})
         assert "sun in Pune" in record(agent, {"answer": "sun in Pune"}, None).output
     finally:

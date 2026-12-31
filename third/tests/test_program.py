@@ -147,7 +147,7 @@ def test_trouble_is_told_apart(desk):
 
 def test_a_program_that_changes_by_itself_is_noticed(desk):
     (desk / "a.txt").unlink()
-    agent = Program(f'"{sys.executable}" "{AGENT}" chat "{{task}} {{url}}"', str(desk), check=CHECK, ignore=[TOOK])  # the port is new every time
+    agent = Program(f'"{sys.executable}" "{AGENT}" chat "{{task}} {{url}}"', str(desk), check=CHECK, ignore=[TOOK], isolation="off")  # the port is new every time
     run = record(agent, "x", lambda *_, **__: {"role": "assistant", "content": "done"})
     with pytest.raises(ReplayDrift):
         replay(agent, run, None, 1)
@@ -198,7 +198,7 @@ def test_rules_guard_an_agent_that_only_changes_its_address(way, tmp_path, monke
         threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{front.server_address[1]}"
     try:
-        agent = program(None, way, check=None, env={"OPENAI_BASE_URL": address + "/v1", "ANTHROPIC_BASE_URL": address})
+        agent = program(None, way, check=None, isolation="off", env={"OPENAI_BASE_URL": address + "/v1", "ANTHROPIC_BASE_URL": address})
         output = record(agent, {"task": "Book it", "answer": "Booked."}, None).output
     finally:
         for server in (service, front):
@@ -242,7 +242,7 @@ def test_stopping_faultline_stops_the_program(tmp_path):
     (tmp_path / "slow.py").write_text("import os, time\nopen(os.environ['MARK'], 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
     (tmp_path / "tasks.jsonl").write_text('{"answer": 1}\n')
     mark = tmp_path / "pid"
-    faultline = subprocess.Popen([sys.executable, "-m", "faultline.cli", "record", "--program", f'"{sys.executable}" slow.py', "--env", f"MARK={mark}",
+    faultline = subprocess.Popen([sys.executable, "-m", "faultline.cli", "record", "--program", f'"{sys.executable}" slow.py', "--isolation", "off", "--env", f"MARK={mark}",
                                   "--folder", ".", "--tasks", "tasks.jsonl", "--model", "json:loads"], cwd=tmp_path, stderr=subprocess.PIPE,
                                  env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)})
     deadline = time.monotonic() + 15

@@ -5,8 +5,8 @@ its model points to a small server that belongs to this one run, which answers
 earlier requests from the recording and asks the model from there on. So the
 program itself is what gets repeated, tools and all, and needs no change.
 
-Only its folder is separate. Whatever else the program reaches, such as a
-database or a mail service, it reaches again in every replay.
+It is kept apart while it runs (see isolation.py): it can write only to that
+copy, and reach nothing over the network but its model.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -27,12 +28,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from . import isolation
 from .dialects import Messages, Unsupported, error, spoken_at
 from .model import any_model
 from .replay import BlockedTool, CheckError, Context, Harness, _Stop
 from .trace import ToolResult, canonical, text_of, tool_calls
 
 HERE = "/sandbox"  # what the model sees instead of the folder's real address, which is new in every replay
+ASKING = ("/embeddings", "/completions", "/rerank", "/moderations", "/tokenize", "/detokenize")  # what only computes, and leaves nothing behind
 OWN = ("faultline.db", "faultline.db-wal", "faultline.db-shm", "__pycache__")
 
 
@@ -83,6 +86,17 @@ class Folder:
             shutil.copytree(source, self.path, symlinks=True, ignore=shutil.ignore_patterns(*OWN, *skip))
         else:
             self.path.mkdir()
+
+    def leaving(self) -> dict[str, str]:
+        """Links in the folder that point out of it, and where to."""
+        out = {}
+        for place, folders, files in os.walk(self.path):
+            for name in (*folders, *files):
+                at = os.path.join(place, name)
+                target = os.path.realpath(at) if os.path.islink(at) else str(self.path)
+                if target != str(self.path) and not target.startswith(f"{self.path}{os.sep}") and os.path.exists(target):
+                    out[os.path.relpath(at, self.path)] = target
+        return out
 
     def state(self) -> dict:
         return {str(p.relative_to(self.path)): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -207,7 +221,7 @@ def _handler(line: Line):
 
         def _answer(self):
             raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            port = self.server.server_address[1]
+            port = self.server.port
             if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}") or self.headers.get("Origin"):
                 return self._send(403, {"error": {"message": "this address only answers the program being recorded"}})
             dialect = spoken_at(self.path)
@@ -237,7 +251,7 @@ def _handler(line: Line):
                 return self._send(200, {"input_tokens": len(raw) // 4})
             if path.endswith("/models"):
                 return self._send(200, {"object": "list", "data": []})
-            if not program.url:
+            if not program.url or not path.endswith(ASKING):
                 return self._send(404, error(Messages if "/messages" in path else None, f"{path} is not available while recording"))
             headers = {"Content-Type": self.headers.get("Content-Type") or "application/json"}
             if program.key_env and os.environ.get(program.key_env):
@@ -255,6 +269,21 @@ def _handler(line: Line):
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    """Answers one program: at a port of this machine, or at a file that only its private space can reach."""
+    daemon_threads = True
+
+    def __init__(self, line: Line, file: str | None):
+        self.address_family = socket.AF_UNIX if file else socket.AF_INET
+        super().__init__(file or ("127.0.0.1", 0), _handler(line))
+        self.port = isolation.PORT if file else self.server_address[1]
+        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    def server_bind(self):
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()
+
+
 class Program(Harness):
     """An agent described by the command that starts it.
 
@@ -266,16 +295,30 @@ class Program(Harness):
     irreversible   tools a replay must never let the program use again
     keep           files put back as they were before the check, such as the tests
     env            more environment variables, where {url} may be used as well
+    pass_env       variables of your own environment it may see; the rest may be secret and is kept back
+    isolation      "on": it can change nothing but its copy of the folder and has no network.
+                   "off": it can do whatever you can, again in every replay
+    readable       files and folders outside its folder that it may read
+    services       stand-ins to start beside it, such as {"python fake_api.py": 9000}, each with
+                   the port it answers on
     """
 
     def __init__(self, command: str, folder: str | None = None, check: str | None = None, name: str = "",
                  irreversible=(), ignore=(), keep=(), skip=(), env: dict | None = None, timeout: float = 600,
-                 url: str | None = None, key_env: str | None = None, max_steps: int = 60):
+                 url: str | None = None, key_env: str | None = None, max_steps: int = 60,
+                 isolation: str = "on", readable=(), services: dict | None = None, pass_env=()):
+        if isolation not in ("on", "off"):
+            raise SystemExit(f'isolation is "on" or "off", not {isolation!r}')
+        self.isolated, self.readable, self.pass_env = isolation == "on", tuple(readable), tuple(pass_env)
+        self.services = [(self._split(words, folder), int(port)) for words, port in (services or {}).items()]
+        if self.services and not self.isolated:
+            raise SystemExit("services are started inside the program's private space, so they need isolation")
         self.command, self.folder, self.verify = self._split(command, folder), folder, check and self._split(check, folder)
         self.keep, self.skip, self.env, self.timeout, self.url, self.key_env = tuple(keep), tuple(skip), dict(env or {}), timeout, url, key_env
         words = [w for w in self.command if "{" not in w and not w.startswith("-")]
         super().__init__(world=self._world, agent=self._run, call_tool=self._no_tool, check=self._check, irreversible=frozenset(irreversible),
-                         name=name or Path(words[-1] if words else "agent").stem, max_steps=max_steps, ignore=tuple(ignore))
+                         name=name or Path(words[-1] if words else "agent").stem, max_steps=max_steps, ignore=tuple(ignore),
+                         network=True)  # for this side, which only talks to the model
 
     @staticmethod
     def _split(command: str, folder: str | None) -> list[str]:
@@ -295,6 +338,9 @@ class Program(Harness):
         return source
 
     def _world(self, task: Any) -> Folder:
+        if self.isolated and (why := isolation.missing()):
+            raise CheckError(f"this program was not started, because it cannot be kept away from real systems here: {why}. "
+                             'If nothing it does outside its folder matters, allow that with "isolation": "off"')
         return Folder(self._source(task), self.skip)
 
     @staticmethod
@@ -303,9 +349,11 @@ class Program(Harness):
 
     def _environment(self, values: dict) -> dict:
         local = "127.0.0.1,localhost"
-        env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "FAULTLINE_TASK": values["task"]}
+        env = {**isolation.plain_environment(self.pass_env), "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "FAULTLINE_TASK": values["task"]}
         if self.key_env:
             env.pop(self.key_env, None)  # the program does not need the key: this side asks the model
+        if self.isolated:
+            env.pop("TMPDIR", None)  # it has an empty /tmp of its own
         for key in ("no_proxy", "NO_PROXY"):
             env[key] = f"{env[key]},{local}" if env.get(key) else local
         if "url" in values:
@@ -313,10 +361,18 @@ class Program(Harness):
                     "OPENAI_API_KEY": "not-needed", "ANTHROPIC_API_KEY": "not-needed"}
         return env | {k: fill(str(v), values) for k, v in self.env.items()}
 
-    def _start(self, words: list[str], values: dict, world: Folder, out, err) -> subprocess.Popen:
+    def _start(self, words: list[str], values: dict, world: Folder, out, err, model: str | None = None) -> subprocess.Popen:
         words = [fill(w, values) for w in words]
+        env, folder = self._environment(values), str(world.path)
+        if self.isolated:
+            if not (os.path.exists(world.path / words[0]) if os.sep in words[0] else shutil.which(words[0])):
+                raise CheckError(f"{words[0]!r} could not be started: there is no such program")
+            process, listen = isolation.start(words, folder, env, [folder], [*self.readable, *world.leaving().values()], out, err, model,
+                                              [([fill(w, values) for w in s], port) for s, port in self.services])
+            process.listen = listen
+            return process
         try:
-            return subprocess.Popen(words, cwd=world.path, env=self._environment(values), stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+            return subprocess.Popen(words, cwd=world.path, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                     start_new_session=os.name == "posix")
         except OSError as problem:
             raise CheckError(f"{words[0]!r} could not be started: {problem}") from None
@@ -325,13 +381,12 @@ class Program(Harness):
         ctx.many_threads = True
         line = Line(self, ctx)
         _running.add(line)
-        server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(line))
-        server.daemon_threads = True
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        way = str(ctx.world.top / "model") if self.isolated else None
+        server = _Server(line, way)
         try:
-            values = {**values_of(task), "url": f"http://127.0.0.1:{server.server_address[1]}/v1"}
+            values = {**values_of(task), "url": f"http://127.0.0.1:{server.port}/v1"}
             with open(ctx.world.top / "out", "w+b") as out, open(ctx.world.top / "err", "w+b") as err:
-                line.process = process = self._start(self.command, values, ctx.world, out, err)
+                line.process = process = self._start(self.command, values, ctx.world, out, err, way)
                 if line.over.is_set():  # a request was refused before this side knew the program
                     _end(process)
                 try:
@@ -340,6 +395,7 @@ class Program(Harness):
                 except subprocess.TimeoutExpired:
                     late = True
                 line.stop()  # also what it left running
+                self._refused(process)
                 if line.interrupted:
                     raise KeyboardInterrupt
                 if ctx.stopped:
@@ -356,6 +412,12 @@ class Program(Harness):
             _running.discard(line)
             server.shutdown()
             server.server_close()
+
+    @staticmethod
+    def _refused(process: subprocess.Popen) -> None:
+        listen = getattr(process, "listen", None)
+        if listen is not None and (why := isolation.refusal(listen)):
+            raise CheckError(f"the program could not be started: {why}")
 
     @staticmethod
     def _read(file) -> str:
@@ -389,6 +451,7 @@ class Program(Harness):
                 return False, f"the check did not finish within {self.timeout:g} seconds"
             finally:
                 _end(process)
+            self._refused(process)
             text = _swap(self._read(said), str(world.path), HERE).strip()
         if process.returncode in (126, 127):
             raise CheckError(f"the check could not be run: {text[-400:]}")

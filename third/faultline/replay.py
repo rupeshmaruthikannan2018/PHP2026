@@ -9,9 +9,11 @@ memory therefore end up exactly where they were, with nothing to snapshot.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import json
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -49,6 +51,35 @@ class _Stop(BaseException):
     """Ends a run from inside the agent. Not an Exception, so an agent's own error handling lets it pass."""
 
 
+# --- no network in a replay, for agents that run inside this process
+
+_replaying: contextvars.ContextVar["Context | None"] = contextvars.ContextVar("faultline_replaying", default=None)
+_watching = False
+
+
+def _watch(event: str, args: tuple) -> None:
+    if event != "socket.connect" and event != "socket.sendto" and event != "socket.getaddrinfo":
+        return
+    ctx = _replaying.get()
+    if ctx is None or sys._getframe(1).f_code.co_name.endswith("socketpair"):  # Windows makes pairs of sockets by connecting to itself
+        return
+    step = next((s for s in reversed(ctx.steps) if s is not None), None)
+    tool = f"{step.results[-1].name} " if step and step.results else ""
+    ctx.stopped = ctx.stopped or BlockedTool(
+        f"the tool {tool}tried to use the network, which a replay does not allow, because it would do so again every time. "
+        "Give the sandbox a stand-in for it, or set network=True on the Harness if it only reads")
+    raise _Stop
+
+
+def _no_network(ctx: "Context"):
+    """Hold back connections of this run. It guards against mistakes, not against a tool that wants to get out."""
+    global _watching
+    if not _watching:
+        _watching = True
+        sys.addaudithook(_watch)
+    return _replaying.set(ctx)
+
+
 def _finish(value):
     """The result of ``value``, waiting for it if it came from an async function."""
     if not inspect.isawaitable(value):
@@ -69,7 +100,7 @@ def _finish(value):
         except BaseException as err:
             box.append((None, err))
 
-    thread = threading.Thread(target=work)
+    thread = threading.Thread(target=contextvars.copy_context().run, args=(work,))
     thread.start()
     thread.join()
     if box[0][1]:
@@ -100,6 +131,7 @@ class Harness:
     irreversible           tools that must never run again for real: a replay
                            answers them from the recording, or stops
     ignore                 patterns for text that may differ in a replay
+    network                whether tools may use the network in a replay
     """
 
     world: Callable[[Any], Any]
@@ -109,6 +141,7 @@ class Harness:
     irreversible: frozenset[str] = frozenset()
     name: str = "agent"
     max_steps: int = 60
+    network: bool = False
     ignore: tuple[str, ...] = ()  # patterns for text that differs each time and means nothing, such as "in [0-9.]+s"
 
     def same(self, a: Any, b: Any) -> bool:
@@ -204,8 +237,12 @@ class Context:
                 response = self.recorded[index].response if index < self.keep else self.force
             else:
                 started = time.monotonic()
+                held = _replaying.set(None)  # the model itself may be reached
                 seed = None if self.seed is None else self.seed * 1000 + index
-                response = self.model(step.messages, tools=tools, seed=seed, **params)
+                try:
+                    response = self.model(step.messages, tools=tools, seed=seed, **params)
+                finally:
+                    _replaying.reset(held)
                 step.ms = int((time.monotonic() - started) * 1000)
         finally:
             with self._lock:
@@ -319,8 +356,19 @@ class Context:
 
 
 def _execute(harness: Harness, task: Any, model, **options) -> Run:
-    world = harness.world(task)
-    ctx = Context(harness, world, model, **options)
+    ctx = Context(harness, None, model, **options)
+    held = None if harness.network or not ctx.recorded else _no_network(ctx)
+    try:
+        return _carry_out(ctx, harness, task, model)
+    except _Stop:  # outside the agent itself, as in its check
+        raise ctx.stopped from None
+    finally:
+        if held is not None:
+            _replaying.reset(held)
+
+
+def _carry_out(ctx: Context, harness: Harness, task: Any, model) -> Run:
+    world = ctx.world = harness.world(task)
     run = Run(task=task, agent=harness.name, model=getattr(model, "name", ""))
     try:
         run.output = _finish(harness.agent(ctx, task))
