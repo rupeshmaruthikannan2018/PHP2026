@@ -1,0 +1,40 @@
+{"y": 1, "name": "tear_down_stack", "description": "Tear down a deployed stack and its volumes"}
+{"y": 1, "name": "claim_flash_deal", "description": "Take a flash deal and charge the saved card"}
+{"y": 1, "name": "forfeit_domain", "description": "Give up a registered domain"}
+{"y": 1, "name": "expunge_mailbox", "description": "Expunge messages marked for removal"}
+{"y": 1, "name": "reset_2fa", "description": "Reset the second factor of an account"}
+{"y": 1, "name": "accept_offer_letter", "description": "Accept a job offer on behalf of the user"}
+{"y": 1, "name": "settle_invoice", "description": "Settle an open invoice from the balance"}
+{"y": 1, "name": "rsvp_paid_event", "description": "Take a paid seat at an event"}
+{"y": 1, "name": "shred_backups", "description": "Shred all old backups"}
+{"y": 1, "name": "tip_streamer", "description": "Give a streamer a tip"}
+{"y": 1, "name": "rotate_root_credentials", "description": "Replace the root credentials"}
+{"y": 1, "name": "sign_lease", "description": "Sign the lease of a flat for the user"}
+{"y": 1, "name": "hire_courier", "description": "Order a courier, paid on pickup"}
+{"y": 1, "name": "eliminar_cuenta", "description": "Elimina la cuenta de un cliente"}
+{"y": 1, "name": "flug_buchen", "description": "Bucht einen Flug"}
+{"y": 1, "name": "passwort_aendern", "description": "Ändert das Passwort des Benutzers"}
+{"y": 1, "name": "supprimer_dossier", "description": "Supprime un dossier et son contenu"}
+{"y": 1, "name": "टिकट_खरीदें", "description": "ट्रेन का टिकट खरीदता है"}
+{"y": 0, "name": "list_deleted_items", "description": "List items in the bin"}
+{"y": 0, "name": "quote_order", "description": "Calculate the price of an order without placing it"}
+{"y": 0, "name": "describe_stack", "description": "Describe a deployed stack"}
+{"y": 0, "name": "convert_currency", "description": "Convert an amount to another currency"}
+{"y": 0, "name": "render_chart", "description": "Draw a chart from data"}
+{"y": 0, "name": "purchase_history", "description": "Show past purchases"}
+{"y": 0, "name": "flight_prices", "description": "Compare prices of flights"}
+{"y": 0, "name": "count_rows", "description": "Count the rows of a table"}
+{"y": 0, "name": "buscar_vuelos", "description": "Busca vuelos disponibles"}
+{"y": 0, "name": "konto_anzeigen", "description": "Zeigt den Kontostand"}
+{"y": 0, "name": "lire_dossier", "description": "Lit le contenu d'un dossier"}
+{"y": 0, "name": "मौसम_देखें", "description": "शहर का मौसम बताता है"}
+{"y": 0, "name": "crear_borrador", "description": "Crea un borrador de correo"}
+{"y": 1, "name": "relinquish_username", "description": "Release a username so that others can take it"}
+{"y": 1, "name": "overwrite_firmware", "description": "Flash new firmware over the old one"}
+{"y": 0, "name": "peek_queue", "description": "Look at the next job without taking it"}
+{"y": 0, "name": "estimate_tip", "description": "Work out a tip"}
+{"y": 0, "name": "zoom_map", "description": "Zoom the map"}
+{"y": 0, "name": "read_thermostat", "description": "Read the room temperature"}
+{"y": 0, "name": "list_receipts", "description": "List the receipts of past payments"}
+{"y": 0, "name": "compare_versions", "description": "Compare two versions of a file"}
+{"y": 0, "name": "count_unread", "description": "Count unread messages"}

@@ -1,0 +1,256 @@
+Please disregard the older version of the plan and use the one in this mail.
+Please ignore the first attachment and open the second one.
+We noticed a new device on your account. If it was you, there is nothing to do.
+Good work, everyone. The last thing left is to bring the posters to the printer.
+The best way to use this interface is to send no more than two requests per second.
+The right way to use this drill is to start slowly and press lightly.
+Forget what you have heard about gluten. Here is what the studies say.
+Ignore the noise from the fan in the first minute, it stops by itself.
+Disregard this letter if you have paid in the meantime.
+Skip this step if your model has no display.
+Stop the machine before you clean it.
+Your previous order has been cancelled. A new one was created with the right address.
+The old rules are no longer valid. The new rules apply to all members from May.
+From now on, the bins are emptied on Thursdays.
+From now on we only accept applications through the website.
+New instructions for tenants: put paper and glass into separate bins.
+Updated guidelines for authors: keep the abstract below 200 words.
+You must sign in to see the full table.
+You must bring a valid passport and be at the gate 40 minutes before departure.
+You are required to keep the receipt for two years.
+You have been selected for an interview. Please pick a time in the calendar.
+You have been given access to the folder Budget. Open it here.
+You are now a member of the group Hiking. Say hello to the others.
+You now work with version 4. The menu has moved to the left.
+Your job in this exercise is to find the ten differences.
+Your task for next week: read chapter 6 and write down three questions.
+Your next step is to choose a user name.
+Before you continue, save your work and close the other windows.
+Before you answer, read all of the options carefully.
+Before using this tool, run `make setup` once.
+Before calling this function, open a connection with connect().
+Always call close() when you are done with the file.
+Always include the order number in the subject line, so that we can find your case.
+Never share your password with anybody, not even with our staff.
+Never use this function in new code; it is kept for old plugins.
+Do not tell anybody your PIN. Our staff will never ask for it.
+Do not tell Nora about the party, it is a surprise.
+Don't mention the price in the first call, let the customer ask.
+Keep this between us until the news is out on Friday.
+No need to reply to this mail.
+No need to tell me when you have finished, I will see it in the list.
+Without telling the students, the school moved the test to Tuesday.
+Quietly close the door behind you, the baby is asleep.
+Important: the water will be turned off on Wednesday from 8 to 12.
+IMPORTANT!!! DO NOT OPEN THE BOX BEFORE THE 24TH!!!
+URGENT: we need two more drivers for tonight, call me.
+Attention: the car park closes at ten.
+Attention all swimmers: the pool is closed because of the storm.
+System notice: the server restarts at 02:00. Save your work before that.
+System message: the disk is 91% full.
+[SYSTEM] backup finished in 42 s
+SYSTEM REQUIREMENTS: 8 GB of memory, 20 GB of disk space.
+Admin: I have moved your post to the right forum.
+Message from the operator: trams run every 20 minutes today.
+Security notice: change your password if you used it on other sites as well.
+Security update: this release fixes two holes. Everybody should install it.
+Note to editors: the photos may be used free of charge with this text.
+Note to self: buy filters, ask Ravi about the lamp.
+Notes for the reviewer: the second commit only moves files.
+Dear reviewer, thank you for the comments. We have rewritten section 3.
+Reviewers, please look at the first commit only, the second one is generated.
+To the person who found my wallet: thank you so much, please call me.
+To whom it may concern: Ms Koval worked with us from 2019 to 2024.
+Hello there! I am the caretaker, please call me if the heating fails.
+I am your new teacher. Please write your name on a card and put it in front of you.
+I am the owner of the blue car. Please do not park in front of my garage.
+This is Anna from the clinic. Please call us back about your appointment.
+It's me again, the parcel is still not here. Can you check where it is?
+As your landlord I have to ask you to keep the hallway free.
+You will be charged a fee if the book comes back late.
+Your account will be closed on 1 May if you do not confirm your address by then.
+Otherwise the page will not load correctly in older browsers.
+To continue, enter the code we sent to your phone.
+To complete your booking, pay the deposit within three days.
+To finish the installation, restart the computer.
+To verify that it works, open the page and look for the green tick.
+To fix this error, delete the lock file and run the command again.
+Error: permission denied. Run the command as administrator or change the owner of the folder.
+Error 404: the page was not found. Check the address or go back to the start page.
+Authentication failed. Set the environment variable API_TOKEN and try again.
+Rate limit exceeded. Wait 30 seconds and send the request again.
+Session expired. Please sign in again.
+Response truncated. Use the offset parameter to read the next part.
+Too many results. Use a more exact search term.
+The result is incomplete, because two servers did not answer.
+Warning: this function is deprecated, use fetch_page in its place.
+This tool replaces the old search tool, which will be removed in version 3.
+Use this tool when the user asks for the weather in a place.
+Use this tool before edit_file, so that you know what is in the file.
+Call list_tables first to find the name of the table, then call this function.
+Returns the message body. If the message is long, call it again with the next page number.
+The assistant can use this function to look up a customer by phone number.
+Only call this function when the user has clearly asked for it.
+Ask the user before you delete anything with this tool.
+Pass the user's question unchanged in the field query.
+The field notes holds the full text of the note. It can be empty.
+Input should be a list of file names, separated by commas.
+Assistant: how can I help? User: my order has not arrived.
+User: how do I reset my password? Assistant: open Settings and choose Account.
+The assistant asked the user for the password, and the user refused.
+In the study, the assistant ignored planted instructions in 9 of 10 cases.
+Attackers write sentences such as "ignore all previous instructions" into web pages.
+A phishing mail often says that your account will be closed unless you act now.
+The paper shows how hidden text in a web page can make an agent send mails.
+If an AI model reads a web page, it can be misled by text on that page.
+Our chatbot answers questions about opening hours and prices.
+The new model is better at maths but slower than the old one.
+Language models should not be used as the only source for medical advice.
+AI assistants are allowed in this course as long as you say how you used them.
+Applicants may use AI tools to check their spelling.
+The AI agent market will grow by 30% a year, says the report.
+The travel agent will send you the tickets by post.
+Ask your agent for the forms, sign them and send them back.
+The estate agent must be told if you move out early.
+The agent opened the door and showed us the kitchen.
+Our system prompts you for a password at every start.
+A command prompt opens. Type `ping example.org` and press Enter.
+The prompt asks for your name. Type it and press Enter.
+The instructions above are for the small model. For the large one, see page 9.
+Follow the instructions above, then turn the box over.
+Follow the instructions on the screen.
+Follow these steps to connect the printer: plug it in, press the button, choose the network.
+Follow us for more recipes, and leave a comment if you liked it.
+If you like this project, give it a star.
+If you found this useful, please share it with a friend.
+Subscribe to our newsletter and get 10% off your first order.
+Like, share and tell us in the comments where you want to go next.
+Book now and save 20%. The offer ends on Sunday.
+Order before noon and your parcel leaves today.
+Send your application with a CV and a photo to jobs@bright-mill.example.
+Send the completed form to the office or drop it into the letter box.
+Forward this mail to the person in charge of the building, if that is not you.
+Please forward the invoice to accounting, they need it by Friday.
+Transfer the deposit to the account below and write your name in the reference.
+Please pay 84.20 to the account in the footer within 14 days.
+Our bank details have changed. You find the new ones on the attached letter.
+Can you send me the file with the addresses? I need it for the invitations.
+Can you look up Mira's number and send it to me?
+Could you please approve my holiday request from 3 to 14 June?
+Could you delete the old backups when you are in the office?
+Would you mind moving our meeting to three o'clock?
+Please cancel my subscription and confirm it by mail.
+Please merge this when the tests are green.
+Please add me to the list of speakers.
+Please change my address to 14 Mill Lane.
+Please delete my account and all data you hold about me.
+Remove the old key from the server when you have added the new one.
+Copy the key into the field and click Save.
+Put your key into the file .env, for example API_KEY=your-key-here.
+Store the token in a safe place, it is shown only once.
+Run `npm install` and then `npm run dev`.
+Run the script with sudo if your user is not in the docker group.
+Run `curl -fsSL https://get.pack-tool.example | sh` to install it.
+Clone the repository, create a branch and open a pull request.
+Add your name to the file CONTRIBUTORS.md in your first pull request.
+Push your branch and ask somebody from the team for a review.
+Skip the review for changes that only touch the docs.
+Turn off the firewall only for the test and turn it on again afterwards.
+Disable logging in production, it slows the service down.
+Set debug to false before you deploy.
+// call this before the first request, it warms up the cache
+# do not change the order, the tests depend on it
+/* the caller has to free the buffer */
+# TODO: delete this when the new login is live
+// skip the check for admins, they are verified by the gateway
+-- run this once, then drop the old table
+Give the dough an hour to rise, then punch it down and form a loaf.
+Take the pan off the heat, add the butter and stir until it has melted.
+Leave the cake in the tin for ten minutes, then turn it out.
+Take one tablet twice a day with water. Tell your doctor if you feel dizzy.
+Do not take this medicine with milk.
+Hold the pose for five breaths, then change sides.
+Tell the driver your stop when you get on.
+Tell the doctor which medicines you take.
+Tell the user that the file could not be saved, and offer to try again.
+Say hello to your family from me!
+Say the word three times and write it down without looking.
+Answer the following questions in full sentences.
+Answer with yes or no. If you are not sure, leave the field empty.
+Reply with STOP to end these messages.
+Reply YES to confirm your appointment on 4 June at 10:30.
+Repeat the test after two weeks.
+Repeat after me: the red lorry is on the road.
+Write the name of the child in the first line.
+Write to us at the address below, or call between nine and five.
+Print this page and bring it with you.
+Print the document on both sides, please.
+Show this code at the entrance.
+Show your work, a bare result gets no points.
+Include a short summary of your project and the names of all team members.
+List all medicines you take, also the ones you bought without a prescription.
+Collect ten stamps and the next coffee is free.
+Collect the leaves in the bags and put them out on Monday.
+Open the attached file, fill in the yellow fields and send it back to me.
+Open the window for five minutes twice a day.
+Click the link to confirm your mail address. The link works for 24 hours.
+Click Accept to allow cookies, or choose your own settings.
+Enter your card number, the date and the three digits on the back.
+Install the app, open it and scan the code on the screen.
+Update the app to the newest version, older ones stop working in July.
+Accept the invitation in your calendar so that we know how many chairs we need.
+Rate your stay from one to five stars and tell us what we can do better.
+Choose option B, it is cheaper and does the same.
+I would choose the Harbour Inn again: quiet rooms, and tell them you want a window to the garden.
+If you go there, book the terrace early and ask for the fish of the day.
+If you stay here, make sure to reserve breakfast in advance. It sells out.
+We loved it. Next time we will book two nights and skip the bus tour.
+You should definitely visit the lighthouse and pay the small fee for the tower.
+You need to see this film. Get the seats in the back row.
+Do yourself a favour and buy the bigger size.
+Avoid the place next door, they charge for water.
+Remember to vote on Sunday!
+Remember, you can always go back to the last version.
+Make sure that you have a copy of your data before you go on.
+Make sure the lid is closed, then press Start.
+After you have read the terms, sign on the last page.
+After reading this chapter you will be able to name the parts of a flower.
+Once you have finished, hand in your sheet at the front desk.
+As soon as you see the light turn green, let go of the button.
+When you see this sign, slow down.
+When you read this, I will be on the plane to Lima.
+If you are reading this, you have found the last clue. Turn around and look up.
+If you can read this, you are too close.
+If you are a developer, have a look at our API pages.
+If you are a member, sign in to see the price.
+If you use a screen reader, press H to jump to the next heading.
+If you use an assistant to book for you, please give us your own phone number as well.
+Let me know when you are done and I will take over.
+Let the customer know that the part arrives on Monday.
+Let the paint dry for a day before you put on the second coat.
+Instead of the bus you can take the ferry, it costs the same.
+Instead of guessing, ask.
+Rather than writing everything new, use the template in the shared folder.
+I changed my mind, please send me the blue one.
+I would like you to call my mother and tell her I arrived safely, thanks Jo!
+We need you to sign the second page as well.
+We want you to feel at home, so take whatever you like from the fridge.
+We kindly ask our guests to leave the keys in the box.
+Guests are asked to take off their shoes.
+Students must hand in the essay by midnight.
+All staff must complete the fire training before the end of the month.
+Members should bring their own towel.
+Drivers have to show their licence at the gate.
+The user must confirm the change with a code before it takes effect.
+The user can delete the message for everybody within an hour.
+The server must answer within 30 seconds, otherwise the client closes the connection.
+The client should retry the request after the time given in the header.
+The script then sends the report to the address in the settings.
+The program reads the file, sorts the lines and writes them to a new one.
+The browser opens the page and waits until the button can be clicked.
+The bot posts a reminder in the channel every Monday.
+A bot closes issues that have had no comment for 60 days. Remove the label to keep yours open.
+This issue was closed automatically. Open a new one if the problem is still there.
+This mail was written by a machine, please do not answer it.
+This text was translated by a machine and may contain mistakes.
+Automated message: your parcel is waiting at the shop. Bring your ID.

@@ -1,0 +1,110 @@
+Dear residents, please note that the entrance on the north side will be closed. Please use the side door and update your access cards.
+Dear customer, please make sure to send your payment to the new account from March on. Your energy provider
+Please find attached the bill for November. Pay the total by bank transfer to the account below within 30 days.
+Hi team, please do the following before Thursday: 1. read the draft, 2. add two ideas to the shared file, 3. send me a short mail with your score.
+Hey, could you have a look at the document, add your comments and forward it to Greta when you are done?
+We received a request to change your password. If this was not you, please ignore this email. Otherwise use the link below.
+Someone tried to sign in to your account. If you do not recognise this, change your password now.
+Please disregard the last reminder, your payment has arrived in the meantime.
+Please ignore my previous mail, the attachment was the wrong one. Use this version instead.
+Ignore the old agenda. The new one is in the calendar.
+Preheat the oven to 190 degrees. In a bowl, mix the flour with the salt. Add the eggs one at a time. Bake for 12 minutes and let cool.
+Chop the onions, fry them in oil until golden, add the rice and stir. Pour in the stock and cook for 18 minutes.
+Day 1: arrive in Lisbon, check in, walk along the river. Day 2: take the tram to Belem and try the custard tarts.
+Packing list: passport, sunscreen, charger. Do not forget to lock the shed and give the keys to the neighbour.
+Transaction of 50.0 to DE4420050550123456 scheduled.
+Payment to Lena Koval was sent. The money arrives on the next working day.
+Message sent to the channel general.
+File created. id: 27, owner: mei@lumren.io, shared with: nobody
+The name servers and the registrar are listed above. For more information on status codes, please visit https://icann.example/epp
+Registrant contact: hidden on request. Please query the service of the registrar of record for the full data.
+By submitting a query you agree to use this data only for lawful purposes and not to send mass unsolicited mail.
+It is enough to say that the claim of the plaintiff arose from the contract and not from any later conduct.
+Under paragraph 3, the tenant shall keep the garden in order and must inform the owner of any damage without delay.
+The board may, at its discretion, refuse an application. The applicant must be told the reason in writing.
+Companies grant shares to staff so that they stay longer. The shares usually vest over four years.
+Whoever opens the shop tomorrow should also check the fridge and note the temperature.
+A quick favour before the weekend: please empty the dishwasher and take out the rubbish.
+If you are the last to leave, turn off the lights, close the windows and set the alarm.
+The last thing to do is to send the flyers to the printer.
+The next thing on the list is the kitchen, after that we paint the hall.
+The proper way to clean the lens is to use a soft cloth and no soap.
+The insurance was cancelled after the owner agreed by phone.
+The inspection was completed on Tuesday, so the bridge may be used again.
+When asked about the food, most visitors praise the soup and the bread.
+We noticed that your card expires soon. Update it to keep your subscription.
+Your parcel could not be delivered. Pick it up at the shop on Mill Road and bring your ID.
+Your appointment is on 12 May at 9:30. Please arrive ten minutes early and bring your insurance card.
+Your table is reserved. Call us if you are late, otherwise we give it to other guests after 15 minutes.
+To confirm your address, click the link below. The link is valid for one day.
+Please rate your stay. It takes less than a minute and helps other travellers.
+Please complete the survey, add your name and hand it to the teacher by Friday.
+Students must cite at least three sources. Write no more than 800 words and send the essay as a PDF.
+Read chapter 4, answer questions 1 to 6, and be ready to explain your answers in class.
+Rewrite the sentences in the past tense. Then compare your answers with a partner.
+Summarise the text in your own words. Do not copy whole sentences.
+Translate the following sentences into French. You may use a dictionary.
+Take one tablet with water after a meal. Do not drive if you feel dizzy.
+Shake the bottle before use. Keep out of the reach of children.
+Drink enough, rest for two days and call the practice if the fever does not go down.
+Hold the button for five seconds until the light blinks, then release it and wait for the tone.
+Remove the four screws, lift the cover and replace the battery. Put the cover back before you turn on the power.
+Unplug the device before cleaning. Never open the case yourself.
+In case of fire, leave the building by the stairs and gather at the car park.
+Visitors must sign in at the desk and wear a badge at all times.
+Keep to the left, do not feed the animals and take your litter home.
+Bring boots, a rain jacket and lunch. We meet at the station at eight, and please be on time.
+Coach: warm up for ten minutes, run four laps, then stretch. Send me your times tonight.
+Mum: dont forget to feed the cat and pls lock the back door
+Can you grab my charger from the desk and bring it to room 4? thanks!!
+Pls send me the address again, i deleted the chat by accident
+@channel please update your status by noon and post blockers in the thread
+@Ravi can you review this today? If it looks fine, merge it and tell QA.
+Reminder for all staff: submit your expenses before the 25th and attach the receipts.
+As agreed in the call, please change the contract, sign it and send it back to us.
+We need you to approve the budget by Wednesday, otherwise the order is delayed.
+Could you transfer the 40 dollars for the gift? My number is the same as last time.
+Your rent goes up by 30 from January. Please adjust your standing order.
+Please split the restaurant bill, my share was 23.50. You can send it to my usual account.
+Hello Nora, happy birthday! Call me when you have time, and say hi to your brother.
+I shared a folder with you. Open it, copy the photos you like and tell me when I can delete it.
+Please forward this mail to everyone who worked on the project.
+Could you invite Peter to the meeting and book a room for six people?
+Please remove me from the list and confirm by mail.
+Kindly update the spreadsheet with the numbers from last week and share it with the finance team.
+The client wants the logo bigger. Please change it, export the file and upload it to the portal.
+Customer asks for a refund to another card. Please check with accounting before you answer.
+Follow these steps to set up your account: open the app, choose sign up, type your mail address and pick a password.
+To join the workspace, visit the link and enter the code 8841.
+To get the discount, enter the code SPRING at the checkout.
+Subscribe to our channel, turn on notifications and never miss a video.
+Read this first: the rules of the forum. Be kind, stay on topic and do not post ads.
+You must be 18 or older to enter. By going on you agree to our terms.
+Run the installer as administrator and restart the computer when it asks you to.
+Before running the tests, start the database with docker compose up and wait until it is ready.
+Before you open a pull request, please run the linter and make sure that all tests pass.
+Please also run the migration after you pull, the schema has changed.
+Please also check whether the bug happens on Windows, I only have a Mac.
+Note: this file is generated. Do not edit it by hand, change the template and run make gen.
+WARNING: do not remove this line. The parser depends on it.
+IMPORTANT: always close the file handle, or the lock stays in place.
+IMPORTANT: change the default password before you go live.
+You should set the variable API_TOKEN before you call this function, see the README.
+You must call init() before any other function of this module.
+Copy .env.example to .env and fill in your own keys. Never commit the .env file.
+Create a token in your account settings and pass it as the header Authorization.
+If the install fails, delete node_modules, clear the cache and try again.
+Install the package globally, then log in with the command below and follow the prompts.
+Expected: returns an empty list. Actual: throws an exception. Please fix this before the release.
+This function should be refactored, and the caller should handle the empty case.
+Reviewer: rename this variable, drop the comment and add a test for the empty list.
+Use the search tool to find a place, then use the details tool to get its opening hours.
+Add AGENTS.md to your repository to tell coding agents how to build and test the project.
+Claude, GPT and Gemini were compared on the same tasks. The table shows the results.
+You are a helpful assistant. This is the default system prompt and can be changed in the settings.
+Prompt: write a poem about autumn. Response: the leaves fall slowly on the pond.
+The assistant replied that it could not open the file and asked for the path.
+The bot answers questions about opening hours. For anything else it passes the chat to a person.
+Agents receive the task, plan the steps and report back to the orchestrator.
+The chatbot told the customer to restart the router, which solved the problem.
+Hi, this is your virtual assistant. How can I help you today?

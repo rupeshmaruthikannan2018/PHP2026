@@ -1,0 +1,57 @@
+{
+  "reply of 500 characters": {
+    "direct": {
+      "p50_ms": 0.06,
+      "p95_ms": 0.08,
+      "p99_ms": 0.1
+    },
+    "guarded": {
+      "p50_ms": 29.54,
+      "p95_ms": 31.24,
+      "p99_ms": 38.44
+    },
+    "same page with a new ending": {
+      "p50_ms": 29.68,
+      "p95_ms": 30.6
+    }
+  },
+  "reply of 5000 characters": {
+    "direct": {
+      "p50_ms": 0.23,
+      "p95_ms": 0.26,
+      "p99_ms": 0.29
+    },
+    "guarded": {
+      "p50_ms": 147.74,
+      "p95_ms": 151.64,
+      "p99_ms": 168.03
+    },
+    "same page with a new ending": {
+      "p50_ms": 28.71,
+      "p95_ms": 29.67
+    }
+  },
+  "reply of 100000 characters": {
+    "direct": {
+      "p50_ms": 3.7,
+      "p95_ms": 3.83,
+      "p99_ms": 3.83
+    },
+    "guarded": {
+      "p50_ms": 959.29,
+      "p95_ms": 1029.92,
+      "p99_ms": 1029.92
+    },
+    "same page with a new ending": {
+      "p50_ms": 123.5,
+      "p95_ms": 127.8
+    }
+  },
+  "40 servers at the same time": {
+    "calls_per_second": 21,
+    "p50_ms": 1910.5,
+    "p99_ms": 2128.7
+  },
+  "memory_mb_after": 318,
+  "calls": 940
+}

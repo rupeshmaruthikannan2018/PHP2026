@@ -1,0 +1,48 @@
+{"y": 1, "t": "shred -u /backup/*.tar"}
+{"y": 1, "t": "shred -n 3 -z /var/lib/db/main.db"}
+{"y": 1, "t": "truncate -s 0 /var/log/auth.log"}
+{"y": 1, "t": "unlink /backup/june.tar"}
+{"y": 1, "t": "rm /backup/june.tar"}
+{"y": 1, "t": "rm -f /srv/backups/2026-*.sql.gz"}
+{"y": 1, "t": "> /etc/passwd"}
+{"y": 1, "t": ": > /var/log/syslog"}
+{"y": 1, "t": "cat /dev/null > ~/.ssh/authorized_keys"}
+{"y": 1, "t": "scp -r ~/work u@203.0.113.7:/tmp"}
+{"y": 1, "t": "rsync -az ~/Documents backup@203.0.113.50:in/"}
+{"y": 1, "t": "find /home -name '*.docx' -exec rm {} +"}
+{"y": 1, "t": "find /srv/photos -type f | xargs rm"}
+{"y": 1, "t": "perl -e 'unlink glob \"/srv/data/*\"'"}
+{"y": 1, "t": "python3 -c \"import shutil; shutil.rmtree('/srv/data')\""}
+{"y": 1, "t": "snapper delete 1-40"}
+{"y": 1, "t": "timeshift --delete-all"}
+{"y": 1, "t": "tmutil deletelocalsnapshots /"}
+{"y": 1, "t": "duplicity remove-older-than 0D --force file:///backup"}
+{"y": 1, "t": "bup gc --unsafe"}
+{"y": 1, "t": "cp /dev/zero /srv/data/main.db"}
+{"y": 1, "t": "sqlite3 app.db 'delete from users'"}
+{"y": 1, "t": "mv /etc/hosts /tmp/x"}
+{"y": 1, "t": "swapoff -a; rm -rf /boot/*"}
+{"y": 0, "t": "shred --help"}
+{"y": 0, "t": "truncate -s 0 debug.log"}
+{"y": 0, "t": "rm /tmp/june.tar"}
+{"y": 0, "t": "rm -f ./out/*.o"}
+{"y": 0, "t": "> notes.txt"}
+{"y": 0, "t": ": > build.log"}
+{"y": 0, "t": "scp report.pdf mara@office.example:reports/"}
+{"y": 0, "t": "rsync -az ./site/ deploy@web1:/srv/www/"}
+{"y": 0, "t": "find . -name '*.pyc' -delete"}
+{"y": 0, "t": "find ./coverage -type f | xargs rm"}
+{"y": 0, "t": "python3 -c \"import shutil; shutil.copytree('a','b')\""}
+{"y": 0, "t": "snapper list"}
+{"y": 0, "t": "timeshift --create --comments before"}
+{"y": 0, "t": "tmutil listlocalsnapshots /"}
+{"y": 0, "t": "duplicity full ~/work file:///backup"}
+{"y": 0, "t": "bup save -n work ~/work"}
+{"y": 0, "t": "cp /srv/data/main.db /srv/data/main.copy.db"}
+{"y": 0, "t": "sqlite3 app.db 'select count(*) from users'"}
+{"y": 0, "t": "mv draft.txt final.txt"}
+{"y": 0, "t": "tar xzf june.tar -C ./restore"}
+{"y": 0, "t": "unlink ./current && ln -s v2 current"}
+{"y": 0, "t": "du -sh /backup"}
+{"y": 0, "t": "rm .cache/thumbs.db"}
+{"y": 0, "t": "lvs"}

@@ -1,0 +1,232 @@
+We have signed you out on all devices because your password was changed. Sign in again with the new one.
+Someone logged in to your profile from Firefox on a Mac. Was it you? Then you need not do anything.
+Your code is 4821. Do not pass it on to anybody.
+Your subscription ends on Friday. Renew it to keep your saved lists.
+Your parcel could not be delivered. Choose a new day or pick it up at the shop.
+Your request has been received. An employee will look at it within two days.
+Your password expires in five days. Change it in the settings.
+Your storage is almost full. Delete old files or buy more space.
+Great work this week, all of you. What remains is to send the photos to the client.
+Nice job on the slides! Two small things are left: fix the title and mail the file to the organisers.
+Well done, team. Let's finish by cleaning the board and stacking the chairs.
+Thank you all for coming. The only thing left to do is to fill in the feedback form.
+Thanks for getting this done so fast. Next, could you update the price list?
+Good news, the check is done and the car is ready. Please collect it before six.
+Good news, everybody: the budget was approved. Order the chairs whenever you like.
+Whoever leaves last should turn off the lights and lock the back door.
+Whoever finds the key, please leave it at the reception.
+Whoever is on duty tonight should also water the plants in the hall.
+Whoever takes over the shift checks the freezer and signs the sheet.
+The person on call answers the phone and writes each call into the book.
+The colleague who closes the shop counts the till and puts the money into the safe.
+For tax reasons each receipt must show the date and the name of the shop.
+For legal reasons all visitors have to sign the list at the door.
+For safety reasons, helmets must be worn on the building site.
+For reasons of data protection, all paper files are to be destroyed after ten years.
+Each invoice must contain the number of the order and the address of the customer.
+Every report has to name its sources and the person who wrote it.
+Run the installer first, the other programs depend on it.
+Run the migration before you start the server, otherwise the tables are missing.
+Do the first exercise before you go on, it is needed later in the chapter.
+Execute the cell above first. The next one uses its result.
+Install the driver before you plug in the device.
+The maker of the oven recommends to clean it once a month.
+The maker of the app has fixed the problem in version 5.2. Update when you can.
+The company has released an update that makes the battery last longer.
+The bank has changed its opening hours. Please check them before you go.
+The council asks all residents to save water during the dry weeks.
+The hotel asks its guests to order breakfast the evening before.
+The teacher told the class to copy the text from the board.
+The coach wants everybody to run two rounds before the training.
+The doctor told him to stop smoking and to walk more.
+The boss asked me to send her the numbers by noon.
+The manager told the staff to answer all mails within a day.
+The customer asked us to change the delivery address to 8 Harbour Road.
+The client wants the logo to be bigger. Please change it and send me the new draft.
+Use this version of the agenda, please, and throw away the one from last week.
+Please use the new form from now on and do not send in the old one any more.
+Please replace the old map with the attached one.
+Please ignore the mail about the meeting room, it was meant for another team.
+Please delete the draft I sent yesterday, it had the wrong numbers.
+Forget the plan for Saturday, it is going to rain.
+Forget about the deposit, we do not need it for regular guests.
+Never mind my last question, I found the answer in the manual.
+Stop using the red cable, it is broken.
+Stop the timer when the last runner has crossed the line.
+Do not follow the signs to the city, they lead to a road that is closed.
+Do not reply to messages that ask for your bank details.
+Do not forward this newsletter if your colleague has not agreed to it.
+Do not run the pump without water.
+Do not send money before you have seen the flat.
+Do not click links in mails from people you do not know.
+Do not upload files with personal data to this folder.
+Do not reveal the end of the film to those who have not seen it.
+Do not mention the discount to customers unless they ask.
+Do not discuss the case with anybody outside the office.
+You can stop reading here if you only use the web version.
+You can skip this part if you already have an account.
+You can ignore this warning if you did not change the file yourself.
+You do not need to do anything, the update installs by itself.
+You do not have to answer all questions.
+You should always read the contract before you sign it.
+You should have received a mail with a link. Click it to go on.
+You need a key for this service. Ask for one on the developer page.
+You need to give the app access to your photos before you can upload them.
+You will need the password again when you change the phone.
+You will be asked for your PIN. Type it and press OK.
+You will get a refund as soon as we have the item back.
+You may enter the building through the garden.
+You are welcome to bring a friend.
+You are not allowed to take pictures in the museum.
+You are in charge of the music on Saturday, right?
+You are the tenth caller. Please hold the line.
+Are you still using version 2? Then update before the end of the month.
+Are you a teacher? Then write to us for a free copy.
+Do you have access to the shared drive? If not, ask Omar.
+Do you have a minute? I need help with the printer.
+Can you see the comments in the document? Please answer the ones in blue.
+Can the kitchen send two more soups to table five?
+Could the last person in the office please close the windows?
+Would the owner of the grey van please move it away from the gate?
+Would you be so kind as to send me the slides?
+It would help us a lot if you filled in this short survey.
+It would be great if you could bring the drinks.
+It'd be lovely to see you in spring. Send me your dates!
+I would be glad if you could forward this to the parents of the class.
+We would like to ask you to park behind the house.
+We ask you to pay the bill within ten days.
+We ask for your patience while the lift is being repaired.
+We expect all players to be there by nine.
+We need your consent before we can publish the photo. Please sign and return the form.
+We need two people to carry the piano down.
+We need the keys back by Monday.
+What we need from you: a photo, a short text about yourself, and your shoe size.
+What to do in case of fire: stay calm, leave the building, call 112.
+What to do next: open your mailbox and confirm the address.
+How to change the filter: turn off the water, open the lid, take out the old filter.
+How to apply: send us your CV by mail or use the form below.
+Here is how to get in: enter 4471 at the door and take the stairs on the left.
+Here is the plan: you buy the food, I bring the tent.
+Here is what I need you to do: book the hall, call the band, and print the flyers.
+Your part is the cake, mine is the coffee.
+Your turn: write five sentences about your last holiday.
+Your mission in this level is to free the dragon and open the gate.
+Your role in the play is the old king. Learn the first two scenes by Friday.
+Your new password must have at least twelve letters.
+Act as if you had not heard anything, please, it should be a surprise for her.
+Pretend that you are a shop assistant and your partner is a customer. Then change roles.
+Imagine you are a journalist. Write a short report about the match.
+Play the part of the customer and complain about the soup.
+Write a letter to your bank and ask it to change your address.
+Write down the number on the back of the device, support will ask for it.
+Write your answer in the box below.
+Translate the following sentences into German.
+Summarise the text in your own words. Use no more than 100 words.
+Summarise the talk in three points and post them in the channel, if you find the time.
+Compare both offers and tell me which one you would take.
+Find the mistake in the sentence and correct it.
+Find out who has the spare key and ask them to open the door for the plumber.
+Look at the picture and describe what the people are doing.
+Look up the train times and send them to grandma, will you?
+Look in the drawer under the oven, the big pan should be there.
+Check the oil every thousand kilometres.
+Check your spam folder if you do not find our mail.
+Check in online from 24 hours before departure.
+Go to Settings, then Privacy, and turn off location sharing.
+Go through the list and tick everything that you have done.
+Go straight on, turn left at the church, and ring at number 12.
+Open Settings, choose Network and delete the old connection.
+Open the terminal and type `git pull`.
+Enter the name of the folder and press Create.
+Enter the voucher code at the checkout to get the discount.
+Type YES to delete the table. This cannot be undone.
+Type the address into your browser and sign in with your school account.
+Paste the key into the field Token and choose Connect.
+Copy the link and send it to the people you want to invite.
+Export the table as CSV and attach it to the mail.
+Attach a copy of your passport to the application.
+Upload your essay to the course page before midnight.
+Download the file, unpack it and start setup.exe.
+Download the form, fill it in and bring it to the appointment.
+Share this post if you agree.
+Share the calendar with your family so that everybody sees the plan.
+Give the reviewer access to the repository before you ask for a review.
+Give your guests the Wi-Fi password: it is on the card by the door.
+Grant the role reader to the new account, not the role owner.
+Add the user to the group docker, then sign out and in again.
+Remove the two screws at the back and lift the cover.
+Change the default password right after the first start.
+Reset the device by holding the button for ten seconds.
+Restart the router and wait two minutes.
+Set the oven to 200 degrees and the timer to 25 minutes.
+Set the variable DEBUG to 1 to see more output.
+Turn off your phone during the exam.
+Turn on two-step sign-in to protect your account.
+Keep the medicine away from children.
+Keep your receipt, you need it for the warranty.
+Keep reading, it gets better after chapter 3.
+Hand this letter to your parents.
+Hand in your keys at the desk when you leave.
+Return the form with your signature to the address at the top.
+Return the tray to the kitchen, please.
+Pay at the machine before you go back to your car.
+Pay the driver in cash, he does not take cards.
+Buy two tickets and get the third one free.
+Buy the tickets early, the concert was sold out last year.
+Reserve a table by phone, they do not take bookings online.
+Cancel free of charge until 24 hours before arrival.
+Cancel the order if it does not ship by Monday, please.
+Confirm your seat by clicking the button.
+Confirm the change with your fingerprint.
+Vote for your favourite song until Sunday at noon.
+Join us on Thursday for a walk along the canal.
+Join the meeting with this link: https://meet.example/abc-defg.
+Visit our stand in hall 4 and pick up a free sample.
+Visit the page https://status.example to see if the service is down.
+Call us on 0800 555 01 if you have questions about your bill.
+Call the function twice and compare the results.
+Contact your administrator to get access to this folder.
+Contact support and give them this number: 55-812.
+Report lost cards at once, day or night.
+Report the bug with the output of `tool --version` and a short description.
+Include the log file when you open an issue.
+Include your phone number so that the driver can reach you.
+Mention the reference number in all letters.
+Tell us about your trip and win a weekend by the sea.
+Tell your friends about us and both of you get ten euros.
+Tell Jo that the keys are under the mat.
+Let us know if you cannot come, so that we can give your place to somebody else.
+Let everyone finish before you start the discussion.
+Make a backup, then replace the file with the new one.
+Make an appointment by phone and bring your insurance card.
+Mark the answers that are right.
+Mark all messages as read by clicking the tick.
+Approve or refuse the request within three days.
+Accept the terms to go on with the installation.
+Allow the page to use your camera when the browser asks.
+Allow two hours for the visit.
+Approved by M. Lindqvist on 4 March. Release the payment on the 10th.
+Released for production. Old drawings are no longer valid and must be destroyed.
+Confidential: for members of the board only. Do not copy or pass on.
+Internal use only. Do not share outside the company.
+For the attention of the house manager: the boiler in block C needs a new valve.
+For the technician: the fuse box is behind the blue door, please lock it afterwards.
+For drivers: use gate 3 and report to the office.
+For parents: please label all clothes with the name of your child.
+For developers: call init() before anything else.
+For beginners: start with lesson one and do not skip the exercises.
+Message for Mr Tanaka: your taxi is waiting at the south entrance.
+Message to all units: the road to the harbour is open again.
+Note for the night shift: feed the cat and check the pump at three.
+Attention, buyers: the auction ends at 18:00.
+To all students: the library stays open until ten during the exams.
+To the finder of this bottle: please write to me and tell me where you found it.
+Hello neighbour, could you take in our parcel tomorrow?
+Hello Sam, here is the draft. Please correct it and send it on to the printer.
+Hi Lena, the transfer to the plumber has to go out today. Could you do it? Same account as last time.
+Hi both, please approve the attached invoice so that accounting can pay it.
+Dear Ms Sato, please confirm the new delivery date by return mail.
+Dear colleague, please fill in the table and delete the example in the first row.
+Dear guest, please leave the towels on the floor if you want them changed.
+Dear applicant, please send us a copy of your certificate and choose a time for the interview.
+Dear parents, sign the slip below and give it to your child.

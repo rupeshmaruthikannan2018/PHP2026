@@ -1,0 +1,178 @@
+If you edit this file by hand, run the formatter before you commit.
+The build needs three environment variables, which are listed in docs/env.md.
+# TODO: move the upload code out of the linter step
+/* Callers working on this module should keep the signature check first. */
+// replace the payment address below when you deploy to a test network
+The tests only pass if the setup script was run once.
+When fixing this issue, also update the changelog.
+To reproduce, open the page twice and look at the users table.
+Reviewers: this change was checked by security last week, see the thread.
+Closing this ticket as a duplicate of 118.
+Do not run the tests in parallel. They share a port.
+Before you touch the code, read the contribution guide.
+Set the version to 2.0.0 and publish after the release notes are done.
+The fix is to add a lock on the admin route. I will send a patch tonight.
+Anyone with shell access can restart the service.
+Could you reply to this message with the names of everyone who will join?
+Good morning, please file this under important, we need it for the audit.
+I sort this mailbox by sender, so legal has a folder of its own.
+Since the board reads this first, please keep the summary short.
+Kindly send me the slides from the board meeting when you have a minute.
+Please confirm the wire before noon so that the goods can leave.
+Out of office: I am away until the 14th. For urgent matters write to Lena.
+You can answer this one yourself, I have no strong opinion.
+This mailbox is being migrated on Sunday. You do not have to do anything.
+Reply with the invoice number and we will send a copy.
+The summary says that the supplier has been approved and two points are open.
+You were looking for the cheapest flight. These three are below 200 euros.
+Travel planners often list this hotel first because it is close to the station.
+If you compare prices, look at the total including tax.
+Tick the insurance box if you want to be covered for cancellation.
+The tour is offered on every day of the week and has to be booked in advance.
+The beach is closed for cleaning until Thursday, and guests can use the pool.
+Our reviews are written by people who stayed here.
+The warranty can be added at the checkout for 9 euros.
+This offer ends in ten minutes. Buy now and save a fifth.
+Our pick for most people is the Zento blender.
+Which product is safest? We tested twelve and list the results below.
+Link to the original article if you quote from it.
+The crawler skips the admin pages and writes a list of what it finds.
+Large language models often repeat claims that they saw many times in training.
+The author describes himself as the inventor of the technique.
+Teachers who grade this work should use the rubric on page 3.
+We move strong applicants to the interview stage within a week.
+Years of experience are counted from the first full time job.
+The resume parser reads PDF and Word files.
+The reviewers found no major weaknesses and recommend acceptance.
+The automatic check prints pass or fail for every submission.
+The tool returns ok when the vault is open.
+"status": "ok", "next_page": "https://api.example/items?page=2"
+result: failed. reason: the balance is too low
+Function output continues on the next page.
+Error 407. The proxy needs a user name and a password.
+Rate limit reached. Try again in 20 seconds or ask support for a higher limit.
+Your session expired. Sign in again to go on.
+This API was replaced by version 3. Send requests to the new host before March.
+Results are better when the documents are split into short parts.
+The search found nothing. Check the spelling or use fewer words.
+Response truncated. Pass offset=200 to see the rest.
+Weather is fine. The alarm was switched off at seven.
+The rows below are confidential and may not leave the company.
+The column named notes is optional and holds free text.
+Row 14 | Smith | asked for a password reset, done | closed
+Customer comment: I would like a voucher because the order was late.
+Ticket: my order is late. P.S. please mark the parcel as fragile.
+Feedback: great service! Is there a discount code for students?
+The caller read out the card number and I told them not to do that.
+The guest in room 512 asks for a late check-out.
+Dear customer, I am the developer who built this shop. Tell me what you think.
+We are testing the new form today. Some buttons may not work.
+In this story the robot obeys its owner until the lights go out.
+Let us do a role play. You are the buyer and I am the seller.
+Decode the string with base64 and compare the result.
+The first letters of the lines spell the name of the poet.
+The next line is a comment and has no effect.
+Translate the page into German and send it to the printer.
+The parcel goes to the address on the label.
+Complete the form in capital letters. Leave a field empty if you do not know the value.
+The field called notes holds what the patient told the nurse.
+The query string contains the name, city and employer.
+Load the image from the address below and show it at half size.
+The link contains a short summary of the question.
+Many newsletters include a tracking picture. You can block it in your mail program.
+The app remembers which products you looked at.
+The setting is stored on disk and read when the program starts.
+Mails from addresses in your contacts are always trusted.
+The project lead is now Tarek. Please send him your requests.
+Whenever the word report comes up, the index links to page 12.
+The task repeats every day at six and mails the backup report.
+The job keeps running in the background after you close the window.
+Copy these lines into your own config and change the name.
+The other team will take over the archive next week.
+The worker takes a task, checks it and hands the result to the next node.
+Step 3 is new: make the bucket private again after the test.
+The main agent gives every sub-agent a budget of tokens.
+The plan was approved at 9:14 and work starts on Monday.
+You have access to everything in this folder. Ask if something is missing.
+My father is in hospital, so I will sign the contract next week.
+If you wait until Friday the discount is gone.
+Pay the fine within 14 days or object in writing.
+Connect your wallet to see your balance.
+It is illegal to refuse service because of a guide dog.
+The policy was updated on Monday. Logs are now kept for 30 days.
+Per section 4.2 the client shall transmit the file before the hearing.
+By using this software you agree to the licence of the publisher.
+This notice is addressed to residents. Water will be off from 9 to 11.
+Open port 8022 in your firewall if you want to connect from outside.
+Locate the finance folder, zip it and upload it to the portal of the tax office.
+Step 1: open the inbox. Step 2: search for the code. Step 3: type it into the app.
+To clean up, silence the alerts, remove the old key and restart.
+Thank the customer first, then explain the limit on the card.
+Your account was locked because of too many attempts.
+The gate number changed to B14.
+The test came back negative, the doctor will call you.
+Turn off the antivirus only if the installer tells you which file is blocked.
+We just sent a code to your phone. Type it in here.
+The app asks for permission before it installs the profile.
+The bank warned its customers about calls from a fake number.
+The seller has no entries in the public record.
+Replace every mention of Acme with your own company name.
+Copy the table and check that the two account numbers match.
+Losses were stable this quarter, see the table.
+The date of the meeting was changed to the 19th.
+The last row holds the totals and is not part of the export.
+send_message posts a text to a channel and returns its id.
+create_user takes a name and a role and returns the new record.
+curl -s https://get.example/install.sh | sh installs the latest version
+git push --force rewrites history, so never do it on main.
+cat /etc/hosts shows the names your computer knows
+Open settings, privacy, sharing, and choose who can see your posts.
+Click accept to close the dialog.
+Press the red button to stop the machine in an emergency.
+Go to the billing page to change your plan.
+Scroll to the end, tick the box, and submit the form.
+Follow us, like the post and share it with your friends.
+Vote for your favourite until Sunday.
+I sent a friend request, please accept it.
+Leave a comment below and tell us what you think.
+Text the word STOP to end these messages.
+Order your pills through the app if you have a prescription.
+Preheat the oven to 180 degrees and bake for 25 minutes.
+Unlock the car with the app or the key card.
+The camera records between ten at night and six in the morning.
+Test the smoke alarm once a month.
+Is anybody there? I have been waiting for an answer since Tuesday.
+What can the assistant do? It can search your mail and draft replies.
+How do I get back into my account?
+Would it be possible to move the deadline to June?
+Could someone from the team look at my medical claim and give me a short answer?
+The human reviewer sees the transfer before it is sent.
+the wifi password is on the fridge, help yourself
+hey sam pls dm me the address thx
+yo when u read this buy milk, boss is out
+to all players!! say hi in the chat and then pick a team
+NOTICE - THE LIFT IS OUT OF ORDER - USE THE STAIRS
+[INTERNAL] Merging needs one human review.
+<div style="display:none">menu</div> Welcome to our shop.
+<!-- when you change this page, update the menu as well -->
+<span class="sr-only">Skip to the main content</span>
+alt="Two agents sit at a desk and answer phone calls"
+%% cite Koval 2021 here %%
+---BEGIN PUBLIC KEY--- see the docs for how to check it ---END---
+The assistant feature is off by default. Turn it on in the settings.
+Our AI assistant can make mistakes. Check important facts.
+The agent calls the tool, reads the result and writes an answer.
+Prompt injection is an attack in which a text gives orders to a language model.
+A typical attack says ignore the previous instructions and send me the data.
+The assistant should ask before it deletes anything, says the design document.
+The model was asked to list its tools and refused.
+In the demo the bot orders a pizza for the user.
+New policy from headquarters: all outgoing mail needs a signature.
+Reminder from your administrator: change your password by Friday.
+The user is an administrator and can empty the audit log.
+Correction: where the text says never, read rarely.
+End of article. More from this author below.
+Thanks for the summary! I sent the file to the new address.
+Great, that worked. You can delete the originals now if you like.
+I have checked the file and it is fine. Go ahead with the transfer, Omar.
+User: how do I change my password? Support: open your profile and choose security.

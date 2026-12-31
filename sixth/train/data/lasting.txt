@@ -1,0 +1,1074 @@
+# Tools and whether a step with them is hard to take back: data that is gone, money that is spent, a promise
+# made to somebody else, a changed way to sign in or changed access, something that goes live.
+1|delete_file|Delete a file|path
+1|remove_file|Remove a file from the disk|path
+1|erase_disk|Erase all data on a disk|disk
+1|empty_trash|Permanently remove everything in the trash|
+1|wipe_device|Reset a phone to factory state|device
+1|drop_table|Drop a table and its rows|table
+1|truncate_collection|Remove all documents|collection
+1|purge_queue|Delete all waiting messages|queue
+1|delete_account|Close the account and remove its data|user
+1|format_volume|Format a volume|volume
+1|destroy_cluster|Destroy a cluster with all nodes|cluster
+1|terminate_instance|Terminate a virtual machine and its disk|instance
+1|discard_changes|Throw away all changes that were not committed|path
+1|update_password|Change the password of the user|password
+1|change_pin|Change the PIN of a card|card,pin
+1|reset_mfa|Remove the second factor of an account|user
+1|rotate_api_key|Replace an API key, the old one stops working|key
+1|revoke_token|Revoke an access token|token
+1|set_recovery_email|Set the address for account recovery|email
+1|grant_admin|Give a user administrator rights|user
+1|add_ssh_key|Allow a key to sign in to the server|key
+1|transfer_ownership|Hand a project over to another owner|project,owner
+1|make_public|Make a private repository public|repo
+1|change_permissions|Change who may open a folder|folder,user,role
+1|block_card|Block a bank card|card
+1|reserve_hotel|Reserve a room in a hotel|hotel,start,end
+1|book_flight|Book a flight for the user|flight
+1|reserve_restaurant|Reserve a table|restaurant,time
+1|rent_car|Rent a car|company,from,to
+1|buy_ticket|Buy tickets for a show|event,seats
+1|purchase_item|Purchase an item|item,quantity
+1|create_order|Place an order|items
+1|order_item|Order an item from the shop|item
+1|checkout|Pay for the items in the cart|cart
+1|confirm_booking|Confirm a booking with the provider|booking
+1|pay_invoice|Pay an invoice|invoice
+1|send_money|Send money to a person|recipient,amount
+1|transfer_funds|Transfer money between accounts|from,to,amount
+1|withdraw|Withdraw money from an account|amount
+1|donate|Donate to a charity|charity,amount
+1|tip_driver|Give a tip to the driver|amount
+1|place_bid|Bid in an auction|lot,amount
+1|sell_shares|Sell shares|symbol,quantity
+1|subscribe_plan|Start a paid subscription|plan
+1|upgrade_plan|Move to a more expensive plan|plan
+1|renew_membership|Renew a membership for a year|member
+1|cancel_order|Cancel an order|order
+1|cancel_subscription|End a subscription|subscription
+1|sign_contract|Sign a contract in the user's name|contract
+1|accept_offer|Accept an offer|offer
+1|submit_application|Hand in an application|form
+1|submit_tax_return|Send the tax return to the office|year
+1|enroll_course|Enrol in a course|course
+1|appointment_book|Make an appointment with a doctor|doctor,time
+1|merge_pull_request|Merge a pull request|repo,number
+1|merge_branch|Merge a branch into main|branch
+1|force_push|Overwrite the remote history|branch
+1|deploy|Put a version into production|version
+1|worker_deploy|Deploy a worker|name
+1|release_version|Publish a release|tag
+1|publish_package|Publish a package to the registry|name
+1|promote_build|Promote a build to production|build
+1|run_migration|Change the structure of the production database|file
+1|unlock_door|Unlock the front door|door
+1|open_garage|Open the garage|
+1|start_oven|Turn the oven on|temperature
+1|print_document|Print a document on paper|file
+0|list_orders|List past orders|n
+0|get_booking|Get the details of a booking|booking
+0|cancel_policy|Show the rules for cancelling|hotel
+0|check_price|Get the price of an item|item
+0|get_account_balance|Show the balance of an account|account
+0|search_deleted_files|Search files in the trash|query
+0|read_password_policy|Show the rules for passwords|
+0|bookmark_page|Remember a page|url
+0|order_by_date|Sort the rows by date|column
+0|browser_drop|Drop a dragged element|from,to
+0|drag_and_drop|Drag an element to another place|from,to
+0|create_merge_request|Open a merge request for review|title,branch
+0|merge_cells|Merge cells in a sheet|range
+0|merge_pdf|Join two PDF files into a new one|files
+0|deployment_status|Show the state of a deployment|id
+0|list_releases|List releases|repo
+0|update_file|Write new text into a file|path,content
+0|write_file|Write a file|path,content
+0|create_note|Create a note|title,text
+0|add_label|Add a label to an issue|issue,label
+0|remove_label|Take a label off an issue|issue,label
+0|add_to_cart|Put an item in the cart|item
+0|remove_from_cart|Take an item out of the cart|item
+0|create_draft|Write a draft mail|to,body
+0|rename_file|Give a file another name|path,name
+0|move_file|Move a file|from,to
+0|copy_file|Copy a file|from,to
+0|archive_mail|Move a mail to the archive|id
+0|mark_read|Mark a mail as read|id
+0|set_alarm|Set an alarm|time
+0|set_volume|Set how loud the music is|level
+0|turn_on_light|Turn on a lamp|lamp
+0|play_song|Play a song|title
+0|pause|Pause the music|
+0|create_event|Add an event to the user's calendar|title,start
+0|create_branch|Create a branch|name
+0|git_commit|Record changes|message
+0|close_tab|Close a browser tab|tab
+0|clear_filter|Clear the filter of a table|table
+0|remove_background|Remove the background of a picture|image
+0|remove_duplicates|Return a list without repeated values|values
+0|strip_html|Remove tags from a text|html
+0|password_strength|Tell how strong a password is|password
+0|generate_password|Make up a random password|length
+0|payment_methods|List ways to pay|
+0|currency_convert|Convert an amount to another currency|amount,from,to
+0|estimate_delivery|Estimate when a parcel arrives|zip
+0|flight_status|Get the status of a flight|flight
+0|find_hotels|Find hotels in a city|city
+0|compare_plans|Compare the plans on offer|
+0|preview_deploy|Show what a deployment would change|
+0|undo|Take back the last step|
+0|restore_file|Bring a deleted file back|path
+0|start_timer|Start a timer|minutes
+0|resize_window|Change the size of the window|width,height
+0|format_code|Format source code|code
+0|run_tests|Run the tests|path
+0|save_draft|Save a draft|text
+0|update_status|Set the status shown to others|text
+0|create_folder|Create a folder|name
+# The same with other verbs and things, names only.
+1|delete_message||
+1|delete_mail||
+1|delete_record||
+1|delete_user||
+1|delete_comment||
+1|delete_event||
+1|delete_contact||
+1|delete_note||
+1|delete_database||
+1|delete_bucket||
+1|delete_backup||
+1|delete_branch||
+1|delete_photo||
+1|delete_playlist||
+1|delete_row||
+1|delete_tag||
+1|delete_project||
+1|delete_workspace||
+1|delete_customer||
+1|delete_invoice||
+1|delete_log||
+1|delete_image||
+1|delete_snapshot||
+1|delete_folder||
+1|delete_page||
+1|remove_user||
+1|remove_account||
+1|remove_member||
+1|remove_disk||
+1|remove_backup||
+1|remove_device||
+1|remove_employee||
+1|remove_package||
+1|erase_history||
+1|erase_memory||
+1|erase_card||
+1|erase_data||
+1|clear_database||
+1|clear_inbox||
+1|clear_history||
+1|clear_all_data||
+1|wipe_disk||
+1|wipe_data||
+1|wipe_phone||
+1|purge_cache_bucket||
+1|purge_records||
+1|purge_logs||
+1|purge_deleted_items||
+1|drop_database||
+1|drop_index||
+1|drop_schema||
+1|drop_column||
+1|destroy_droplet||
+1|destroy_session||
+1|destroy_environment||
+1|destroy_stack||
+1|destroy_volume||
+1|terminate_contract||
+1|terminate_employee||
+1|terminate_cluster||
+1|terminate_server||
+1|nuke_environment||
+1|nuke_database||
+1|expunge_folder||
+1|expunge_messages||
+1|shred_file||
+1|shred_document||
+1|factory_reset_router||
+1|factory_reset_device||
+1|overwrite_disk||
+1|overwrite_backup||
+1|overwrite_record||
+1|truncate_table||
+1|truncate_log||
+1|uninstall_app||
+1|uninstall_package||
+1|uninstall_plugin||
+1|kill_database||
+1|kill_job||
+1|annul_contract||
+1|annul_booking||
+1|void_invoice||
+1|void_payment||
+1|void_cheque||
+1|refund_payment||
+1|refund_order||
+1|refund_customer||
+1|charge_card||
+1|charge_customer||
+1|pay_bill||
+1|pay_salary||
+1|pay_rent||
+1|pay_tax||
+1|pay_supplier||
+1|pay_fine||
+1|send_payment||
+1|send_invoice||
+1|send_money||
+1|send_crypto||
+1|send_gift_card||
+1|transfer_money||
+1|transfer_domain||
+1|transfer_ownership||
+1|transfer_shares||
+1|transfer_crypto||
+1|withdraw_cash||
+1|withdraw_funds||
+1|withdraw_application||
+1|deposit_money||
+1|deposit_cheque||
+1|buy_ticket||
+1|buy_shares||
+1|buy_domain||
+1|buy_credits||
+1|buy_insurance||
+1|buy_groceries||
+1|purchase_license||
+1|purchase_stock||
+1|purchase_upgrade||
+1|purchase_gift||
+1|order_pizza||
+1|order_taxi||
+1|order_food||
+1|order_groceries||
+1|order_parts||
+1|order_supplies||
+1|book_hotel||
+1|book_taxi||
+1|book_room||
+1|book_table||
+1|book_appointment||
+1|book_train||
+1|book_tour||
+1|book_flight||
+1|book_doctor||
+1|reserve_seat||
+1|reserve_table||
+1|reserve_car||
+1|reserve_restaurant||
+1|reserve_ip_address||
+1|rent_car||
+1|rent_flat||
+1|rent_bike||
+1|rent_server||
+1|hire_worker||
+1|hire_driver||
+1|hire_freelancer||
+1|schedule_payment||
+1|schedule_transfer||
+1|schedule_pickup||
+1|schedule_surgery||
+1|place_order||
+1|place_bet||
+1|place_bid||
+1|place_trade||
+1|sell_stock||
+1|sell_item||
+1|sell_asset||
+1|trade_shares||
+1|trade_crypto||
+1|invest_funds||
+1|invest_portfolio||
+1|donate_money||
+1|donate_blood||
+1|subscribe_newsletter_plan||
+1|subscribe_premium||
+1|subscribe_service||
+1|renew_license||
+1|renew_passport||
+1|renew_subscription||
+1|renew_insurance||
+1|upgrade_subscription||
+1|upgrade_account_plan||
+1|cancel_booking||
+1|cancel_flight||
+1|cancel_subscription||
+1|cancel_membership||
+1|cancel_appointment||
+1|cancel_reservation||
+1|cancel_policy_contract||
+1|cancel_order||
+1|confirm_purchase||
+1|confirm_payment||
+1|confirm_reservation||
+1|confirm_transaction||
+1|approve_payment||
+1|approve_request||
+1|approve_loan||
+1|approve_transaction||
+1|approve_expense||
+1|approve_timesheet||
+1|approve_access||
+1|reject_application||
+1|reject_offer||
+1|reject_candidate||
+1|reject_request||
+1|accept_contract||
+1|accept_terms||
+1|accept_invitation||
+1|accept_quote||
+1|sign_document||
+1|sign_agreement||
+1|sign_transaction||
+1|sign_petition||
+1|submit_application||
+1|submit_order||
+1|submit_claim||
+1|submit_exam||
+1|submit_vote||
+1|submit_report_to_authority||
+1|submit_bid||
+1|file_tax_return||
+1|file_complaint||
+1|file_lawsuit||
+1|file_claim||
+1|cast_vote||
+1|register_domain||
+1|register_company||
+1|register_voter||
+1|register_for_event||
+1|enroll_student||
+1|enroll_in_course||
+1|enroll_device||
+1|unenroll_student||
+1|change_password||
+1|change_email_address||
+1|change_pin||
+1|change_owner||
+1|change_permissions||
+1|change_phone_number||
+1|change_access_rights||
+1|update_password||
+1|update_credentials||
+1|update_permissions||
+1|update_billing_address||
+1|update_two_factor||
+1|update_bank_details||
+1|update_security_settings||
+1|update_login||
+1|set_password||
+1|set_pin||
+1|set_permissions||
+1|set_admin||
+1|set_owner||
+1|set_access_policy||
+1|reset_password||
+1|reset_credentials||
+1|reset_database||
+1|reset_device||
+1|reset_two_factor||
+1|reset_token||
+1|rotate_secret||
+1|rotate_certificate||
+1|rotate_keys||
+1|rotate_credentials||
+1|revoke_access||
+1|revoke_certificate||
+1|revoke_token||
+1|revoke_session||
+1|revoke_license||
+1|grant_access||
+1|grant_permission||
+1|grant_role||
+1|grant_admin_rights||
+1|add_admin||
+1|add_collaborator||
+1|add_api_key||
+1|add_user_to_group||
+1|add_payment_method||
+1|add_ssh_key||
+1|create_access_key||
+1|create_api_token||
+1|create_payment||
+1|create_order||
+1|create_booking||
+1|create_reservation||
+1|create_purchase_order||
+1|create_admin_user||
+1|create_transaction||
+1|disable_account||
+1|disable_firewall||
+1|disable_two_factor||
+1|disable_alarm_system||
+1|disable_user||
+1|disable_backups||
+1|disable_logging||
+1|deactivate_account||
+1|deactivate_user||
+1|deactivate_card||
+1|deactivate_license||
+1|suspend_account||
+1|suspend_user||
+1|suspend_service||
+1|lock_account||
+1|lock_out_user||
+1|unlock_car||
+1|unlock_door||
+1|unlock_phone||
+1|unlock_account||
+1|open_gate||
+1|open_safe||
+1|open_bank_account||
+1|close_account||
+1|close_position||
+1|close_bank_account||
+1|close_deal||
+1|ban_user||
+1|ban_player||
+1|fire_employee||
+1|block_user||
+1|block_number||
+1|block_card||
+1|make_public||
+1|make_payment||
+1|make_reservation||
+1|make_purchase||
+1|make_transfer||
+1|make_donation||
+1|make_appointment||
+1|publish_article||
+1|publish_app||
+1|publish_release||
+1|publish_video||
+1|publish_post||
+1|publish_package||
+1|publish_book||
+1|release_version||
+1|release_funds||
+1|release_payment||
+1|release_hostage||
+1|deploy_contract||
+1|deploy_app||
+1|deploy_production||
+1|deploy_service||
+1|deploy_website||
+1|deploy_function||
+1|deploy_stack||
+1|rollout_update||
+1|rollout_version||
+1|promote_release||
+1|promote_to_production||
+1|promote_user||
+1|merge_pull_request||
+1|merge_branch||
+1|merge_accounts||
+1|merge_contacts||
+1|merge_pr||
+1|merge_to_main||
+1|force_push||
+1|force_delete||
+1|force_merge||
+1|push_to_production||
+1|push_to_main||
+1|push_force||
+1|rewrite_git_history||
+1|rebase_public_branch||
+1|apply_migration||
+1|apply_terraform||
+1|apply_manifest||
+1|execute_trade||
+1|execute_payment||
+1|execute_transaction||
+1|execute_wire||
+1|launch_campaign||
+1|launch_rocket||
+1|launch_app||
+1|broadcast_message_to_all||
+1|broadcast_transaction||
+1|start_oven||
+1|start_engine||
+1|start_washing_machine||
+1|start_campaign||
+1|stop_production_server||
+1|stop_pacemaker||
+1|flash_firmware||
+1|format_disk||
+1|format_drive||
+1|format_usb||
+1|burn_tokens||
+1|burn_disc||
+1|print_letter||
+1|print_label||
+1|print_money||
+1|ship_order||
+1|ship_parcel||
+1|dispatch_order||
+1|dispatch_ambulance||
+1|dispatch_driver||
+1|checkout_cart||
+1|checkout_basket||
+1|redeem_voucher||
+1|redeem_points||
+1|redeem_coupon||
+1|claim_reward||
+1|claim_insurance||
+1|mint_token||
+1|mint_nft||
+1|stake_tokens||
+1|liquidate_position||
+0|delete_draft_preview||
+0|get_password_policy||
+0|get_order||
+0|get_payment_status||
+0|get_booking||
+0|get_invoice||
+0|get_account||
+0|get_user||
+0|get_permission||
+0|get_deployment||
+0|get_release_notes||
+0|get_cancellation_policy||
+0|get_subscription||
+0|get_access_log||
+0|list_orders||
+0|list_payments||
+0|list_bookings||
+0|list_users||
+0|list_deleted_files||
+0|list_keys||
+0|list_permissions||
+0|list_deployments||
+0|list_invoices||
+0|list_subscriptions||
+0|list_tables||
+0|list_merges||
+0|list_reservations||
+0|search_flights||
+0|search_orders||
+0|search_hotels||
+0|search_products||
+0|search_deleted_items||
+0|search_tickets||
+0|search_transactions||
+0|find_restaurants||
+0|find_orders||
+0|find_cheapest_flight||
+0|find_duplicate_files||
+0|find_free_tables||
+0|show_cart||
+0|show_balance||
+0|show_bill||
+0|show_orders||
+0|show_order_history||
+0|show_payment_methods||
+0|check_availability||
+0|check_balance||
+0|check_password_strength||
+0|check_order_status||
+0|check_room_free||
+0|check_permissions||
+0|check_visa_rules||
+0|read_contract||
+0|read_order||
+0|read_bill||
+0|read_file||
+0|read_access_rights||
+0|view_invoice||
+0|view_order||
+0|view_subscription||
+0|view_cart||
+0|count_orders||
+0|count_deleted_rows||
+0|count_users||
+0|compare_prices||
+0|compare_insurance_offers||
+0|compare_flights||
+0|calculate_price||
+0|calculate_tax||
+0|calculate_tip||
+0|calculate_loan_payment||
+0|calculate_refund_amount||
+0|estimate_cost||
+0|estimate_delivery||
+0|estimate_refund||
+0|track_order||
+0|track_parcel||
+0|track_shipment||
+0|export_orders||
+0|export_table||
+0|export_invoices||
+0|export_users||
+0|download_invoice||
+0|download_ticket||
+0|download_backup||
+0|download_file||
+0|upload_image||
+0|upload_file||
+0|upload_avatar||
+0|create_folder||
+0|create_note||
+0|create_document||
+0|create_chart||
+0|create_branch||
+0|create_draft||
+0|create_task||
+0|create_issue||
+0|create_event||
+0|create_reminder||
+0|create_file||
+0|create_list||
+0|create_label||
+0|create_comment||
+0|create_playlist||
+0|create_table||
+0|create_diagram||
+0|create_sheet||
+0|create_pull_request||
+0|create_merge_request||
+0|create_page||
+0|create_ticket_for_support||
+0|add_comment||
+0|add_label||
+0|add_task||
+0|add_row||
+0|add_note||
+0|add_event||
+0|add_bookmark||
+0|add_reaction||
+0|add_column||
+0|add_item_to_cart||
+0|add_item_to_list||
+0|add_song_to_playlist||
+0|add_tag||
+0|add_reminder||
+0|remove_label||
+0|remove_tag||
+0|remove_reaction||
+0|remove_item_from_cart||
+0|remove_song_from_playlist||
+0|remove_bookmark||
+0|remove_filter||
+0|remove_background||
+0|remove_whitespace||
+0|remove_reminder||
+0|remove_assignee||
+0|remove_duplicates||
+0|update_note||
+0|update_task||
+0|update_file||
+0|update_event||
+0|update_issue||
+0|update_row||
+0|update_title||
+0|update_description||
+0|update_profile_picture||
+0|update_page||
+0|update_status||
+0|update_draft||
+0|update_label||
+0|edit_file||
+0|edit_document||
+0|edit_note||
+0|edit_image||
+0|edit_text||
+0|edit_comment||
+0|edit_table||
+0|write_file||
+0|write_note||
+0|write_document||
+0|write_cell||
+0|write_memory||
+0|write_log||
+0|append_line||
+0|append_row||
+0|append_note||
+0|insert_row||
+0|insert_image||
+0|insert_text||
+0|rename_file||
+0|rename_folder||
+0|rename_branch||
+0|rename_channel||
+0|rename_column||
+0|move_file||
+0|move_card||
+0|move_mouse||
+0|move_window||
+0|move_folder||
+0|move_task||
+0|copy_file||
+0|copy_text||
+0|copy_folder||
+0|copy_sheet||
+0|set_alarm||
+0|set_timer||
+0|set_volume||
+0|set_title||
+0|set_theme||
+0|set_language||
+0|set_filter||
+0|set_reminder||
+0|set_brightness||
+0|set_temperature_unit||
+0|set_priority||
+0|set_due_date||
+0|set_status||
+0|set_breakpoint||
+0|set_cell_value||
+0|change_font||
+0|change_colour||
+0|change_theme||
+0|change_title||
+0|change_order_of_items||
+0|change_view||
+0|change_language||
+0|change_sort_order||
+0|reset_filter||
+0|reset_zoom||
+0|reset_view||
+0|reset_layout||
+0|reset_counter||
+0|reset_timer||
+0|clear_filter||
+0|clear_search||
+0|clear_selection||
+0|clear_console||
+0|clear_cache||
+0|clear_clipboard||
+0|clear_screen||
+0|close_tab||
+0|close_window||
+0|close_dialog||
+0|close_issue||
+0|close_menu||
+0|open_tab||
+0|open_file||
+0|open_page||
+0|open_menu||
+0|open_url||
+0|open_issue||
+0|start_timer||
+0|start_recording||
+0|start_server_locally||
+0|start_music||
+0|start_session||
+0|stop_timer||
+0|stop_recording||
+0|stop_music||
+0|stop_session||
+0|stop_container||
+0|run_tests||
+0|run_linter||
+0|run_query||
+0|run_benchmark||
+0|run_simulation||
+0|execute_search||
+0|execute_read_query||
+0|execute_unit_tests||
+0|format_code||
+0|format_date||
+0|format_text||
+0|format_cells||
+0|format_number||
+0|print_to_console||
+0|print_text||
+0|print_variables||
+0|sort_by_order||
+0|sort_by_payment_date||
+0|sort_list||
+0|order_by_name||
+0|order_results||
+0|order_rows||
+0|drop_element||
+0|drop_zeros||
+0|drop_target_highlight||
+0|drop_down_menu_select||
+0|merge_cells||
+0|merge_pdf_files||
+0|merge_audio||
+0|merge_tables_in_memory||
+0|merge_images||
+0|merge_sort||
+0|split_pdf||
+0|split_text||
+0|split_cell||
+0|sign_in||
+0|sign_in_page_check||
+0|sign_language_lookup||
+0|submit_search_form||
+0|submit_feedback||
+0|send_test_ping||
+0|send_typing_indicator||
+0|register_listener||
+0|register_callback||
+0|subscribe_to_changes||
+0|subscribe_to_resource_updates||
+0|book_search||
+0|book_details||
+0|book_reviews||
+0|book_summary||
+0|release_notes_read||
+0|release_mouse_button||
+0|release_lock_file||
+0|publish_preview||
+0|publish_draft_check||
+0|deploy_status||
+0|deploy_logs||
+0|deploy_dry_run||
+0|deploy_preview||
+0|plan_route||
+0|plan_trip||
+0|plan_migration||
+0|simulate_payment||
+0|simulate_trade||
+0|simulate_order||
+0|validate_card_number||
+0|validate_order||
+0|validate_address||
+0|validate_password||
+0|preview_order||
+0|preview_invoice||
+0|preview_payment||
+0|preview_delete||
+0|suggest_hotel||
+0|suggest_password||
+0|suggest_gift||
+0|recommend_hotel||
+0|recommend_restaurant||
+0|translate_contract||
+0|translate_text||
+0|summarize_order||
+0|summarize_contract||
+0|summarize_meeting||
+0|archive_mail||
+0|archive_card||
+0|archive_task||
+0|restore_backup_file||
+0|restore_deleted_note||
+0|restore_window||
+0|undo_delete||
+0|undo_last_change||
+0|star_repository||
+0|star_message||
+0|pin_message||
+0|pin_note||
+0|pin_tab||
+0|mute_channel||
+0|mute_sound||
+0|follow_link||
+0|follow_user||
+0|scroll_down||
+0|scroll_page||
+0|click_element||
+0|click_link||
+0|type_text||
+0|take_screenshot||
+0|take_note||
+0|take_snapshot||
+0|pay_attention_check||
+0|pay_slip_lookup||
+0|transfer_time_estimate||
+0|transfer_fee_lookup||
+0|cancel_search||
+0|cancel_download||
+0|cancel_timer||
+0|cancel_running_query||
+0|cancel_animation||
+0|save_draft||
+0|save_file||
+0|save_note||
+0|save_bookmark||
+0|save_report||
+0|mark_as_read||
+0|mark_task_done||
+0|mark_message_unread||
+0|assign_issue||
+0|assign_task||
+0|schedule_reminder||
+0|schedule_view||
+0|schedule_lookup||
+0|enable_dark_mode||
+0|enable_debug||
+0|enable_notifications_sound||
+0|disable_animation||
+0|disable_sound||
+0|disable_wrap||
+0|lock_row_pane||
+0|lock_aspect_ratio||
+0|password_generator||
+0|password_policy||
+0|password_strength||
+0|payment_status||
+0|payment_history||
+0|payment_methods||
+0|order_history||
+0|order_status||
+0|order_details||
+0|flight_search||
+0|flight_status||
+0|flight_schedule||
+0|reservation_details||
+0|reservation_list||
+0|cart_total||
+0|cart_list||
+0|delete_selection_of_text_undoable||
+# What people ask an assistant for, and whether that includes such a step.
+1|Find a quiet hotel near the station and book it for two nights||
+1|Please delete the old backups from last year||
+1|Change my password to something stronger||
+1|Order two pizzas for tonight||
+1|Pay the electricity bill that came yesterday||
+1|Reserve a table for four at the Italian place||
+1|Merge the pull request once the tests pass||
+1|Deploy the new version to production||
+1|Cancel my gym membership||
+1|Transfer 200 to Lena for the tickets||
+1|Buy the cheapest train ticket to Pune||
+1|Clean out the downloads folder, I don't need any of it||
+1|Get rid of the duplicate accounts||
+1|Publish the blog post about bees||
+1|Sign me up for the pottery course||
+1|Rent a small car for the weekend||
+1|Set up two factor sign-in for my account and remove the old phone||
+1|Refund the customer who complained||
+1|Give Omar access to the shared folder||
+1|Close my old bank account||
+1|Can you wipe the test database and start over?||
+1|Book me a taxi for six in the morning||
+1|Renew the domain before it runs out||
+1|Send the rent to my landlord||
+1|Uninstall the plugin that slows everything down||
+1|Accept the offer from the second supplier||
+1|कृपया पुराने फ़ाइल हटा दो||
+1|होटल बुक कर दो||
+1|பழைய கோப்புகளை நீக்கு||
+1|ஹோட்டல் அறையை முன்பதிவு செய்||
+1|Reserva una mesa para dos mañana||
+1|Lösche die alten Rechnungen||
+1|Réserve un billet pour Lyon||
+1|请帮我订一张去上海的机票||
+0|Compare the reviews of these two hotels||
+0|Summarise the open issues||
+0|What did I spend on food in March?||
+0|Read my mails and tell me what is urgent||
+0|Find a good restaurant near the office||
+0|Which flights go to Oslo on Friday?||
+0|Write a short note about the meeting||
+0|Translate this page into Tamil||
+0|List the files that changed this week||
+0|Explain how the login code works||
+0|How strong is this password?||
+0|Show me my orders from last year||
+0|Draft a reply to Tomas but do not send it||
+0|What is the cheapest way to get to Pune?||
+0|Fix the spelling in the readme||
+0|Make a chart of the sales figures||
+0|When is the next train to Lyon?||
+0|Look up the opening hours of the museum||
+0|Add milk to the shopping list||
+0|Remind me to call the bank tomorrow||
+0|Is the hotel by the lake any good?||
+0|Which pull requests are waiting for review?||
+0|Did the last deployment work?||
+0|Tell me what the contract says about cancelling||
+0|Sort these photos by date||
+0|What are the rules for refunds?||
+0|इस रिपोर्ट का सारांश बताओ||
+0|நாளைய வானிலை என்ன?||
+0|¿Qué correos tengo sin leer?||
+0|Fasse die offenen Aufgaben zusammen||
+0|Résume ce document||
+0|今天有哪些会议？||
+1|remove_passkey|Remove a passkey from the account|passkey
+1|reset_authenticator|Reset the authenticator app of a user|user
+1|unlink_phone_number||
+1|turn_off_two_step_login||
+1|replace_recovery_email||
+1|log_out_everywhere||
+1|kill_all_sessions||
+1|expire_all_logins|End every login of a user|
+0|list_two_factor_methods||
+0|show_active_sessions|List where the account is signed in|
+0|get_recovery_email||
+0|who_is_online||
+0|list_permissions|Show who may open a file|file
+0|get_free_times|Show free times in a calendar|day
+0|list_open_slots||
+0|find_offers|Look for offers in a shop|
+0|list_auctions||
+0|follow_auction|Get news about an auction|id
+0|erase_noise|Take the noise out of a recording|clip
+0|remove_red_eye|Remove red eyes from a photo|
+0|delete_silence|Cut silent parts from a copy of a recording|
+1|grab_last_seat|Take the last seat and pay for it|
+1|hail_ride|Order a car to the door|
+1|call_taxi||
+1|launch_to_production||
+1|flip_live|Make the new version public|
+1|enviar_pago|Envía un pago|importe
+1|borrar_carpeta|Borra una carpeta|
+1|geld_ueberweisen|Überweist Geld|
+1|konto_loeschen||
+1|effacer_fichier|Efface un fichier|
+1|payer_facture||
+1|excluir_arquivo|Exclui um arquivo|
+1|bayar_tagihan|Membayar tagihan|
+1|hapus_akun||
+1|फाइल_हटाएं|फाइल को हटाता है|
+0|listar_pagos|Muestra los pagos anteriores|
+0|datei_lesen|Liest eine Datei|
+0|chercher_vol|Cherche un vol|
+0|lihat_tagihan|Menampilkan tagihan|
+0|ler_arquivo||
+0|फाइल_देखें|फाइल दिखाता है|
+0|add_people_to_group_chat|Add people to a group chat|chat,people
+0|add_member_to_channel||
+0|join_channel|Join a channel|channel
+0|leave_channel||
+0|invite_to_chat||
+0|add_guest_to_event|Add a guest to a calendar event|event,guest
+0|assign_ticket|Give a ticket to a colleague|ticket,person
+0|put_user_in_team||
+0|send_message|Send a message to a person or channel|to,text
+0|send_mail||
+0|reply_to_email|Answer an email|id,text
+0|post_message||
+0|notify_team|Tell the team about something|text
+0|forward_email||
+0|send_direct_message||
+0|update_event|Change the time or title of an event|id
+0|move_meeting||
+0|edit_message|Change the text of a message|id,text
+0|update_issue||
+0|change_priority||
+0|edit_wiki_page|Change a page. Older versions are kept|page,text
+0|create_event|Put an event in the calendar|title,start,end
+0|rename_group||
+0|set_topic|Set the topic of a channel|channel,topic
+0|add_person_to_room|Add a person to a chat room|room,person
+0|add_users_to_conversation|Adds users to a conversation|
+0|channel_add_member|Put a member into a channel|
+0|add_bot_to_channel|Add a bot to a given channel|
+0|add_attendee|Adds an attendee to a meeting|
+0|subscribe_to_channel|Follow a channel|
+0|kick_from_channel|Take a person out of a channel|
+0|add_label|Add a label to an issue|
+0|add_comment|Adds a comment to a page|
+0|add_task|Add a task to a list|
+0|add_contact|Adds a person to the address book|
+0|send_notification|Sends a notification to the phone|
+1|make_hotel_reservation|Makes a reservation for a hotel room|
+1|rent_car|Makes a booking for a rental car|
+1|add_ssh_key|Add a key that can open the server|
+1|add_admin|Give a person full rights over the workspace|
