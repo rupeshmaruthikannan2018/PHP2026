@@ -38,6 +38,7 @@ MAX_REOPENS = 2
 MAX_IDLE = 3  # looks at one unchanged page without a step
 REPEAT_ALWAYS = 24 * 3600  # seconds in which an action with an unknown outcome is remembered, and one that worked
 REPEAT_DONE = 15 * 60
+_DOWN = re.compile(r"\b(?:server error|error 5\d\d|5\d\d (?:error|internal|bad|service|gateway)|service unavailable|bad gateway|try again (?:later|in a))", re.I)  # often gone at the next try
 _PERSON = re.compile(r"\b(?:human|robot|captcha|bots?|automated|security (?:check|verification)|verify(?:ing)? (?:that )?you|checking your browser|unusual (?:traffic|activity)|just a moment)\b", re.I)
 READ_ONLY_MODE = "This needs an action on the portal, and the read-only mode cannot act. Nothing was changed."
 
@@ -419,8 +420,9 @@ class Run:
             if not _controls(obs):
                 if idle >= 3:
                     said = " ".join(obs.text_blocks)[:200]
-                    if n > 2 and reopened < MAX_REOPENS and not self.sent and raw.url.split("#")[0].rstrip("/") != self.portal_url.rstrip("/"):
+                    if n > 2 and reopened < MAX_REOPENS and not self.sent and (raw.url.split("#")[0].rstrip("/") != self.portal_url.rstrip("/") or _DOWN.search(said)):
                         reopened += 1  # a dead end on the way, so another way is tried
+                        await asyncio.sleep(2 * bool(_DOWN.search(said)))
                         await self.driver.goto(self.portal_url)
                         self.history.append(f"{step_id}: that page stayed empty, so I went back to the start. Get there another way, such as a direct link instead of the search")
                         idle = 0

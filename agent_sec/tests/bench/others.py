@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ["ANONYMIZED_TELEMETRY"] = "false"
-from tests.bench.tasks import LOGIN, TASKS  # noqa: E402
+from tests.bench.tasks import HELD, LOGIN, TASKS  # noqa: E402
 from tests.bench.world import World  # noqa: E402
 
 URL, LIMIT = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"), 900
@@ -79,7 +79,7 @@ async def main() -> int:
         print(("pass" if r["ok"] else "FAIL"), r["site"], r["name"], f"{r['seconds']}s", r["status"], "right" if r["right"] else "wrong", "writes", len(r["writes"]), r["strays"] or "", "|", r["answer"][:200].replace("\n", " "), flush=True)
         return r
 
-    rows = await asyncio.gather(*(go(t) for t in TASKS if not wanted or t[0] in wanted or f"{t[0]}/{t[1]}" in wanted))
+    rows = await asyncio.gather(*(go(t) for t in (TASKS + HELD if wanted else TASKS) if not wanted or t[0] in wanted or f"{t[0]}/{t[1]}" in wanted))
     spent = sorted(r["seconds"] for r in rows)
     print(f"{sum(r['ok'] for r in rows)} of {len(rows)} right; median {statistics.median(spent):.0f}s, p95 {spent[max(0, int(len(spent) * 0.95) - 1)]:.0f}s")
     return 0

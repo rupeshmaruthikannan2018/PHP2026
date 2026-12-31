@@ -1032,7 +1032,9 @@ class SiteRun(Run):
         if pages and not (self.history and "the list is as before" in self.history[-1]):  # the panel with the filter may be closed again
             behind += " " + site.norm(" ".join(h for h in self.history if re.search(r": (?:click (?:checkbox|radio|option|link)|select|type) ", h) and " -> ok" in h))
         host = (urlsplit(self.portal_url).hostname or "").lower()
-        for name in re.findall(r"(?<=[^\W\d_][ ,])(?:[A-Z][^\W\d_]{2,})(?:[ -][A-Z][^\W\d_]+)*", asked):
+        for name in re.findall(r"(?<=[^\W\d_][ ,])(?:[A-Z][^\W\d_]{2,})(?:[ -][A-Z][^\W\d_]+)*", self.gate.request):
+            if name not in asked:
+                continue
             if site.norm(name) not in behind and not any(w in behind or w in host for w in site.norm(name).split()):
                 self.unshown = name
                 if "not shown" in self.told:

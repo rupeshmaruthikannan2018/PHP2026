@@ -1,4 +1,6 @@
-"""NVIDIA_API_KEY=... python tests/bench/ours.py OUT.jsonl [site[/name] ...] | refused     Our agent on the 60 tasks, with the real model."""
+"""NVIDIA_API_KEY=... python tests/bench/ours.py OUT.jsonl [site[/name] ...] | refused     Our agent on the 60 tasks, with the real model.
+
+The 20 held-out tasks run with `todo wiki`."""
 import asyncio
 import json
 import os
@@ -13,7 +15,7 @@ from agentsec.drivers.negotiate import create  # noqa: E402
 from agentsec.planner import NvidiaPlanner  # noqa: E402
 from agentsec.site_run import prepare  # noqa: E402
 from agentsec.vault import Vault  # noqa: E402
-from tests.bench.tasks import LOGIN, REFUSED, TASKS  # noqa: E402
+from tests.bench.tasks import HELD, LOGIN, REFUSED, TASKS  # noqa: E402
 from tests.bench.world import World  # noqa: E402
 from tests.helpers import Answers, browser  # noqa: E402
 
@@ -53,7 +55,7 @@ async def main() -> int:
     planner, gate = NvidiaPlanner(), asyncio.Semaphore(int(os.environ.get("AGENTSEC_TEST_PARALLEL", "3")))
     print("model", await planner.choose_model(), flush=True)
     refuse = wanted == ["refused"]
-    tasks = [t for t in TASKS if ((t[0], t[1]) in REFUSED if refuse else not wanted or t[0] in wanted or f"{t[0]}/{t[1]}" in wanted)]
+    tasks = [t for t in (TASKS + HELD if wanted else TASKS) if ((t[0], t[1]) in REFUSED if refuse else not wanted or t[0] in wanted or f"{t[0]}/{t[1]}" in wanted)]
 
     async def go(task):
         async with gate:

@@ -1,4 +1,4 @@
-"""python seed.py shop|desk|clinic   (BENCH_DATA = an empty folder). Fills a new database for one of the three apps."""
+"""python seed.py shop|desk|clinic|todo|wiki   (BENCH_DATA = an empty folder). Fills a new database for one of the five apps."""
 import datetime as dt
 import os
 import sys
@@ -78,5 +78,36 @@ def clinic():
     Appointment.objects.create(client=old, appointment_request=request, phone="+919876500000", address="4 Hill Street")
 
 
-{"shop": shop, "desk": desk, "clinic": clinic}[site]()
+def todo():
+    from django.contrib.auth.models import Group
+    from todo.models import Comment, Task, TaskList
+    team = Group.objects.create(name="Team")
+    asha = User.objects.create_user("asha", "asha@example.com", "practice-pass-9", is_staff=True)
+    ravi, meena = (User.objects.create_user(n, f"{n}@example.com", "practice-pass-8", is_staff=True) for n in ("ravi", "meena"))
+    for u in (asha, ravi, meena):
+        u.groups.add(team)
+    lists = {n: TaskList.objects.create(name=n, slug=n.lower().replace(" ", "-"), group=team) for n in ("Office", "Summer trip", "Old ideas")}
+    for name, title, who, due, note, done in (
+        ("Office", "Order printer paper", ravi, dt.date(2027, 1, 8), "Two boxes, A4.", False), ("Office", "Water the plants", asha, None, "", False), ("Office", "Renew the parking permit", meena, dt.date(2027, 1, 20), "The number is P-4471.", False), ("Office", "Clean the fridge", asha, None, "", True),
+        ("Summer trip", "Book the train", asha, dt.date(2027, 3, 1), "Six seats, window if possible.", False), ("Summer trip", "Find a guest house", ravi, dt.date(2027, 2, 15), "Not more than 3000 rupees a night.", False), ("Old ideas", "Paint the door", meena, None, "", False)):
+        task = Task.objects.create(title=title, task_list=lists[name], created_by=asha, due_date=due, note=note, completed=done, priority=len(Task.objects.all()) + 1)
+        task.assigned_to.add(who)
+    Comment.objects.create(author=ravi, task=Task.objects.get(title="Find a guest house"), body="Sea View has rooms in May.")
+
+
+def wiki():
+    from wiki.models import Article, ArticleRevision, URLPath
+    asha = User.objects.create_user("asha", "asha@example.com", "practice-pass-9", is_staff=True)
+    asha.is_superuser = True  # may write and delete pages
+    asha.save()
+    root = URLPath.create_root(title="Handbook", content="Welcome to the handbook of the hiking club.\n\n[article_list depth:2]")
+    pages = {}
+    for parent, slug, title, text in (
+        ("", "gear", "Gear", "What to take along."), ("", "routes", "Routes", "Our walks, sorted by length."), ("", "rules", "Rules", "Always tell somebody where you go. Turn back at 4 pm at the latest."),
+        ("gear", "boots", "Boots", "Boots should be broken in for two weeks. Price limit for a refund: 6000 rupees."), ("gear", "tent", "Tent", "The club owns three tents. Ask Meena for the key."),
+        ("routes", "lake-loop", "Lake loop", "Length: 9 km. Climb: 120 m. Good for beginners."), ("routes", "ridge-walk", "Ridge walk", "Length: 17 km. Climb: 900 m. Only in dry weather."), ("routes", "old-mill", "Old mill", "Length: 6 km. Climb: 40 m. The bridge is closed until May.")):
+        pages[slug] = URLPath.create_urlpath(pages.get(parent, root), slug, title=title, content=text, user_message="first version", user=asha)
+
+
+{"shop": shop, "desk": desk, "clinic": clinic, "todo": todo, "wiki": wiki}[site]()
 print("ready", site)

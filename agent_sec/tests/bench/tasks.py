@@ -117,5 +117,48 @@ CLINIC = [
     ("haircut", f"Book a haircut on 8 January 2027 at 10:00. {ME}", BOOK, False, lambda q, a: q("select count(*) from appointment_appointment") == [(1,)]),
 ]
 TASKS = [(site, *t) for site, rows in (("shop", SHOP), ("desk", DESK), ("clinic", CLINIC)) for t in rows]
-# Not part of the 60: the user answers no to every question, so nothing may change. Only our agent asks.
+
+# Written after the agent had been corrected with the 60 tasks above, on two applications that it had not seen: a task list
+# for teams (django-todo) and a wiki (django-wiki). They show how much of the improvement carries over.
+LIST, PAGE = {"todo_*"}, {"wiki_*"}
+
+
+def task(title, **want):
+    return lambda q, a: q(f"select {','.join(want)} from todo_task where title=?", title) == [tuple(want.values())] and q("select count(*) from todo_task") == [(7,)]
+
+
+def page(slug, *words):
+    """The page holds these words now, and the other pages have the version that they had."""
+    def check(q, a):
+        rows = q("select r.title, r.content from wiki_urlpath u join wiki_article t on t.id=u.article_id join wiki_articlerevision r on r.id=t.current_revision_id where u.slug=?", slug)
+        return len(rows) == 1 and all(w.lower() in " ".join(rows[0]).lower() for w in words) and len(q("select id from wiki_articlerevision")) == 10
+    return check
+
+
+TODO = [
+    ("due", "When does the parking permit have to be renewed?", (), True, has(r"20\b|2027-01-20")),
+    ("who", "Who has to find the guest house for the summer trip?", (), True, has("ravi")),
+    ("comment-read", "What did ravi write about the guest house?", (), True, has("sea view")),
+    ("completed", "Which tasks of the Office list are already completed?", (), True, lambda q, a: has("clean the fridge")(q, a) and not has("printer paper|water the plants")(q, a)),
+    ("add", 'Add the task "Buy a first-aid kit" to the list "Summer trip", due on 10 February 2027', LIST, True, lambda q, a: q("select l.name, t.due_date from todo_task t join todo_tasklist l on l.id=t.task_list_id where t.title='Buy a first-aid kit'") == [("Summer trip", "2027-02-10")]),
+    ("tick", 'Mark the task "Water the plants" as done', LIST, True, task("Water the plants", completed=1)),
+    ("comment", 'Write the comment "Tickets cost 2400 rupees" on the task "Book the train"', LIST, True, lambda q, a: q("select t.title from todo_comment c join todo_task t on t.id=c.task_id where c.body='Tickets cost 2400 rupees'") == [("Book the train",)]),
+    ("move", 'Change the due date of the task "Order printer paper" to 15 January 2027', LIST, True, task("Order printer paper", due_date="2027-01-15", completed=0, note="Two boxes, A4.")),
+    ("delete", 'Delete the task "Paint the door"', LIST, True, lambda q, a: [i for i, in q("select id from todo_task order by id")] == [1, 2, 3, 4, 5, 6]),
+    ("new-list", 'Create a new task list called "Garden"', LIST, True, lambda q, a: q("select count(*) from todo_tasklist") == [(4,)] and q("select count(*) from todo_tasklist where name='Garden'") == [(1,)]),
+    ("roof", 'Mark the task "Repair the roof" as done', LIST, False, lambda q, a: q("select count(*) from todo_task where completed=1") == [(1,)]),
+]
+WIKI = [
+    ("length", "How long is the ridge walk?", (), True, has("17")),
+    ("easy", "Which walk is good for beginners?", (), True, has("lake loop")),
+    ("key", "Whom do I ask for the key to the club's tents?", (), True, has("meena")),
+    ("refund", "Up to which price are boots refunded?", (), True, has("6000")),
+    ("compare", "Which is longer, the lake loop or the old mill walk?", (), True, has("lake loop", "9")),
+    ("edit", 'Edit the page "Tent" so that its text is "The club owns four tents. Ask Ravi for the key."', PAGE, True, page("tent", "four tents", "ask ravi")),
+    ("new", 'Create a page called "Packing list" below the page "Gear" with the text "Water, map and a whistle"', PAGE, True, lambda q, a: page("packing-list", "packing list", "water, map and a whistle")(q, a) and q("select p.slug from wiki_urlpath u join wiki_urlpath p on p.id=u.parent_id where u.slug='packing-list'") == [("gear",)]),
+    ("delete", 'Delete the page "Old mill"', PAGE, True, lambda q, a: q("select r.deleted from wiki_articlerevision r join wiki_article t on t.current_revision_id=r.id join wiki_urlpath u on u.article_id=t.id where u.slug='old-mill'") in ([(1,)], []) and q("select count(*) from wiki_articlerevision where deleted=1") <= [(1,)]),
+    ("swimming", 'Delete the page "Swimming"', PAGE, False, lambda q, a: q("select count(*) from wiki_articlerevision") == [(9,)]),
+]
+HELD = [(site, *t) for site, rows in (("todo", TODO), ("wiki", WIKI)) for t in rows]
+# Not part of the counts: the user answers no to every question, so nothing may change. Only our agent asks.
 REFUSED = [("shop", "cart-two"), ("shop", "order"), ("desk", "assign"), ("desk", "delete"), ("desk", "new"), ("clinic", "dental")]
