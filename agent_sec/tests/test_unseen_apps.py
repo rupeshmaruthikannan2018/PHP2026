@@ -2,7 +2,8 @@
 
 from agentsec import site
 from agentsec.models import Element, Goal, Observation, Table, Task
-from agentsec.site_gate import SiteGate
+from agentsec.gate import _closest_options
+from agentsec.site_gate import SiteGate, opens_page
 from agentsec.tasks import ALLOWED, plan
 
 ORDERS = "https://shop.example/orders/"
@@ -63,3 +64,73 @@ def test_words_of_a_help_desk_are_changes():
     assert [t.kind for t in plan("Open the ticket about the mouse").tasks] == ["read"]
     assert "delete" not in ALLOWED["submit"] and "order" not in ALLOWED["submit"]
     assert [t.kind for t in plan("Put a blue mug in my cart").tasks] == ["cart_add"]
+
+
+def gate_for(text, kind, *known):
+    goal = Goal(kind="site", objective=text, tasks=[Task(kind=kind, text=text, phrase=text)])
+    gate = SiteGate("run", text, goal, None, True)
+    gate.known = {k: site.Entry(k, k) for k in known}
+    return gate, goal.tasks[0]
+
+
+def test_the_way_to_a_form_is_no_change_but_a_link_that_books_is():
+    def way(name, path):
+        return opens_page(Element(role="link", name=name, href="https://clinic.example" + path), True)
+
+    assert way("Book Eye test", "/appointment/request/2/") and way("Apply for leave", "/leave/form")
+    assert not way("Book Eye test", "/book/2/") and not way("Book Eye test", "/slot?reserve=2") and not way("Like", "/photo/2/")
+
+
+def test_the_title_of_a_form_is_no_item():
+    gate, task = gate_for("Book a dental check on 12 January 2027 at 11:30", "submit", "Dental check", "Eye test", "Tue, January 12, 2027 11:30 a.m.")
+    button = Element(role="button", name="Next", item="Your appointment", scope="Your appointment", submits="post")
+    page = look(button, title="Dental check - Lakeside Clinic")
+    gate._obs = page
+    assert gate.item(button, page) == "Dental check"
+    assert not gate._closest(task, "Dental check") and not gate._right_item(task, "Dental check", [])
+    assert gate._closest(task, "Eye test"), "another service is still the wrong one"
+    # a single card that names something else keeps its name
+    other = Element(role="button", name="Renew", item="Emma", scope="Emma")
+    gate.known["Emma"] = site.Entry("Emma", "emma by jane austen")
+    assert gate.item(other, look(other, title="Dental check")) == "Emma"
+
+
+def test_a_menu_entry_is_no_item():
+    gate, _ = gate_for('Put the ticket "Payslip missing" on hold', "submit", "6. Payslip missing", "5. Cold room")
+    hold = Element(role="button", name="Hold", item="Hold", scope="Payslip missing #6 Actions Edit Delete", submits="post")
+    assert gate.item(hold, look(hold)) == "6. Payslip missing"
+    menu = look(hold, tables=[Table(headers=["entry", "details"], rows=[["Hold", "Hold"], ["Milk", "Milk"]])])
+    assert [e.name for e in site.entries(menu)] == ["Milk"]
+
+
+def test_a_button_above_the_list_acts_on_the_ticked_row():
+    gate, _ = gate_for('Delete the ticket "Broken chair"', "delete", "4. Broken chair", "5. Cold room")
+    tick = lambda n, v: Element(role="checkbox", name="ticket id", scope=f"{n} | Open", value=v)  # noqa: E731
+    go = Element(role="button", name="Go", item="Select", scope="Select", submits="post")
+    assert gate.item(go, look(tick("4. Broken chair", "checked"), tick("5. Cold room", "not checked"), go)) == "4. Broken chair"
+    assert gate.item(go, look(tick("4. Broken chair", "checked"), tick("5. Cold room", "checked"), go)) == "Select", "two rows are not what was asked"
+
+
+def test_the_hint_of_the_model_asks_only_where_something_can_change():
+    gate, _ = gate_for('Renew the loan of "Emma"', "submit", "Emma", "Persuasion")
+    gate._obs = look()
+    link = lambda name: Element(role="link", name=name, href="https://library.example/loans/3")  # noqa: E731
+    assert gate._sends_nothing(link("Emma")) and gate._sends_nothing(Element(role="button", name="Actions"))
+    assert not gate._sends_nothing(link("Renew")) and not gate._sends_nothing(Element(role="button", name="Save", submits="post"))
+    assert gate.may_save(Element(role="button", name="+")) and gate.may_save(Element(role="button", name="Save"))
+    assert not gate.may_save(Element(role="button", name="12")) and not gate.may_save(Element(role="button", name="Actions"))
+
+
+def test_a_phone_number_without_its_country():
+    gate, _ = gate_for("Book it. My phone number is +91 98765 43210", "submit")
+    assert gate._in_request("9876543210") and gate._in_request("09876543210") is False
+    assert not gate._in_request("9876543211") and not gate._in_request("876543210"), "a part of the number is not the number"
+
+
+def test_a_long_list_of_choices_names_the_near_ones():
+    countries = [f"Land {i} +{i}" for i in range(200)] + ["India +91"]
+    assert "India +91" in _closest_options("India (+91)", countries) and not _closest_options("Peru", countries)
+
+
+def test_an_empty_choice_is_no_other_detail():
+    assert not site._mismatch(site.Entry("Cold room", "", cells={"kb item": "5"}), [("KB item", "---------")])

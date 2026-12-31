@@ -455,7 +455,7 @@
     item: e.state === "hidden" ? "" : e.item,
     state: e.state,
     value: e.state === "hidden" ? null : valueOf(e.node),
-    options: e.node.tagName === "SELECT" ? [...e.node.options].slice(0, 60).map((o) => clean(o.textContent)) : [],
+    options: e.node.tagName === "SELECT" ? [...e.node.options].slice(0, 400).map((o) => clean(o.textContent)) : [],
     href: e.node.tagName === "A" ? e.node.href : "",
     input_type: e.node.tagName === "INPUT" ? e.node.type : "",
     submits: formMethod(e.node),

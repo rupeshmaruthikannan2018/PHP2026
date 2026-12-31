@@ -257,7 +257,9 @@ def plan(request: str) -> Goal | None:
             amount = _quantity(kind, f"add {part}") if len(parts) > 1 else _quantity(kind, text)
             if len(parts) > 1:
                 part = re.sub(rf"^(?:\d{{1,3}}|{'|'.join(_NUMBERS)}) ", "", part)
-            tasks.append(Task(kind=kind, text=text, phrase=part, whole=phrase if len(parts) > 1 else "", quantity=amount, limit=_limit(source), pick=pick))
+            tasks.append(Task(kind="cart_add" if kind == "order" and len(parts) > 1 else kind, text=text, phrase=part, whole=phrase if len(parts) > 1 else "", quantity=amount, limit=_limit(source), pick=pick))
+        if kind == "order" and len(parts) > 1:  # several things are one order: first the cart, then the checkout
+            tasks.append(Task(kind="order", text=text, limit=None))
     if not tasks:
         tasks = [Task(kind="read", text=request)]
     return Goal(kind="site", objective=request, tasks=tasks, dates=domain.find_dates(request), max_steps=40, postconditions=[f"{t.kind}_recorded" if t.kind != "read" else "answer_supported" for t in tasks])

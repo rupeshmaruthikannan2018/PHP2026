@@ -81,6 +81,7 @@ def row_name(t: Table, row: list[str]) -> str:
     return max(worded, key=len, default="")
 
 
+_NO_ENTRIES = re.compile(r"\W*(?:(?:there are|you have) )?no (?:[^\W\d_]+ ){0,3}(?:match\w*|found|yet|available|results?|entries|records?|data|to (?:show|display))\b", re.I)  # "No tickets match your selection"
 _AGO = re.compile(r"\b(?:(?:\d+|an?|one|a few|less than a) (?:second|sec|minute|min|hour|hr|day|week|month|year)s?(?:,? (?:and )?\d+ \w+)? ago|just now)\b", re.I)  # changes on its own
 
 
@@ -98,8 +99,10 @@ def entries(obs: Observation) -> list[Entry]:
         for row in t.rows:
             name, text = row_name(t, row), " | ".join(c for c in row if c)
             name = name or next((c for h, c in zip(t.headers, row) if c and re.search(r"\b(?:order|booking|ticket|invoice|receipt|reference)\b", h.lower())), "")  # a line of figures only
-            if not name or REDACTED in name or (name in pressed and action_class(name)):  # a "Remove" link is no entry
+            if not name or REDACTED in name or _NO_ENTRIES.match(name) or re.search(r"\b\d+ (?:to|-|–) \d+ of \d+\b", name) or (name in pressed and action_class(name)):  # a "Remove" link is no entry
                 continue
+            if all(norm(c) == norm(name) for c in row if c) and any(e.name == name and e.role == "button" for e in obs.elements):
+                continue  # "Hold" in a menu
             if t.headers[-1:] == ["details"] and norm(row[-1]) == norm(name) and any(e.name == name and e.role in ("textbox", "combobox") for e in obs.elements):
                 continue  # an empty field and its label, such as a filter above the list
             count, price, stock = _cell(row, column(t, QTY_COL)), _cell(row, column(t, PRICE_COL)), _cell(row, column(t, STOCK_COL))
@@ -246,6 +249,8 @@ def _labels(text: str) -> set[str]:
 def _mismatch(entry: Entry, values: list[tuple[str, str]]) -> str:
     """A field of the form whose own column in the list shows something else."""
     for name, value in values:
+        if not re.search(r"\w", value):
+            continue  # "------" is the empty choice of a list
         want = _labels(name)
         for header, cell in entry.cells.items():
             if header != "details" and cell and not PRIVATE.search(cell) and want & _labels(header) and not _value_in(value, cell) and not (len(set(tokens(value))) > 1 and set(tokens(cell)) and set(tokens(cell)) <= set(tokens(value)) and re.match(r"\W*\d+\W+[^\W\d]", value)):  # "2" for the choice "2. High"

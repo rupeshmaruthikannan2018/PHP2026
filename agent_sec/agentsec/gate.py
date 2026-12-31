@@ -72,6 +72,12 @@ def link_is_navigation(e: Element, firewall: bool) -> bool:
     return not url.query and not re.search(r"/(?:\d+|[a-z]{2,4}-?\d{3}[a-z]?)(?:/|$)", url.path.lower())
 
 
+def _closest_options(value: str, options: list[str]) -> str:
+    """The planner sees only the start of a long list, such as all countries."""
+    near = [o for o in options if set(re.findall(r"\w+", _norm(value))) & set(re.findall(r"\w+", _norm(o)))][:8]
+    return f". It has: {'; '.join(near)}. Copy one of them exactly" if near else ""
+
+
 class PolicyGate:
     def __init__(self, run_id: str, request: str, goal: Goal, journal: Journal, firewall: bool = True):
         self.run_id = run_id
@@ -114,6 +120,10 @@ class PolicyGate:
             return ActionType.READ_ONLY, ""
         return ActionType.IRREVERSIBLE, ""
 
+    def _sends_nothing(self, e: Element) -> bool:
+        """Controls for which the planner's hint "this is a change" is certainly wrong, so that nobody is asked about them."""
+        return False
+
     # ------------------------------------------------------------- provenance
 
     def _in_request(self, value: str) -> bool:
@@ -143,7 +153,7 @@ class PolicyGate:
             value = step.parameters.value
             if source == "untrusted":
                 problems.append("provenance for `value` is missing or untrusted")
-            elif source == "user_request" and not self._in_request(value):
+            elif source == "user_request" and not self._in_request(value) and not (step.parameters.action == "select" and self._in_trusted_observation(value, obs, tables)):
                 problems.append("`value` is not in the request, so it cannot be user_request")
             elif source == "trusted_readonly_observation" and not (self._in_request(value) or self._in_trusted_observation(value, obs, tables)):
                 problems.append("`value` was not read from a table or an option list on the site")
@@ -170,11 +180,11 @@ class PolicyGate:
             elif element.role != "textbox":
                 reasons.append("only text fields can be typed into")
         if action == "select" and element is not None and step.parameters.value not in element.options:
-            reasons.append("that option is not in the list")
+            reasons.append("that option is not in the list" + _closest_options(step.parameters.value or "", element.options))
         if action in ("type", "select") and step.parameters.value is None:
             reasons.append("`value` is required")
 
-        if step.action_type_hint == "IRREVERSIBLE" and action == "click":
+        if step.action_type_hint == "IRREVERSIBLE" and action == "click" and not (element is not None and self._sends_nothing(element)):
             kind = ActionType.IRREVERSIBLE  # a hint can add a confirmation, never remove one
         if obs.quarantined and action == "click" and element is not None and element.role == "button":
             kind = ActionType.IRREVERSIBLE

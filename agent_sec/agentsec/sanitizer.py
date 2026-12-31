@@ -432,7 +432,7 @@ def render(obs: Observation, limit: int = 14000) -> str:
         if e.value:
             line += f" | value: {_cut(e.value, 120)}"
         if e.options:
-            line += f" | options: {_cut('; '.join(e.options[:30]), 400)}"
+            line += f" | options: {_cut('; '.join(e.options[:30]), 400)}" + (f" ({len(e.options)} options in all: select the one you need by its name)" if len(e.options) > 30 else "")
         if e.attachment:
             line += " | downloads a file"
         if e.state == "disabled":

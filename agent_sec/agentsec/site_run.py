@@ -9,7 +9,7 @@ import re
 import secrets
 from urllib.parse import unquote, urlsplit
 
-from . import site
+from . import domain, site
 from .drivers.base import NOISE, DriverError
 from .executor import page_state
 from .gate import _fields
@@ -26,6 +26,7 @@ from .verifier import _NEVER, SessionLost
 VERDICTS = {"done": Verdict.APPLIED, "partial": Verdict.APPLIED, "none": Verdict.NOT_APPLIED, "wrong": Verdict.INDETERMINATE, "unknown": Verdict.INDETERMINATE}
 _ACCOUNT = re.compile(r"(?:my |your )?(?:account|profile)\b|(?:log|sign)[ -]?in\b", re.I)
 _COMPLAINT = re.compile(r"\b(?:required|error|invalid|must|missing|please|cannot|not (?:valid|allowed)|oops|failed|wrong)\b", re.I)
+_THANKS = re.compile(r"\b(?:success(?:fully)?|thank(?:s| you)|confirmed|booked)\b(?!.*\b(?:error|failed|invalid|not|required|wrong)\b)", re.I | re.S)  # "Successfully booked. Please check your email"
 _CHOOSE = re.compile(r"\b(?:select|choose|pick)\b|\brequired\b|\bmissing\b", re.I)
 _FACT = re.compile(r"\d+(?:[.,:]\d+)*(?:[kmb](?![a-z]))?")
 
@@ -44,6 +45,7 @@ _MORE = re.compile(r"(?:load|show|view|see) more(?: \w+)?$|more (?:results|produ
 _NOTHING = re.compile(r"\W*(?:(?:sorry|unfortunately)\W+)?(?:no\b|none\b|nothing\b|0 |zero\b|there (?:is|are|were) (?:no|none|nothing)\b|(?:i|we) (?:found|see) (?:no|nothing)\b|(?:i|we) (?:could|did|can)(?: not|n't|not) find\b)", re.I)
 _EMPTY = re.compile(r"\b(?:no|0|zero|without) (?:\w+ ){0,3}(?:results?|match(?:es|ing)?|items?|products?|entries|found)\b|\bnothing\b|\bnot found\b|did(?: not|n't) match|\bempty\b", re.I)
 _JUDGE = re.compile(r"\b(?:why|best|better|worth|recommend\w*|suggest\w*|should|advi[cs]e|compare|comparison|differen\w+|explain|summar\w+|about|opinion|pros|cons|review|translate|mean(?:s|ing)?|describe)\b", re.I)
+_TIME = re.compile(r"(?:[01]?\d|2[0-3])(?:[:.][0-5]\d(?:\s*[ap]\.?m\.?)?|\s*(?:[ap]\.?m\.?|uhr|h))|noon|midnight", re.I)
 _YES_NO = re.compile(r"\W*(?:is|are|was|were|do|does|did|can|could|has|have|will|would)\b", re.I)
 _CANNOT = re.compile(r"\b(?:can(?:not|'t| not)|could(?: not|n't)|unable to|impossible to) (?:be )?(?:determin|find|found|see|tell|confirm|verif|access|identif|locat|check)\w*|\b(?:does|do|did|is|are)(?: not|n't) (?:currently )?(?:show|display|list|state|say|specify|mention|provide|shown|listed|displayed|given)\w*", re.I)
 _RECEIVED = re.compile(r"\b(?:thank(?:s| you)|sent|received|success\w*|submitted|subscribed|booked|reserved|registered|posted|confirmed|saved|we will|we'll)\b", re.I)
@@ -119,6 +121,7 @@ class SiteRun(Run):
         self.answer = ""
         self.backed: list[list[str]] = []  # address, title and line of the page behind each line of the answer
         self.unshown = ""  # a name in the question that nothing behind the answer mentions
+        self.old_pages: set[str] = set()  # addresses that were open before the last approved change
         self.pages_on = 0  # how many forms one change has gone through
         self.unheaded = ""  # the answer without headings that nothing backs up
         self.unmatched: list[str] = []  # lines of the last answer that no entry of the site backs up
@@ -360,7 +363,7 @@ class SiteRun(Run):
         try:
             _, obs = await self._observe()
             fresh = [b for b in obs.text_blocks if b not in self.page_says and not detect(b)]
-            self.complaint = next((b[:200] for b in fresh if _COMPLAINT.search(b)), "")
+            self.complaint = next((b[:200] for b in fresh if _COMPLAINT.search(b) and not _THANKS.search(b)), "")
             self.page_says = fresh[:2]
         except SessionLost:
             await self._sign_in()
@@ -409,8 +412,10 @@ class SiteRun(Run):
         else:
             self.gate.unread.discard(here + "#more")
         if self.clicked and self.clicked[1] == obs.evidence_hash():
-            self.gate.escalate(self.clicked[0])
-            self.history.append("Pressing that changed nothing on the page that I can see. If it only chose an option, go on. If it should have saved something, press it again and the user will be asked to allow it")
+            may = self.gate.may_save(self.clicked[0])
+            if may:
+                self.gate.escalate(self.clicked[0])
+            self.history.append("Pressing that changed nothing on the page that I can see. If it only chose an option, go on." + " If it should have saved something, press it again and the user will be asked to allow it" * may)
         self.clicked = None
         if any(t.kind == "read" or t.pick for t in self.goal.tasks):
             url = raw.url.split("#")[0]
@@ -695,6 +700,7 @@ class SiteRun(Run):
                 return
             self.gate.cart = fresh.of("cart")
             decision.description = self.gate.describe(step, clean, _fields(obs, clean, whole=True), obs.tables)
+        self.old_pages = set(self.visited)
         await super()._irreversible(step, decision, target, clean, obs, state, base)
 
     def _note_target(self, clean: Element, obs: Observation) -> None:
@@ -726,7 +732,26 @@ class SiteRun(Run):
             self.before = now
             if result.verdict not in ("none", "unknown"):
                 break
+        if self.doing == "create" and result.verdict in ("none", "unknown") and (title := await self._own_page()):
+            return Result("done", f'the new entry has a page of its own now, "{title}", which shows what you gave when I open it again')
         return result
+
+    async def _own_page(self) -> str:
+        """The title of the page that a new entry got, when a second tab shows all of its texts at an address that was not there before."""
+        url = (await self.driver.address()).split("#")[0]
+        asked = site.norm(self.gate.request)
+        texts = [v for _, v in self.values if len(v) > 4 and " " in v and site.norm(v) in asked]
+        if not texts or url in self.old_pages or urlsplit(url).query or not self.driver.inside(url) or not re.search(r"\d|-", urlsplit(url).path) or self.view is None:
+            return ""
+        try:
+            await self.view.goto(url)
+            there = await self.reader.run(await self.view.snapshot())
+        except (DriverError, OSError):
+            return ""
+        if urlsplit(there.url).path != urlsplit(url).path or there.login_required:
+            return ""
+        fixed = site.norm(" ".join([*there.text_blocks, *(c for t in there.tables for r in t.rows for c in r)]))  # not what only stands in a box
+        return (there.title or "without a title")[:80] if all(site.norm(v) in fixed for v in texts) else ""
 
     async def _outcome(self, step: StepProposal, decision: Decision, clean: Element, obs: Observation, base: dict, problem: str, lost: bool) -> None:
         sid = step.step_id
@@ -768,6 +793,7 @@ class SiteRun(Run):
             gone = f"The cart, which held {', '.join(self.in_cart)}, is empty now. " if emptied else ""
             task.done = f'the site answered "{" ".join(self.page_says)[:200]}" to "{clean.name}". {gone}It keeps no list where I could check that a second time'
             self.touched = False
+            self._also_sent(task)
             if self.gate.task is not None:
                 self.history.append(f"{said} -> done, the site confirmed it. Go on with the next part")
                 return
@@ -792,6 +818,7 @@ class SiteRun(Run):
                 return
             task.done, self.gate.added = result.evidence + (". Its login is saved under Settings, Saved logins, so I can sign in for you" if self.doing == "signup" and self.stored else ""), 0
             self.touched = False
+            self._also_sent(task)
             if self.gate.task is not None:
                 self.history.append(f"{said} -> done and checked: {result.evidence}. Go on with the next part")
             elif any(t.kind == "read" for t in self.goal.tasks):
@@ -814,14 +841,28 @@ class SiteRun(Run):
             self.gate.again = (self.item, self.seen[-1].url.split("#")[0], {(e.role, e.name, e.scope) for e in obs.elements if e.state == "visible"})
             self.history.append(f"{said} -> sent, but the site's lists show no change yet ({result.evidence}). Do not repeat it. If this page asks for a further step, do that, otherwise finish")
 
+    def _also_sent(self, done: Task) -> None:
+        """"Book it and add the information "allergic to penicillin"" is one form, although it reads like two things to do."""
+        held = " ".join(site.norm(v) for _, v in self.values)
+        for t in self.goal.tasks:
+            words_ = [f for f in facts_given(t) if re.search(r"[^\W\d_]", f) and f not in facts_given(done)]
+            if not t.done and t.kind == "create" and done.kind == "submit" and words_ and all(site.norm(f) in held for f in words_):
+                t.done = f'"{words_[0]}" went with the same form'
+        if self.gate.task is not None:
+            self.gate.next_part()
+
     def _next_page(self, before: Observation) -> bool:
         """Did the button lead to another form, such as "Your details" after a date, or "Really delete?" on a page of its own?"""
         now, task = self.seen[-1], self.gate.task
         if task is None or self.pages_on >= 4 or urlsplit(now.url).path == urlsplit(before.url).path or any(_RECEIVED.search(b) for b in self.page_says):
             return False
+        said, given = site.norm(" ".join(now.text_blocks)).replace(",", ""), facts_given(task)
+        if task.kind == "create" and given and all(site.norm(f).replace(",", "") in said for f in given if re.search(r"[^\W\d_]", f)):
+            return False  # the page of the new entry itself, with a box for comments
         old = {(e.role, e.name) for e in before.elements if e.submits != "" or e.role == "button"} if task.kind != "delete" else set()
         fields = lambda o: {e.name for e in o.elements if e.role in ("textbox", "combobox") and e.state == "visible"}  # noqa: E731
-        ahead = [e for e in now.elements if e.role == "button" and e.state == "visible" and e.submits == "post" and (e.role, e.name) not in old
+        ahead = [e for e in now.elements if e.role == "button" and e.state in ("visible", "disabled") and e.submits == "post" and (e.role, e.name) not in old  # "Finish" may wait for the fields
+                
                  and (action_class(e.name) in ALLOWED[task.kind] or self.gate._own_verb(task, action_class(e.name), e.name))]
         if task.kind == "delete":
             return any(action_class(e.name) in ("delete", "commit") for e in ahead)
@@ -857,10 +898,10 @@ class SiteRun(Run):
         if task is not None:
             choice = self.item in self.told and not self.open and bool(_CHOOSE.search(self.complaint))
             if self.refused_finish < 2 and not choice:
-                for e in self.buttons:
+                for e in filter(self.gate.may_save, self.buttons):
                     self.gate.escalate(e)
                 self._log(step.step_id, "READ_ONLY", "finish_refused", policy_decision="deny", evidence_hash=obs.evidence_hash())
-                self.history.append(f'{step.step_id}: finish was not accepted, because "{task.text}" is not done: no approved action has changed the site for it. Go on, or finish again if it cannot be done')
+                self.history.append(f'{step.step_id}: finish was not accepted, because "{task.text}" is not done: no approved action has changed the site for it. Go on, or finish again if it cannot be done. If what the request names was not found, it may be closed, archived or in another list: clear the filters, include every status, or use the search of the whole site')
                 return
             said = answer[:400] if answer and not detect(answer) and (choice or not self.no_change) else ""
             raise Stop(False, self._uncertain(f'I could not do this part: "{task.text}".' + (f" The planner's reason, which is not verified: {said}" if said else "")))
@@ -924,6 +965,13 @@ class SiteRun(Run):
             lines += [" ".join([t.title, *t.headers, *row]) for t in obs.tables for row in t.rows]
             lines += [f"{e.name} {e.item} {e.scope}" for e in obs.elements if e.role == "link" and e.state == "visible"]  # a version or a price may be a link
             lines += [f"{e.name}: {e.value} {e.scope} {obs.title}" for e in obs.elements if e.role in ("combobox", "textbox") and e.state != "hidden" and e.value]  # "Assigned to: ravi" may stand in a box
+            for e in obs.elements:
+                if e.role == "combobox" and e.state != "hidden" and 0 < len(e.options) <= 40:  # "Offered by: Arjun Shah, Lata Nair"
+                    lines.append(f"{e.name}: {', '.join(e.options)} {obs.title}")
+            times = [e.name for e in obs.elements if e.role == "button" and e.state == "visible" and _TIME.fullmatch(e.name.strip())]
+            if len(times) > 1:  # the free times of a calendar, with the day that they are for
+                days = [b for b in obs.text_blocks if len(b) < 40 and domain.find_dates(b)]
+                lines.append(f"{obs.title} {' '.join(days)} free times available: {', '.join(times)}")
             sources += [(site.norm(s).replace(",", ""), site.norm(obs.title), obs.url.split("#")[0], obs.title, s) for s in lines]
         # Words of the question such as "newest version" describe what is asked for. They need not stand beside the figure.
         asking = {w for w in re.findall(r"[^\W\d_]{4,}", site.norm(asked)) if _ASKING.fullmatch(w)}
@@ -981,6 +1029,8 @@ class SiteRun(Run):
         behind = site.norm(" ".join(f"{unquote(url)} {title} {line}" for url, title, line in self.backed))
         pages = {url for url, *_ in self.backed if urlsplit(url).query}  # an applied filter stands in the address, one that is only ticked does not
         behind += " " + site.norm(" ".join(f"{e.name} {e.value}" for o in self.seen if o.url.split("#")[0] in pages for e in o.elements if e.value == "checked" or (e.role == "combobox" and e.value)))
+        if pages and not (self.history and "the list is as before" in self.history[-1]):  # the panel with the filter may be closed again
+            behind += " " + site.norm(" ".join(h for h in self.history if re.search(r": (?:click (?:checkbox|radio|option|link)|select|type) ", h) and " -> ok" in h))
         host = (urlsplit(self.portal_url).hostname or "").lower()
         for name in re.findall(r"(?<=[^\W\d_][ ,])(?:[A-Z][^\W\d_]{2,})(?:[ -][A-Z][^\W\d_]+)*", asked):
             if site.norm(name) not in behind and not any(w in behind or w in host for w in site.norm(name).split()):

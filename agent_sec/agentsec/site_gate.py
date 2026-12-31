@@ -22,6 +22,9 @@ _DUE = re.compile(rf"\b(?:total|amount|due|payable|to pay|balance|fare)\b[^\d]{{
 _PAGER = re.compile(r"(?:next|older|more|show|load|page|\d)\b|[›»>]$")
 _MAIL = r"\b(?:contact|message|feedback|newsletter|subscribe|support|enquiry|inquiry|comment)s?\b"
 _NAME_FIELD = re.compile(r"\b(?:name|title|subject|heading)\b")
+_CODES = r"(?:1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58])"  # the calling codes of one and two digits; all others have three
+_CALENDAR = re.compile(r"(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|noon|midnight)")
+_LEAVES_FORM = re.compile(r"\W*(?:cancel|discard|undo)(?: (?:the |my |all )?(?:changes?|edits?|editing))\W*")
 _FORM_FIRST = re.compile(r"\W*(?:book|reserve|apply|register|enrol+|rate|review|report|donate|transfer|invite|withdraw)\b")
 _FINE_TICKS = re.compile(r"terms|agree|remember|condition|privacy", re.I)
 
@@ -123,6 +126,8 @@ class SiteGate(PolicyGate):
         if action != "click" or e is None or e.attachment or e.role in ("checkbox", "radio", "tab") or (e.role == "combobox" and not e.submits):
             return ActionType.READ_ONLY, ""
         kind = action_class(e.name)
+        if self.firewall and e.submits != "post" and _LEAVES_FORM.fullmatch(e.name.lower()):
+            return ActionType.READ_ONLY, ""  # goes back without saving
         if e.role == "link" and opens_page(e, self.firewall):
             return ActionType.READ_ONLY, ""
         if e.role == "link":
@@ -132,6 +137,14 @@ class SiteGate(PolicyGate):
         if e.submits == "get":
             return ActionType.READ_ONLY, ""
         return (ActionType.IRREVERSIBLE if kind or not self.firewall else ActionType.READ_ONLY), kind
+
+    def _sends_nothing(self, e: Element) -> bool:
+        if not self.firewall or self.classify("click", e)[0] is not ActionType.READ_ONLY:
+            return False
+        if e.role in ("checkbox", "radio"):  # it waits for the button of its form
+            return any(x.submits == "post" and x.belongs_with(e) for x in self._obs.elements) if self._obs else False
+        # A link with the user's own verb, such as "Renew", may act when it is followed. The name of an entry opens its page.
+        return e.name in self.known or not {stem(w) for w in tokens(e.name)} & {stem(w) for w in tokens(self.task.text if self.task else self.request)}
 
     def _sent_by_enter(self, e: Element) -> tuple[str, Element | None]:
         """Enter in a field does what the button of its form does, such as adding to the cart."""
@@ -160,6 +173,16 @@ class SiteGate(PolicyGate):
         around = _norm(f"{e.item} {e.scope}")
         other = any(_norm(k) in around and not site.same(k, item) for k in self.known)
         return obs.url.split("#")[0] == page and (e.role, e.name, e.scope) not in before and not other
+
+    def next_part(self) -> None:
+        """The next thing that the user asked for may need the same buttons, such as "Ship to this address" of a second order. Each needs its own yes."""
+        self._done.clear()
+        self.stuck.clear()
+
+    def may_save(self, e: Element) -> bool:
+        """Could a button that sent nothing have saved something in the browser? Not a day of a calendar, a time or a menu such as "Actions"."""
+        said = {stem(w) for w in tokens(self.request)}
+        return bool(action_class(e.name)) or not re.search(r"\w", e.name) or bool(said & {stem(w) for w in tokens(e.name) if w.isalpha()})
 
     def escalate(self, e: Element) -> None:
         """This control tried to change something. Pressing it again needs the user's yes."""
@@ -214,6 +237,9 @@ class SiteGate(PolicyGate):
     def _in_request(self, value: str) -> bool:
         if super()._in_request(value) or " " in value and super()._in_request(value.rstrip(".!?")):  # a full stop changes nothing
             return True
+        digits = re.sub(r"\D", "", value)
+        if len(digits) >= 7 and not re.search(r"[^\W\d_]", value) and any(re.fullmatch(rf"(?:\+|00)(?:{_CODES}|(?!{_CODES})\d{{3}}){digits}", re.sub(r"[^\d+]", "", p)) for p in re.findall(r"(?<!\w)(?:\+|00)\d[\d ()./-]{7,}\d", self.request)):
+            return True  # a form with the country in a list of its own takes the number without it
         if value in self.mine.values():
             to = self.last  # never into a search, whose address would carry it
             return to is not None and self._obs is not None and not re.search(r"search|find|filter", to.name.lower()) and not any(e.submits == "get" and e.belongs_with(to) for e in self._obs.elements)
@@ -233,12 +259,29 @@ class SiteGate(PolicyGate):
     def item(self, e: Element, obs: Observation) -> str:
         if self.again and self._asks_again(e, obs):
             return self.again[0]
-        if name := site.item_of(e, obs):
-            return self._page_about(name, obs) or name
+        name = site.item_of(e, obs)
+        if name and e.role == "button" and _norm(name) == _norm(e.name) and name not in self.known:
+            name = self._titled(obs, e.scope)  # the menu entry "Hold" is not a thing; the ticket that the menu belongs to is
+        if name:
+            if about := self._page_about(name, obs):
+                return about
+            boxed = " | " not in name and _norm(name) not in {_norm(k) for k, v in self.known.items() if v.text != f"{k} | {k}".lower()} and not set(words(name)) & set(words(self.task.text if self.task else self.request))
+            # "Your appointment" above the button is the title of the form. What it is for stands in the title of the page.
+            if boxed and len(picked := self._picked_rows(obs)) == 1:
+                return picked[0]  # tick a row, choose "Delete" above the list, press "Go"
+            return boxed and not self._picked_rows(obs) and self._titled(obs) or name
         if e.role == "textbox" and (button := self._sent_by_enter(e)[1]) and (name := site.item_of(button, obs)):
             return name
         # A button without a row belongs to the thing that the page is about.
-        title = set(words(obs.title))
+        return self._titled(obs)
+
+    def _picked_rows(self, obs: Observation) -> list[str]:
+        """The entries of a list whose tick boxes are ticked, for the buttons that act on all of these."""
+        ticks = [e for e in obs.elements if e.role == "checkbox" and e.value == "checked"]
+        return [k for k in self.known if any(_norm(k) in (_norm(t.item), *map(_norm, t.scope.split(" | "))) for t in ticks)]
+
+    def _titled(self, obs: Observation, more: str = "") -> str:
+        title = set(words(f"{obs.title} {more}"))
         about = [k for k in self.known if (w := set(words(k))) and w <= title]
         return max(about, key=len, default="")
 
@@ -347,7 +390,10 @@ class SiteGate(PolicyGate):
             there = domain.find_dates(" ; ".join([*(v for _, v in fields), obs.title, *obs.text_blocks]))
             dated = {n for d in domain.find_dates(task.text) if d in there for n in (d[:4], str(int(d[8:])), d[8:])}  # "5 January 2027" stands there as 2027-01-05
             missing = [f for f in facts_given(task) if f not in dated and not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known))) and not (task.kind == "submit" and _norm(f) in _norm(name))]
-            if missing and self.fingerprint(e, []) not in self._told:
+            room = any(x.role in ("textbox", "combobox") and x.state == "visible" and x.belongs_with(e) and not re.search(r"\w", x.full or "") for x in obs.elements)
+            if missing and not room and task.kind == "submit":
+                warnings.append(f"This form has no empty field for {', '.join(missing)} from your request.")
+            elif missing and self.fingerprint(e, []) not in self._told:
                 self._told.add(self.fingerprint(e, []))  # said once; a form with several pages cannot hold everything
                 reasons.append(f"the form does not hold {', '.join(missing)} from the request yet")
             elif missing:
@@ -439,6 +485,13 @@ class SiteGate(PolicyGate):
             return "pay" in said and bool(re.search(r"\bpay(?:ment)?\b", low))
         return klass == "other" and bool(low) and stem(tokens(low)[0]) in said
 
+    def _others(self, name: str) -> list[str]:
+        """What else the user may have meant. The day and time chosen on this page belong to the thing itself."""
+        # "Tue, 12 January 11:30" beside "Dental check" is when, not what
+        day = lambda k: bool(re.search(r"\d|noon", k)) and not [w for w in re.findall(r"[^\W\d_]{3,}", k.lower()) if not _CALENDAR.match(w)]  # noqa: E731
+        fits = not day(name) and bool(set(words(name)) & set(words(self.task.text if self.task else self.request)))
+        return [k for k in self.known if not (fits and day(k))]
+
     def _closest(self, task: Task, name: str) -> list[str]:
         """Of the things seen on this site, the one acted on must fit the request at least as well as any other."""
         if not name or not self.known:
@@ -447,7 +500,7 @@ class SiteGate(PolicyGate):
         name = max(inside, key=len, default=name)  # a page called "Water bill" is about the entry "Water"
         said = set(words(task.text))
         fit = lambda k: len(said & set(words(k)))  # noqa: E731
-        best = max(self.known, key=fit)
+        best = max(self._others(name), key=fit, default=name)
         if fit(best) > fit(name):
             return [f"{name} fits your request less well than {best}"]
         mine = next((v for k, v in self.known.items() if _norm(k) == _norm(name)), None)
@@ -483,7 +536,7 @@ class SiteGate(PolicyGate):
             return len(wanted & set(w)), set(w) == wanted
 
         mine = rank(name)
-        best = max(self.known, key=rank, default=name)
+        best = max(self._others(name), key=rank, default=name)
         if wanted and rank(best) > mine:
             return [f'{name} matches "{task.phrase}" less well than {best}']
         entry = next((v for k, v in self.known.items() if _norm(k) == _norm(name)), None)
