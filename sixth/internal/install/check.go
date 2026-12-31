@@ -61,6 +61,18 @@ func Commands(t Target) (out []Started) {
 	return
 }
 
+// Kinds returns the addresses of those servers that have one.
+func Kinds(t Target) map[string]string {
+	out := map[string]string{}
+	_, _ = walk(t, true, func(name string, e entry, _ []member) ([]edit, string, error) {
+		if a := e.URL + e.SURL + e.HURL; a != "" && e.Command == "" {
+			out[name] = a
+		}
+		return nil, "", nil
+	})
+	return out
+}
+
 func ownCommand(e entry) []string {
 	cmd := append([]string{e.Command}, e.Args...)
 	if wrapped(e) {

@@ -51,6 +51,7 @@ type Engine struct {
 	dirty   bool
 
 	habit *model.Habit
+	mark  string // of the policy in force; empty until it is needed
 	ids   atomic.Int64
 	port  atomic.Int32
 	phone atomic.Int32
@@ -434,7 +435,7 @@ func (e *Engine) SetConfig(c Config) error {
 	loose := weaker(e.cfg, c)
 	client := "Checkpost"
 	e.passes = map[string]time.Time{} // they were given under the old settings
-	e.cfg = c
+	e.cfg, e.mark = c, ""
 	e.publish(Note{"config", c}) // an open dashboard sends all settings back when one changes
 	e.mu.Unlock()
 	if len(loose) > 0 { // whoever did it, the log and the page say so
@@ -491,6 +492,18 @@ func (e *Engine) publish(n Note) {
 
 func (e *Engine) record(ev Event) {
 	e.mu.Lock()
+	if e.mark == "" {
+		e.mark = e.cfg.Policy().Mark()
+	}
+	ev.Policy = e.mark
+	if ev.Client != "" && ev.Method != "start" {
+		if s := e.server(ev.Server); ev.Method != "settings" {
+			if s.Clients == nil || len(s.Clients) > 200 {
+				s.Clients = map[string]time.Time{}
+			}
+			s.Clients[ev.Client] = ev.At
+		}
+	}
 	e.recent = append(e.recent, ev)
 	if len(e.recent) > maxRecent+500 {
 		e.recent = append([]Event(nil), e.recent[len(e.recent)-maxRecent:]...)

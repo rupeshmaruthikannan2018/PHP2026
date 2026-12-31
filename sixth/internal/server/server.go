@@ -512,6 +512,7 @@ func (s *Server) routes() http.Handler {
 		}
 	})
 	s.signAPI(a)
+	s.coverAPI(a)
 	m.HandleFunc("GET /signin/done", s.signedIn)
 	m.HandleFunc("/mcp/{server}", s.proxy)
 	m.HandleFunc("/mcp/{server}/{rest...}", s.proxy)

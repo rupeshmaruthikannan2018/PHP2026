@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -42,6 +43,12 @@ const usage = `Checkpost watches what AI apps do through MCP servers and asks yo
   checkpost add NAME URL   guard a remote MCP server
   checkpost practice    try attacks on made-up files, apart from your real settings
   checkpost check       look for weak spots in your servers, skills and rules; with a folder, in that project
+                        (--json for other programs, --strict to end with 1 on a serious one)
+  checkpost coverage    show what passes through Checkpost and what does not
+  checkpost doctor      try out whether the protection works on this computer
+  checkpost passport    save a signed statement of both, with receipts of the last week and no contents
+  checkpost inventory   save the list of servers and packages (CycloneDX)
+  checkpost policy      save the settings that say what is allowed; “policy use FILE” takes one over
   checkpost report      save a page about the last days (--days 7, --out FILE)
   checkpost verify      check that the log was not changed; with a file, check a saved report
   checkpost serve       run the background process in this window
@@ -62,9 +69,11 @@ func home() string {
 	return filepath.Join(h, ".checkpost")
 }
 
+var failed = 1 // how the program ends after a failure
+
 func die(err error) {
 	fmt.Fprintln(os.Stderr, "checkpost:", err)
-	os.Exit(1)
+	os.Exit(failed)
 }
 
 // find returns the background process, starting it when needed.
@@ -203,6 +212,22 @@ func main() {
 			args = args[1:]
 		}
 		die(fmt.Errorf("the server was not started: %w", fence.Enter(args)))
+	case "probe": // what the self-test runs behind a fence
+		ok := false
+		b, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<16)) // what is named in the command would be let through
+		_ = fs.Parse(args)
+		if fs.Arg(0) == "read" {
+			_, err := os.ReadFile(string(b))
+			ok = err == nil
+		} else {
+			c, err := net.DialTimeout("tcp", string(b), 3*time.Second)
+			if ok = err == nil; ok {
+				c.Close()
+			}
+		}
+		fmt.Println(map[bool]string{true: "yes", false: "no"}[ok])
+	case "coverage", "doctor", "passport", "policy", "inventory":
+		cover(cmd, fs, args)
 	case "serve":
 		port := fs.Int("port", server.DefaultPort, "port on this computer")
 		_ = fs.Parse(args)
@@ -274,10 +299,17 @@ func main() {
 		if err != nil {
 			die(err)
 		}
+		asJSON := fs.Bool("json", false, "print the findings as JSON")
+		strict := fs.Bool("strict", false, "end with 1 if there is a serious finding, 2 if the check failed")
+		_ = fs.Parse(args)
+		folder := fs.Arg(0)
+		if *strict {
+			failed = 2
+		}
 		var fs []install.Finding
 		at := "/api/check"
-		if len(os.Args) > 2 {
-			dir, err := filepath.Abs(os.Args[2])
+		if folder != "" {
+			dir, err := filepath.Abs(folder)
 			if err != nil {
 				die(err)
 			}
@@ -285,6 +317,13 @@ func main() {
 		}
 		if err := server.Call(in, "GET", at, nil, &fs); err != nil {
 			die(err)
+		}
+		if *strict && slices.ContainsFunc(fs, func(f install.Finding) bool { return f.Grave }) {
+			defer os.Exit(1)
+		}
+		if *asJSON {
+			_ = json.NewEncoder(os.Stdout).Encode(fs)
+			return
 		}
 		for _, f := range fs {
 			mark := "      "
@@ -317,6 +356,14 @@ func main() {
 			b, err := os.ReadFile(args[0])
 			if err != nil {
 				die(err)
+			}
+			if json.Valid(b) {
+				_, who, err := server.Open(b)
+				if err != nil {
+					die(fmt.Errorf("do not trust %s: %w", args[0], err))
+				}
+				fmt.Printf("A passport, unchanged since it was signed. Key: %s\n", who)
+				return
 			}
 			who, err := audit.Signer(b)
 			if err != nil {
@@ -467,6 +514,7 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 	remote := fs.Bool("remote", false, "also guard remote servers that have no fixed key in their settings")
 	file := fs.String("file", "", "change only this settings file")
 	client := fs.String("client", "", "change only this app")
+	isolate := fs.Bool("isolate", false, "from now on, hold in every local server: with a fence, or in a container; where neither works, it does not start")
 	found := fs.Bool("found", false, "also guard apps that Checkpost does not know, found by the shape of their settings")
 	_ = fs.Parse(args)
 	h, err := os.UserHomeDir()
@@ -504,6 +552,27 @@ func setup(cmd string, fs *flag.FlagSet, args []string) {
 	}
 	ups := map[string]string{}
 	var st engine.Snapshot
+	if !*dry && cmd == "install" {
+		var l map[string]struct {
+			Addr, Tail string
+			Open       bool
+		}
+		if server.Call(in, "GET", "/api/signin", nil, &l) == nil {
+			install.Ready = func(name, addr string) (string, bool) { g, ok := l[name]; return g.Tail, ok && g.Addr == addr }
+		}
+		if *isolate {
+			var c map[string]any
+			var s struct{ Config map[string]any }
+			err := server.Call(in, "GET", "/api/state", nil, &s)
+			if c = s.Config; err == nil {
+				c["isolate"] = true
+				err = server.Call(in, "PUT", "/api/config", c, nil)
+			}
+			if err != nil {
+				die(err)
+			}
+		}
+	}
 	if !*dry && server.Call(in, "GET", "/api/state", nil, &st) == nil {
 		ups = st.Config.Upstreams
 	}

@@ -45,7 +45,7 @@ func (e *Engine) Start(ctx context.Context, agent, client, server string, s supp
 	}
 	started := func() {
 		e.mu.Lock()
-		sv.Package = is
+		sv.Package, sv.Registry = is, s.Kind
 		if s.Sum != "" {
 			if sv.Digests == nil || len(sv.Digests) > 200 {
 				sv.Digests = map[string]string{}

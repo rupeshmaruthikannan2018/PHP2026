@@ -1195,6 +1195,7 @@ func (e *Engine) AnswerFrom(device string, id int64, digest, choice, remember st
 			r.Until = time.Now().Add(30 * 24 * time.Hour)
 		}
 		r.Note = "Saved from a question on " + time.Now().Format("2 Jan 2006")
+		e.mark = ""
 		e.cfg.Rules = append(e.cfg.Rules[:len(e.cfg.Rules):len(e.cfg.Rules)], r)
 		go func() { _ = e.saveConfig() }()
 		e.publish(Note{"config", e.cfg})

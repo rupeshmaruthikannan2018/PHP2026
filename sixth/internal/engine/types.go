@@ -134,8 +134,9 @@ type Event struct {
 	Parts   []model.Part   `json:"parts,omitempty"`
 	From    []lineage.From `json:"from,omitempty"`
 	Digest  string         `json:"digest,omitempty"`
-	Cut     []string       `json:"cut,omitempty"` // passages the assistant did not get to see
-	Millis  float64        `json:"ms"`            // time the guard itself took, without waiting for the person
+	Cut     []string       `json:"cut,omitempty"`    // passages the assistant did not get to see
+	Policy  string         `json:"policy,omitempty"` // mark of the settings that were in force
+	Millis  float64        `json:"ms"`               // time the guard itself took, without waiting for the person
 }
 
 // Card is a question for the person.
@@ -172,27 +173,29 @@ type Tool struct {
 
 // Server is one MCP server behind the guard.
 type Server struct {
-	Name      string            `json:"name"`
-	Seen      time.Time         `json:"seen"`
-	Paused    bool              `json:"paused"`
-	Tools     map[string]*Tool  `json:"tools"`
-	Calls     int               `json:"calls"`
-	Stopped   int               `json:"stopped"`
-	Hooked    bool              `json:"hooked,omitempty"` // seen through an app's hooks and not over MCP
-	Accepted  Places            `json:"accepted"`         // app and destination the person accepted, and until when
-	Version   string            `json:"version,omitempty"`
-	Program   string            `json:"program,omitempty"`   // fingerprint of the file it runs from
-	Local     bool              `json:"local,omitempty"`     // started as a program on this computer
-	Fence     fence.Policy      `json:"fence"`               // what its program is kept away from
-	Fenced    fence.Policy      `json:"fenced"`              // the same, as it was when it last started
-	Package   string            `json:"package,omitempty"`   // name and version it last ran
-	Cleared   []string          `json:"cleared,omitempty"`   // packages the person said yes to
-	Listed    bool              `json:"listed,omitempty"`    // its whole list of tools was seen
-	Free      bool              `json:"free,omitempty"`      // the person wants it without a fence
-	Unchecked string            `json:"unchecked,omitempty"` // why its package could not be looked up at the last start
-	Digests   map[string]string `json:"digests,omitempty"`   // package and version, with the checksum it had the first time
-	Setups    map[string]Setup  `json:"setups,omitempty"`    // how each app starts it
-	swapped   bool              // the file is another one since the last start
+	Name      string               `json:"name"`
+	Seen      time.Time            `json:"seen"`
+	Paused    bool                 `json:"paused"`
+	Tools     map[string]*Tool     `json:"tools"`
+	Calls     int                  `json:"calls"`
+	Stopped   int                  `json:"stopped"`
+	Hooked    bool                 `json:"hooked,omitempty"` // seen through an app's hooks and not over MCP
+	Accepted  Places               `json:"accepted"`         // app and destination the person accepted, and until when
+	Version   string               `json:"version,omitempty"`
+	Program   string               `json:"program,omitempty"`   // fingerprint of the file it runs from
+	Local     bool                 `json:"local,omitempty"`     // started as a program on this computer
+	Fence     fence.Policy         `json:"fence"`               // what its program is kept away from
+	Fenced    fence.Policy         `json:"fenced"`              // the same, as it was when it last started
+	Package   string               `json:"package,omitempty"`   // name and version it last ran
+	Cleared   []string             `json:"cleared,omitempty"`   // packages the person said yes to
+	Clients   map[string]time.Time `json:"clients,omitempty"`   // which apps used it, and when last
+	Registry  string               `json:"registry,omitempty"`  // npm or pypi
+	Listed    bool                 `json:"listed,omitempty"`    // its whole list of tools was seen
+	Free      bool                 `json:"free,omitempty"`      // the person wants it without a fence
+	Unchecked string               `json:"unchecked,omitempty"` // why its package could not be looked up at the last start
+	Digests   map[string]string    `json:"digests,omitempty"`   // package and version, with the checksum it had the first time
+	Setups    map[string]Setup     `json:"setups,omitempty"`    // how each app starts it
+	swapped   bool                 // the file is another one since the last start
 }
 
 // Places are accepted destinations. Until version 1.9 they had no app and no
