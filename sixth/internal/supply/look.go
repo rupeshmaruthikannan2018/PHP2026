@@ -118,7 +118,8 @@ func (l Looker) get(ctx context.Context, method, addr string, send, into any) er
 type release struct {
 	version string
 	at      time.Time
-	pulled  bool // withdrawn by its author
+	pulled  bool   // withdrawn by its author
+	sum     string // checksum the registry gives for it
 }
 
 // Look finds out what will run and what is known about it. It never fails: if
@@ -190,12 +191,12 @@ func (l Looker) Look(ctx context.Context, p Package) State {
 	} else if !cut.IsZero() {
 		s.Before = cut
 	}
-	s.Version, s.Out = use.version, use.at
+	s.Version, s.Out, s.Sum = use.version, use.at, use.sum
 	l.holes(ctx, &s)
 	if len(s.Holes) > 0 && use.version != now.version {
 		// Waiting must not keep a repair away.
 		t := s
-		t.Version, t.Out, t.Holes, t.Harmful = now.version, now.at, nil, ""
+		t.Version, t.Out, t.Sum, t.Holes, t.Harmful = now.version, now.at, now.sum, nil, ""
 		if l.holes(ctx, &t); t.Harmful == "" && len(t.Holes) < len(s.Holes) {
 			t.Before = now.at.Add(time.Minute)
 			return t
@@ -216,7 +217,10 @@ func (l Looker) npm(ctx context.Context, s *State) (all []release, newest string
 	var d struct {
 		Tags     map[string]string          `json:"dist-tags"`
 		Time     map[string]json.RawMessage `json:"time"`
-		Versions map[string]struct{ Deprecated any }
+		Versions map[string]struct {
+			Deprecated any
+			Dist       struct{ Integrity, Shasum string }
+		}
 	}
 	if err = l.get(ctx, "GET", or(l.Npm, npm)+"/"+url.PathEscape(s.Name), nil, &d); err != nil {
 		return
@@ -224,7 +228,7 @@ func (l Looker) npm(ctx context.Context, s *State) (all []release, newest string
 	for v := range d.Versions {
 		var t time.Time
 		_ = json.Unmarshal(d.Time[v], &t)
-		all = append(all, release{v, t, d.Versions[v].Deprecated != nil && d.Versions[v].Deprecated != false})
+		all = append(all, release{v, t, d.Versions[v].Deprecated != nil && d.Versions[v].Deprecated != false, or(d.Versions[v].Dist.Integrity, d.Versions[v].Dist.Shasum)})
 	}
 	if t := d.Tags[s.Want]; t != "" { // a tag such as next
 		s.Want = ""
@@ -237,8 +241,10 @@ func (l Looker) pypi(ctx context.Context, s *State) (all []release, newest strin
 	var d struct {
 		Info     struct{ Version string }
 		Releases map[string][]struct {
-			At     time.Time `json:"upload_time_iso_8601"`
-			Yanked bool
+			At      time.Time `json:"upload_time_iso_8601"`
+			Yanked  bool
+			Name    string `json:"filename"`
+			Digests struct{ SHA256 string }
 		}
 	}
 	if err = l.get(ctx, "GET", or(l.Pypi, pypi)+"/pypi/"+url.PathEscape(s.Name)+"/json", nil, &d); err != nil {
@@ -246,7 +252,12 @@ func (l Looker) pypi(ctx context.Context, s *State) (all []release, newest strin
 	}
 	for v, fs := range d.Releases {
 		if len(fs) > 0 {
-			all = append(all, release{v, fs[0].At, fs[0].Yanked || preview.MatchString(v)})
+			var sums []string // files for more systems may follow later, so each one is kept
+			for _, f := range fs {
+				sums = append(sums, f.Name+" sha256-"+f.Digests.SHA256)
+			}
+			slices.Sort(sums)
+			all = append(all, release{v, fs[0].At, fs[0].Yanked || preview.MatchString(v), strings.Join(sums, "\n")})
 		}
 	}
 	return all, d.Info.Version, nil

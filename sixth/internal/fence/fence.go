@@ -16,13 +16,14 @@ import (
 // Policy is what one server may not do.
 type Policy struct {
 	Files  bool     `json:"files,omitempty"`  // private files, and writing outside its own places
+	Box    bool     `json:"box,omitempty"`    // run in a container that sees only the folders named in its command
 	Net    bool     `json:"net,omitempty"`    // the internet and other programs on this computer
 	Hidden []string `json:"hidden,omitempty"` // the private places that exist here
 	Named  []string `json:"named,omitempty"`  // values that the app's settings give this server
 }
 
 // On is true if anything is fenced off.
-func (p Policy) On() bool { return p.Files || p.Net }
+func (p Policy) On() bool { return p.Files || p.Net || p.Box }
 
 // Env carries the policy to the process that puts up the fence.
 const Env = "CHECKPOST_FENCE"

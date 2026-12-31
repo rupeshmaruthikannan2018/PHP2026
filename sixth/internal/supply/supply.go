@@ -40,7 +40,23 @@ type State struct {
 	Holes   []Hole    `json:"holes,omitempty"`
 	Unknown string    `json:"unknown,omitempty"` // why it could not be looked up
 	Before  time.Time `json:"before,omitzero"`   // the launcher must take nothing newer
+	Sum     string    `json:"sum,omitempty"`     // checksums the registry gives for this version
 	Young   bool      `json:"young,omitempty"`   // a fixed version, or a whole package, that is newer than the wait
+}
+
+// Swapped is true if a checksum that was seen before is now another one, or
+// gone. New files next to the old ones are normal.
+func Swapped(old, now string) bool {
+	if old == "" || now == "" {
+		return false
+	}
+	have := strings.Split(now, "\n")
+	for _, x := range strings.Split(old, "\n") {
+		if !slices.Contains(have, x) {
+			return true
+		}
+	}
+	return false
 }
 
 // Known is true if there is a package to look at.

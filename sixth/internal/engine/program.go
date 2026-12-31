@@ -49,8 +49,11 @@ func (e *Engine) version(c *Conn, res obj) {
 // Fence sets what the program of a local server is kept away from. It counts
 // from the next start.
 func (e *Engine) Fence(server string, p fence.Policy) error {
-	if p.On() && !fence.Can(p) {
-		return errors.New("this computer cannot do that: it needs Linux 6.2 or newer, or macOS")
+	if p.Box && fence.Engine() == "" {
+		return errors.New("Docker does not answer on this computer")
+	}
+	if !p.Box && p.On() && !fence.Can(p) {
+		return errors.New("this computer cannot do that: it needs Linux 6.2 or newer, macOS, or Docker")
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -58,7 +61,8 @@ func (e *Engine) Fence(server string, p fence.Policy) error {
 	if s == nil {
 		return errors.New("no such server")
 	}
-	s.Fence = fence.Policy{Files: p.Files, Net: p.Net}
+	s.Fence = fence.Policy{Files: p.Files, Net: p.Net, Box: p.Box}
+	s.Free = !p.On()
 	e.publish(Note{"server", s})
 	e.dirty = true
 	return nil
@@ -72,7 +76,7 @@ func (e *Engine) Fenced(server string) fence.Policy {
 	s.Fenced, s.Local = p, true
 	pats, dir := e.cfg.PrivatePaths, e.dir
 	e.mu.Unlock()
-	if p.Files {
+	if p.Files || p.Box {
 		if home, err := os.UserHomeDir(); err == nil {
 			p.Hidden = fence.Hidden(home, func(path string) bool { _, ok := privatePath(pats, path); return ok })
 		}

@@ -197,7 +197,7 @@ func (e *Engine) server(name string) *Server {
 		s.Tools = map[string]*Tool{}
 	}
 	if s.Accepted == nil {
-		s.Accepted = map[string]bool{}
+		s.Accepted = Places{}
 	}
 	return s
 }
@@ -431,10 +431,31 @@ func (e *Engine) SetConfig(c Config) error {
 		return err
 	}
 	e.mu.Lock()
+	loose := weaker(e.cfg, c)
+	client := "Checkpost"
+	e.passes = map[string]time.Time{} // they were given under the old settings
 	e.cfg = c
 	e.publish(Note{"config", c}) // an open dashboard sends all settings back when one changes
 	e.mu.Unlock()
+	if len(loose) > 0 { // whoever did it, the log and the page say so
+		ev := Event{ID: e.ids.Add(1), At: time.Now(), Client: client, Server: "settings", Method: "settings", Verdict: Flagged, By: ByPerson}
+		for _, t := range loose {
+			ev.Reasons = append(ev.Reasons, Reason{"weaker", t, ByRule})
+		}
+		e.record(ev)
+	}
 	return e.saveConfig()
+}
+
+// Unaccept takes one accepted destination back. where is its key.
+func (e *Engine) Unaccept(server, where string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.servers[server]; s != nil {
+		delete(s.Accepted, where)
+		e.publish(Note{"server", s})
+	}
+	e.dirty = true
 }
 
 // Save writes state if something changed. The daemon calls it on a timer.
@@ -583,6 +604,9 @@ func (e *Engine) Pause(server string, on bool) {
 	for n, s := range e.servers {
 		if server == "*" || server == n {
 			s.Paused = on
+			if on {
+				e.revoke(n)
+			}
 			e.publish(Note{"server", s})
 		}
 	}
@@ -613,8 +637,11 @@ func (e *Engine) Forget() {
 	e.habit.Forget()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.passes = map[string]time.Time{}
 	for _, s := range e.servers {
-		s.Accepted = map[string]bool{}
+		s.Accepted = Places{}
+		s.Cleared = nil
+		e.publish(Note{"server", s})
 	}
 	e.dirty = true
 }

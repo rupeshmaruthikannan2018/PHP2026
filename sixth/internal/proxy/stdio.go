@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,8 @@ import (
 
 	"checkpost/internal/engine"
 	"checkpost/internal/fence"
+	"checkpost/internal/install"
+	"checkpost/internal/secrets"
 	"checkpost/internal/server"
 )
 
@@ -41,6 +44,10 @@ type link struct {
 
 	packages bool // look at the package before the start
 	days     int  // how long new versions wait
+
+	up  bool              // the server runs already
+	env map[string]string // what the app's settings give this server
+	no  string            // why it may not start
 }
 
 func (l *link) open() error {
@@ -53,12 +60,37 @@ func (l *link) open() error {
 		Fence    fence.Policy
 		Packages bool
 		Days     int
+		No       string
+	}
+	names := []string{}
+	for k, v := range l.env {
+		if len(secrets.Find(k+"="+v)) == 0 { // a new key is no news
+			k += "=" + v
+		}
+		names = append(names, k)
 	}
 	// Servers started by the same app share its process id, so what one server
 	// returned can be held against a call to another.
-	err = server.Call(in, "POST", "/shim/open", map[string]string{"agent": l.agent(), "client": l.o.Client, "server": l.o.Name, "program": l.print}, &v)
-	l.in, l.conn, l.fence, l.packages, l.days = in, v.Conn, v.Fence, v.Packages, v.Days
+	err = server.Call(in, "POST", "/shim/open", map[string]any{"agent": l.agent(), "client": l.o.Client, "server": l.o.Name, "program": l.print, "command": l.o.Command, "env": names, "start": !l.up}, &v)
+	l.in, l.conn, l.fence, l.packages, l.days, l.no = in, v.Conn, v.Fence, v.Packages, v.Days, v.No
 	return err
+}
+
+// given returns the variables that the app's settings name for this server.
+func given(o Options) map[string]string {
+	home, _ := os.UserHomeDir()
+	dir, _ := os.Getwd()
+	for _, t := range install.Targets(home, dir) {
+		if t.Client != o.Client {
+			continue
+		}
+		for _, s := range install.Commands(t) {
+			if s.Server == o.Name && slices.Equal(s.Command, o.Command) {
+				return s.Env
+			}
+		}
+	}
+	return nil
 }
 
 func (l *link) agent() string {
@@ -113,10 +145,14 @@ func (l *link) ask(side string, msg []byte) (engine.Out, error) {
 // Run starts the server and passes messages through until one side ends. The
 // return value is the server's exit code.
 func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	l := &link{o: o, http: &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 64}}, print: fingerprint(o.Command)}
+	l := &link{o: o, http: &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 64}}, print: fingerprint(o.Command), env: given(o)}
 	if err := l.open(); err != nil {
 		return 1, fmt.Errorf("the background process could not be reached, so nothing was started: %w", err)
 	}
+	if l.no != "" {
+		return 1, fmt.Errorf("%s was not started: %s", o.Name, l.no)
+	}
+	l.up = true
 	extra, later, err := l.vet()
 	if err != nil {
 		return 1, fmt.Errorf("%s was not started: %w", o.Name, err)
@@ -124,7 +160,15 @@ func Run(o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	environ := append(os.Environ(), extra...)
 	cmd := exec.Command(o.Command[0], o.Command[1:]...)
 	cmd.Env = environ
-	if l.fence.On() {
+	if l.fence.Box {
+		b, err := box(fence.Engine(), l.fence, o.Command, l.env, extra)
+		if err != nil {
+			return 1, fmt.Errorf("%s was not started: %w", o.Name, err)
+		}
+		cmd = exec.Command(b.cmd[0], b.cmd[1:]...)
+		defer b.end()
+		later = nil // what it fetches stays in the container
+	} else if l.fence.On() {
 		self, err := os.Executable()
 		if err != nil {
 			return 1, err

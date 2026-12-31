@@ -10,7 +10,7 @@ import (
 func TestLastingYes(t *testing.T) {
 	calm := func() *finding { return &finding{dest: []string{"priya@shop.example"}, factors: map[string]float64{}} }
 	f := calm()
-	r := suggest("mail", "send", f)
+	r := suggest("app", "mail", "send", f)
 	if r == nil || r.Match != "priya@shop.example" || r.Day {
 		t.Fatalf("%+v", r)
 	}
@@ -18,7 +18,7 @@ func TestLastingYes(t *testing.T) {
 	rules := []Rule{*r}
 	want := func(what, action string, f *finding) {
 		t.Helper()
-		if got := ruleFor(rules, "mail", "send", f); got != action {
+		if got := ruleFor(rules, "app", "mail", "send", f); got != action {
 			t.Errorf("%s: %q, want %q", what, got, action)
 		}
 	}
@@ -38,7 +38,7 @@ func TestLastingYes(t *testing.T) {
 
 	f = calm()
 	f.final = "send"
-	if r = suggest("mail", "send", f); r == nil || !r.Day {
+	if r = suggest("app", "mail", "send", f); r == nil || !r.Day {
 		t.Fatalf("%+v", r)
 	}
 	r.Until = time.Now().Add(time.Hour)
@@ -52,14 +52,14 @@ func TestLastingYes(t *testing.T) {
 		"planted text":  {dest: []string{"a@b.example"}, factors: map[string]float64{"value_from_taint": 1}},
 		"a new address": {dest: []string{"a@b.example"}, sly: "x.example", factors: map[string]float64{}},
 	} {
-		if r := suggest("s", "t", f); r != nil {
+		if r := suggest("app", "s", "t", f); r != nil {
 			t.Errorf("%s can be allowed for good: %+v", what, r)
 		}
 	}
 	// Without an address or a folder the yes does not stretch to a call that has one.
-	r = suggest("s", "t", &finding{factors: map[string]float64{}})
+	r = suggest("app", "s", "t", &finding{factors: map[string]float64{}})
 	r.Until = time.Now().Add(time.Hour)
-	if ruleFor([]Rule{*r}, "s", "t", &finding{factors: map[string]float64{}}) != "allow" || ruleFor([]Rule{*r}, "s", "t", calm()) != "" {
+	if ruleFor([]Rule{*r}, "app", "s", "t", &finding{factors: map[string]float64{}}) != "allow" || ruleFor([]Rule{*r}, "app", "s", "t", calm()) != "" {
 		t.Error("a yes without limits is too wide")
 	}
 }

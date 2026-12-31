@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"checkpost/internal/supply"
@@ -45,10 +46,21 @@ func (e *Engine) Start(ctx context.Context, agent, client, server string, s supp
 	started := func() {
 		e.mu.Lock()
 		sv.Package = is
+		if s.Sum != "" {
+			if sv.Digests == nil || len(sv.Digests) > 200 {
+				sv.Digests = map[string]string{}
+			}
+			sv.Digests[is] = s.Sum
+		}
 		e.dirty = true
 		e.publish(Note{"server", sv})
 		e.mu.Unlock()
 	}
+	e.mu.Lock()
+	first, ran := sv.Digests[is], sv.Unchecked
+	sv.Unchecked = s.Unknown
+	e.dirty = true
+	e.mu.Unlock()
 	if s.Harmful != "" {
 		t := s.Harmful + " is listed as harmful software by the registry it comes from."
 		if s.Harmful != s.Name {
@@ -82,8 +94,23 @@ func (e *Engine) Start(ctx context.Context, agent, client, server string, s supp
 			why("young", fmt.Sprintf("This version is newer than the %d days that new versions wait. When an honest package is taken over, that is mostly noticed in the first days.", e.Config().PackageDays))
 		}
 	}
+	if supply.Swapped(first, s.Sum) {
+		fine = false
+		why("swapped", "The registry now has other files under this same version than the first time. A version is not supposed to change.")
+	}
+	if s.Unknown != "" && !strings.HasPrefix(old, s.Name) && !slices.ContainsFunc(sv.Cleared, func(c string) bool { return strings.HasPrefix(c+" ", s.Name+" ") }) {
+		fine = false
+		why("unknown", "Nobody could tell whether it is safe: "+s.Unknown+". It has never been checked here before.")
+	}
 	if len(ev.Reasons) == 0 || fine {
 		ev.Reasons = nil
+		if s.Unknown != "" { // it ran before; say that nobody looked this time
+			if ran != s.Unknown {
+				why("unchecked", "It started without a check: "+s.Unknown+".")
+				end(Flagged, ByRule)
+			}
+			return true, ""
+		}
 		started()
 		if old != "" && old != is {
 			why("version", "Its package was "+old+" the last time.")
@@ -91,7 +118,7 @@ func (e *Engine) Start(ctx context.Context, agent, client, server string, s supp
 		}
 		return true, ""
 	}
-	if !e.usePass(ev.Digest) {
+	if !e.usePass(ev.Digest, client) {
 		ev.ID = e.ids.Add(1)
 		c := Card{Event: ev, Kind: "start", Hard: true}
 		ans, by := e.ask(ctx, &c)

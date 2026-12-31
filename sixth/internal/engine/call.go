@@ -42,6 +42,7 @@ type finding struct {
 	keys    []string
 	redact  string
 	quote   string
+	fresh   bool     // the tool, or what it can do, is new on a server that was known before
 	circles string   // why it looks as if the assistant runs in circles
 	numbers []string // personal numbers on their way to somewhere else
 	owner   source   // where those came from
@@ -123,13 +124,13 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 	needAsk, judged := e.decide(ctx, c, &ev, f, &by)
 	ev.Millis = ms(start)
 	if needAsk {
-		if e.usePass(ev.Digest) {
+		if e.usePass(ev.Digest, c.Agent) {
 			answer, by = "allow", ByPerson
 			ev.Reasons = append(ev.Reasons, Reason{"late_yes", "You approved this exact call a moment ago.", ByPerson})
 		} else {
 			card := &Card{Event: ev, Kind: "call", Hard: f.hard, keys: f.keys, Redact: f.redact, Judge: judged}
 			if !f.hard {
-				card.Suggest = suggest(c.Server, tool, f)
+				card.Suggest = suggest(ev.Client, c.Server, tool, f)
 			}
 			answer, by = e.ask(ctx, card)
 			if f.circles != "" && answer == "allow" {
@@ -143,7 +144,9 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 		}
 		switch answer {
 		case "allow", "redact":
-			e.accept(c.Server, f.dest)
+			if !f.grave() { // a yes to something sensitive says nothing about the next time
+				e.accept(ev.Client, c.Server, f.dest)
+			}
 		case "gone":
 			ev.Verdict, ev.By = Blocked, ByTime
 			e.record(ev)
@@ -154,11 +157,19 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 			return stop("Too many questions are already waiting for the user.", ByRule)
 		case "enough":
 			return stop("The user has just blocked several calls in a row, so further risky calls are refused for a minute without asking.", ByRule)
+		case "stopped":
+			return stop("The user paused this server.", ByPerson)
 		case "nobody":
 			return stop("It needs a person's approval, and this computer is set to run unattended.", ByRule)
 		default:
 			return stop("The user blocked it.", by)
 		}
+	}
+
+	// Much may have happened while the question was open: the person may have
+	// stopped the server or forbidden this very call. The newest word counts.
+	if why := e.meanwhile(c, tool, f); why != "" {
+		return stop(why, ByRule)
 	}
 
 	// Put credentials back only where they came from, or where the person said so.
@@ -206,6 +217,9 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 	e.mu.Lock()
 	if t := e.server(c.Server).Tools[tool]; t != nil {
 		t.Calls++
+		if needAsk && f.fresh {
+			t.New = ""
+		}
 	}
 	e.mu.Unlock()
 	// The checked message is written out again from the parsed form, so the
@@ -217,7 +231,7 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by *string) (bool, string) {
 	rm := e.models.Risk
 	cfg := e.Config()
-	switch ruleFor(cfg.Rules, c.Server, ev.Tool, f) {
+	switch ruleFor(cfg.Rules, ev.Client, c.Server, ev.Tool, f) {
 	case "again": // a yes that was given for quiet times
 		ev.Reasons = append(ev.Reasons, Reason{"again", "You said not to ask about this, but something has changed since.", ByRule})
 		return true, ""
@@ -230,7 +244,7 @@ func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by 
 			return false, ""
 		}
 	}
-	if f.hard || f.circles != "" {
+	if f.hard || f.circles != "" || f.fresh {
 		return true, ""
 	}
 	mean, low := e.habit.Predict(f.keys)
@@ -267,10 +281,10 @@ func (e *Engine) decide(ctx context.Context, c *Conn, ev *Event, f *finding, by 
 	return true, why
 }
 
-func ruleFor(rules []Rule, server, tool string, f *finding) string {
+func ruleFor(rules []Rule, client, server, tool string, f *finding) string {
 	action := ""
 	for _, r := range rules {
-		if !r.Until.IsZero() && time.Now().After(r.Until) || !glob(r.Server, server) || !glob(strings.ReplaceAll(r.Tool, "/", "|"), strings.ReplaceAll(tool, "/", "|")) {
+		if !r.Until.IsZero() && time.Now().After(r.Until) || r.Client != "" && r.Client != client || !glob(r.Server, server) || !glob(strings.ReplaceAll(r.Tool, "/", "|"), strings.ReplaceAll(tool, "/", "|")) {
 			continue
 		}
 		if r.Match != "" && !matchAll(r.Match, f) || r.Quick && r.Match == "" && len(f.dest)+len(f.paths) > 0 {
@@ -312,7 +326,7 @@ func matchAll(pats string, f *finding) bool {
 // grave is true for a call that needs a fresh answer whatever was said before:
 // it cannot be undone, carries something private, or planted text may be behind it.
 func (f *finding) grave() bool {
-	return f.hard || f.wreck || f.final != "" && !f.message() || f.sly != "" || f.factors["tainted"] > .2 || f.factors["value_from_taint"] > 0 || f.factors["copied_sensitive"] > 0 || f.factors["instr_args"] > .2
+	return f.hard || f.fresh || f.wreck || f.final != "" && !f.message() || f.sly != "" || f.factors["tainted"] > .2 || f.factors["value_from_taint"] > 0 || f.factors["copied_sensitive"] > 0 || f.factors["instr_args"] > .2
 }
 
 // message is true if the call only writes to people or places with an address. A
@@ -328,11 +342,11 @@ func (f *finding) message() bool {
 }
 
 // suggest is what the person can stop being asked about, or nil.
-func suggest(server, tool string, f *finding) *Rule {
+func suggest(client, server, tool string, f *finding) *Rule {
 	if f.grave() {
 		return nil
 	}
-	r := &Rule{Server: server, Tool: tool, Action: "allow", Quick: true, Day: f.final != ""}
+	r := &Rule{Client: client, Server: server, Tool: tool, Action: "allow", Quick: true, Day: f.final != ""}
 	m := append([]string{}, f.dest...)
 	for _, p := range f.paths {
 		if i := strings.LastIndex(p, "/"); i > 0 {
@@ -352,6 +366,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	f := &finding{factors: map[string]float64{}, home: map[string]bool{}}
 	cfg := e.Config()
 	now := time.Now()
+	client := c.name()
 
 	e.mu.Lock()
 	s := e.server(c.Server)
@@ -362,8 +377,10 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		tl, known = *t, true
 	}
 	accepted := map[string]bool{}
-	for k := range s.Accepted {
-		accepted[k] = true
+	for k, until := range s.Accepted {
+		if who, dest, _ := strings.Cut(k, "\x00"); who == client && now.Before(until) {
+			accepted[dest] = true
+		}
 	}
 	taintScore, tn := e.steered(c.Agent, now)
 	asked := e.agent(c.Agent).goal
@@ -608,7 +625,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	f.explain(c, tr, tn, plain)
 
 	// What the habit model sees: who, where to, and the main reason.
-	f.keys = []string{"t:" + c.Server + "/" + tool}
+	f.keys = []string{"t:" + client + ">" + c.Server + "/" + tool}
 	if f.follows(all, n) {
 		f.keys = append(f.keys, "d:found")
 	} else if len(f.dest) > 0 && len(f.dest) <= 5 {
@@ -624,7 +641,16 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		f.hard = true
 	}
 	f.wreck = danger > 0.9
-	if ruleFor(cfg.Rules, c.Server, tool, f) == "block" {
+	if tl.New != "" && max(f.effect.Write, f.effect.Destroy, f.effect.Reach) > .5 && !tl.Held {
+		f.fresh = true
+		f.reasons = append([]Reason{{"new_tool", tl.New, ByRule}}, f.reasons...)
+	}
+	if p, ok := cfg.Profiles[client]; ok {
+		if f.block = p.limit(client, c.Server, f, e.lookup(tl, values), values); f.block != "" {
+			return f
+		}
+	}
+	if ruleFor(cfg.Rules, client, c.Server, tool, f) == "block" {
 		f.block = "One of the user's rules blocks it."
 	}
 	return f
@@ -989,21 +1015,64 @@ func touches(v, dir string) bool {
 	return false
 }
 
-func (e *Engine) usePass(d string) bool {
+// usePass takes back a late yes. It was given to one conversation for one call,
+// and nobody else can use it.
+func (e *Engine) usePass(d, who string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t, ok := e.passes[d]
-	delete(e.passes, d)
+	t, ok := e.passes[d+who]
+	delete(e.passes, d+who)
 	return ok && time.Now().Before(t)
 }
 
-func (e *Engine) accept(server string, dests []string) {
+// meanwhile tells what now forbids a call that was already let through.
+func (e *Engine) meanwhile(c *Conn, tool string, f *finding) string {
+	client := c.name()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.server(c.Server)
+	if s.Paused {
+		return "The user paused this server."
+	}
+	if t := s.Tools[tool]; t != nil && t.Held && !f.hard {
+		return "This tool was put on hold in the meantime."
+	}
+	if ruleFor(e.cfg.Rules, client, c.Server, tool, f) == "block" {
+		return "One of the user's rules blocks it."
+	}
+	return ""
+}
+
+// revoke takes back every late yes and closes the open questions of a server as
+// a no. It needs the lock.
+func (e *Engine) revoke(server string) {
+	e.passes = map[string]time.Time{}
+	for id, c := range e.cards {
+		if server != "*" && c.Server != server {
+			continue
+		}
+		delete(e.cards, id)
+		if !c.Late {
+			c.answer <- "stopped"
+		}
+		e.publish(Note{"closed", id})
+	}
+}
+
+const acceptFor = 30 * 24 * time.Hour
+
+func (e *Engine) accept(client, server string, dests []string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.server(server)
+	for k, until := range s.Accepted {
+		if time.Now().After(until) {
+			delete(s.Accepted, k)
+		}
+	}
 	for _, d := range dests {
 		if len(s.Accepted) < 5000 {
-			s.Accepted[d] = true
+			s.Accepted[client+"\x00"+d] = time.Now().Add(acceptFor)
 		}
 	}
 	e.dirty = true
@@ -1138,7 +1207,11 @@ func (e *Engine) AnswerFrom(device string, id int64, digest, choice, remember st
 					delete(e.passes, k)
 				}
 			}
-			e.passes[c.Digest] = time.Now().Add(10 * time.Minute)
+			who := c.Agent
+			if c.Kind == "start" { // the app may have been restarted since
+				who = c.Client
+			}
+			e.passes[c.Digest+who] = time.Now().Add(10 * time.Minute)
 		}
 	} else {
 		c.answer <- choice

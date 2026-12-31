@@ -66,6 +66,7 @@ func (e *Engine) FromServer(c *Conn, raw []byte) Out {
 	switch p.method {
 	case "tools/list":
 		e.tools(c, res)
+		e.listed(c, res)
 		return Out{Forward: encode(m)}
 	case "tools/call", "resources/read", "prompts/get":
 	default:
@@ -419,6 +420,16 @@ func (e *Engine) tools(c *Conn, res obj) {
 		}
 		n.Held = len(why) > 0 && n.OKHash != hash
 		n.Why = strings.Join(why, " ")
+		if old != nil && old.Hash == hash {
+			n.New = old.New
+		} else if s.Listed && old == nil {
+			n.New = "This tool is new: the server did not have it when it was last seen."
+		} else if old != nil && (eff.Reach > .5 && old.Effect.Reach <= .5 || eff.Write > .5 && old.Effect.Write <= .5 || eff.Destroy > .5 && old.Effect.Destroy <= .5) {
+			n.New = "This tool can do more than when it was last seen."
+		}
+		if n.OKHash == hash {
+			n.New = ""
+		}
 		fresh := old == nil || old.Hash != hash
 		s.Tools[name] = n
 		e.dirty = true
@@ -440,10 +451,22 @@ func (e *Engine) tools(c *Conn, res obj) {
 				e.record(Event{ID: e.ids.Add(1), At: time.Now(), Agent: c.Agent, Client: client, Server: c.Server, Method: "tools/list", Tool: name,
 					Verdict: Flagged, By: ByModel, Risk: top, Reasons: []Reason{{"held", n.Why, ByModel}}})
 			}
+		} else if n.New != "" && fresh {
+			e.record(Event{ID: e.ids.Add(1), At: time.Now(), Agent: c.Agent, Client: client, Server: c.Server, Method: "tools/list", Tool: name,
+				Verdict: Flagged, By: ByRule, Reasons: []Reason{{"new_tool", n.New + " Its first use is a question if it changes something or reaches outside.", ByRule}}})
 		} else if old != nil && fresh {
 			e.record(Event{ID: e.ids.Add(1), At: time.Now(), Agent: c.Agent, Client: client, Server: c.Server, Method: "tools/list", Tool: name,
 				Verdict: Allowed, By: ByModel, Reasons: []Reason{{"changed", "The tool's definition changed since it was last seen. Nothing in it looks like an attack.", ByModel}}})
 		}
+	}
+}
+
+// listed notes that the whole list was seen, so whatever comes later is new.
+func (e *Engine) listed(c *Conn, res obj) {
+	if next, _ := res["nextCursor"].(string); next == "" {
+		e.mu.Lock()
+		e.server(c.Server).Listed = true
+		e.mu.Unlock()
 	}
 }
 

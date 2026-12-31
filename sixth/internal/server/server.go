@@ -359,11 +359,11 @@ func (s *Server) routes() http.Handler {
 	})
 	a("POST /api/fence", func(w http.ResponseWriter, r *http.Request) {
 		var v struct {
-			Server     string
-			Files, Net bool
+			Server          string
+			Files, Net, Box bool
 		}
 		if body(w, r, &v) {
-			done(w, s.E.Fence(v.Server, fence.Policy{Files: v.Files, Net: v.Net}))
+			done(w, s.E.Fence(v.Server, fence.Policy{Files: v.Files, Net: v.Net, Box: v.Box}))
 		}
 	})
 	a("POST /api/review", func(w http.ResponseWriter, r *http.Request) {
@@ -398,6 +398,13 @@ func (s *Server) routes() http.Handler {
 		}
 	})
 	a("POST /api/forget", func(w http.ResponseWriter, _ *http.Request) { s.E.Forget(); w.WriteHeader(204) })
+	a("POST /api/unaccept", func(w http.ResponseWriter, r *http.Request) {
+		var v struct{ Server, Place string }
+		if body(w, r, &v) {
+			s.E.Unaccept(v.Server, v.Place)
+			w.WriteHeader(204)
+		}
+	})
 	a("POST /api/goal", func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ Client, Text string }
 		if body(w, r, &v) {
@@ -443,15 +450,28 @@ func (s *Server) routes() http.Handler {
 	a("POST /api/report/check", s.reportCheck)
 	a("POST /api/hook", s.hook)
 	a("POST /shim/open", func(w http.ResponseWriter, r *http.Request) {
-		var v struct{ Agent, Client, Server, Program string }
+		var v struct {
+			Agent, Client, Server, Program string
+			Command, Env                   []string
+			Start                          bool
+		}
 		if body(w, r, &v) {
 			s.E.Program(v.Server, v.Program)
+			var p fence.Policy
+			no := ""
+			if v.Start {
+				if ok, why := s.E.Setup(r.Context(), v.Agent, v.Client, v.Server, v.Command, v.Env); !ok {
+					no = why
+				} else {
+					p, no = s.E.Policy(v.Server)
+				}
+			}
 			id := random(8)
 			s.mu.Lock()
 			s.conns[id] = s.E.Connect(v.Agent, v.Client, v.Server)
 			s.mu.Unlock()
 			cfg := s.E.Config()
-			reply(w, map[string]any{"conn": id, "fence": s.E.Fenced(v.Server), "packages": cfg.CheckPackages, "days": cfg.PackageDays})
+			reply(w, map[string]any{"conn": id, "fence": p, "no": no, "packages": cfg.CheckPackages, "days": cfg.PackageDays})
 		}
 	})
 	a("POST /shim/start", func(w http.ResponseWriter, r *http.Request) {
