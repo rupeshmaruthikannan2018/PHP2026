@@ -260,6 +260,16 @@ def _suspects(run: Run, seen: dict[int, list[Run]], least: float = 0.0) -> list[
     return [(step, fix) for score, step, fix in ranked if score > least]
 
 
+def _so_far(run: Run, seen: dict[int, list[Run]], proofs: list[Proof]) -> str:
+    """Where to look when the budget ended before anything was proven."""
+    for step, fix in _suspects(run, seen):
+        before, after = seen[step], seen.get(step + 1, [])
+        if after and not any(p.step == step for p in proofs):
+            return (f". Not proven, but worth a look: step {step + 1}. The agent recovered {_passes(before)} of {len(before)} times "
+                    f"when restarted before it, and {_passes(after)} of {len(after)} times after it")
+    return ""
+
+
 def _helper_suspects(prober: Prober, helper: Callable, tried: set) -> list[tuple[int, dict]]:
     """Ask a helper model what it would have done, then see which ideas recover."""
     run, limit = prober.run, prober.settings.helper_steps
@@ -349,9 +359,9 @@ def diagnose(harness: Harness, run: Run, model, settings: Settings | None = None
     except (ReplayDrift, BlockedTool, CheckError) as err:
         result.verdict, result.detail = NOT_REPLAYABLE, str(err)
     except _OutOfBudget:
-        result.verdict, result.detail = BUDGET, f"the limit of {settings.max_replays} replays is reached"
+        result.verdict, result.detail = BUDGET, f"the limit of {settings.max_replays} replays is reached" + _so_far(run, prober.seen, result.proofs)
     except LimitReached as err:
-        result.verdict, result.detail = BUDGET, str(err)
+        result.verdict, result.detail = BUDGET, str(err) + _so_far(run, prober.seen, result.proofs)
     finally:
         result.replays, result.model_calls = prober.replays, prober.meter.calls
         result.tokens, result.tokens_in = prober.meter.tokens, prober.meter.tokens_in

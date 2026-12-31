@@ -56,7 +56,7 @@ faultline check
 
 Each run gets a fresh copy of the folder and an address of its own in `OPENAI_BASE_URL` and `ANTHROPIC_BASE_URL`. The official libraries read these by themselves; for another program use `{url}` in the command, or `--env MY_MODEL_URL={url}`. All three common ways of asking a model are understood, streamed or not: Chat Completions, OpenAI Responses and Anthropic Messages. In a replay the program really runs again, tools included, and gets its recorded answers up to the chosen step.
 
-- Text that differs every time, such as `3 passed in 0.12s`, would stop a replay. `faultline check` finds it and suggests the pattern to `--ignore`.
+- The time of day, as in a folder listing, may differ in a replay. Other text that differs every time, such as `3 passed in 0.12s`, would stop it. `faultline check` finds it and suggests the pattern to `--ignore`.
 - `--keep tests` puts the tests back before the check, so an agent cannot pass by changing them.
 - `--irreversible send_email` stops a replay before the program could do that again.
 - **It is kept apart while it runs.** It can write only to its copy of the folder, sees none of your other files or secret variables, and reaches nothing over the network but its model. So a replay cannot send an email or change a real database, also when the agent crashes or runs too long. If it needs something from outside, allow it by name: `--readable FILE`, `--pass-env NAME`, or `--service "python fake_api.py=9000"` for a stand-in started beside it.
@@ -223,6 +223,13 @@ The very first recording also paid off: every tool call answered "An error occur
 
 ![A cause proven in a program that was not changed](docs/program.png)
 
+**A coding agent people use.** [mini-swe-agent](https://pypi.org/project/mini-swe-agent/) 3.1.0 repaired small broken Python files (`examples/coding_agent`) with Qwen3-1.7B, unchanged and in the closed space.
+
+- It passed 1 of the 8 tasks it got through. The model is too weak for this job.
+- At first none of its runs could be repeated: it lists its folder, and the times of the files are new in every replay. Faultline now recognizes the present moment on both sides. The three runs tried again then repeated exactly.
+- Two failures were diagnosed with a limit of 250 and 400 model calls. Neither got a proven cause within it, because the agent rarely recovers at all. In the second one restarts succeeded 3 of 8 times before step 4 and 0 of 4 times after it.
+- Reading that run, Claude, which wrote this tool, blamed the missing case for an empty list and wrote a better step 4. Replays said no: 0 of 6. The real trouble was that the edit before had failed without the agent noticing. A step that writes the file again passed 6 of 6, against 1 of 6 with the old one (p = 0.008).
+
 **Training on the failures: not proven to add anything.** Every kind of training helped, but training on the agent's own successful runs did nearly all of the work.
 
 | Trained on | Unseen tickets passed, set A | Set B |
@@ -307,7 +314,7 @@ What they have and Faultline does not: hosted monitoring of live traffic, alerts
 - To prove causes, the agent must be repeatable in a sandbox. Success must be checkable by code or by a judge good enough to trust. The judge was tried on one easy rule with Qwen3-1.7B (right on 16 of 16 runs); hard rules need a stronger model.
 - Replays cost model calls, see "Does it scale?".
 - The closed space keeps an agent from doing harm by accident. It shares the kernel with your computer, so it is not made for running hostile programs. An agent written in Python as a `Harness` runs inside Faultline itself: there only its network is blocked during replays, not its files.
-- Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task, and one of them on the database agent above. Rules were not tried on that agent: they need more good runs than it had. Large hosted models have not been tried.
+- Most numbers come from two example agents on one small model, taught by the same project. Two untrained models up to 1.7B were tried on a short third task, and one of them on the database agent above. Rules were not tried on that agent: they need more good runs than it had. Large hosted models have not been tried, and the coding agent only with a model too small for it.
 - Rules can only say what the 13 templates can say. In languages written without spaces, such as Chinese, Japanese and Thai, groups of 2 to 4 characters stand in for words, so a rule may quote part of a word. That was tested on translated tickets, not on a real agent in those languages.
 - Agents that call the model from several threads can be replayed, but not if the threads change shared things in an order that matters, or send word-for-word identical requests at once. Faultline then says the run is not replayable.
 - A proven fix is what would have worked. It can be a lucky guess the agent had no way of knowing, such as booking the other room without looking. Read a lesson before you train on it.

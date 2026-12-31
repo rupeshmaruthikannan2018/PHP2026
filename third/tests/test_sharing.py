@@ -141,6 +141,12 @@ def test_a_limit_on_calls_is_never_passed():
     assert diagnose(harness, run, model, Settings(max_calls=5000)).confirmed
 
 
+def test_a_spent_limit_still_says_where_to_look():
+    run = record(harness, {"length": 12}, Walker(at={5: 1.0}))
+    found = diagnose(harness, run, Walker(), Settings(max_calls=250))
+    assert found.verdict == "out_of_budget" and "Not proven, but worth a look: step 6." in found.detail
+
+
 def test_a_limit_on_money():
     def model(messages, **k):
         return {**Walker()(messages, **k), "_tokens": 1000, "_tokens_in": 0}
