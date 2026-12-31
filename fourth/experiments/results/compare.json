@@ -1,0 +1,179 @@
+{
+  "seeds": 5,
+  "mlflow": "3.19.0",
+  "answers": {
+    "1": {
+      "list only": [
+        "False"
+      ],
+      "careful": [
+        "True"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "2": {
+      "list only": [
+        "True"
+      ],
+      "careful": [
+        "True"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "3": {
+      "list only": [
+        "True"
+      ],
+      "careful": [
+        "True"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "4": {
+      "list only": [
+        "False"
+      ],
+      "careful": [
+        "only when the hash was left as it was"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "5": {
+      "list only": [
+        "False"
+      ],
+      "careful": [
+        "False"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "6": {
+      "list only": [
+        "False"
+      ],
+      "careful": [
+        "False"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "7": {
+      "list only": [
+        "False"
+      ],
+      "careful": [
+        "True"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "8": {
+      "list only": [
+        "False"
+      ],
+      "careful": [
+        "False"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    },
+    "9": {
+      "list only": [
+        "False"
+      ],
+      "careful": [
+        "False"
+      ],
+      "ConsentTrace": [
+        "True"
+      ]
+    }
+  },
+  "measured": {
+    "list only": {
+      "seconds to remove one person": {
+        "mean": 0.015,
+        "low": 0.0128,
+        "high": 0.0172
+      },
+      "auc": {
+        "mean": 0.7191,
+        "low": 0.6805,
+        "high": 0.7577
+      },
+      "auc after": {
+        "mean": 0.7187,
+        "low": 0.6799,
+        "high": 0.7574
+      },
+      "evidence kB": {
+        "mean": 0.0,
+        "low": 0.0,
+        "high": 0.0
+      }
+    },
+    "careful": {
+      "seconds to remove one person": {
+        "mean": 0.0358,
+        "low": 0.0336,
+        "high": 0.0379
+      },
+      "auc": {
+        "mean": 0.7191,
+        "low": 0.6805,
+        "high": 0.7577
+      },
+      "auc after": {
+        "mean": 0.7187,
+        "low": 0.6799,
+        "high": 0.7574
+      },
+      "evidence kB": {
+        "mean": 6.667,
+        "low": 6.5227,
+        "high": 6.8113
+      }
+    },
+    "ConsentTrace": {
+      "auc": {
+        "mean": 0.6739,
+        "low": 0.5856,
+        "high": 0.7622
+      },
+      "seconds to remove one person": {
+        "mean": 0.7623,
+        "low": 0.6983,
+        "high": 0.8263
+      },
+      "auc after": {
+        "mean": 0.6505,
+        "low": 0.5391,
+        "high": 0.762
+      },
+      "steps trained again, of 120": {
+        "mean": 54.0,
+        "low": 48.177,
+        "high": 59.823
+      },
+      "evidence kB": {
+        "mean": 567.5222,
+        "low": 560.2443,
+        "high": 574.8001
+      }
+    }
+  },
+  "D1": true
+}

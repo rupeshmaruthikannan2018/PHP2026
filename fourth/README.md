@@ -53,18 +53,25 @@ Projects can also be written as files. See [docs/OWN_DATA.md](docs/OWN_DATA.md).
 | Train a neural network | add `--network` | add `--network` |
 | Save a locked backup | `start.bat backup` | `python -m consenttrace backup` |
 | Bring a backup back | `start.bat restore FILE --data new-folder` | `python -m consenttrace restore FILE --data new-folder` |
+| New keys for the stored data | `start.bat rekey`, and `--lock` for a new password | `python -m consenttrace rekey` |
 | Save evidence files | `start.bat export --out evidence` | `python -m consenttrace export --out evidence` |
 
 Only one window can use the same data at a time. Close the dashboard before you make a backup.
 
-**A backup is a copy from one moment.** Withdrawals made after it are not in it. After restoring one,
-repeat them before you use the model. Without the password nobody can open it.
+**A backup is a copy from one moment.** Withdrawals made after it are not in it, so a restored project is
+on hold: no model, release or training check until its later withdrawals are in and someone says how
+they know that none is missing. The program keeps the newest signed list next to the project, as
+`NAME.withdrawals.json`. Copy that file to another place too. `restore FILE --withdrawals LIST` brings it in,
+and so does the overview. Without the password nobody can open a backup.
 
 An auditor needs only one file and the `cryptography` package to check the evidence:
 
 ```
-python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json
+python consenttrace/verify.py evidence/audit.json.gz --trust evidence/trust.json --max-age 7
 ```
+
+Evidence shows one moment. The checker prints that date, refuses files older than `--max-age` days, and
+lists what no file can show.
 
 ## How it works
 
@@ -111,17 +118,23 @@ On that page a person can:
 
 While the dashboard runs, it checks every minute. Records whose consent has ended leave training.
 Sealed copies are deleted when their year is over. A renewal that was interrupted is finished. If
-nobody rebuilds a paused part before its 30-day deadline, the rebuild starts by itself. A model that
-was trained while a consent was live stays in use after that consent simply runs out. The person can
-still withdraw to have it rebuilt without them.
+nobody rebuilds a paused part before its 30-day deadline, the rebuild starts by itself. A record that could
+not be sealed, because its organisation was offline, is sealed as soon as it answers.
+
+A model that was trained while a consent was live stays in use after that consent simply runs out. But no
+**new** release contains it: the next rebuild trains those people's parts again without them. Set
+[`afterExpiry`](docs/OWN_DATA.md#settings) to `stay` if your lawyer says they may stay.
 
 If the computer stops suddenly, nothing is left half done: what was cut off is finished or undone at
 the next start, and a withdrawal is never lost.
 
 The consent manager, the auditor and each provider run as separate programs with their own keys and
 storage, and calls between them are signed.
-If one provider goes offline, training continues with the rest. If consents are withdrawn while a
-provider is unreachable, the whole model pauses, because nobody can say which parts are affected.
+If one provider goes offline, a first training continues with the rest. Once its records are in a model, that
+model needs its answer: while nobody can ask it, the model pauses and nothing new is released.
+
+Each withdrawn person's page shows how far it has come: use stopped, taken out of the model, record sealed,
+and what each connected system answered. The overview lists what is still owed.
 
 ## When more people join
 
@@ -140,8 +153,36 @@ python -m consenttrace serve --public https://consent.example.org --host 0.0.0.0
 If a web server or tunnel in front already handles https, leave out `--host`, `--cert` and `--key`.
 Personal links and connected systems then work from anywhere. The link printed at start opens
 everything, so keep it to yourself. Give colleagues their own link under Duties: one
-job helps people, the other checks the evidence. There is no login with a name and password, and no outside
+job helps people, the other checks the evidence. A link ends after the time you choose, and can also ask
+for a code from an authenticator app. There is no login with a name and password, and no outside
 security review, so do not put real people's data on the internet with it yet.
+
+## A second person's approval
+
+Tick "A colleague must approve each model" when you set up a project, or set `releaseApproval`. A new
+model then answers nobody until someone with a reviewer link approves exactly that model and says what they
+checked. First they approve what each field is (Proof, Rules): health, money, and so on, with any open
+question. Any change needs a new approval, and the operator cannot approve. The approval is in the
+signed log. It shows that a second link was used. It cannot show that a second person held it.
+
+## Take the model elsewhere
+
+Under Proof, a **release passport** is a small signed file for the model. It names nobody. Anyone can check
+offline that the auditor redid every step, that nobody in the model had left, and that the file is the
+right one. It ends after 7 days, because people may withdraw later:
+
+```
+python consenttrace/verify.py passport.json --trust trust.json --model model.json
+```
+
+A model registry in MLflow can follow the withdrawals, and a data catalogue can read an OpenLineage file. See
+[docs/CONNECT.md](docs/CONNECT.md#model-registries-and-data-catalogues).
+
+## Where the privacy limit went
+
+Proof, Privacy, shows what each part and release used, including steps that were thrown away. It names what the
+limit does **not** cover, such as the accuracy figures. It also finds people who are in several of your
+projects by your own numbers, because what several models reveal about one person adds up.
 
 ## Ask the model
 
@@ -231,16 +272,27 @@ And these are limits of this version:
 - Models are small: logistic regression and a one-layer neural network. The auditor redoes all the
   training, so its cost grows with the model.
 - Names in notes can be missed. That is why notes are discarded and never reach training.
-- Each full rebuild spends privacy budget. About seven fit. Rebuild monthly rather than after each
-  withdrawal. The affected parts stay paused until then.
+- Each full rebuild spends privacy budget. About seven fit. Rebuild weekly or monthly rather than after each
+  withdrawal. The affected parts stay paused until then ([what that costs](docs/RESULTS.md#when-should-a-rebuild-run)).
+- With few people the privacy noise costs a lot of accuracy. Around 1,200 people the model was clearly worse
+  than one without privacy ([numbers](docs/RESULTS.md#against-careful-use-of-ordinary-tools)).
+- The keys in the contract cannot be replaced in a running project. If a party's signing key leaks, start a new project.
 - Stored data is readable by anyone who can read your files, unless you [lock it](SECURITY.md) with `--lock`.
 - We did our own [security review](SECURITY.md). No outside review has been done.
 
 ## Running a party on another computer
 
-`python -m consenttrace party --help` shows how to start one party alone, and `Run(..., parties=...)` in
-`scenario.py` connects to parties by address and key. Off this computer a TLS certificate is
-required. This has been tested between programs on one computer, not across a real network.
+1. `python -m consenttrace keys --project my-project > peers.json` prints your public keys. Send that file to
+   each party.
+2. Each party starts its own program and tells you the address and the key that it prints. Start the auditor
+   first, and add its key to `peers.json` as `"auditor"`, so that providers open records only to it:
+   `python -m consenttrace party --kind provider --name clinic-a --store store.db --peers peers.json --host 0.0.0.0 --port 9100 --cert cert.pem --key key.pem`
+   The auditor also needs `--providers`, a JSON file like `{"clinic-a": {"url": "https://…", "ca": "ca.pem"}}`.
+3. Write `parties.json`: `{"clinic-a": {"url": "https://…", "key": "…", "ca": "ca.pem"}, …}`, with
+   `data-auditor` and `consent-manager` too. Then `python -m consenttrace serve --project my-project --parties parties.json`.
+
+Off this computer a TLS certificate is required. Tested on Linux with every party on its own network address,
+with pulled cables and a killed auditor (`experiments/network_lab.py`), and not between separate computers.
 
 ## Documents
 

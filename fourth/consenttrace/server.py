@@ -493,7 +493,7 @@ def make_handler(dash, token, port, public=None):
 
         def reply(self, status, body, kind="application/json", csp="default-src 'none'"):
             if not isinstance(body, bytes):
-                body = json.dumps(body, ensure_ascii=False).encode()
+                body = json.dumps(body, ensure_ascii=False).encode("utf-8", "replace")  # a lone surrogate must not end the call
             self.send_response(status)
             for key, value in {
                     "Content-Type": kind, "Content-Length": str(len(body)),

@@ -113,6 +113,20 @@ Ketch, Securiti, BigID, DataGrail and OneTrust. They find personal data across h
 serve companies far larger than this can. Neither page describes checking each person
 in a training file, linking a model to the consents behind it, or a proof that an outsider can check.
 
+**Read for V2, on 31 December 2026.**
+
+- [RevokeGraph](https://devpost.com/software/revokegraph) (a hackathon entry of August 2026) is the closest new neighbour. It follows a
+  withdrawal to the affected models, binds an approval to hashes, and gives a receipt after five gates. We found
+  no privacy budget, no training at separate organisations and no way for an outsider to recompute the model.
+- [A fail-closed gate with signed, fresh evidence](https://arxiv.org/abs/2610.27672) and
+  [AIBoMGen](https://arxiv.org/abs/2601.05703), which signs what a training run used. Both prove what happened in a
+  run. Neither page describes a person's consent or its withdrawal.
+- MLflow's registry and [OpenLineage](https://openlineage.io/) are what most teams already have. They record models and data
+  sets, and have no notion of a person's consent. We connect to both instead of replacing them. Snowflake's model
+  governance has approval by a second person, which we adopted.
+- [Work on certified unlearning](https://arxiv.org/abs/2506.06985) supports our choice to retrain: it is slower than
+  approximate removal, and exact.
+
 **Paid platforms.** We read vendor and comparison pages for
 [Redacto, OneTrust, Securiti, Privy, Consentin, TrustArc and Consently](https://redacto.ai/blogs/consent-management-platform-india),
 and a second [comparison of DPDP tools](https://protectcomply.com/blog/best-dpdp-platform-in-india/).
@@ -222,6 +236,12 @@ None of the pieces is new alone. In the projects we could read, we did not find 
 12. **Models from other tools under the same consents.** The training file is checked person by person, the
     result is signed, and a withdrawal reaches the model wherever it was trained. ConsentML also lists
     affected models. We add the clean file, the date, and a stop for the code that serves the model.
+
+Added in V2: a **release passport**, a small signed file that travels with the model, names nobody, and
+shows that everyone in it still agreed at a stated time; a **privacy ledger** across releases and projects; and field
+rules whose change needs a second person. Approvals, signed model files and lineage exist elsewhere. What we did not
+find is a passport tied to live consents. We measured the whole against a careful MLflow set-up, including where
+we lose: [results](RESULTS.md#against-careful-use-of-ordinary-tools).
 
 ## Who it helps
 

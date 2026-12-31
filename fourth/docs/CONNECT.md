@@ -45,6 +45,19 @@ ok = hmac.compare_digest(expected, headers["X-Signature"])
 
 The same event can arrive twice, so use its `id` to skip repeats.
 
+**Say that you stopped.** `POST /api/events` with `"stopped": true` says more than "I have the message". The
+person then sees that you confirmed it. A system that does not confirm for three days is shown as failed.
+
+**Compare your whole list now and then,** for example once a night. This also finds what was missed while a
+system was off:
+
+```
+POST /api/stop-list   {"consents": ["<consent ID>", …]}
+{"stop": {"<consent ID>": "withdrawn"}}
+```
+
+A system that is connected later hears of all earlier withdrawals at once.
+
 **Ask the model for an estimate,** if you ticked that box when creating the key:
 
 ```
@@ -70,7 +83,8 @@ model.fit(X.iloc[keep], y.iloc[keep])          # any tool
 pickle.dump(model, open("risk.pkl", "wb"))
 check.register("risk-model", clearance, "risk.pkl")
 
-check.current("risk-model")                    # before each use: raises ConsentProblem when somebody left
+check.current("risk-model", "risk.pkl")        # before each use: raises when somebody left, or for another file
+check.must_stop(my_consent_ids)                # the ones you must stop using, with the reason
 ```
 
 `keep` holds the positions of the people you may train on now. Calling `clear` confirms that your model has the same
@@ -82,6 +96,29 @@ training steps are left out, because nobody can count the steps of another tool.
 Register again under the same name after training again. In other languages, call `POST /api/clear`,
 `POST /api/model` and `GET /api/models?name=` as that file does. The signed clearance can be downloaded under Models
 and checked with `verify.py`.
+
+## Model registries and data catalogues
+
+**MLflow.** Copy [client.py](../consenttrace/client.py) and [mlflow_link.py](../consenttrace/mlflow_link.py) next to your code:
+
+```python
+link = RegistryLink(check, MlflowClient())
+link.attach("risk-model", version, check.register("risk-model", clearance, "risk.pkl"))
+link.sync()                                    # every few minutes, from a timer
+```
+
+When someone in a version withdraws, `sync` marks it `consenttrace.state = stop` and takes its aliases away, so
+`models:/risk-model@champion` no longer loads. If ConsentTrace does not answer, the version is marked `unknown`
+and keeps its alias, because switching off on a network fault is your choice. **MLflow itself still lets
+anyone load a version by its number.** Close that with its access rules, or call `check.current` before
+use. Tested with MLflow 3.19 (`experiments/mlflow_check.py`).
+
+**OpenLineage.** Proof, Files for an auditor, has a file with one event per trained part and synthetic set, for
+a data catalogue. It holds batch fingerprints, the purpose and epsilon, and no person. The events fit the official
+schema 2-0-2. They were not sent to a running catalogue.
+
+**Passport.** `check.passport("risk-model")` gives a signed file to keep with the model. Because nobody here saw
+the training, it says less than for a model trained here: who was cleared, for which file, and that nobody had left at that moment.
 
 ## Limits
 

@@ -1,6 +1,6 @@
 # Handoff
 
-State on 26 December 2026, for anyone (or any new Claude session) continuing this work.
+State on 31 December 2026, for anyone (or any new Claude session) continuing this work.
 
 - **Repository:** `rupeshmaruthikannan2018/PHP2026`, folder `fourth/`
 - **Branch:** `claude/project-thread-1m9f4h`
@@ -48,8 +48,22 @@ unfair designs. Then use beyond our own model (`elsewhere.py`, `client.py`, `tes
 training files checked against consents, models from other tools watched, an attack on our own model,
 and links for everyone at once.
 
+Then the V2 roadmap, in five phases. Eight faults closed (`tests/test_withdrawals.py`). Field rules, approval by a
+second person, links that end, codes from a phone, new keys (`policy.py`, `tests/test_oversight.py`). Release
+passport, privacy ledger, MLflow and OpenLineage (`ledger.py`, `lineage.py`, `mlflow_link.py`,
+`tests/test_passport.py`). Measurements with marks set beforehand (`experiments/PLAN.md`, `docs/RESULTS.md`).
+
+Left out of the roadmap on purpose:
+
+- Flower: a heavy dependency, and its own training loop would bypass the auditor's checks.
+- CycloneDX export: the passport and OpenLineage already carry the same facts.
+- Several purposes in one project: needs a new contract and new consents, so it is a second project.
+- New signing keys inside a running project: the contract names the keys, so it needs a new contract.
+- Noise on the accuracy scores: it would make small groups unreadable. It is stated as not covered instead.
+
 ## Left
 
+- A run between real, separate computers and organisations, also over slow lines.
 - The owner's review and merge of the pull request.
 - A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3).
 - Reading what could not be opened: GitHub `consent-managed-ai` and openmed pull request 5863, and the

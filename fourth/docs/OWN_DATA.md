@@ -75,6 +75,9 @@ needs a new project name.
 | `consentDays`, `remindDays` | 365, 30 | How long a consent lasts, and when the reminder starts |
 | `useLimits` | `[2, 5]` | The limits on training steps a person can pick |
 | `rebuildWithinDays` | 30 | The deadline to rebuild after a withdrawal |
+| `afterExpiry` | `leave` | A consent that ran out leaves the next release. `stay` lets it stay until the person withdraws |
+| `releaseApproval` | false | `true`: a colleague must approve each new model before it is used |
+| `logDays` | 365 | How long the access log and the messages to systems are kept. 365 at least |
 | `sealDays` | 365 | How long a withdrawn record stays sealed. 0, or at least 365 |
 | `answerWithinDays` | 90 | The deadline to answer people. 90 is the legal maximum |
 | `privacyLimit`, `noise` | 3.0, 4.0 | The privacy limit (epsilon) and the noise |

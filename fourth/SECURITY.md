@@ -15,13 +15,22 @@ password at each start. **Nobody can recover a forgotten password.** To start wi
 `CONSENTTRACE_LOCK`, for example from a password manager. Entry types, pseudonyms and sizes stay readable.
 Files you import, export or saved before in a backup are not covered: delete or protect them yourself.
 
+**Change the keys.** Close the program, then `rekey` gives every record a new key wrapping, and `rekey --lock`
+also changes the password. If it is cut off, run it again: it goes on where it stopped. Old backups still open
+with their old password, so delete those you do not need. A connected system gets a new key under Duties. Its old one works for one
+more day. The signing keys in the contract cannot be changed in a running project.
+
 ## Who is kept out, and how
 
 | Someone who | What stops them |
 |---|---|
 | has a copy of the disk or laptop | The password lock. Without it, the keys lie next to the data |
 | opens the dashboard address without the link | A random 192-bit token, checked on every call |
-| has a colleague's link | It opens only what that job needs, its name is in the access log, and it can be removed |
+| has a colleague's link | It opens only what that job needs, its name is in the access log, it ends after the time you choose, and it can be removed |
+| has a copy of a colleague's link | If you ticked the second step, a code from an authenticator app is needed too. Five wrong codes lock it for 15 minutes |
+| wants to approve their own model | Approval needs a reviewer link. The operator's link is refused, and so is the one who last changed the field list. The operator could still make a reviewer link for themselves: the log shows that, nothing prevents it |
+| restores an old backup to undo withdrawals | The project stays on hold until the later withdrawals are in and someone answers for it |
+| shows old evidence | The checker prints its date and refuses it with `--max-age` |
 | has one person's link | It opens that person's page only, and a new link stops the old one |
 | runs another website you visit | The token is sent in a header, and unknown host names are refused |
 | puts a script into a name, note or project file | Text is never read as HTML, and the browser runs only our own script |
@@ -43,13 +52,29 @@ Files you import, export or saved before in a backup are not covered: delete or 
 | The page allowed any inline script, so one mistake could have been enough | Only our script's own hash |
 | A public address did not tell browsers to stay on https | It does |
 
+A second review on 31 December 2026 first reproduced each fault with a test, then fixed it:
+
+| Weak point | Now |
+|---|---|
+| A restored backup used people who had left since | On hold until the later withdrawals are in |
+| If a provider was offline at a withdrawal, its record stayed unsealed until someone pressed something | Sealed when it answers, and shown until then |
+| The checker accepted evidence of any age without saying so | It prints the date, and `--max-age` refuses old files |
+| A new release could contain people whose consent had run out | Their parts are trained again. The checker looks for it |
+| Testing a model on people kept apart was not listed anywhere | Signed per release, checked, and on the person's page |
+| Free text could enter a field meant for a number or a choice, and be stored | Refused |
+| A program that checks a model by name could be given another file | It compares the file's fingerprint |
+| A system connected late never heard of earlier withdrawals, and a silent one was never reported | Both are told and shown |
+| Receipts and proofs saved from the page did not pass the checker, because browsers write 1.0 as 1 | Saved as they came, and the browser test now checks the saved files |
+
 Bandit found nothing of medium or high severity, and PyPI listed no known flaw in the versions tested
 on 25 December 2026 (numpy 2.5.5, pandas 3.1.2, cryptography 51.0.1, rdatasets 0.2.10). The attacks
 above are repeated in `tests/test_security.py`.
 
 ## Still open
 
-- Colleagues have their own links, limited to their job, but no password or second factor. Whoever has a link can use it until it is removed.
+- The operator's link, printed at start, has no second step. It is new at every start.
+- Signing keys cannot be replaced in a running project. A leaked one means a new project.
+- Accuracy figures of a release are exact numbers. The privacy limit does not cover them.
 - Someone who controls the running computer can read what the program reads. The access log is on that computer too.
 - Many connections at once can slow a public address down. Put a web server with limits in front.
 - A provider and the auditor who work together can certify a false step.

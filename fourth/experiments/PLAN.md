@@ -74,4 +74,12 @@ Set-ups 1 and 2 train without privacy noise, so they should win on AUC and proba
 
 ## Changes after the first run
 
-None yet.
+Mistakes in the scripts, found when they ran. The questions, marks and seeds stayed the same.
+
+- `quality.py` took the first comparison group of each example. For finance that is the age, a number, so there
+  were no groups and the script stopped at the end. It now takes the first group with named values: sex for
+  health, home for finance. Health was not affected.
+- `compare.py`, question 8: the ordinary set-ups were restored into the same folder while MLflow still had the
+  old database open. They are now restored next to it.
+- `compare.py`, question 7: the model file was "swapped" by replacing the text `0.1`, which does not occur in
+  every file, so for seed 5 nothing was swapped and the honest file was rightly accepted. It now changes a weight.

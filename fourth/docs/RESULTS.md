@@ -1,5 +1,8 @@
 # Results
 
+The newest measurements, with the comparison against ordinary tools, are at the end under
+[V2 measurements](#v2-measurements).
+
 Measured on 24 December 2026 on a 4-core cloud machine without a GPU. Outcomes and medical or loan
 values are from real public datasets. Identities, notes and consents are invented.
 Repeat with `python experiments/run.py health`, `finance`, `network`, `scale` or `notes`. The raw output is in
@@ -147,3 +150,113 @@ So small projects get fewer parts. Three seeds are few, so read this as a direct
 The checking part should carry to millions of people. Three things would not without more work: each
 party uses a single SQLite file, a rebuild takes as long as the model part takes to train, and the
 auditor's work is as large as the training itself.
+
+## V2 measurements
+
+Measured on 31 December 2026. The questions, settings, seeds and marks were written down and committed in
+[experiments/PLAN.md](../experiments/PLAN.md) before the first run. Three mistakes in the scripts were found
+when they ran and are listed there. Of the seven marks, six were met and **one was missed**: B3, below.
+
+### What does the privacy cost in quality?
+
+20 seeds each, on held-out people, with 95% intervals. The plain model has all consented rows in one place
+and no privacy noise. Repeat with `python experiments/quality.py health 20` or `finance 20`.
+
+| | Hospital, ours | Hospital, plain | Lender, ours | Lender, plain |
+|---|---|---|---|---|
+| AUC, higher is better | 0.833 | 0.836 | 0.795 | 0.839 |
+| Difference in AUC | -0.003 (-0.005 to -0.002) | | -0.044 (-0.049 to -0.039) | |
+| Brier score, lower is better | 0.138 | 0.135 | 0.160 | 0.141 |
+| Calibration error, lower is better | 0.047 | 0.033 | 0.064 | 0.037 |
+| Largest AUC gap between groups | 0.035 (sex) | 0.036 | 0.152 (home) | 0.126 |
+
+- The hospital model costs almost nothing in ranking people. The lender's costs 4 to 5 points.
+- **Missed mark.** The lender's group gap grows by 0.026 (0.002 to 0.050). We had allowed 0.02. The privacy
+  noise hurts the smaller home groups more. The average gap of 0.15 is also above the 0.1 that the demo contract
+  allows, so a release like this is usually flagged for a person to look at. The plain model is above 0.1 too.
+- Our probabilities are less exact than the plain model's in both examples. Use the scores to rank people, and
+  check them again before you read one as an exact chance.
+
+### Is the privacy number right?
+
+18 settings against three other programs. Repeat with `python experiments/accounting.py`.
+
+Our number was never below the lower bound of Microsoft's `prv-accountant`, so it does not promise too much. In 13 of 18
+settings it is within 1% of the analysis in Opacus 1.6.0, and in the other five ours is larger. It is not the tightest
+possible: newer methods prove between 8% and 88% less loss for the same training. At the settings of the examples the
+difference is about 11% (0.83 against 0.75). We keep the simple method, because every party and
+the checker can repeat it without extra packages, and because its error is on the safe side.
+
+### When should a rebuild run?
+
+1,500 generated people, 10 seeds. One person in the model withdraws every second day for 30 days. A part that
+holds someone who left is out of use until it is rebuilt. Repeat with `python experiments/schedule.py 10`.
+
+| Parts | Rebuild | Steps trained again | Privacy loss (limit 3) | Parts dropped for good | Time out of use |
+|---|---|---|---|---|---|
+| 1 | At once | 406 | no model left | the only one, in all 10 runs | 45% |
+| 1 | Every 7 days | 234 | 2.29 | 0 | 83% |
+| 1 | At the end | 60 | 1.41 | 0 | 93% |
+| 4 | At once | 1,176 | 2.98 | 2.4 of 4 | 9% |
+| 4 | Every 7 days | 746 | 2.24 | 0 | 38% |
+| 4 | At the end | 237 | 1.41 | 0 | 73% |
+
+No schedule went over the contract's limit. Rebuilding at once looks best on any single day, but uses up the budget
+and loses parts for good. What we take from it:
+
+- With several parts, weekly rebuilds are a fair middle for a model that is needed for about a month. For a
+  longer life, rebuild monthly, because the budget is not refilled.
+- **With a single part and this many withdrawals, no schedule is good.** The model is out of use most of the
+  time. Such a project needs more people and more parts, or fresh consents and a new contract.
+
+The program's default is unchanged: a person starts the rebuild, and it starts by itself before the 30 days are over.
+
+### Against careful use of ordinary tools
+
+The same life of a project with 1,200 generated people, 5 seeds, in three set-ups. "Careful" stores the consent
+IDs with the model in a real MLflow 3.19 registry, writes a lineage event, and stops and retrains the model on
+every withdrawal. We wrote it in good faith, but we also wrote ConsentTrace and chose the questions, so someone
+else might do it better. Repeat with `python experiments/compare.py`.
+
+| What happens | Consent list only | Careful MLflow | ConsentTrace |
+|---|---|---|---|
+| A person withdraws after release: the model stops | No | Yes | Yes |
+| A consent runs out: not in the next model | Yes | Yes | Yes |
+| A consent is for another purpose: not used | Yes | Yes | Yes |
+| The stored list of people is edited: noticed | No | Only if the editor forgets the hash | Yes |
+| Someone is used without consent and not written down: noticed | No | No | Yes |
+| "Removed", but the old weights are served: noticed | No | No | Yes |
+| The model file is swapped: noticed | No | Yes | Yes |
+| Restored from an old backup: people who left stay out | No | No | Yes |
+| A person gets proof without seeing others' data | No | No | Yes |
+
+**Where ConsentTrace loses:**
+
+| | Careful MLflow | ConsentTrace |
+|---|---|---|
+| AUC | 0.719 | 0.674 (0.586 to 0.762) |
+| AUC after one removal | 0.719 | 0.651 |
+| Time to remove one person | 0.04 s | 0.76 s |
+| Size of the evidence | 7 kB | 568 kB |
+
+With only 1,200 people the noise costs 4 to 7 points of AUC, and the result moves a lot between runs. If your own
+team is trusted, nobody outside needs proof, and you only have to act on withdrawals, the careful MLflow set-up is
+simpler, faster and more accurate. ConsentTrace is worth its cost when someone else has to be able to check.
+
+### Does it hold up between separate parties?
+
+`experiments/network_lab.py` gives each hospital, the auditor and the model builder its own network address and key,
+connects them over TLS and pulls cables. All 17 checks passed with 900 people: false certificates and
+false keys are refused, a withdrawal during a cut pauses the model and is finished without anyone pressing
+anything, and nothing is released without the auditor.
+
+The first runs found two faults, both fixed: an unclear error when a hospital was cut off during a rebuild,
+and a project that stayed locked after a failed connection. These are separate networks on **one** Linux computer. Slow or lossy lines could not
+be simulated on that machine, and nobody has run it between real organisations.
+
+### Does it still survive rough use?
+
+Repeated on the new version: 3,000 random or broken requests to every address of the dashboard, 740 single changes to
+an evidence file covering every kind of field, and random sessions with sudden stops and providers going offline.
+No changed evidence was accepted, and no session failed. One fault was found and fixed: a broken character in a request
+closed the connection without an answer.

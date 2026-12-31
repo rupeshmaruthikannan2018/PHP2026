@@ -1,0 +1,158 @@
+{
+  "seeds": 10,
+  "rows": [
+    {
+      "parts": 1,
+      "schedule": "at once",
+      "steps": {
+        "mean": 406.3,
+        "low": 396.4861,
+        "high": 416.1139
+      },
+      "epsilon of what is left": null,
+      "nothing left": 10,
+      "dropped parts": {
+        "mean": 1.0,
+        "low": 1.0,
+        "high": 1.0
+      },
+      "share of part-days out of use": {
+        "mean": 0.4533,
+        "low": 0.4303,
+        "high": 0.4764
+      },
+      "over the limit": 0
+    },
+    {
+      "parts": 1,
+      "schedule": "every 7 days",
+      "steps": {
+        "mean": 234.1,
+        "low": 230.2047,
+        "high": 237.9953
+      },
+      "epsilon of what is left": {
+        "mean": 2.2887,
+        "low": 2.2769,
+        "high": 2.3005
+      },
+      "nothing left": 0,
+      "dropped parts": {
+        "mean": 0.0,
+        "low": 0.0,
+        "high": 0.0
+      },
+      "share of part-days out of use": {
+        "mean": 0.8333,
+        "low": 0.8333,
+        "high": 0.8333
+      },
+      "over the limit": 0
+    },
+    {
+      "parts": 1,
+      "schedule": "at the end of 30 days",
+      "steps": {
+        "mean": 60.0,
+        "low": 60.0,
+        "high": 60.0
+      },
+      "epsilon of what is left": {
+        "mean": 1.4073,
+        "low": 1.4073,
+        "high": 1.4073
+      },
+      "nothing left": 0,
+      "dropped parts": {
+        "mean": 0.0,
+        "low": 0.0,
+        "high": 0.0
+      },
+      "share of part-days out of use": {
+        "mean": 0.9333,
+        "low": 0.9333,
+        "high": 0.9333
+      },
+      "over the limit": 0
+    },
+    {
+      "parts": 4,
+      "schedule": "at once",
+      "steps": {
+        "mean": 1176.1,
+        "low": 1131.1545,
+        "high": 1221.0455
+      },
+      "epsilon of what is left": {
+        "mean": 2.9818,
+        "low": 2.9727,
+        "high": 2.9909
+      },
+      "nothing left": 0,
+      "dropped parts": {
+        "mean": 2.4,
+        "low": 1.8999,
+        "high": 2.9001
+      },
+      "share of part-days out of use": {
+        "mean": 0.0883,
+        "low": 0.064,
+        "high": 0.1127
+      },
+      "over the limit": 0
+    },
+    {
+      "parts": 4,
+      "schedule": "every 7 days",
+      "steps": {
+        "mean": 746.4,
+        "low": 707.7128,
+        "high": 785.0872
+      },
+      "epsilon of what is left": {
+        "mean": 2.2397,
+        "low": 2.199,
+        "high": 2.2803
+      },
+      "nothing left": 0,
+      "dropped parts": {
+        "mean": 0.0,
+        "low": 0.0,
+        "high": 0.0
+      },
+      "share of part-days out of use": {
+        "mean": 0.38,
+        "low": 0.3586,
+        "high": 0.4014
+      },
+      "over the limit": 0
+    },
+    {
+      "parts": 4,
+      "schedule": "at the end of 30 days",
+      "steps": {
+        "mean": 236.7,
+        "low": 234.7037,
+        "high": 238.6963
+      },
+      "epsilon of what is left": {
+        "mean": 1.4073,
+        "low": 1.4073,
+        "high": 1.4073
+      },
+      "nothing left": 0,
+      "dropped parts": {
+        "mean": 0.0,
+        "low": 0.0,
+        "high": 0.0
+      },
+      "share of part-days out of use": {
+        "mean": 0.7267,
+        "low": 0.6635,
+        "high": 0.7898
+      },
+      "over the limit": 0
+    }
+  ],
+  "C1": true
+}
