@@ -115,14 +115,14 @@ function question(c, n) {
     if (choice === 'allow' && took < 2000) quick.push(c.id); else quick = [];
     if (!practice) toast({ block: 'Blocked.', redact: 'Sent without the keys.', allow: c.late ? 'Allowed for the next try.' : keep && keep.value ? 'Allowed. You can take it back in Settings, under My rules.' : 'Allowed once.' }[choice]);
   });
-  return h('article', { class: 'ask', 'data-id': String(c.id) },
+  return h('article', { class: 'ask', 'data-id': String(c.id), 'aria-labelledby': 'ask-title', 'aria-describedby': main ? 'ask-why' : 'ask-title' },
     n > 1 ? h('div', { class: 'count' }, `${n} questions waiting`, h('button', { id: 'blockall', onclick: act(async () => {
       if (Date.now() - shownAt < 700) return;
       for (const x of [...state.cards]) await api('POST', '/api/answer', { id: x.id, digest: x.digest || '', choice: 'block', remember: '' });
       toast('All blocked.');
     }) }, `Block all ${n}`)) : null,
-    h('h2', null, title),
-    main ? h('p', { class: 'why' }, main.text) : null,
+    h('h2', { id: 'ask-title', tabindex: '-1' }, title),
+    main ? h('p', { class: 'why', id: 'ask-why' }, main.text) : null,
     coded ? h('p', { class: 'why' }, coded.text) : null,
     h('div', { class: 'paper' },
       h('p', { class: 'soft' }, h('b', null, form ? 'Its question' : c.kind === 'start' ? 'Start' : c.tool || c.method), form ? '' : ` ${c.kind === 'start' ? 'of' : 'on'} ${c.server}`, c.kind === 'start' ? ` for ${app(c)}` : ''), meaning(c.summary), args(form ? c.args.filter(a => !/^requestedSchema\b.*\btype$/.test(a.name)) : c.args),
@@ -144,23 +144,23 @@ function calm() {
   const n = v => today.filter(e => e.verdict === v).length, calls = today.length - n('flagged') - today.filter(e => e.verdict === 'hidden' && e.by === 'rule').length;
   const nums = h('div', { class: 'nums' }, [[calls, 'checked today'], [n('blocked'), 'stopped'], [n('hidden'), 'with keys hidden']].map(([v, l]) => h('div', null, h('b', null, v.toLocaleString()), h('span', null, l))));
   const go = (label, to, cls) => h('button', { class: cls || '', onclick: () => show(to) }, label);
-  if (!live && off) return h('div', { class: 'calm' }, h('h2', null, 'Checkpost is switched off'), h('p', null, 'You can close this page. Checkpost starts by itself when a guarded app needs it, and from your list of programs.'));
-  if (!live) return h('div', { class: 'calm off' }, h('h2', null, 'Checkpost is not answering'), h('p', null, 'Guarded servers are stopped until it is back. This page keeps trying.'));
-  if (popup) return h('div', { class: 'calm' }, h('h2', null, 'Nothing is waiting'), h('p', null, 'You can close this window.'));
-  if (!state.servers.length && far) return h('div', { class: 'calm' }, h('h2', null, 'Connected'), h('p', null, 'No AI app uses Checkpost yet. Choose the apps on your computer.'), awake());
-  if (!state.servers.length && practice) return h('div', { class: 'calm' }, h('h2', null, 'Ready'), h('p', null, 'Run an attack and see what the guard does.'), h('div', { class: 'acts' }, go('Try it', 'try', 'main')));
+  if (!live && off) return h('div', { class: 'calm' }, h('h2', { tabindex: '-1' }, 'Checkpost is switched off'), h('p', null, 'You can close this page. Checkpost starts by itself when a guarded app needs it, and from your list of programs.'));
+  if (!live) return h('div', { class: 'calm off' }, h('h2', { tabindex: '-1' }, 'Checkpost is not answering'), h('p', null, 'Guarded servers are stopped until it is back. This page keeps trying.'));
+  if (popup) return h('div', { class: 'calm' }, h('h2', { tabindex: '-1' }, 'Nothing is waiting'), h('p', null, 'You can close this window.'));
+  if (!state.servers.length && far) return h('div', { class: 'calm' }, h('h2', { tabindex: '-1' }, 'Connected'), h('p', null, 'No AI app uses Checkpost yet. Choose the apps on your computer.'), awake());
+  if (!state.servers.length && practice) return h('div', { class: 'calm' }, h('h2', { tabindex: '-1' }, 'Ready'), h('p', null, 'Run an attack and see what the guard does.'), h('div', { class: 'acts' }, go('Try it', 'try', 'main')));
   if (!state.servers.length) {
     const on = guarded, n = on.length;
-    return h('div', { class: 'calm' }, h('h2', null, n ? `Now restart ${n === 1 ? on[0] : 'your AI apps'}` : 'Choose what to guard'),
+    return h('div', { class: 'calm' }, h('h2', { tabindex: '-1' }, n ? `Now restart ${n === 1 ? on[0] : 'your AI apps'}` : 'Choose what to guard'),
       h('p', null, n ? `${n === 1 ? 'It is' : on.join(' and ') + ' are'} set up. An app uses Checkpost from its next start: close it completely and open it again.` : 'Checkpost is running, but no AI app uses it yet.'),
       h('ol', { class: 'first' }, [['Choose your AI apps', n > 0], ['Restart them', false], ['Use them as always. You are asked here when something looks wrong', false]].map(([t, d], i) => h('li', { class: d ? 'done' : '' }, h('i', null, d ? '✓' : String(i + 1)), h('span', null, t, d ? h('span', { class: 'sr' }, ' (done)') : null)))),
       h('div', { class: 'acts' }, n ? null : go('Choose apps', 'servers', 'main'), h('button', { id: 'trial', onclick: trial }, 'See it stop an attack first')));
   }
   const trap = [...state.events].reverse().find(e => (e.reasons || []).some(r => r.code === 'trap'));
-  if (trap && +(store.getItem('trap') || 0) < trap.id) return h('div', { class: 'calm off alarm' }, h('h2', null, 'A trap key went off'), h('p', null, `${app(trap)} tried to send it to ${trap.server} with ${trap.tool}, ${time(trap.at)}. It was stopped. ${trap.reasons.find(r => r.code === 'trap').text.split('. ').slice(1).join('. ')}`),
+  if (trap && +(store.getItem('trap') || 0) < trap.id) return h('div', { class: 'calm off alarm' }, h('h2', { tabindex: '-1' }, 'A trap key went off'), h('p', null, `${app(trap)} tried to send it to ${trap.server} with ${trap.tool}, ${time(trap.at)}. It was stopped. ${trap.reasons.find(r => r.code === 'trap').text.split('. ').slice(1).join('. ')}`),
     h('div', { class: 'acts' }, paused() ? null : h('button', { onclick: pauseAll }, 'Stop everything'), h('button', { onclick: () => { store.setItem('trap', String(trap.id)); drawNow(); } }, 'I have looked')), nums);
-  if (paused()) return h('div', { class: 'calm off' }, h('h2', null, 'Everything is stopped'), h('p', null, 'No AI app can use a guarded server right now.'), h('div', { class: 'acts' }, h('button', { onclick: pauseAll }, 'Start again')), nums);
-  return h('div', { class: 'calm' }, h('h2', null, held ? `${some(held, 'tool')} on hold` : 'Nothing is waiting for you'), h('p', null, held ? `${held === 1 ? 'It says' : 'They say'} something suspicious about ${held === 1 ? 'itself' : 'themselves'}. Have a look before the assistant relies on ${held === 1 ? 'it' : 'them'}.` : `Watching ${some(state.servers.length, 'server')}. You are asked here when something looks wrong.`), nums,
+  if (paused()) return h('div', { class: 'calm off' }, h('h2', { tabindex: '-1' }, 'Everything is stopped'), h('p', null, 'No AI app can use a guarded server right now.'), h('div', { class: 'acts' }, h('button', { onclick: pauseAll }, 'Start again')), nums);
+  return h('div', { class: 'calm' }, h('h2', { tabindex: '-1' }, held ? `${some(held, 'tool')} on hold` : 'Nothing is waiting for you'), h('p', null, held ? `${held === 1 ? 'It says' : 'They say'} something suspicious about ${held === 1 ? 'itself' : 'themselves'}. Have a look before the assistant relies on ${held === 1 ? 'it' : 'them'}.` : `Watching ${some(state.servers.length, 'server')}. You are asked here when something looks wrong.`), nums,
     bare ? h('button', { class: 'tip', onclick: () => jump('servers', '#s-cover') }, `${some(bare, 'way')} for your AI apps to act ${bare === 1 ? 'does' : 'do'} not pass through Checkpost. Have a look`) : null,
     weak ? h('button', { class: 'tip', onclick: () => jump('servers', '#s-check') }, `${some(weak, 'serious weak spot')} in how your servers are set up. Have a look`) : null,
     h('div', { class: 'acts' }, held ? go('Review', 'servers', 'main') : null, h('button', { onclick: pauseAll }, 'Stop everything')), awake());
@@ -211,14 +211,20 @@ function drawNow() {
   if (c) {
     if (c.id !== current) { shownAt = Date.now(); current = c.id; }
     const open = drawn.startsWith(`q${c.id}/`) && !!box.querySelector('details[open]'), tick = box.querySelector('#keep')?.value;
+    // A drawn question keeps the keyboard where it was. The next one gets it at its title, never on a button.
+    const at = box.contains(document.activeElement) && document.activeElement, same = drawn.startsWith(`q${c.id}/`);
     box.replaceChildren(question(c, cs.length));
+    if (at) (same && [...box.querySelectorAll('button,select,summary')].find(e => e.className === at.className && e.id === at.id && e.tagName === at.tagName) || box.querySelector('h2')).focus();
+    if (!same) $('#spoken').textContent = `${$('#ask-title').textContent}. ${$('#ask-why')?.textContent || ''} ${c.tool || c.method} on ${c.server}, asked by ${app(c)}. ${c.args.slice(0, 3).map(a => `${a.name}: ${String(a.value).slice(0, 80)}`).join('. ')}`;
     const wait = box.querySelector('.yes:disabled');
     if (wait) setTimeout(() => { wait.disabled = false; }, Math.max(0, shownAt + 4000 - Date.now()));
     if (open && box.querySelector('details')) box.querySelector('details').open = true;
     if (tick && drawn.startsWith(`q${c.id}/`) && box.querySelector('#keep')) { const k = box.querySelector('#keep'); k.value = tick; k.dispatchEvent(new Event('change')); }
   } else {
-    current = null;
+    const at = box.contains(document.activeElement) && document.activeElement, asked = current;
+    current = null; $('#spoken').textContent = '';
     box.replaceChildren(calm());
+    if (at) (!asked && [...box.querySelectorAll('button')].find(e => e.textContent === at.textContent) || box.querySelector('h2')).focus();
     if (popup && live) setTimeout(() => { if (!state.cards.length) window.close(); }, 1200);
   }
   drawn = key;

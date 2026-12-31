@@ -2,6 +2,7 @@ package lineage
 
 import "testing"
 
+// The engine also refuses links with a question mark, see opens.
 func TestLinkedAndNamed(t *testing.T) {
 	s := New(10000)
 	s.Add(Source{Server: "web"}, "Facts, see (https://peaks.example/kenya). Marek Dudek, marek.dudek@allotment.example", nil)

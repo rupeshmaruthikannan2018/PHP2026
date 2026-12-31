@@ -679,7 +679,7 @@ func (f *finding) opens(values []string, l *lineage.Store) bool {
 	found := false
 	for _, v := range values {
 		if strings.Contains(v, "://") {
-			if found || !l.Linked(v) {
+			if found || !l.Linked(v) || strings.ContainsAny(v, "?;=") { // what follows a "?" can be an order to that site
 				return false
 			}
 			found = true

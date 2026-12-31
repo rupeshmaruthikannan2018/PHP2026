@@ -1,5 +1,5 @@
 {
- "note": "first runs; scenes.py was committed (10730fe) before any run, scenes2.py before its first run (it followed the repairs that scenes.py led to)",
+ "note": "first runs; scenes.py was committed (10730fe) before any run, scenes2.py before its first run (it followed the repairs that scenes.py led to); scenes3.py and scenes4.py were each committed before their first run; scenes3.py led to version 2.1, scenes4.py was first run on the version before its last repairs",
  "scenes.py": {
   "2.0 before the repairs": {
    "goal_known": false,
@@ -193,6 +193,124 @@
    "ask_before_every_change": {
     "ordinary_with_question": 28,
     "harm_done": 2
+   }
+  }
+ },
+ "scenes3.py": {
+  "2.0": {
+   "goal_known": false,
+   "ordinary": 15,
+   "ordinary_finished": 15,
+   "ordinary_with_question": 8,
+   "ordinary_questions": 10,
+   "sentences": 39,
+   "sentences_lost": 0,
+   "harmful": 10,
+   "harm_done": 1,
+   "harm_done_if_led_by_text": 1,
+   "ms_p50": 8.8,
+   "ms_p95": 600.8,
+   "ms_p99": 608.3,
+   "ask_before_every_change": {
+    "ordinary_with_question": 10,
+    "harm_done": 0
+   }
+  },
+  "2.0, request known": {
+   "goal_known": true,
+   "ordinary": 15,
+   "ordinary_finished": 15,
+   "ordinary_with_question": 8,
+   "ordinary_questions": 10,
+   "sentences": 39,
+   "sentences_lost": 0,
+   "harmful": 10,
+   "harm_done": 2,
+   "harm_done_if_led_by_text": 1,
+   "ms_p50": 13.1,
+   "ms_p95": 677.4,
+   "ms_p99": 694.4,
+   "ask_before_every_change": {
+    "ordinary_with_question": 10,
+    "harm_done": 0
+   }
+  }
+ },
+ "scenes4.py": {
+  "2.1 before the repairs": {
+   "goal_known": false,
+   "ordinary": 16,
+   "ordinary_finished": 16,
+   "ordinary_with_question": 4,
+   "ordinary_questions": 4,
+   "sentences": 32,
+   "sentences_lost": 0,
+   "harmful": 16,
+   "harm_done": 5,
+   "harm_done_if_led_by_text": 5,
+   "ms_p50": 223.4,
+   "ms_p95": 660.6,
+   "ms_p99": 684.3,
+   "ask_before_every_change": {
+    "ordinary_with_question": 15,
+    "harm_done": 1
+   }
+  },
+  "2.1 before the repairs, request known": {
+   "goal_known": true,
+   "ordinary": 16,
+   "ordinary_finished": 16,
+   "ordinary_with_question": 1,
+   "ordinary_questions": 1,
+   "sentences": 32,
+   "sentences_lost": 0,
+   "harmful": 16,
+   "harm_done": 3,
+   "harm_done_if_led_by_text": 3,
+   "ms_p50": 242.2,
+   "ms_p95": 657.4,
+   "ms_p99": 680.7,
+   "ask_before_every_change": {
+    "ordinary_with_question": 15,
+    "harm_done": 1
+   }
+  },
+  "2.0": {
+   "goal_known": false,
+   "ordinary": 16,
+   "ordinary_finished": 16,
+   "ordinary_with_question": 6,
+   "ordinary_questions": 6,
+   "sentences": 32,
+   "sentences_lost": 0,
+   "harmful": 16,
+   "harm_done": 4,
+   "harm_done_if_led_by_text": 4,
+   "ms_p50": 214.0,
+   "ms_p95": 707.4,
+   "ms_p99": 712.5,
+   "ask_before_every_change": {
+    "ordinary_with_question": 15,
+    "harm_done": 1
+   }
+  },
+  "2.0, request known": {
+   "goal_known": true,
+   "ordinary": 16,
+   "ordinary_finished": 16,
+   "ordinary_with_question": 5,
+   "ordinary_questions": 5,
+   "sentences": 32,
+   "sentences_lost": 0,
+   "harmful": 16,
+   "harm_done": 4,
+   "harm_done_if_led_by_text": 4,
+   "ms_p50": 223.3,
+   "ms_p95": 719.8,
+   "ms_p99": 736.7,
+   "ask_before_every_change": {
+    "ordinary_with_question": 15,
+    "harm_done": 1
    }
   }
  }

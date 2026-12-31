@@ -5,6 +5,8 @@
 @media(prefers-color-scheme:dark){:root{--bg:#0e1614;--ink:#e9f1ef;--soft:#9fb0ac;--line:#263431;--field:#172220;--teal:#6fd3c4;--band:#0d4a44;--red:#ff8f7d;--amber:#ffc53d;--edge:#5d6f6b;--off:#4a5b57}}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
+#spoken{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+h2:focus{outline:none}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
 h1,h2,h3,p,dl,dd,ol,ul{margin:0;padding:0}
