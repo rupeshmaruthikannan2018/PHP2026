@@ -99,8 +99,8 @@ dialog form button { margin-top: 10px; }
 .mini[data-asks="yes"] { background: var(--ask); }
 .mini #what { font-weight: 600; overflow-wrap: anywhere; white-space: pre-line; }
 .mini .hint { margin: 0; flex: 1; }
-#confirm-checked, #safety { margin-top: 10px; font-size: 13px; color: var(--soft); }
-#confirm-checked summary, #safety summary { cursor: pointer; font-weight: 600; }
+#confirm-checked, #safety, #receipts { margin-top: 10px; font-size: 13px; color: var(--soft); }
+#confirm-checked summary, #safety summary, #receipts summary { cursor: pointer; font-weight: 600; }
 #confirm-checks, #safety ul { list-style: none; margin: 4px 0 0; padding: 0; }
 #confirm-checks li, #safety li { padding-left: 20px; position: relative; overflow-wrap: anywhere; }
 #confirm-checks li::before, #safety li::before { content: "✓"; position: absolute; left: 2px; color: var(--act); font-weight: 700; }
@@ -113,3 +113,13 @@ dialog form button { margin-top: 10px; }
   [data-home="phone"] #asked { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
   [data-home="phone"] #stop { padding: 4px 12px; }
 }
+
+#receipts ol { margin: 6px 0 0; padding: 0; list-style: none; }
+#receipts li { padding: 8px 0; border-top: 1px solid var(--line); }
+#receipts li p { margin: 2px 0; }
+#receipts li small { display: block; }
+#receipts li[data-kind="act"] b { color: var(--act); }
+#receipts li[data-kind="blocked"] b { color: var(--stop); }
+#paused { margin: 10px 0; padding: 14px 16px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+#paused h2 { margin-top: 0; }
+#routine { margin-top: 12px; }

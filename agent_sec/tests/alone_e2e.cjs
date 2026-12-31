@@ -20,7 +20,7 @@ const reply = (action, role, name, more = {}) => ({
 });
 const answerOf = (content) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
 
-async function scenario(name, { request, bugs = [], replies, routes = [], blank = false, then = [], answer = "yes", before, details = {}, popup = "", limits = null, check }) {
+async function scenario(name, { request, bugs = [], replies, routes = [], blank = false, then = [], answer = "yes", before, details = {}, popup = "", limits = null, pauses = false, check }) {
   if (!name.includes(process.env.AGENTSEC_TEST_ONLY || "")) return;
   const port = 8950 + Math.floor(Math.random() * 900);
   const server = spawn(process.env.PYTHON || "python", ["-m", "portal.shop", "--port", String(port), ...bugs.flatMap((b) => ["--bug", b])], { cwd: root });
@@ -119,6 +119,14 @@ async function scenario(name, { request, bugs = [], replies, routes = [], blank 
     if (popup) {
       await own.bringToFront(); // the user goes on with something else
       await worker.evaluate(async () => chrome.windows.update((await chrome.windows.getAll()).find((w) => w.type === "normal").id, { focused: true }));
+    }
+    if (pauses) {
+      await panel.click("#pause");
+      await panel.waitForSelector("#paused:not([hidden])", { timeout: 30000 });
+      if (shots) await panel.screenshot({ path: path.join(shots, `${name}-paused.png`) });
+      assert.equal(await own.evaluate(() => fetch("/cart/add/5", { method: "POST" }).then((r) => r.status, () => "blocked")), 200, "the user may do what they like");
+      await panel.click("#go-on");
+      await panel.waitForSelector("#paused", { state: "hidden" });
     }
     let questions = 0;
     const timeout = live ? 600000 : 60000;
@@ -238,6 +246,39 @@ const toMug = () => [reply("click", "link", "Products"), reply("click", "button"
       assert.equal(wrote.length, 1);
       assert.ok(prompts.some((p) => /2 ENTRIES.*\{1\} \{2\}/.test(p) && !p.includes("Red Mug")), "the model gets marks and no text of the page");
       assert.match(await panel.textContent("#talk"), /Which mugs/);
+    } }),
+    scenario("live-connection", { request: mug, bugs: ["live_buttons"], replies: [reply("click", "link", "Products"), ...[1, 2].map(() => reply("click", "button", "+", { within: "Blue Mug" }))], check: async ({ report, questions, own, panel }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.equal(questions, 1);
+      await own.reload();
+      assert.match(await own.textContent("nav"), /Cart \(1\)/, "sent once, over the live connection, after the yes");
+      await panel.click("#receipts summary");
+      assert.match(await panel.textContent("#receipts"), /Confirmed on the site[\s\S]*Blue Mug[\s\S]*Afterwards I look in the cart[\s\S]*Found:/);
+      assert.match(await panel.textContent("#took"), /^Took \d+ s/);
+      if (shots) await panel.screenshot({ path: path.join(shots, "receipt.png"), fullPage: true });
+      const [file] = await Promise.all([panel.waitForEvent("download"), panel.click("#save-receipts")]);
+      assert.match(file.suggestedFilename(), /^receipt .*\.html$/);
+      assert.match(fs.readFileSync(await file.path(), "utf8"), /What was changed for you/);
+      assert.match(await panel.textContent("#safety"), /went to NVIDIA/);
+      await panel.click("#keep-routine");
+      await panel.fill("#routine-text", "Add the [product] to my cart");
+      await panel.click("#routine button");
+      await panel.click("#again");
+      await panel.click('#ideas button:has-text("[product]")');
+      assert.equal(await panel.evaluate(() => getSelection().toString() || document.activeElement.value.slice(document.activeElement.selectionStart, document.activeElement.selectionEnd)), "[product]");
+      await panel.click("#start");
+      assert.match(await panel.textContent("#problem"), /Write what \[product\] is/);
+    } }),
+    scenario("get-button", { request: mug, bugs: ["get_buttons"], answer: "no", replies: [reply("click", "link", "Products"), ...[1, 2].map(() => reply("click", "button", "+", { within: "Blue Mug" }))], check: async ({ report, questions, own }) => {
+      assert.equal(report.title, "Not done", report.text);
+      assert.equal(questions, 1);
+      await own.reload();
+      assert.match(await own.textContent("nav"), /Cart \(0\)/);
+    } }),
+    scenario("pause", { request: mug, pauses: true, replies: toMug(), check: async ({ report, wrote, panel, questions }) => {
+      assert.equal(report.title, "Done", report.text);
+      assert.deepEqual([questions, wrote], [1, ["/cart/add/5", "/cart/add/4"]]);
+      assert.match(await panel.textContent("#steps"), /Paused, the page is yours[\s\S]*Going on/);
     } }),
     scenario("talk", { request: "hi, what can you do?", routes: [{ say: "I can search, compare and order on websites." }], replies: [], check: ({ report, wrote, questions }) => assert.deepEqual([report.title, report.text, wrote, questions], ["Answer", "I can search, compare and order on websites.", [], 0]) }),
     scenario("no", { request: mug, replies: toMug(), answer: "no", check: ({ report, wrote, retry }) => {

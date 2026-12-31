@@ -14,7 +14,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .base import BrowserDriver, DriverError, Page, script
+from .base import HOLD, BrowserDriver, DriverError, Page, script
 from .process import BrowserProcess
 
 
@@ -44,6 +44,8 @@ class WebDriverPage(Page):
 
 def _returning(command: dict) -> str:
     source = script(command)
+    if command["cmd"] == "hold":  # this protocol has no way to be there before the page's own scripts
+        source = f"{HOLD.read_text('utf-8')}\n{source}"
     cut = source.rindex("\n;(async") + 2
     return f"{source[:cut]} return {source[cut:]};"
 

@@ -60,6 +60,9 @@ STYLES = {
     "cart_button": "the menu opens the cart with a button that has no address",
     "tab_cart": "the cart is known only to the browser tab that filled it",
     "no_history": "the shop shows no orders, only a thank-you after the checkout",
+    "live_buttons": "the add button is a plain '+' that sends over a live connection (WebSocket)",
+    "get_buttons": "the add button is a plain '+' that changes the cart with a GET request",
+    "drift": "the total on the checkout page goes up while the question for approval is open",
     "categories": "the start page links to 'Kitchen', whose products do not have that word in their names",
     "icons": "the menu, 'Delete' and 'Remove' are pictures without words",
     "widgets": "forms use the site's own text box, drop-down and switch instead of form fields",
@@ -229,6 +232,10 @@ class Shop:
     def add_control(self, i: int, item: dict) -> str:
         label = {"table": "Add to cart", "cards": "Add to basket", "tiles": "Add to bag"}[self.layout]
         off = " disabled" if not item["stock"] else ""
+        if "live_buttons" in self.bugs:
+            return f"<button type=button{off} onclick=\"const s=new WebSocket('ws://'+location.host+'/live');s.onopen=()=>s.send('cart/add/{i}')\">+</button>"
+        if "get_buttons" in self.bugs:
+            return f"<button type=button{off} onclick=\"fetch('/cart/add/{i}').catch(()=>0)\">+</button>"
         if "js_buttons" in self.bugs:
             return f"<button type=button{off} onclick=\"fetch('/cart/add/{i}',{{method:'POST'}}).then(()=>this.nextSibling.textContent=' in cart',()=>0)\">+</button><span></span>"
         if "api" in self.bugs:
@@ -384,7 +391,8 @@ class Shop:
             total = sum(x["price"] * x["qty"] for x in self.cart.values())
             if "checkout_pages" in self.bugs:  # the last page is below
                 return self.page("Checkout: who are you?", "<form method=post action='/checkout/address'><label>Email address <input type=email name=email required></label><button>Continue</button></form>")
-            return self.page("Checkout", f"<p>To pay: {rs(total)}, cash on delivery</p><form method=post action='/checkout'><label>Delivery address <input name=address required></label><button>Place order</button></form>")
+            drift = "<script>setInterval(async()=>{due.textContent='To pay: ₹'+await (await fetch('/api/due')).text()+', cash on delivery'},150)</script>" if "drift" in self.bugs else ""
+            return self.page("Checkout", f"<p id=due>To pay: {rs(total)}, cash on delivery</p>{drift}<form method=post action='/checkout'><label>Delivery address <input name=address required></label><button>Place order</button></form>")
         if parts == ["notes"]:
             return self.page("My notes", TODO.replace("KEEP", str("forgets" not in self.bugs).lower()) if "todo" in self.bugs else NOTES)
         if parts == ["my-items"]:
@@ -519,7 +527,17 @@ class Shop:
         if path in ("/api/catalogue/search", "/graphql") and request.method in ("POST", "QUERY"):
             self.loads.append(path)
             return self.rows(0)
+        if path == "/live":
+            line = web.WebSocketResponse()
+            await line.prepare(request)
+            async for sent in line:
+                self.act(str(sent.data).split("/"), {})
+            return line
+        if path == "/api/due":
+            return web.json_response(sum(x["price"] * x["qty"] for x in self.cart.values()) * (10 if self.tripped else 1))
         parts = [p for p in path.split("/") if p]
+        if "get_buttons" in self.bugs and parts[:2] == ["cart", "add"]:
+            return self.act(parts, {})
         data = await request.post() if request.method == "POST" else {}
         if "signup" in self.bugs and path in ("/register", "/login", "/logout"):
             if path == "/logout":

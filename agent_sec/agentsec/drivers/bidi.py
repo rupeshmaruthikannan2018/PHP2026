@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .base import BrowserDriver, DriverError, Page, script
+from .base import HOLD, BrowserDriver, DriverError, Page, script
 from .process import BrowserProcess, no_display
 from .rpc import Rpc
 
@@ -84,6 +84,7 @@ class BiDiDriver(BrowserDriver):
         caps = session["capabilities"]
         self.browser = f"{caps['browserName']}/{caps['browserVersion']}"
         await self.rpc.send("session.subscribe", {"events": ["network.beforeRequestSent", "browsingContext.contextCreated", "browsingContext.userPromptOpened"]})
+        await self.rpc.send("script.addPreloadScript", {"functionDeclaration": f"() => {{ {HOLD.read_text('utf-8')} }}"})
         await self.rpc.send("network.addIntercept", {"phases": ["beforeRequestSent"]})
 
     async def new_page(self) -> BiDiPage:
@@ -98,7 +99,7 @@ class BiDiDriver(BrowserDriver):
             # Requests of Firefox itself have no page context; only pages are policed.
             ok = not p.get("context") or self.net.allows(request["method"], request["url"], bool(p.get("navigation")))
             await self.rpc.send("network.continueRequest" if ok else "network.failRequest", {"request": request["request"]})
-        elif method == "browsingContext.userPromptOpened":
+        elif method == "browsingContext.userPromptOpened" and not self.net.resting:
             await self.rpc.send("browsingContext.handleUserPrompt", {"context": p["context"], "accept": self.net.answers(p["type"], p["message"])})
         elif method == "browsingContext.contextCreated" and p.get("originalOpener") and p["context"] not in self.ours:
             await self.rpc.send("browsingContext.close", {"context": p["context"]})

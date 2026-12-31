@@ -74,7 +74,7 @@ final class SitePage extends WebView {
             return;
         }
         final String slot = "__agentsec" + ++calls + "_" + Long.toHexString(app.random.nextLong());
-        String run = app.extractor + "\n;(() => { const c = " + command + ", k = " + JSONObject.quote(slot) + ";"
+        String run = ("hold".equals(command.optString("cmd")) ? app.hold + "\n" : "") + app.extractor + "\n;(() => { const c = " + command + ", k = " + JSONObject.quote(slot) + ";"
             + "const keep = (v) => Object.defineProperty(globalThis, k, { value: v, configurable: true });"
             + "keep(''); Promise.resolve().then(() => globalThis.__agentsec(c)).then((r) => keep(JSON.stringify({ ok: r })), (e) => keep(JSON.stringify({ error: String(e && e.message || e) }))); })()";
         evaluateJavascript(run, null);
@@ -135,6 +135,7 @@ final class SitePage extends WebView {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+            if (app.guard.on && !app.guard.rest) evaluateJavascript(app.hold, null); // before most of the page's own scripts
             app.addressChanged(SitePage.this);
         }
 
@@ -154,8 +155,12 @@ final class SitePage extends WebView {
         private static final Pattern WIDE = Pattern.compile("\\b(all|every\\w*|empty|clear|account)\\b", Pattern.CASE_INSENSITIVE);
         private static final Pattern COSTS = Pattern.compile("\\b(buy|pay|paid|purchase|subscribe|charged?|order|upgrade|premium|donate)\\b|[\u20b9$\u20ac\u00a3]", Pattern.CASE_INSENSITIVE);
         private static final Pattern FAMILY = Pattern.compile("cart|basket|bag|checkout|secure|orders?|my|accounts?|m");
+        // Addresses that change something when they are merely opened. The same text as in drivers/base.py, where it is explained.
+        private static final Pattern ACTS = Pattern.compile("^[^?#]*/(?:add|remove|delete|destroy|buy|purchase|cancel|unsubscribe|subscribe|vote|logout|signout)(?:[-_A-Z][^/?.#]*)?(?:\\?.|/[^/?#]*[0-9])"
+            + "|[?&](?:(?:action|do|op|cmd)=(?:add|remove|delete|buy|cancel)|(?:add|remove|delete)[-_](?:to[-_]cart|item|cart)[^=&]*=.)");
         volatile boolean on;
         volatile boolean open;
+        volatile boolean rest; // the page is the person's while the agent is paused
         volatile String about = ""; // the control whose approved action is being sent
         private volatile String host = ""; // without "www."
         private volatile boolean secure;
@@ -166,7 +171,7 @@ final class SitePage extends WebView {
         void start(Uri site) {
             host = bare(site);
             secure = "https".equals(site.getScheme());
-            open = false;
+            open = rest = false;
             loading.clear();
             notes();
             on = true;
@@ -177,11 +182,15 @@ final class SitePage extends WebView {
             return h.startsWith("www.") ? h.substring(4) : h;
         }
 
+        boolean works() {
+            return on && !rest;
+        }
+
         /** Pages stay on the site itself, or on the known parts of a shop such as cart.shop.com. Sites do move between shop.com and www.shop.com. */
         boolean outside(Uri to) {
             String name = bare(to);
             boolean part = host.matches(".*[a-z].*") && host.contains(".") && name.endsWith("." + host) && FAMILY.matcher(name.substring(0, name.length() - host.length() - 1)).matches();
-            return on && !((name.equals(host) || part) && (!secure || "https".equals(to.getScheme())));
+            return on && !rest && !((name.equals(host) || part) && (!secure || "https".equals(to.getScheme())));
         }
 
         /** An address below the site's name, such as api.shop.com, may take an approved change. */
@@ -226,12 +235,13 @@ final class SitePage extends WebView {
         }
 
         WebResourceResponse check(WebResourceRequest r) {
-            if (!on) return null;
+            if (!on || rest) return null;
             String method = r.getMethod().toUpperCase();
             boolean reads = method.equals("GET") || method.equals("HEAD") || method.equals("OPTIONS") || method.equals("QUERY");
             Uri to = r.getUrl();
             boolean page = r.isForMainFrame();
-            if (reads ? !(page && outside(to)) : (open && (page ? !outside(to) : related(to))) || (!page && loading.contains(plain(to)))) return null;
+            boolean acts = reads && !open && !(page ? outside(to) : !related(to)) && ACTS.matcher(to.toString()).find();
+            if (reads ? !(page && outside(to)) && !acts : (open && (page ? !outside(to) : related(to))) || (!page && loading.contains(plain(to)))) return null;
             if (!page && blocked.size() < 200) blocked.add(method + " " + plain(to));
             return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", Collections.<String, String>emptyMap(), new ByteArrayInputStream(new byte[0]));
         }

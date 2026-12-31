@@ -9,7 +9,7 @@ class Confirmer:
     def __init__(self, url: str, bearer: str = "", timeout: float = 300):
         self.url, self.bearer, self.timeout = url, bearer, timeout
 
-    async def ask(self, *, run_id: str, step_id: str, action_hash: str, action_description: str, warnings: list[str], checks: list[str] = []) -> bool:
+    async def ask(self, *, run_id: str, step_id: str, action_hash: str, action_description: str, warnings: list[str], checks: list[str] = [], expects: str = "") -> bool:
         body = {
             "run_id": run_id,
             "step_id": step_id,
@@ -17,6 +17,7 @@ class Confirmer:
             "action_description": action_description,
             "warnings": warnings,
             "checks": checks,
+            "expects": expects,
         }
         import aiohttp  # here, because the Android app asks in its own panel instead
 

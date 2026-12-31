@@ -6,8 +6,10 @@ import asyncio
 import json
 import re
 import secrets
+import time
 from collections import Counter
 from datetime import date
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Coroutine
 
@@ -16,7 +18,7 @@ from . import domain
 from .audit import AuditLog
 from .confirm import Confirmer
 from .drivers.base import Driver, DriverError, PageLost
-from .executor import Executor, PageChanged, page_state
+from .executor import Executor, PageChanged, page_state, terms
 from .gate import PolicyGate
 from .grounding import GroundingError, resolve
 from .journal import Journal
@@ -26,7 +28,7 @@ from .models import ActionType, Decision, Element, Goal, Observation, StepPropos
 from .planner import Planner, PlannerError
 from .ps11 import FINISHED, TODAY, HookError, PortalRun
 from .request import take_login
-from .sanitizer import Judge, Sanitizer, detect, load_judge, redact_pii
+from .sanitizer import REDACTED_PII, Judge, Sanitizer, detect, load_judge, redact_pii
 from .vault import Vault
 from .verifier import SessionLost, State, changed, check, check_answer, read_state
 
@@ -34,6 +36,9 @@ MAX_SIGN_INS = 4
 MAX_REFUSALS = 6
 MAX_REOPENS = 2
 MAX_IDLE = 3  # looks at one unchanged page without a step
+REPEAT_ALWAYS = 24 * 3600  # seconds in which an action with an unknown outcome is remembered, and one that worked
+REPEAT_DONE = 15 * 60
+_PERSON = re.compile(r"\b(?:human|robot|captcha|bots?|automated|security (?:check|verification)|verify(?:ing)? (?:that )?you|checking your browser|unusual (?:traffic|activity)|just a moment)\b", re.I)
 READ_ONLY_MODE = "This needs an action on the portal, and the read-only mode cannot act. Nothing was changed."
 
 
@@ -89,6 +94,12 @@ class Run:
         self.course = self.goal.course
         self.sign_ins = 0
         self.sent = False  # has any irreversible action been dispatched?
+        self.spent: Counter[str] = Counter()  # seconds by what they went into
+        self.shown: Observation | None = None  # the page as it was when the step was checked
+        self.waits = False  # is somebody there who can finish a check of the site by hand?
+        self._asked_to_rest = False
+        self._go_on = asyncio.Event()
+        self._helped = 0
         self.no_change = ""  # what the records showed, when the last action had no effect
 
     def _make_reader(self) -> Reader | Labels:
@@ -109,7 +120,53 @@ class Run:
         """Find out what became of an action that was sent just before a crash. Sends nothing."""
         return await self._report(self._recheck(record))
 
+    @contextmanager
+    def _clock(self, name: str):
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            self.spent[name] += time.monotonic() - began
+
+    def pause(self) -> None:
+        """The user wants the page for a moment. It takes effect before the next step."""
+        self._go_on.clear()
+        self._asked_to_rest = True
+
+    def resume(self) -> None:
+        self._asked_to_rest = False
+        self._go_on.set()
+
+    async def _rest(self, why: str = "") -> None:
+        """The page is the user's until they press Go on. The write block is off meanwhile, because everything is their own doing."""
+        self._go_on.clear()
+        await self.driver.rest(True)
+        self._log("pause", "READ_ONLY", "paused", reasons=[why] if why else [])
+        self.on_event({"type": "paused", "why": why})
+        try:
+            with self._clock("you"):
+                await self._go_on.wait()
+        finally:
+            await self.driver.rest(False)
+        self._asked_to_rest = False
+        self._log("pause", "READ_ONLY", "resumed")
+        self.on_event({"type": "resumed"})
+        self.history.append("the user worked on the page themself and asked you to go on. Look at the page as it is now; fields and lists may have changed")
+
+    async def _rested(self) -> None:
+        """What the user changed meanwhile is their own, and no change behind their back."""
+        self.before = await self._state()
+
+    async def _person_needed(self, why: str) -> bool:
+        """Hands the page over for a step that only a person can do. False when nobody is there, or when it was asked often enough."""
+        if not self.waits or self._helped >= 2:
+            return False
+        self._helped += 1
+        await self._rest(why)
+        return True
+
     async def _report(self, work: Coroutine) -> dict:
+        began = time.monotonic()
         try:
             await self._enter()
             await work
@@ -131,8 +188,12 @@ class Run:
         self._log("report", "READ_ONLY", report["status"], summary=report["summary"])
         await self._deliver(report)
         self.portal_note = await self._submit(report)
-        self.on_event({"type": "report", "report": report, "list": self._list(), "run_id": self.run_id, "portal": self.portal_note})
+        self.on_event({"type": "report", "report": report, "list": self._list(), "run_id": self.run_id, "portal": self.portal_note, "timing": self._timing(time.monotonic() - began)})
         return report
+
+    def _timing(self, total: float) -> dict[str, float]:
+        known = {k: round(v, 1) for k, v in self.spent.items()}
+        return {**known, "pages": round(max(0.0, total - sum(self.spent.values())), 1), "total": round(total, 1)}
 
     def _list(self) -> list[list[str]]:
         """The entries of the answer as rows with a header, when it is a list."""
@@ -220,7 +281,8 @@ class Run:
         raw = await self.driver.snapshot()
         if self._signed_out(raw):
             raise SessionLost
-        obs = await self.reader.run(raw)
+        with self._clock("screening"):
+            obs = await self.reader.run(raw)
         for t in obs.tables:
             self.tables[(t.title, tuple(t.headers))] = t
         self.seen.append(obs)
@@ -237,6 +299,8 @@ class Run:
         ok = await self.driver.reauthenticate(self.vault, self.creds)
         why = ["the site had ended the session"] if self.sign_ins > 1 else []
         self._log("sign-in", "READ_ONLY", "signed_in" if ok else "sign_in_failed", reasons=why)
+        if not ok and await self._person_needed("The site did not let me in with the saved login alone. If it asks for a code or a check, finish it on the page. Then press Go on."):
+            ok = not (await self.driver.snapshot()).login_required
         if not ok:
             raise Stop(False, self._uncertain("The portal did not accept the saved login."))
 
@@ -329,6 +393,10 @@ class Run:
         walked: Counter[tuple] = Counter()
         for n in range(1, self.goal.max_steps + 1):
             step_id = f"s{n}"
+            if self._asked_to_rest:
+                await self._rest()
+                await self._rested()
+                look = False
             try:
                 raw, obs = await self._observe()
             except SessionLost:
@@ -357,6 +425,10 @@ class Run:
                         self.history.append(f"{step_id}: that page stayed empty, so I went back to the start. Get there another way, such as a direct link instead of the search")
                         idle = 0
                         continue
+                    if (not said or _PERSON.search(f"{obs.title} {said}")) and await self._person_needed("This website wants to see that a person is there, or its page stays empty. Look at the page and finish its check if there is one. Then press Go on."):
+                        await self._rested()
+                        idle, look = 0, False
+                        continue
                     if not said:
                         raise Stop(False, self._uncertain("The page stayed empty. Some websites first check that a person is at the screen: look at the page, finish its check if there is one, and tell me to go on."), settles=self.sent)
                     raise Stop(False, self._uncertain(f'The page has nothing I can use, so I stopped. It says: "{said}"'), settles=self.sent)
@@ -367,9 +439,11 @@ class Run:
             watch = asyncio.create_task(self._watch()) if look else None
             await self.driver.point_out(None, "Reading the page and choosing the next step")
             try:
-                step = await self.planner.propose(self.request, self.goal, obs, self.history, self._facts(), step_id)
+                with self._clock("thinking"):
+                    step = await self.planner.propose(self.request, self.goal, obs, self.history, self._facts(), step_id)
                 if watch:
-                    await watch
+                    with self._clock("checking"):
+                        await watch
             finally:
                 if watch:
                     watch.cancel()
@@ -457,7 +531,7 @@ class Run:
         target = step.target_semantic.model_dump() if step.target_semantic else None
         index: int | None = None
         clean: Element | None = None
-        base = {"target_semantic": target, "evidence_hash": obs.evidence_hash(), "injection_flags": obs.injection_flags, "action": action}
+        base = {"target_semantic": target, "evidence_hash": obs.evidence_hash(), "injection_flags": obs.injection_flags, "action": action, "masked": obs.prompt_safe_view.count(REDACTED_PII)}
 
         if action != "observe":
             try:
@@ -470,6 +544,7 @@ class Run:
                 self.history.append(f"{sid}: {_echo(step)} -> not done, {e}")
                 return False
 
+        self.shown = raw
         state = page_state(raw, index)
         decision = self.gate.validate(step, obs, clean, list(self.tables.values()), state)
         if not decision.allowed:
@@ -514,10 +589,15 @@ class Run:
             raise Stop(False, READ_ONLY_MODE)
 
         await self.driver.point_out(target, "Waiting for your approval in the panel", stay=310)
-        approved = await self.confirmer.ask(
-            run_id=self.run_id, step_id=sid, action_hash=decision.action_hash,
-            action_description=decision.description, warnings=decision.warnings, checks=decision.checks,
-        )
+        times = base["times"] = {"asked": round(time.time(), 1)}
+        base["expects"] = decision.expects
+        agreed = terms(self.shown) if self.shown else None
+        with self._clock("you"):
+            approved = await self.confirmer.ask(
+                run_id=self.run_id, step_id=sid, action_hash=decision.action_hash,
+                action_description=decision.description, warnings=[*self._repeats(clean, obs), *decision.warnings], checks=decision.checks, expects=decision.expects,
+            )
+        times["answered"] = round(time.time(), 1)
         if not approved:
             self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="denied", description=decision.description, **base)
             tail = " Nothing was changed." if not self.sent else self._earlier()
@@ -538,18 +618,29 @@ class Run:
         try:
             self.sent, self.no_change = True, ""
             self._save_pending(sid)
-            await self.executor.irreversible(step, decision, target, obs, clean, state)
+            await self.executor.irreversible(step, decision, target, obs, clean, state, agreed)
+            times["sent"] = round(time.time(), 1)
         except PageChanged as e:
             self.sent = already
             self._record(self.run_id).unlink(missing_ok=True)
             self._log(sid, "IRREVERSIBLE", "not_sent", policy_decision="confirm", confirmation_status="approved", reasons=[str(e)], description=decision.description, **base)
-            self.history.append(f"{sid}: {_echo(step)} -> not sent, the page changed after approval; look again")
+            self.history.append(f"{sid}: {_echo(step)} -> not sent, the page changed after approval ({e}); look again")
             return
         except DriverError as e:
             problem = str(e)  # sent or not, only the portal's records can tell
 
         lost = await self._look_after()
-        await self._outcome(step, decision, clean, obs, base, problem, lost)
+        times.setdefault("sent", round(time.time(), 1))
+        with self._clock("checking"):
+            await self._outcome(step, decision, clean, obs, base, problem, lost)
+
+    def _repeats(self, clean: Element, obs: Observation) -> list[str]:
+        """Says so when another run has already sent the same thing. The user decides whether they want it twice."""
+        past = self.journal.earlier(self.gate.same_again(clean, obs), self.run_id)
+        if past is None or past[0] > (REPEAT_DONE if past[1] == "APPLIED" else REPEAT_ALWAYS):
+            return []
+        ago = f"{past[0] / 3600:.0f} hours" if past[0] > 5400 else f"{max(1, past[0] / 60):.0f} minutes"
+        return [f"You approved the same step here about {ago} ago" + (", and it worked. Doing it again does it twice." if past[1] == "APPLIED" else ", and I could not find out whether it worked. Look at the site first, or it may be done twice.")]
 
     async def _look_after(self) -> bool:
         """See the page that answered the action. True when the session was lost."""

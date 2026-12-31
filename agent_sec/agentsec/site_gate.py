@@ -191,6 +191,21 @@ class SiteGate(PolicyGate):
             decision.allowed = not decision.reasons
         return decision
 
+    def expects(self, klass: str, e: Element, obs: Observation) -> str:
+        task, item = self.task, self.item(e, obs) or "it"
+        if task is None:
+            return ""
+        if klass == "cart_add" or (klass == "" and task.kind == "cart_add"):
+            return f"Afterwards I look in the cart, in a second tab, that {item} is there and nothing else changed."
+        if klass == "order" and task.kind == "order":
+            return "Afterwards I look in your orders, or for the shop's thank-you and an emptied cart."
+        return {
+            "cart_remove": f"Afterwards I look in the cart that {item} is gone.", "cart_update": f"Afterwards I look in the cart that {item} has the new quantity.",
+            "create": "Afterwards I look for the new entry in the site's own list.", "edit": "Afterwards I look for the new values in the site's own list.",
+            "delete": f"Afterwards I look in the site's own list that {item} is gone.", "signup": "Afterwards I look whether the site has signed you in.",
+            "submit": "Afterwards I look for it in the site's own list. Without such a list I can only tell you what the page answered.",
+        }.get(task.kind, "")
+
     # ------------------------------------------------------------- provenance
 
     def _in_request(self, value: str) -> bool:

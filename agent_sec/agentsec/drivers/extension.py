@@ -61,6 +61,10 @@ class ExtensionDriver(BrowserDriver):
         # The extension opens writes only for an action the student approved in it.
         await self.channel("writes", {"allowed": allowed, "action_hash": self._hash, "about": self.net.about})
 
+    async def rest(self, on: bool) -> None:
+        await self.channel("rest", {"on": on})
+        await super().rest(on)
+
     async def _notes(self) -> None:
         got = await self.channel("notes", {})
         for text in got.get("dialogs", []):

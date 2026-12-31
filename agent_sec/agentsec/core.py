@@ -14,22 +14,30 @@ import itertools
 import json
 import re
 import secrets
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
 from .assistant import Leg, Route, Talk, origin_differs, route, typed_address
-from .audit import safety
+from .audit import receipt_page, receipts, safety
 from .drivers.base import Driver, DriverError
 from .drivers.extension import ExtensionDriver
 from .journal import Journal
 from .planner import Planner
 from .request import take_login
+from .runner import Run
 from .site_run import SiteRun, prepare
 from .vault import Vault, origin_of
 
 CONFIRM_SECONDS = 240
+
+
+def service(planner) -> str:
+    """Who receives the text of the pages."""
+    host = urlsplit(getattr(planner, "address", "")).hostname or ""
+    return "" if not host else "the AI model on this computer" if host in ("127.0.0.1", "localhost", "::1") else "NVIDIA" if host.endswith(".nvidia.com") else host
 
 
 def as_csv(rows: list[list[str]]) -> bytes:
@@ -90,6 +98,8 @@ class Core:
         self._questions: dict[str, tuple[Panel, dict, asyncio.Future]] = {}
         self._panel: Panel | None = None  # the panel that owns the current run
         self._run: asyncio.Task | None = None
+        self._pause = False
+        self._working: Run | None = None  # the run on one website that is going on
         self._shield = None
         self._list: list[list[str]] = []  # the entries of the last answer, to be saved as a file
         self._list_name = "list.csv"
@@ -194,6 +204,14 @@ class Core:
         elif kind == "stop" and self._panel is panel and self._run:
             self._stopped = True
             self._run.cancel()
+        elif kind in ("pause", "resume") and self._panel is panel:
+            self._pause = kind == "pause"  # it may come before the work on the website has begun
+            if self._working:
+                self._working.pause() if self._pause else self._working.resume()
+        elif kind == "save_receipts":
+            if not (made := receipts(self._entries)):
+                raise ValueError("Nothing was changed, so there is no receipt.")
+            await self._save_file(panel, f"receipt {datetime.now():%Y-%m-%d %H.%M}.html", receipt_page(made, self._talk.said[-1:]).encode())
         elif kind == "start":
             if self._run and not self._run.done():
                 raise ValueError("A run is already in progress.")
@@ -212,7 +230,7 @@ class Core:
                 raise ValueError("Say what you want done first.")
             if m.get("url"):
                 origin_of(m["url"])
-            self._panel, self._stopped = panel, False
+            self._panel, self._stopped, self._pause = panel, False, False
             self._run = asyncio.create_task(self._start(panel, m))
         else:
             await self._other(panel, m)
@@ -238,7 +256,7 @@ class Core:
                 if event["type"] == "step":
                     self._entries.append(event["entry"])
                 if event["type"] == "report" and self._entries:
-                    event = {**event, "safety": safety(self._entries)}
+                    event = {**event, "safety": safety(self._entries, service(self.planner)), "receipts": receipts(self._entries)}
                 if event["type"] == "report" and event.get("list"):
                     self._list = event["list"]
                     self._list_name = f"{re.sub(r'[^a-z0-9.-]', '', urlsplit(m['url']).hostname or 'list')} {datetime.now():%Y-%m-%d %H.%M}.csv"
@@ -334,10 +352,15 @@ class Core:
                 limit = m.get("spend")
                 run.gate.spend = float(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit >= 0 else None
                 run.gate.look_only = m.get("look_only") is True
+            run.waits = m.get("waits") is True and not m.get("look_only")
+            self._working = run
+            if self._pause:
+                run.pause()
             report = await (run.recheck(record) if record else run.run())
             self._talk.listed = run.entries()
             self._talk.done += [t.text for t in run.goal.tasks if t.done] if run.goal.tasks and report["status"] != "done" else [request] * (report["status"] == "done")
         finally:
+            self._working = None
             if driver is not None:
                 await driver.close()
 
@@ -368,7 +391,7 @@ def _joined(reports: list[dict]) -> dict:
     head = lists[0]["list"][0] if lists else []
     same = [r for r in lists if r["list"][0] == head]
     return {
-        "type": "report", "portal": "",
+        "type": "report", "portal": "", "timing": dict(sum((Counter(r.get("timing", {})) for r in reports), Counter())),
         "report": {"task_id": "", "status": "done" if all(r["report"]["status"] == "done" for r in reports) else "not_done", "summary": "\n\n".join(f"{r['host']}:\n{r['report']['summary']}" for r in reports)},
         "list": [["Website", *head], *([r["host"], *row] for r in same for row in r["list"][1:])] if same else [],
     }

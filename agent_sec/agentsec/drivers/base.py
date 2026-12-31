@@ -19,6 +19,7 @@ from ..models import Attachment, Element, Observation
 from ..vault import Vault, origin_of, twins
 
 EXTRACTOR = Path(__file__).resolve().parents[2] / "extension" / "extractor.js"
+HOLD = EXTRACTOR.with_name("hold.js")
 VerifyToken = Callable[[Token | None, AuthorizedStep], None]
 
 
@@ -120,6 +121,9 @@ class Driver(abc.ABC):
     @abc.abstractmethod
     async def close(self) -> None: ...
 
+    async def rest(self, on: bool) -> None:
+        """Hand the page to the user for a while, or take it back."""
+
 
 class Page(abc.ABC):
     """One tab, reached through some protocol."""
@@ -182,12 +186,21 @@ def only_asks(body: str) -> bool:
     return bool(texts) and all(isinstance(t, str) and re.match(r"\s*(?:query\b|fragment\b|\{)", t) and not re.search(r"\b(?:mutation|subscription)\b", t) for t in texts)
 
 
+_V = "add|remove|delete|destroy|buy|purchase|cancel|unsubscribe|subscribe|vote|logout|signout"
+# Addresses that change something when they are merely opened, such as /cart/remove?id=7, /item/delete/4 and ?add-to-cart=12.
+# The panel and the Android app use the same text (tests/test_units.py compares them), so it has to suit RE2 as well.
+ACTS_PATH = rf"^[^?#]*/(?:{_V})(?:[-_A-Z][^/?.#]*)?(?:\?.|/[^/?#]*[0-9])"
+ACTS_QUERY = r"[?&](?:(?:action|do|op|cmd)=(?:add|remove|delete|buy|cancel)|(?:add|remove|delete)[-_](?:to[-_]cart|item|cart)[^=&]*=.)"
+_ACTS = re.compile(f"{ACTS_PATH}|{ACTS_QUERY}")
+
+
 class Firewall:
     """Decides which requests may leave the browser. Shared by the CDP and BiDi adapters."""
 
     def __init__(self) -> None:
         self.origin = ""
         self.writes_open = False
+        self.resting = False  # the page is the user's for now
         self.blocked: list[str] = []
         self.held: list[str] = []  # addresses of the blocked requests that were not page loads
         self.loading: set[str] = set()  # addresses that the user allowed for this run
@@ -214,12 +227,12 @@ class Firewall:
 
     def allows(self, method: str, url: str, is_document: bool, body: str = "") -> bool:
         p = urlsplit(url)
-        if p.scheme not in ("http", "https"):
+        if p.scheme not in ("http", "https") or self.resting:
             return True
         same = twins(self.origin, origin_of(url)) or family(self.origin, url) if is_document else self.related(url)
         if method.upper() in ("GET", "HEAD", "OPTIONS", "QUERY"):  # RFC 10008: QUERY asks with a body and changes nothing
             acts = is_document and p.query and domain.action_class(re.sub(r"\W+", " ", unquote(f"{p.path} {p.query}")).replace("_", " ")) in ("register", "drop", "pay", "transfer")
-            ok = (same or not is_document) and (self.writes_open or not acts)
+            ok = (same or not is_document) and (self.writes_open or not (acts or (same and _ACTS.search(url))))
         else:
             ok = (same and self.writes_open) or (not is_document and (plain_address(url) in self.loading or (same and only_asks(body))))
         if not ok and not is_document:
@@ -249,12 +262,24 @@ class BrowserDriver(Driver):
         self.net.origin = origin_of(portal_url)
         await super().attach(portal_url)
 
+    async def rest(self, on: bool) -> None:
+        self.net.resting = on
+        if on:
+            await self.hold(False)
+
     def _moved(self, url: str) -> None:
         """Sites often send shop.com on to www.shop.com, or http to https."""
         if url.startswith("http") and (origin := origin_of(url)) != self.origin and self.base == self.origin + "/" and twins(self.origin, origin):
             self.portal_url = origin + self.portal_url[len(self.origin):]
             self.origin = self.net.origin = origin
             self.base = origin + "/"
+
+    async def hold(self, on: bool | None = None) -> int:
+        """Keep the page from sending anything over live connections. Returns how many messages were held back since the last call."""
+        try:
+            return int((await self._call({"cmd": "hold"} | ({} if on is None else {"on": on})))["held"])
+        except DriverError:
+            return 0  # in between two documents
 
     async def _call(self, command: dict) -> dict:
         if self.page is None:
@@ -366,18 +391,20 @@ class BrowserDriver(Driver):
         await self.point_out(target, f'{verb} "{target.name}"')
         if action in ("type", "select"):
             await self._notes()
+            await self.hold(True)
             blocked = len(self.net.blocked)
             command = {"cmd": "fill", "slow": self.live} if action == "type" else {"cmd": "choose"}
             self._check(await self._call({**command, "target": self._target(target), "value": value}))
             await asyncio.sleep(0.1 if target.form else 0.9)  # fields that save themselves often wait a moment
             await self._notes()
-            return "blocked_write" if any(not _LOOKS.search(b) for b in self.net.blocked[blocked:]) else "ok"
+            return "blocked_write" if await self.hold() or any(not _LOOKS.search(b) for b in self.net.blocked[blocked:]) else "ok"
         if target.attachment:
             return await self._download(target)
         if target.role == "link" and target.href.startswith("http") and not self.inside(target.href):
             raise DriverError("that link leaves the portal")
         before = (await self._call({"cmd": "ready"}))["url"].split("#")[0]
         await self._notes()  # what other pages asked for until now is not this control's doing
+        await self.hold(True)
         blocked = len(self.net.blocked)
         await self._press(target)
         try:
@@ -392,7 +419,7 @@ class BrowserDriver(Driver):
         if here.split("#")[0] != before:
             return "ok"  # another page opened. What that page asked for while loading is not what the control did
         # A "read-only" control may still try to change something.
-        return "blocked_write" if len(self.net.blocked) > blocked else "ok"
+        return "blocked_write" if await self.hold() or len(self.net.blocked) > blocked else "ok"
 
     async def _download(self, target: Element) -> str:
         got = await self._fetch(target.href)
@@ -448,6 +475,7 @@ class BrowserDriver(Driver):
         self.net.about = target.name
         await self.writes(True)
         try:
+            await self.hold(False)
             await self._press(target)
             await self._settle()
             await asyncio.sleep(self.linger)
@@ -480,6 +508,7 @@ class BrowserDriver(Driver):
         username, password = vault.reveal(handle, here["origin"])
         await self.writes(True)
         try:
+            await self.hold(False)
             step = await self._submit_login(here["origin"], username, password, False)
             await self._settle()
             if step == "name":

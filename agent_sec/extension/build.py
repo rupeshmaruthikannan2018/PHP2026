@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ["background.js", "extractor.js", "panel.html", "panel.css", "panel.js", "icons/icon128.png"]
+FILES = ["background.js", "extractor.js", "hold.js", "panel.html", "panel.css", "panel.js", "icons/icon128.png"]
 
 
 def for_firefox(base: dict) -> dict:

@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
     final SitePage.Guard guard = new SitePage.Guard();
     final SecureRandom random = new SecureRandom();
     String extractor = "";
+    String hold = "";
 
     private final ExecutorService background = Executors.newCachedThreadPool();
     private final SparseArray<SitePage> tabs = new SparseArray<SitePage>();
@@ -108,6 +109,7 @@ public final class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         try {
             extractor = new String(asset("extractor.js"), StandardCharsets.UTF_8);
+            hold = new String(asset("hold.js"), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -436,25 +438,25 @@ public final class MainActivity extends Activity {
         page.setWebChromeClient(new WebChromeClient() {
             /** While the agent works, the person's yes or no in the panel also answers the site's own dialogs. */
             @Override public boolean onJsConfirm(WebView view, String url, String question, JsResult answer) {
-                if (!guard.on) return false;
+                if (!guard.works()) return false;
                 if (guard.agrees(question)) answer.confirm();
                 else answer.cancel();
                 return true;
             }
 
             @Override public boolean onJsPrompt(WebView view, String url, String question, String text, JsPromptResult answer) {
-                if (guard.on) answer.cancel();
-                return guard.on;
+                if (guard.works()) answer.cancel();
+                return guard.works();
             }
 
             @Override public boolean onJsAlert(WebView view, String url, String text, JsResult answer) {
-                if (guard.on) answer.confirm();
-                return guard.on;
+                if (guard.works()) answer.confirm();
+                return guard.works();
             }
 
             @Override public boolean onJsBeforeUnload(WebView view, String url, String text, JsResult answer) {
-                if (guard.on) answer.confirm();
-                return guard.on;
+                if (guard.works()) answer.confirm();
+                return guard.works();
             }
 
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> answer, FileChooserParams params) {
@@ -708,15 +710,19 @@ public final class MainActivity extends Activity {
         } else if (method.equals("writes")) {
             guard.about = p.optString("about");
             guard.open = guard.on && p.getBoolean("allowed");
+        } else if (method.equals("rest")) {
+            guard.open = false;
+            guard.rest = guard.on && p.getBoolean("on");
         } else if (method.equals("notes")) out = guard.notes();
         else if (method.equals("loading")) guard.allow(p.getJSONArray("urls"));
         else if (method.equals("release")) {
             for (int i = tabs.size() - 1; i >= 0; i--) closeTab(tabs.keyAt(i));
-            guard.on = guard.open = false;
+            guard.on = guard.open = guard.rest = false;
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else if (method.equals("call")) {
             JSONObject command = p.getJSONObject("command");
             SitePage page = tab(p);
+            if ("hold".equals(command.optString("cmd")) && command.has("on") && !command.getBoolean("on") && !guard.open && !guard.rest) throw new IllegalStateException("the user has not approved this action");
             if (!"ready".equals(command.optString("cmd"))) front(page);
             page.command(command, new SitePage.Reply() {
                 @Override public void done(String error, Object result) {

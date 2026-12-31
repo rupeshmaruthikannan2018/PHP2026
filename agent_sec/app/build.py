@@ -46,7 +46,7 @@ WHEELS = {
     "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl":
         "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
 }
-PANEL = ("panel.css", "panel.js", "extractor.js", "icons/icon128.png")
+PANEL = ("panel.css", "panel.js", "extractor.js", "hold.js", "icons/icon128.png")
 # What the app never runs: the computer's server, its drivers and its helper processes.
 COMPUTER_ONLY = {"__main__.py", "server.py", "native_host.py", "promptshield_worker.py", "attach.py", "negotiate.py", "cdp.py", "bidi.py", "webkit.py", "rpc.py", "process.py", "http_readonly.py"}
 CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'"

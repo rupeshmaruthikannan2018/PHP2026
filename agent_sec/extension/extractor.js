@@ -975,6 +975,18 @@
       return { ok: true, boxes: boxes.length };
     },
 
+    /** Holds back what the page sends over live connections (see hold.js), and tells how much was held back since the last call. */
+    hold(c) {
+      let held = 0;
+      const hear = (e) => (held += Number(e.detail) || 0);
+      for (const d of [document, ...[...document.querySelectorAll("iframe,frame")].map(frameOf).filter(Boolean)]) {
+        d.addEventListener("agentsec:held", hear);
+        d.dispatchEvent(new CustomEvent("agentsec:hold", { detail: c.on === undefined ? "" : c.on ? "on" : "off" }));
+        d.removeEventListener("agentsec:held", hear);
+      }
+      return { held };
+    },
+
     /** What this tab alone remembers of the site. Some shops keep the number of the cart there, so a second tab sees an empty one. */
     kept() {
       try {

@@ -14,6 +14,7 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
+from . import model_client
 from .models import Goal, Observation, StepParameters, StepProposal
 from .sanitizer import planner_input
 from .worker import Worker, WorkerError
@@ -141,6 +142,10 @@ def messages(request: str, goal: Goal, obs: Observation, history: list[str], fac
 
 class NvidiaPlanner:
     """Builds the prompt here and leaves the network call to the separate model process."""
+
+    @property
+    def address(self) -> str:
+        return os.environ.get("NVIDIA_BASE_URL") or model_client.BASE_URL
 
     def __init__(self, model: str | None = None):
         if not os.environ.get("NVIDIA_API_KEY"):

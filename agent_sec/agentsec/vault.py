@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -37,8 +38,40 @@ def _is_card(value: str) -> bool:
     return 13 <= len(digits) <= 19 and sum(d if i % 2 == 0 else d * 2 - 9 * (d > 4) for i, d in enumerate(reversed(digits))) % 10 == 0
 
 
+_SEALED = b"DPAPI1:"
+
+
+def _dpapi(name: str, data: bytes) -> bytes:
+    """Windows' own protection: only this Windows account can open what it sealed, on this computer."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_char))]
+
+    held = ctypes.create_string_buffer(data, len(data))
+    given, out = Blob(len(data), ctypes.cast(held, ctypes.POINTER(ctypes.c_char))), Blob()
+    call = getattr(ctypes.WinDLL("crypt32", use_last_error=True), name)
+    if not call(ctypes.byref(given), None, None, None, None, 1, ctypes.byref(out)):  # 1: never show a window
+        raise OSError(ctypes.get_last_error(), f"{name} did not work")
+    try:
+        return ctypes.string_at(out.data, out.size)
+    finally:
+        free = ctypes.WinDLL("kernel32").LocalFree
+        free.argtypes = [ctypes.c_void_p]
+        free(out.data)
+
+
+def seal(key: bytes) -> bytes:
+    return _SEALED + base64.b64encode(_dpapi("CryptProtectData", key))
+
+
+def unseal(text: bytes) -> bytes:
+    return _dpapi("CryptUnprotectData", base64.b64decode(text.removeprefix(_SEALED)))
+
+
 class Vault:
-    """Key: AGENTSEC_VAULT_PASSPHRASE when set, otherwise a key file readable by this user only."""
+    """Key: AGENTSEC_VAULT_PASSPHRASE when set, otherwise a key file for this user only, sealed by Windows where that is the system."""
 
     def __init__(self, folder: Path):
         self.folder = folder
@@ -58,13 +91,33 @@ class Vault:
                 f.write(make())
         return path.read_bytes()
 
+    def _account_key(self, make) -> bytes:
+        """File rights do not keep others out on Windows, so there the key is sealed. A key from before is sealed on first use."""
+        kept = self._private_file("vault.key", make)
+        if sys.platform != "win32":
+            return kept
+        if kept.startswith(_SEALED):
+            try:
+                return unseal(kept)
+            except OSError:
+                raise PermissionError("the saved logins belong to another Windows account or computer") from None
+        try:
+            sealed = seal(kept)
+            if unseal(sealed) == kept:
+                tmp = self.folder / "vault.key.tmp"
+                tmp.write_bytes(sealed)
+                os.replace(tmp, self.folder / "vault.key")
+        except OSError:
+            pass  # it stays as it was, and the logins can still be opened
+        return kept
+
     def _key(self) -> bytes:
         from cryptography.fernet import Fernet
         from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
         phrase = os.environ.get("AGENTSEC_VAULT_PASSPHRASE")
         if not phrase:
-            return self._private_file("vault.key", Fernet.generate_key)
+            return self._account_key(Fernet.generate_key)
         salt = self._private_file("vault.salt", lambda: secrets.token_bytes(16))
         return base64.urlsafe_b64encode(Scrypt(salt=salt, length=32, n=2**15, r=8, p=1).derive(phrase.encode()))
 

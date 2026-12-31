@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from .base import BrowserDriver, DriverError, Page, script
+from .base import HOLD, BrowserDriver, DriverError, Page, script
 from .process import BrowserProcess, no_display
 from .rpc import Rpc
 
@@ -88,6 +88,7 @@ class CDPDriver(BrowserDriver):
         await page.send("Page.enable")
         await page.send("Network.enable")
         await page.send("Network.setBypassServiceWorker", {"bypass": True})
+        await page.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD.read_text("utf-8")})
         await page.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
         return page
 
@@ -99,7 +100,7 @@ class CDPDriver(BrowserDriver):
                 await self.rpc.send("Fetch.continueRequest", {"requestId": p["requestId"]}, sessionId=session)
             else:
                 await self.rpc.send("Fetch.failRequest", {"requestId": p["requestId"], "errorReason": "BlockedByClient"}, sessionId=session)
-        elif method == "Page.javascriptDialogOpening":
+        elif method == "Page.javascriptDialogOpening" and not self.net.resting:
             await self.rpc.send("Page.handleJavaScriptDialog", {"accept": self.net.answers(p["type"], p["message"])}, sessionId=session)
         elif method == "Target.attachedToTarget" and p.get("waitingForDebugger"):
             info = p["targetInfo"]

@@ -333,6 +333,14 @@ class SiteRun(Run):
             self.driver.portal_url = home
         await self.driver.goto(here)
 
+    async def _rested(self) -> None:
+        self.locked.clear()
+        self.empty.clear()
+        self.gate.again = None
+        self.before = await self._state()
+        if not self.touched:
+            self.base = self.before
+
     async def _signed_in(self) -> None:
         self.locked.clear()
         if not self.touched:

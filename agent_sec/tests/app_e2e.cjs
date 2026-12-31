@@ -13,6 +13,7 @@ const live = process.env.AGENTSEC_TEST_LIVE === "1";
 const HOST = "https://app.agentsec.invalid";
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png" };
 const extractor = fs.readFileSync(path.join(root, "extension", "extractor.js"), "utf8");
+const hold = fs.readFileSync(path.join(root, "extension", "hold.js"), "utf8");
 
 const reply = (action, role, name, more = {}) => ({
   step_id: "", action_type_hint: "READ_ONLY", target_semantic: role ? { role, name, within: more.within || "" } : null,
@@ -80,7 +81,7 @@ async function scenario(name, { request, bugs = [], replies, route, blank = fals
       writes: ({ allowed }) => ((guard.open = allowed), {}),
       notes: () => ({ blocked: guard.blocked.splice(0), dialogs: guard.dialogs.splice(0) }),
       loading: ({ urls }) => (guard.loading.push(...urls), {}),
-      call: ({ tab, command }) => tabs.get(tab).evaluate(`${extractor}\n;globalThis.__agentsec(${JSON.stringify(command)})`),
+      call: ({ tab, command }) => tabs.get(tab).evaluate(`${command.cmd === "hold" ? hold : ""}\n${extractor}\n;globalThis.__agentsec(${JSON.stringify(command)})`),
       release: async () => {
         for (const [id, p] of tabs) if (id > 1) await p.close().then(() => tabs.delete(id));
         return Object.assign(guard, { on: false, open: false }), {};

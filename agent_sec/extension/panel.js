@@ -167,7 +167,9 @@
       case "step": step(m.entry); doing(THINKS); break;
       case "confirm": ask(m); break;
       case "confirm_closed": if (question?.id === m.id) closeQuestion(); break;
-      case "report": finish(m.report, m.portal, m.list, m.safety, m.named); break;
+      case "report": finish(m.report, m.portal, m.list, m.safety, m.named, m.receipts, m.timing); break;
+      case "paused": paused(m.why); break;
+      case "resumed": rested(); break;
       case "driver_call": driverCall(m); break;
     }
   }
@@ -220,11 +222,34 @@
     if (request.includes("[kept private]")) return;
     localStorage.setItem("earlier", JSON.stringify([{ request, site: workSite }, ...earlier().filter((e) => e.request !== request || e.site !== workSite)].slice(0, 30)));
   }
+  // Tasks to use again, with blanks for what changes. Only text: nothing about an approval is kept.
+  const routines = () => JSON.parse(localStorage.getItem("routines") || "[]");
+  $("keep-routine").addEventListener("click", () => {
+    $("routine-text").value = $("asked").textContent;
+    $("keep-routine").hidden = true;
+    $("routine").hidden = false;
+    $("routine-text").focus();
+  });
+  $("routine").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("routine-text").value.trim();
+    if (text) localStorage.setItem("routines", JSON.stringify([text, ...routines().filter((r) => r !== text)].slice(0, 20)));
+    $("routine").hidden = true;
+    $("saved-file").textContent = "Saved. You find it under the text box of a new task.";
+  });
+  function showRoutines() {
+    $("kept-routines").hidden = !routines().length;
+    $("routines").replaceChildren(...routines().map((text) => kept(text, text, () => {
+      localStorage.setItem("routines", JSON.stringify(routines().filter((r) => r !== text)));
+      showRoutines();
+      suggest();
+    })));
+  }
   async function suggest() {
     const tab = installed ? await currentTab().catch(() => null) : null;
     const here = URL.canParse(tab?.url || "") ? new URL(tab.url).host : "";
     const past = [...new Set([...earlier().filter((e) => e.site === here), ...earlier().filter((e) => e.site !== here)].map((e) => e.request))].slice(0, 4);
-    $("ideas").replaceChildren(...past.map((text) => Object.assign(document.createElement("button"), { type: "button", textContent: text, className: "past" })), ...examples.slice(0, Math.max(2, 4 - past.length)));
+    $("ideas").replaceChildren(...[...routines().slice(0, 6), ...past.filter((t) => !routines().includes(t))].map((text) => Object.assign(document.createElement("button"), { type: "button", textContent: text, className: "past" })), ...examples.slice(0, Math.max(2, 4 - past.length)));
   }
 
   function logins(list) {
@@ -267,6 +292,8 @@
     if (e.target.tagName !== "BUTTON") return;
     $("request").value = e.target.textContent;
     $("request").focus();
+    const blank = /\[[^\][]+\]/.exec($("request").value);
+    if (blank) $("request").setSelectionRange(blank.index, blank.index + blank[0].length); // typing replaces it
   });
   $("task").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -329,9 +356,16 @@
   async function begin(what, given = null) {
     problem("");
     asked = false;
-    const start = { type: "start", browser: $("browser").value, live: $("live").checked, region: Intl.DateTimeFormat().resolvedOptions().timeZone, ...what, ...limits() }; // the region decides between amazon.in and amazon.com
+    const start = { type: "start", browser: $("browser").value, live: $("live").checked, region: Intl.DateTimeFormat().resolvedOptions().timeZone, waits: !given, ...what, ...limits() }; // the region decides between amazon.in and amazon.com
     localStorage.setItem("live", $("live").checked ? "yes" : "no");
     if (!start.request) return problem("Say what you want done first.");
+    const blank = /\[[^\][]+\]/.exec(start.request);
+    if (blank && !given && routines().some((r) => r.includes(blank[0]))) { // a routine that still has its blanks
+      const box = $(start.follow ? "reply-text" : "request");
+      box.focus();
+      box.setSelectionRange(blank.index, blank.index + blank[0].length);
+      return problem(`Write what ${blank[0]} is this time.`);
+    }
     if (start.browser === "tab") {
       if (!given && !(await permit())) return;
       let tab = given || (await currentTab().catch(() => null));
@@ -364,6 +398,8 @@
     if (!start.recheck) last = start;
     if (POPUP && $("on-top").checked && !given) mini.open(); // before anything is waited for, the browser asks for a click
     $("stop").hidden = false;
+    $("pause").hidden = Boolean(given);
+    $("pause").disabled = false;
     send(start);
   }
 
@@ -398,7 +434,7 @@
     mini.draw();
     if (!running) return;
     const s = Math.round((Date.now() - since) / 1000);
-    $("working").textContent = question ? "Waiting for your answer below" : `${now}${s > 2 ? `, ${s} s` : ""}${s > 25 ? ". The AI service is slow right now, I am still waiting for it" : ""}`;
+    $("working").textContent = resting ? "Paused" : question ? "Waiting for your answer below" : `${now}${s > 2 ? `, ${s} s` : ""}${s > 25 ? ". The AI service is slow right now, I am still waiting for it" : ""}`;
     if (question) {
       const left = Math.max(0, Math.round((question.until - Date.now()) / 1000));
       $("confirm-time").textContent = left < 120 ? `${left} seconds left to answer.` : `${Math.ceil(left / 60)} minutes left to answer.`;
@@ -431,6 +467,7 @@
       return;
     }
     if (e.step === "loading") return addStep(e.description, e.result === "allowed" ? "Allowed until this task ends." : "You said no.", e.result === "allowed" ? "act" : "blocked");
+    if (e.step === "pause") return addStep(e.result === "paused" ? "Paused, the page is yours" : "Going on, and looking at the page again", e.reasons.join(" "), "look");
     if (e.step === "recheck") return addStep("Checked the site", e.verified, e.result === "APPLIED" ? "act" : "blocked");
     if (e.result === "page_reopened") return addStep("The page did not respond, so I opened the site again", "", "look");
     if (e.result === "page_changed") return addStep("The page changed before I could ask you, so I am looking again", "", "look");
@@ -458,8 +495,55 @@
     addStep(words[e.action] || "Checked the answer against the site", flagged, "look");
   }
 
-  function finish(report, portal, list, safety = [], named = []) {
+  // The page belongs to the user while the agent waits: for a code, a check that a person is there, or anything else.
+  let resting = false;
+  function paused(why) {
+    resting = true;
+    $("paused-why").textContent = why || "Do what you like on the page. I look at it again when you press Go on.";
+    $("paused").hidden = false;
+    $("pause").hidden = true;
+    app?.native("show", { size: "half" });
+    if (!inFront()) mark("?");
+    if (why) calls(true);
+    tell(why ? "asks" : "working", why || "Paused");
+    tick();
+    $("go-on").focus();
+  }
+  function rested() {
+    resting = false;
+    $("paused").hidden = true;
+    $("pause").hidden = !running;
+    $("pause").disabled = false;
+    mark("");
+    if (running) doing(THINKS);
+  }
+  $("pause").addEventListener("click", () => {
+    $("pause").disabled = true;
+    doing("Pausing after this step");
+    send({ type: "pause" });
+  });
+  $("go-on").addEventListener("click", () => send({ type: "resume" }));
+
+  const NAMES = { thinking: "choosing steps", screening: "reading pages for tricks", checking: "checking results", you: "waiting for you", pages: "the website" };
+  function took(timing) {
+    if (!timing?.total) return "";
+    const s = (n) => (n < 90 ? `${Math.round(n)} s` : `${Math.round(n / 60)} min`);
+    const parts = Object.entries(NAMES).filter(([k]) => timing[k] >= 1).sort((a, b) => timing[b[0]] - timing[a[0]]).map(([k, text]) => `${text} ${s(timing[k])}`);
+    return `Took ${s(timing.total)}${parts.length ? `: ${parts.join(", ")}` : ""}.`;
+  }
+
+  /** What was approved, what should have come of it, and what a second look at the site found. */
+  function receipt(r) {
+    const li = document.createElement("li");
+    li.dataset.kind = r.good ? "act" : "blocked";
+    li.append(Object.assign(document.createElement("b"), { textContent: plain(r.outcome) }), Object.assign(document.createElement("p"), { textContent: plain(r.change) }));
+    for (const text of [r.expected, r.found && `Found: ${r.found}`, r.why.join("; ")]) if (text) li.append(Object.assign(document.createElement("small"), { textContent: plain(text) }));
+    return li;
+  }
+
+  function finish(report, portal, list, safety = [], named = [], receipts = [], timing = null) {
     running = false;
+    rested();
     app?.native("show", { size: "half" });
     refresh();
     closeQuestion();
@@ -484,6 +568,11 @@
     $("portal-report").textContent = portal || "";
     $("save-list").hidden = !list?.length;
     $("saved-file").textContent = "";
+    $("receipts").hidden = !receipts.length;
+    $("receipts").querySelector("ol").replaceChildren(...receipts.map(receipt));
+    $("took").textContent = took(timing);
+    $("routine").hidden = true;
+    $("keep-routine").hidden = report.status !== "done" || Boolean(last?.follow) || /kept private/.test($("asked").textContent);
     $("safety").hidden = !safety.length;
     $("safety").querySelector("ul").replaceChildren(...lines(safety));
     $("report").hidden = $("reply").hidden = false;
@@ -496,6 +585,7 @@
 
   $("retry").addEventListener("click", () => begin({ request: last.request, url: $("url").value.trim(), follow: last.follow }));
   $("save-list").addEventListener("click", () => send({ type: "save_list" }));
+  $("save-receipts").addEventListener("click", () => send({ type: "save_receipts" }));
   $("save-log").addEventListener("click", () => send({ type: "save_log" }));
   $("again").addEventListener("click", () => {
     $("request").value = "";
@@ -620,6 +710,8 @@
     $("confirm-what").textContent = m.action_description;
     $("confirm-warnings").replaceChildren(...lines(m.warnings));
     $("confirm-checks").replaceChildren(...lines(m.checks || []));
+    $("confirm-expects").textContent = m.expects || "";
+    $("confirm-expects").hidden = !m.expects;
     $("confirm-checked").hidden = !m.checks?.length;
     $("confirm-checked").open = true;
     $("confirm").hidden = false;
@@ -709,18 +801,26 @@
   const WRITES = ["post", "put", "patch", "delete"];
   const KINDS = ["main_frame", "sub_frame", "xmlhttprequest", "ping", "script", "image", "stylesheet", "font", "media", "object", "other"];
 
+  // Addresses that change something when they are merely opened. The same text as in drivers/base.py, where it is explained.
+  const VERBS = "add|remove|delete|destroy|buy|purchase|cancel|unsubscribe|subscribe|vote|logout|signout";
+  const actsPath = (verbs) => `^[^?#]*/(?:${verbs})(?:[-_A-Z][^/?.#]*)?(?:\\?.|/[^/?#]*[0-9])`;
+  const ACTS_QUERY = "[?&](?:(?:action|do|op|cmd)=(?:add|remove|delete|buy|cancel)|(?:add|remove|delete)[-_](?:to[-_]cart|item|cart)[^=&]*=.)";
+  const ACTS = new RegExp(`${actsPath(VERBS)}|${ACTS_QUERY}`);
+  const HOLD = "hold"; // the script that holds back live connections, see hold.js
+
   /** Browser-enforced: no write leaves the tab unless an approved action opened it. */
   const guard = {
     tabs: [],
     host: "", // without "www.", so that it also covers www.shop.com and api.shop.com
     open: false,
+    resting: false, // the page is the user's while the agent is paused
     loading: [], // addresses that the user allowed pages to load from, for this run
     blocked: [],
     async apply() {
       if (!installed || app) return; // the Android code blocks requests itself
       const old = (await api.declarativeNetRequest.getSessionRules()).map((r) => r.id);
       const addRules = [];
-      if (this.tabs.length) {
+      if (this.tabs.length && !this.resting) {
         const tabIds = this.tabs;
         addRules.push(
           { id: 1, priority: 1, action: { type: "block" }, condition: { tabIds, requestMethods: WRITES, resourceTypes: KINDS } },
@@ -729,20 +829,31 @@
           { id: 2, priority: 3, action: { type: "block" }, condition: { tabIds, excludedRequestDomains: [this.host], resourceTypes: ["main_frame"] } });
         this.loading.forEach((u, i) =>
           addRules.push({ id: 10 + i, priority: 2, action: { type: "allow" }, condition: { tabIds, regexFilter: `^${u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\?.*)?$`, requestMethods: ["post"], resourceTypes: ["xmlhttprequest"] } }));
-        if (this.open)
+        if (!this.open) {
+          const words = VERBS.split("|"); // a browser takes only short patterns
+          [actsPath(words.slice(0, 6).join("|")), actsPath(words.slice(6).join("|")), ACTS_QUERY].forEach((regexFilter, i) =>
+            addRules.push({ id: 5 + i, priority: 1, action: { type: "block" }, condition: { tabIds, requestDomains: [this.host], regexFilter, isUrlFilterCaseSensitive: true, requestMethods: ["get"], resourceTypes: KINDS } }));
+        } else
           addRules.push({ id: 3, priority: 2, action: { type: "allow" }, condition: { tabIds, requestDomains: [this.host], requestMethods: WRITES, resourceTypes: KINDS } });
       }
       await api.declarativeNetRequest.updateSessionRules({ removeRuleIds: old, addRules });
     },
     async release() {
-      Object.assign(this, { tabs: [], open: false, loading: [], blocked: [] });
+      Object.assign(this, { tabs: [], open: false, resting: false, loading: [], blocked: [] });
       approved.clear();
+      await api.scripting.unregisterContentScripts({ ids: [HOLD] }).catch(() => {});
       await this.apply();
+    },
+    /** Puts hold.js into the pages of this run: into the ones to come before their own scripts, and into the open one now. */
+    async watch() {
+      const matches = [`*://${this.host}/*`, ...(/[a-z]/.test(this.host) && this.host.includes(".") ? [`*://*.${this.host}/*`] : [])];
+      await api.scripting.unregisterContentScripts({ ids: [HOLD] }).catch(() => {});
+      await api.scripting.registerContentScripts([{ id: HOLD, js: ["hold.js"], matches, world: "MAIN", runAt: "document_start", allFrames: true, persistAcrossSessions: false }]);
     },
   };
 
   api?.webRequest?.onErrorOccurred.addListener((r) => {
-    if (guard.tabs.includes(r.tabId) && WRITES.includes(r.method.toLowerCase()) && r.type !== "main_frame" && guard.blocked.length < 200) guard.blocked.push([r.method, r.url]);
+    if (guard.tabs.includes(r.tabId) && (WRITES.includes(r.method.toLowerCase()) || (!guard.open && ACTS.test(r.url))) && r.type !== "main_frame" && guard.blocked.length < 200) guard.blocked.push([r.method, r.url]);
   }, { urls: ["<all_urls>"] });
 
   const FAMILY = /^(?:cart|basket|bag|checkout|secure|orders?|my|accounts?|m)\./;
@@ -751,6 +862,10 @@
 
   async function inTab(tab, command) {
     if (!guard.tabs.includes(tab)) throw new Error("that tab is not part of this run");
+    if (command.cmd === "hold") {
+      if (command.on === false && !guard.open && !guard.resting) throw new Error("the user has not approved this action");
+      await api.scripting.executeScript({ target: { tabId: tab, allFrames: true }, files: ["hold.js"], world: "MAIN" });
+    }
     await api.scripting.executeScript({ target: { tabId: tab }, files: ["extractor.js"] });
     const [out] = await api.scripting.executeScript({ target: { tabId: tab }, func: async (c) => JSON.stringify(await globalThis.__agentsec(c)), args: [command] });
     if (!out?.result) throw new Error("the page could not be read");
@@ -762,6 +877,7 @@
       const own = tab === workTab && (await api.tabs.get(tab));
       if (!own || new URL(own.url).origin !== origin) throw new Error("the tab changed before the run started");
       Object.assign(guard, { tabs: [tab], host: bare(origin), open: false });
+      await guard.watch();
       await guard.apply();
       return {};
     },
@@ -799,6 +915,12 @@
         if (!signIn && !approved.delete(action_hash)) throw new Error("the user has not approved this action");
       }
       guard.open = allowed;
+      await guard.apply();
+      return {};
+    },
+    async rest({ on }) {
+      guard.resting = on === true;
+      guard.open = false;
       await guard.apply();
       return {};
     },
@@ -875,6 +997,7 @@
     $("code").value = code;
     showLimits();
     showWatches();
+    showRoutines();
     $("settings").showModal();
   });
   $("close-settings").addEventListener("click", () => $("settings").close());

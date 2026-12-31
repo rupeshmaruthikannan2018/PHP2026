@@ -56,6 +56,7 @@ api.runtime.onInstalled.addListener(({ reason }) => {
 });
 
 async function dropRules() {
+  await api.scripting.unregisterContentScripts().catch(() => {});
   const rules = await api.declarativeNetRequest.getSessionRules();
   if (rules.length) await api.declarativeNetRequest.updateSessionRules({ removeRuleIds: rules.map((r) => r.id) });
 }

@@ -198,6 +198,7 @@ class PolicyGate:
         checks = self.checks(element, fields, tables) if irreversible and element is not None and not reasons else []
         return Decision(
             checks=checks,
+            expects=self.expects(klass, element, obs) if irreversible and element is not None and not reasons else "",
             allowed=not reasons,
             action_type=kind,
             action_class=klass,
@@ -265,6 +266,14 @@ class PolicyGate:
             out.append(f"You asked for {verb}, and this is one")
         return out
 
+    def expects(self, klass: str, e: Element, obs: Observation) -> str:
+        """The effect that is looked up afterwards. The verifier decides by the records, this only says so beforehand."""
+        what = {
+            "register": f"{self.goal.course or 'the course'} is among your courses", "drop": f"{self.goal.course} is no longer among your courses",
+            "pay": "the fee is shown as paid", "leave": "the application is on record", "transfer": "the transfer request is on record",
+        }.get(self.goal.kind)
+        return f"Afterwards I check in the portal's records that {what}." if what else ""
+
     @staticmethod
     def describe(step: StepProposal, e: Element | None, fields: list[tuple[str, str]], tables: list[Table]) -> str:
         """Written from the page's real control, never from the model's words."""
@@ -303,6 +312,11 @@ class PolicyGate:
         """Same action whatever the step number. Counts such as seats are left out."""
         codes = domain.course_codes(f"{e.name} {e.scope}")
         return canonical_hash([e.role, _norm(e.name), codes or _norm(e.scope), sorted(fields)])
+
+    def same_again(self, e: Element, obs: Observation) -> str:
+        """The same action on the same site, also in another run."""
+        url = urlsplit(obs.url)
+        return canonical_hash([url.netloc, self.fingerprint(e, _fields(obs, e, whole=True))])
 
     def mark_done(self, e: Element, obs: Observation) -> None:
         self._done.add(self.fingerprint(e, _fields(obs, e, whole=True)))

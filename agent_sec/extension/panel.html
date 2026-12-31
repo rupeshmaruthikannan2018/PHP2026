@@ -77,13 +77,21 @@
             <p id="asked"></p>
             <p id="meaning" class="hint" hidden></p>
           </div>
-          <button id="stop" type="button">Stop</button>
+          <div class="answers">
+            <button id="pause" type="button">Pause</button>
+            <button id="stop" type="button">Stop</button>
+          </div>
         </div>
         <details id="log" open>
           <summary>Steps</summary>
           <ol id="steps"></ol>
         </details>
         <p id="working" class="hint" role="status"></p>
+        <section id="paused" aria-label="Paused" role="status" hidden>
+          <h2>The page is yours</h2>
+          <p id="paused-why"></p>
+          <button id="go-on" class="primary" type="button">Go on</button>
+        </section>
         <div id="report" role="status" hidden>
           <h2></h2>
           <p></p>
@@ -92,6 +100,14 @@
           <button id="watch" type="button" hidden>Check this every day</button>
           <p id="watching" class="hint" role="status" hidden></p>
           <button id="save-list" type="button" hidden>Save as a spreadsheet file</button>
+          <details id="receipts"><summary>Receipt</summary><ol></ol><button id="save-receipts" type="button">Save the receipt</button></details>
+          <p id="took" class="hint"></p>
+          <button id="keep-routine" type="button" hidden>Save as a routine</button>
+          <form id="routine" hidden>
+            <label for="routine-text">Put what changes each time in square brackets, like [product]</label>
+            <textarea id="routine-text" rows="2" maxlength="1000"></textarea>
+            <button class="primary">Save routine</button>
+          </form>
           <details id="safety"><summary>Safety</summary><ul></ul><button id="save-log" type="button">Save the action log</button></details>
           <p id="saved-file" class="hint" role="status"></p>
         </div>
@@ -119,6 +135,7 @@
       <h2 id="confirm-title" tabindex="-1">Approve this action?</h2>
       <p id="confirm-what"></p>
       <ul id="confirm-warnings"></ul>
+      <p id="confirm-expects" class="hint" hidden></p>
       <details id="confirm-checked"><summary>How this fits your request</summary><ul id="confirm-checks"></ul></details>
       <p class="hint">Your approval covers this action once. If you say no, nothing is done and the task ends. <span id="confirm-time"></span></p>
       <div class="answers">
@@ -164,6 +181,11 @@
         <p class="hint">Checked by fixed rules, not by the AI model. A request or a website cannot change them. The amount is compared as it stands on the page, in any currency.</p>
         <button>Save limits</button>
       </form>
+      <section id="kept-routines" aria-label="Routines" hidden>
+        <h3>Routines</h3>
+        <ul id="routines"></ul>
+        <p class="hint">They stand under the text box. A routine only fills in the text: every change is still asked about each time.</p>
+      </section>
       <section id="checks" aria-label="Daily checks">
         <h3>Daily checks</h3>
         <ul id="watches"></ul>
