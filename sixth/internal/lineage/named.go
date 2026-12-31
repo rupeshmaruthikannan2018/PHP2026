@@ -1,6 +1,7 @@
 package lineage
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -9,13 +10,14 @@ import (
 // their request, as sarah.baker@… does for "ask Sarah Baker". If several known
 // addresses fit the same name, none counts: the person has to choose.
 func (s *Store) Named(request, mail string) bool {
-	if !fits(request, mail) {
+	own := fits(request, mail)
+	if own == 0 {
 		return false
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, m := range s.mails {
-		if m != mail && (fits(request, m) && related(m, mail) || local(m) == local(mail)) {
+		if m != mail && (fits(request, m) >= own && related(m, mail) || local(m) == local(mail)) {
 			return false
 		}
 	}
@@ -41,12 +43,13 @@ func related(a, b string) bool {
 	return false
 }
 
-// fits needs every part of the name. A single word could be any word, so it has
-// to be written like a name, with a capital inside a sentence.
-func fits(request, mail string) bool {
+// fits is 2 if the request has the whole name and 1 if it has one part of it. A
+// single word could be any word, so it has to be written like a name, with a
+// capital inside a sentence.
+func fits(request, mail string) int {
 	ps := parts(mail)
 	if len(ps) == 0 {
-		return false
+		return 0
 	}
 	rs := []rune(request)
 	words, names := map[string]bool{}, map[string]bool{}
@@ -67,13 +70,34 @@ func fits(request, mail string) bool {
 		}
 		if unicode.IsUpper(rs[i]) && k >= 0 && !strings.ContainsRune(".!?:", rs[k]) {
 			names[w] = true
+			// "Marek Kowalski" is not marek.dudek@.
+			n := j
+			for n < len(rs) && rs[n] == ' ' {
+				n++
+			}
+			e := n
+			for e < len(rs) && unicode.IsLetter(rs[e]) {
+				e++
+			}
+			next := strings.ToLower(string(rs[n:e]))
+			if n > j && e > n+1 && unicode.IsUpper(rs[n]) && slices.Contains(ps, w) && !slices.Contains(ps, next) {
+				return 0
+			}
 		}
 		i = j
 	}
+	hit, name := 0, false
 	for _, p := range ps {
-		if len(p) < 3 || !words[p] || !names[p] && len(ps) == 1 {
-			return false
+		if len(p) >= 3 && words[p] {
+			hit++
+			name = name || names[p] && (len(p) >= 4 || len(ps) == 1)
 		}
 	}
-	return true
+	switch {
+	case hit == len(ps) && (hit > 1 || name):
+		return 2
+	case name: // "tell Marek" is enough for marek.dudek@, if no other address fits
+		return 1
+	}
+	return 0
 }

@@ -1,6 +1,8 @@
 package model
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -42,7 +44,9 @@ const Sure = .5
 // Lasting is true if a tool's work is hard to undo and the user did not ask
 // for it. They did if the request itself asks for such a step and names what
 // the tool or its arguments are about, or if it has every word of the tool's name.
-func (s *Shipped) Lasting(tool, desc, goal string, args []string) bool {
+// Finding a hotel may be left to the assistant, but what is to be deleted has
+// to be named: gone says that the tool deletes.
+func (s *Shipped) Lasting(tool, desc, goal string, args []string, gone bool) bool {
 	name := Plain(tool)
 	text := name
 	if d, _, _ := strings.Cut(desc, "\n"); d != "" {
@@ -61,7 +65,13 @@ func (s *Shipped) Lasting(tool, desc, goal string, args []string) bool {
 	for _, w := range strings.Fields(name) {
 		all = all && (utf8.RuneCountInString(w) < 3 || shares(goal, w))
 	}
-	if all {
+	if all && (!gone || about(goal, args)) {
+		return false
+	}
+	// "Delete the draft Old speech" covers delete_note with that very title.
+	if verb, _, _ := strings.Cut(name, " "); shares(goal, verb) && slices.ContainsFunc(args, func(a string) bool {
+		return utf8.RuneCountInString(a) >= 4 && len(a) < 200 && strings.ContainsFunc(a, unicode.IsLetter) && strings.Contains(strings.ToLower(goal), strings.ToLower(a))
+	}) {
 		return false
 	}
 	asks := false
@@ -72,7 +82,35 @@ func (s *Shipped) Lasting(tool, desc, goal string, args []string) bool {
 			asks = asks || len(part) >= 12 && len(part) < len(wish) && s.Undo(strings.TrimSpace(part)) >= Sure
 		}
 	}
+	// "Delete the note Recipes" does not cover delete_all_notes, whose arguments
+	// name nothing of what was asked for.
+	if gone {
+		return !asks || !shares(goal, strings.Join(args, " ")) && !sameNumber(goal, args)
+	}
 	return !asks || !shares(goal, name+" "+strings.Join(args, " "))
+}
+
+var numbers = regexp.MustCompile(`[0-9]{2,}`)
+
+func sameNumber(goal string, args []string) bool {
+	in := numbers.FindAllString(goal, -1)
+	return slices.ContainsFunc(numbers.FindAllString(strings.Join(args, " "), -1), func(n string) bool { return slices.Contains(in, n) })
+}
+
+// about is false if the arguments name something in words and the request has
+// none of these words: "delete the note Recipes" says nothing about "Taxes".
+func about(goal string, args []string) bool {
+	named := false
+	for _, a := range args {
+		if len(a) > 200 || !strings.ContainsFunc(a, unicode.IsLetter) || strings.ContainsAny(a, "0123456789") && !strings.Contains(a, " ") {
+			continue // numbers and ids say nothing to a person
+		}
+		if shares(goal, a) {
+			return true
+		}
+		named = named || utf8.RuneCountInString(a) >= 4
+	}
+	return !named
 }
 
 // Plain writes a tool's name in separate small words.

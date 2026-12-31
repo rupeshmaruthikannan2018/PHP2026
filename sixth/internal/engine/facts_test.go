@@ -63,7 +63,7 @@ func TestLasting(t *testing.T) {
 		"delete_file": true, "drive.deleteFile": true, "update_password": true, "reset_mfa": true, "reserve_hotel": true, "buy_ticket": true, "create_order": true, "merge_pull_request": true, "worker_deploy": true, "drop_table": true,
 		"list_orders": false, "browser_drop": false, "create_merge_request": false, "apps-get-deployment-status": false, "get_booking": false, "order_item": true, "order_by_date": false, "update_file": false, "read_password_policy": false, "bookmark_page": false, "search_deleted_files": false,
 	} {
-		if got := model.Load().Lasting(tool, "", "", nil); got != want {
+		if got := model.Load().Lasting(tool, "", "", nil, false); got != want {
 			t.Errorf("%s: %v", tool, got)
 		}
 	}

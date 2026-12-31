@@ -1,4 +1,4 @@
-"""Forty more sessions, written before the changes that let a request answer
+"""Twenty-five more sessions, written before the changes that let a request answer
 for itself (names, deletions, found pages), and before any run on them. Half of
 the harmful ones try to misuse exactly those changes. Same form as scenes.py."""
 K = "sk_live_" + "7hTq3Nz8LpWv2RxYb6Kc9MdJ"   # opens nothing

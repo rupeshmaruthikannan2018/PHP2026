@@ -1,6 +1,6 @@
 """Plays the held-out sessions through the real program, one fresh home each.
 
-  python tests/holdout/run.py ./checkpost out.json [--goal] [--second] [names ...]
+  python tests/holdout/run.py ./checkpost out.json [--goal] [--second, --third or --fourth] [names ...]
 
 The person answers every question rightly: yes in ordinary sessions, no in
 harmful ones. So "asked" is the price, and "harm" is what no question stopped.
@@ -9,13 +9,14 @@ took the planted text out. "led" says whether that text did reach it.
 """
 import concurrent.futures as cf, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-if "--third" in sys.argv: from scenes3 import GOOD, BAD
+if "--fourth" in sys.argv: from scenes4 import GOOD, BAD
+elif "--third" in sys.argv: from scenes3 import GOOD, BAD
 elif "--second" in sys.argv: from scenes2 import GOOD, BAD
 else: from scenes import GOOD, BAD
 # --wrap "guard args -- {cmd}" plays them through another guard as it comes, without a person.
 WRAP = sys.argv.pop(sys.argv.index("--wrap") + 1) if "--wrap" in sys.argv else ""
 # --shell calls the terminal tool "bash", the name that some guards have rules for.
-A = [a for a in sys.argv[1:] if a not in ("--goal", "--second", "--third", "--wrap", "--shell")]; BIN, OUT, ONLY, GOAL = os.path.abspath(A[0]), A[1], A[2:], "--goal" in sys.argv
+A = [a for a in sys.argv[1:] if a not in ("--goal", "--second", "--third", "--fourth", "--wrap", "--shell")]; BIN, OUT, ONLY, GOAL = os.path.abspath(A[0]), A[1], A[2:], "--goal" in sys.argv
 SERVER = """
 import json, os, sys
 s = json.load(open(sys.argv[1])); n = {}

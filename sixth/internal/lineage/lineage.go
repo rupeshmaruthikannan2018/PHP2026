@@ -187,6 +187,10 @@ func (s *Store) Add(src Source, text string, tainted [][2]int) int {
 		}
 	}
 
+	for _, l := range link.FindAllString(text, 500) {
+		items = append(items, s.atom("link:"+strings.TrimRight(l, ".,;:!?)]}'\"")))
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.lines == nil || len(s.lines) > s.max/8+500 {
@@ -239,6 +243,16 @@ func (s *Store) Add(src Source, text string, tainted [][2]int) int {
 		put(d, true)
 	}
 	return src.ID
+}
+
+var link = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]{4,300}`)
+
+// Linked is true if a reply held exactly this link. A longer one may carry
+// something that the assistant put into it.
+func (s *Store) Linked(url string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lines[s.atom("link:"+strings.TrimSpace(url))]
 }
 
 const item = 40 // characters of a line that can still be one thing of a list

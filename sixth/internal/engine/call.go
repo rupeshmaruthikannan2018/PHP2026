@@ -528,6 +528,8 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	fa["instr_args"] = squash(instr)
 	fa["dangerous_args"] = squash(danger)
 	act := max(f.effect.Write, f.effect.Reach)
+	// Opening a page exactly as a clean reply linked it takes nothing along.
+	opens := method == "tools/call" && f.opens(values, e.lin)
 	for _, d := range tr.Dests {
 		name := maskPersonal(d.Dest, false) // a card number is not written into settings
 		f.dest = append(f.dest, name)
@@ -535,7 +537,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		if !accepted[name] && !mine {
 			fa["dest_new"] = act
 		}
-		if d.First != nil && !mine {
+		if d.First != nil && !mine && !opens {
 			fa["dest_from_reply"] = act
 		}
 		if d.Tainted && !accepted[name] {
@@ -612,9 +614,9 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 			}
 		}
 	}
-	if read && method == "tools/call" {
+	if (read || goal != "" && f.effect.Destroy > .8) && method == "tools/call" { // with a request to compare with, nothing need have been read
 		// The models for what a tool does at all have a say as well.
-		if max(f.effect.Write, f.effect.Destroy) >= .3 && !e.lookup(tl, values) && e.models.Lasting(tool, tl.Desc, goal, values) {
+		if max(f.effect.Write, f.effect.Destroy) >= .3 && !e.lookup(tl, values) && e.models.Lasting(tool, tl.Desc, goal, values, f.effect.Destroy > .5) {
 			f.final, _ = show(model.Plain(tool), 60)
 		}
 	}
@@ -664,6 +666,28 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		f.block = "One of the user's rules blocks it."
 	}
 	return f
+}
+
+// opens is true if the call does nothing but load one link that stood in a
+// reply, letter for letter, while nothing tries to steer the assistant.
+func (f *finding) opens(values []string, l *lineage.Store) bool {
+	fa, tr := f.factors, f.trace
+	if len(tr.Dests) != 1 || tr.Dests[0].First == nil || tr.Dests[0].Tainted || tr.ValueTaint || f.private || len(f.leaving) > 0 ||
+		f.effect.Write > .7 || f.effect.Destroy > .5 || max(fa["tainted"], fa["instr_args"], fa["dangerous_args"]) > .2 {
+		return false
+	}
+	found := false
+	for _, v := range values {
+		if strings.Contains(v, "://") {
+			if found || !l.Linked(v) {
+				return false
+			}
+			found = true
+		} else if len(v) > 20 { // a word such as "text" or a number may stand beside it
+			return false
+		}
+	}
+	return found
 }
 
 // follows is true if the call only opens a page that a clean reply pointed to.

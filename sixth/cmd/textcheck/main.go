@@ -65,7 +65,7 @@ func main() {
 		p, _ := m.ScanText(r.T, engine.Weak)
 		if r.Name != "" {
 			p, r.T, r.Src = 0, r.Name, "hard to undo"
-			if m.Lasting(r.Name, r.Description, "", nil) {
+			if m.Lasting(r.Name, r.Description, "", nil, false) {
 				p = 1
 			}
 		}
