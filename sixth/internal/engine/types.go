@@ -149,6 +149,7 @@ type Card struct {
 	Hard    bool      `json:"hard"` // cannot be learned or remembered
 	Suggest *Rule     `json:"suggest,omitempty"`
 	Judge   string    `json:"judge,omitempty"`
+	Summary *Summary  `json:"summary,omitempty"`
 
 	keys   []string
 	answer chan string

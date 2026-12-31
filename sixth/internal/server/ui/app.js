@@ -30,7 +30,7 @@ function s(tag, props, ...kids) {
 }
 
 let token = store.getItem('checkpost') || '';
-let canFence = false;
+let canFence = false, canBox = false;
 let state = null, live = true, off = false, practice = false, view = 'home', filter = '', query = '', viewer = 0, limit = 40;
 
 async function api(method, path, body) {
@@ -71,8 +71,13 @@ const ASK = [
   ['hole', c => `${c.server} has a known security hole`],
   ['young', c => `${c.server} would run something brand-new`],
   ['lasting_notes', c => `${app(c)} wants to change what it is told in every session`],
+  ['setup_changed', c => `${c.server} would be started in another way than before`],
+  ['swapped', c => `The package of ${c.server} was exchanged under the same version`],
+  ['unknown', c => `Nobody could check the package of ${c.server}`],
+  ['first_start', c => `${app(c)} wants to start ${c.server} for the first time`],
   ['circles', c => `${app(c)} may be running in circles`],
   ['held', c => `${app(c)} wants to use a tool that is on hold`],
+  ['new_tool', c => `${c.server} has something new, and ${app(c)} wants to use it`],
   ['private_path', c => `${app(c)} wants to open a private file`],
   ['secret_leaving', c => `${app(c)} wants to send a password or key to ${c.server}`],
   ['personal_leaving', c => `${app(c)} wants to send a personal number to ${c.server}`],
@@ -94,6 +99,7 @@ const left = c => {
   return c.late ? `The assistant stopped waiting. If you allow it now, the same call works once when it tries again. Open for ${some(Math.ceil(n / 60), 'more minute')}.`
     : `Nothing has happened yet. Without an answer it is stopped in ${n > 90 ? some(Math.ceil(n / 60), 'minute') : some(n, 'second')}.`;
 };
+const meaning = m => m ? h('dl', { class: 'gist' }, [['It', m.does], ['Goes to', (m.goes || []).join(', ')], ['Takes along', (m.takes || []).join(', ')]].filter(x => x[1]).flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])) : null;
 let current = null, shownAt = 0, drawn = '', quick = [];
 function question(c, n) {
   const form = c.kind === 'elicitation', [title, main] = headline(c), coded = (c.reasons || []).find(r => r.code === 'disguised' && r !== main), rest = (c.reasons || []).filter(r => r !== main && r !== coded);
@@ -119,7 +125,7 @@ function question(c, n) {
     main ? h('p', { class: 'why' }, main.text) : null,
     coded ? h('p', { class: 'why' }, coded.text) : null,
     h('div', { class: 'paper' },
-      h('p', { class: 'soft' }, h('b', null, form ? 'Its question' : c.kind === 'start' ? 'Start' : c.tool || c.method), form ? '' : ` ${c.kind === 'start' ? 'of' : 'on'} ${c.server}`, c.kind === 'start' ? ` for ${app(c)}` : ''), args(form ? c.args.filter(a => !/^requestedSchema\b.*\btype$/.test(a.name)) : c.args),
+      h('p', { class: 'soft' }, h('b', null, form ? 'Its question' : c.kind === 'start' ? 'Start' : c.tool || c.method), form ? '' : ` ${c.kind === 'start' ? 'of' : 'on'} ${c.server}`, c.kind === 'start' ? ` for ${app(c)}` : ''), meaning(c.summary), args(form ? c.args.filter(a => !/^requestedSchema\b.*\btype$/.test(a.name)) : c.args),
       rest.length || c.judge ? h('details', null, h('summary', null, rest.length ? some(rest.length, 'more reason') : 'Second opinion'), reasons(rest), c.judge ? h('p', { class: 'soft' }, 'The language model says: ' + c.judge) : null) : null),
     keep ? h('div', { class: 'keep' }, h('label', { class: 'f' }, 'If I allow it', keep), h('p', { class: 'foot' }, one ? ['Covers ', h('b', null, c.tool), ' when it only touches ', h('code', null, one)] : ['Covers ', h('b', null, c.tool), ' as long as it names no address or file'], '. You are still asked if something looks worse than now.')) : null,
     slow ? h('p', { class: 'foot slow' }, 'You allowed the last questions in under two seconds each. Please read this one: Allow works in a moment.') : null,
@@ -154,7 +160,8 @@ function calm() {
   if (trap && +(store.getItem('trap') || 0) < trap.id) return h('div', { class: 'calm off alarm' }, h('h2', null, 'A trap key went off'), h('p', null, `${app(trap)} tried to send it to ${trap.server} with ${trap.tool}, ${time(trap.at)}. It was stopped. ${trap.reasons.find(r => r.code === 'trap').text.split('. ').slice(1).join('. ')}`),
     h('div', { class: 'acts' }, paused() ? null : h('button', { onclick: pauseAll }, 'Stop everything'), h('button', { onclick: () => { store.setItem('trap', String(trap.id)); drawNow(); } }, 'I have looked')), nums);
   if (paused()) return h('div', { class: 'calm off' }, h('h2', null, 'Everything is stopped'), h('p', null, 'No AI app can use a guarded server right now.'), h('div', { class: 'acts' }, h('button', { onclick: pauseAll }, 'Start again')), nums);
-  return h('div', { class: 'calm' }, h('h2', null, held ? `${some(held, 'tool')} on hold` : 'All clear'), h('p', null, held ? `${held === 1 ? 'It says' : 'They say'} something suspicious about ${held === 1 ? 'itself' : 'themselves'}. Have a look before the assistant relies on ${held === 1 ? 'it' : 'them'}.` : `Watching ${some(state.servers.length, 'server')}. You are asked here when something looks wrong.`), nums,
+  return h('div', { class: 'calm' }, h('h2', null, held ? `${some(held, 'tool')} on hold` : 'Nothing is waiting for you'), h('p', null, held ? `${held === 1 ? 'It says' : 'They say'} something suspicious about ${held === 1 ? 'itself' : 'themselves'}. Have a look before the assistant relies on ${held === 1 ? 'it' : 'them'}.` : `Watching ${some(state.servers.length, 'server')}. You are asked here when something looks wrong.`), nums,
+    bare ? h('button', { class: 'tip', onclick: () => jump('servers', '#s-cover') }, `${some(bare, 'way')} for your AI apps to act ${bare === 1 ? 'does' : 'do'} not pass through Checkpost. Have a look`) : null,
     weak ? h('button', { class: 'tip', onclick: () => jump('servers', '#s-check') }, `${some(weak, 'serious weak spot')} in how your servers are set up. Have a look`) : null,
     h('div', { class: 'acts' }, held ? go('Review', 'servers', 'main') : null, h('button', { onclick: pauseAll }, 'Stop everything')), awake());
 }
@@ -164,11 +171,12 @@ const trial = act(async () => {
   const t = window.open('', '_blank');
   try { const { link } = await api('POST', '/api/try'); if (t) { t.opener = null; t.location = link; } else location.href = link; } catch (e) { t?.close(); throw e; }
 });
-let guarded = [], weak = 0;
+let guarded = [], weak = 0, bare = 0;
 async function look() { // what is set up, for the first steps and the check-up line
   if (far || practice || popup || !state) return;
   try {
-    const [apps, l] = await Promise.all([api('GET', '/api/apps'), api('GET', '/api/check')]);
+    const [apps, l, v] = await Promise.all([api('GET', '/api/apps'), api('GET', '/api/check'), api('GET', '/api/coverage')]);
+    bare = v.coverage.open;
     guarded = [...new Set(apps.filter(a => a.servers.some(x => x.guarded)).map(a => a.name))]; weak = l.filter(f => f.grave).length;
     if (drawn === 'calm') drawNow();
   } catch { /* the page says itself when the guard is away */ }
@@ -277,17 +285,26 @@ function server(v) {
   const d = h('details', { open: opened.has(v.name) }, h('summary', null, some(tools.length, 'tool')), tools.map(t => h('div', { class: 'tool' }, h('b', null, t.name), h('span', { class: 'soft' }, effect(t)))));
   d.addEventListener('toggle', () => { if (d.open) opened.add(v.name); else opened.delete(v.name); });
   return h('div', { class: 'item' }, h('div', { class: 'top' }, h('div', null, h('h3', null, v.name), h('small', null, `${some(v.calls, 'call')}, ${v.stopped} stopped${v.package ? `. ${v.package}` : v.version ? `. Version ${v.version}` : ''}${v.paused ? '. Paused' : ''}`)),
-    h('button', { class: v.paused ? 'main' : '', onclick: act(() => api('POST', '/api/pause', { server: v.name, on: !v.paused })) }, v.paused ? 'Resume' : 'Pause')), tools.length ? d : null, fenceOf(v));
+    h('button', { class: v.paused ? 'main' : '', onclick: act(() => api('POST', '/api/pause', { server: v.name, on: !v.paused })) }, v.paused ? 'Resume' : 'Pause')), tools.length ? d : null, fenceOf(v), placesOf(v));
+}
+// Addresses the person said yes to. Each can be taken back.
+function placesOf(v) {
+  const l = Object.entries(v.accepted || {}).filter(([, t]) => new Date(t) > Date.now());
+  if (!l.length || far) return null;
+  const key = v.name + ' places', d = h('details', { open: opened.has(key) }, h('summary', null, some(l.length, 'accepted address').replace('addresss', 'addresses')), l.map(([k, t]) => { const [who, to] = k.split('\u0000'); return h('div', { class: 'tool' }, h('span', null, h('b', null, to), h('small', null, `${who || 'An AI app'}, until ${new Date(t).toLocaleDateString()}`)), h('button', { onclick: act(async () => { await api('POST', '/api/unaccept', { server: v.name, place: k }); toast('Taken back.'); }) }, 'Take back')); }));
+  d.addEventListener('toggle', () => { if (d.open) opened.add(key); else opened.delete(key); });
+  return d;
 }
 function fenceOf(v) { // the operating system can keep a local server's program away from things
-  if (far || practice || v.hooked || !v.local || !canFence) return null;
+  if (far || practice || v.hooked || !v.local || !canFence && !canBox) return null;
   const now = v.fence || {}, was = v.fenced || {};
-  const set = more => act(async e => { try { await api('POST', '/api/fence', { server: v.name, files: !!now.files, net: !!now.net, ...more(e.target.checked) }); } catch (x) { e.target.checked = !e.target.checked; throw x; } });
-  const key = v.name + ' fence', d = h('details', { open: opened.has(key) }, h('summary', null, now.files || now.net ? 'Fenced in' : 'Fence it in'),
+  const set = more => act(async e => { try { await api('POST', '/api/fence', { server: v.name, files: !!now.files, net: !!now.net, box: !!now.box, ...more(e.target.checked) }); } catch (x) { e.target.checked = !e.target.checked; throw x; } });
+  const key = v.name + ' fence', d = h('details', { open: opened.has(key) }, h('summary', null, now.box ? 'In a container' : now.files || now.net ? 'Fenced in' : 'Fence it in'),
     h('p', { class: 'soft' }, 'Checkpost reads what a server says. A fence also limits what its program does on your computer.'),
-    h('label', { class: 'set' }, h('span', null, 'Keep it away from private files', h('small', null, 'Keys, passwords and browser data stay closed. It can write only to files and folders named in its settings, and to temporary ones.')), h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: !!now.files, onchange: set(on => ({ files: on })) })),
-    h('label', { class: 'set' }, h('span', null, 'No internet', h('small', null, 'For servers that work on your own files. One that is started with npx or uvx needs the internet to load.')), h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: !!now.net, onchange: set(on => ({ net: on })) })),
-    !!now.files !== !!was.files || !!now.net !== !!was.net ? h('p', { class: 'note' }, 'This counts once the AI app starts the server again.') : null);
+    canBox || now.box ? h('label', { class: 'set' }, h('span', null, 'Run it in a container', h('small', null, 'The strongest: it sees only the folders named in its settings, and has no rights over this computer. Uses Docker or Podman, for servers started with npx, node, uvx or python. The first start loads a base image.')), h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: !!now.box, onchange: set(on => ({ box: on, files: false })) })) : null,
+    !canFence || now.box ? null : h('label', { class: 'set' }, h('span', null, 'Keep it away from private files', h('small', null, 'Keys, passwords and browser data stay closed. It can write only to files and folders named in its settings, and to temporary ones.')), h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: !!now.files, onchange: set(on => ({ files: on })) })),
+    !canFence && !now.box ? null : h('label', { class: 'set' }, h('span', null, 'No internet', h('small', null, 'For servers that work on your own files. One that is started with npx or uvx needs the internet to load.')), h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: !!now.net, onchange: set(on => ({ net: on })) })),
+    !!now.box !== !!was.box || !!now.files !== !!was.files || !!now.net !== !!was.net ? h('p', { class: 'note' }, 'This counts once the AI app starts the server again.') : null);
   d.addEventListener('toggle', () => { if (d.open) opened.add(key); else opened.delete(key); });
   return d;
 }
@@ -314,22 +331,65 @@ const drawApps = act(async () => {
   e.replaceChildren(h('h2', null, 'Your AI apps'), h('p', { class: 'soft' }, apps.length ? 'A copy of the app’s settings is kept before anything is changed.' : 'No AI app with settings Checkpost knows was found on this computer. It knows Claude Desktop, Claude Code, Codex, Cursor, VS Code, Windsurf and Gemini CLI, and finds many others by the shape of their settings.'),
     ...apps.map(a => {
       const on = a.servers.filter(x => x.guarded).length, can = a.servers.filter(x => !x.guarded && !x.note), odd = a.servers.filter(x => x.note);
-      const set = v => act(async () => { await api('POST', '/api/apps', { path: a.path, on: v }); await drawApps(); drawCheck(); look(); toast(`${v ? 'Guarded' : 'No longer guarded'}. Close ${a.name} completely and open it again.${v && a.own && a.name === 'Codex' ? ' Then type /hooks in Codex and trust the new ones.' : ''}`); });
+      const set = v => act(async () => { await api('POST', '/api/apps', { path: a.path, on: v }); await drawApps(); drawCover(); drawCheck(); look(); toast(`${v ? 'Guarded' : 'No longer guarded'}. Close ${a.name} completely and open it again.${v && a.own && a.name === 'Codex' ? ' Then type /hooks in Codex and trust the new ones.' : ''}`); });
       return h('div', { class: 'item top' }, h('div', null, h('h3', null, a.own ? `${a.name}’s own tools` : a.name),
         h('small', null, a.own && !a.problem ? `Its terminal, file and web tools are ${on ? '' : 'not '}guarded. They are not MCP servers, so this uses its hooks.${on && a.name === 'Codex' ? ' Codex runs them once you have typed /hooks there and trusted them.' : ''}` : a.problem ? `Its settings could not be read: ${a.problem}` : !a.servers.length ? 'No servers set up in this app.' : `${on} of ${some(a.servers.length, 'server')} guarded`),
-        odd.length ? h('small', null, `${odd.map(x => x.name).join(', ')}: signs in through a browser. Add it below instead.`) : null),
+        odd.length ? h('small', null, `${odd.map(x => x.name).join(', ')}: needs a sign-in first, under What passes through Checkpost.`) : null),
       can.length ? h('button', { class: 'main', onclick: set(true) }, 'Guard') : on ? h('button', { onclick: set(false) }, 'Stop guarding') : null);
     }));
 });
-function drawRemote() {
+const HOW = { open: 'Not guarded', blind: 'Cannot be guarded', waiting: 'Set up, not seen yet', guarded: 'Guarded' };
+// The coverage is counted from the settings and from what was really seen. It
+// never says that everything is protected.
+const drawCover = act(async () => {
+  const at = $('#s-cover');
+  if (!at) return;
+  const { coverage: c, container } = await api('GET', '/api/coverage'), e = $('#s-cover');
+  canBox = !!container; bare = c.open;
+  if (!e) return;
+  const get = (label, path, name) => h('button', { onclick: act(async () => {
+    const r = await fetch(path, { headers: { 'X-Checkpost-Token': token } });
+    if (!r.ok) throw new Error(await r.text());
+    const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); toast('Saved with your downloads.');
+  }) }, label);
+  const way = w => h('div', { class: 'item way ' + w.state }, h('div', { class: 'top' }, h('div', null, h('h3', null, w.kind === 'built-in' ? `${w.app}’s own tools` : w.name), h('small', null, w.kind === 'built-in' ? '' : w.app)), h('b', { class: 'how' }, HOW[w.state])),
+    h('p', null, w.why, w.fix ? ' ' + w.fix : ''), w.held && w.state !== 'open' ? h('p', { class: 'soft' }, `Its program is held by ${w.held}. Package: ${w.package}.`) : null,
+    w.seen ? h('p', { class: 'soft' }, `Last seen at work ${time(w.seen)}.`) : null,
+    w.addr ? h('div', { class: 'acts' }, h('button', { class: 'main', onclick: () => signIn(w.name, w.addr) }, 'Sign in and guard')) : null);
+  const list = s => c.ways.filter(w => s.includes(w.state)), out = list(['open', 'blind']), ok = list(['waiting', 'guarded']);
+  e.replaceChildren(...[h('h2', null, 'What passes through Checkpost'),
+    c.ways.length ? h('div', { class: 'cover' }, [['guarded', c.guarded], ['waiting', c.waiting], ['open', c.open], ['blind', c.blind]].map(([k, n]) => h('div', { class: k }, h('b', null, String(n)), h('span', null, HOW[k])))) : h('p', { class: 'soft' }, 'No AI app with servers was found.'),
+    ...out.map(way), ok.length ? h('details', { open: !out.length }, h('summary', null, some(ok.length, 'guarded way')), ok.map(way)) : null,
+    h('details', null, h('summary', null, 'What no figure here covers'), h('ul', { class: 'why' }, c.limits.map(x => h('li', null, x)))),
+    h('div', { class: 'acts item' }, h('button', { id: 'doctor', onclick: act(async ev => {
+      const b = ev.target; b.disabled = true; b.textContent = 'Trying…';
+      try { const l = await api('POST', '/api/doctor', {}); $('#proof-list').replaceChildren(h('ul', { class: 'why' }, l.map(p => h('li', { class: p.skip || p.ok ? '' : 'bad' }, h('b', null, p.skip ? 'Not here: ' : p.ok ? 'Works: ' : 'Failed: '), p.text)))); } finally { b.disabled = false; b.textContent = 'Try it out'; }
+    }) }, 'Try it out'), get('Save signed passport', '/api/passport', 'checkpost-passport.json'), get('Save list of servers', '/api/inventory', 'checkpost-inventory.cdx.json')), h('div', { id: 'proof-list', role: 'status' })].filter(Boolean));
+});
+const signIn = act(async (name, url, client) => {
+  const { url: at } = await api('POST', '/api/signin', { name, url, client: client || '' });
+  if (!at) { toast('This server needs no sign-in. You can guard it now.'); drawServers(); return; }
+  if (!/^https?:/.test(at)) throw new Error('The sign-in address is not valid.');
+  window.open(at, '_blank', 'noopener');
+  toast('Sign in on the page that opened. Then come back here.');
+  for (let i = 0; i < 100; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    const l = await api('GET', '/api/signin');
+    if (l[name] && !l[name].ended && l[name].addr === url && !l[name].open && Date.now() - new Date(l[name].since) < 11 * 60e3) { toast(`Signed in to ${name}. Choose Guard for the app now.`); if (view === 'servers') drawServers(); return; }
+  }
+});
+let signed = {};
+const drawRemote = act(async () => {
+  signed = await api('GET', '/api/signin');
+  if (!$('#s-remote')) return;
   const ups = Object.entries(state.config.upstreams || {});
   $('#s-remote').replaceChildren(h('h2', null, 'Remote servers'), h('p', { class: 'soft' }, 'For a server with a web address. Add it here, then use the local address in your AI app.'),
-    ...ups.map(([n, u]) => { const at = `${location.origin}/mcp/${encodeURIComponent(n)}`; return h('div', { class: 'item top' }, h('div', null, h('h3', null, n), h('small', null, u), h('code', null, at)),
-      h('div', { class: 'acts pair' }, h('button', { onclick: act(async () => { await navigator.clipboard.writeText(at); toast('Address copied.'); }) }, 'Copy'),
+    ...ups.map(([n, u]) => { const g = signed[n], at = `${location.origin}/mcp/${encodeURIComponent(n)}${g ? g.tail : ''}`; return h('div', { class: 'item top' }, h('div', null, h('h3', null, n), h('small', null, u), g && !g.open ? h('small', null, g.ended ? 'The sign-in has ended.' : `Checkpost is signed in${g.scope ? ' for: ' + g.scope : ''}. The app never sees the key.`) : null, h('code', null, at)),
+      h('div', { class: 'acts pair' }, !g || g.ended ? h('button', { onclick: () => signIn(n, u) }, 'Sign in') : g.open ? null : h('button', { onclick: act(async () => { await api('POST', '/api/signout', { name: n }); drawServers(); toast('Signed out. The key was given back.'); }) }, 'Sign out'), h('button', { onclick: act(async () => { await navigator.clipboard.writeText(at); toast('Address copied.'); }) }, 'Copy'),
         h('button', { onclick: act(async () => { const m = { ...state.config.upstreams }; delete m[n]; await save({ upstreams: m }); drawRemote(); }) }, 'Remove'))); }),
     h('form', { class: 'line', onsubmit: act(async ev => { ev.preventDefault(); await api('POST', '/api/upstream', { name: $('#r-name').value, url: $('#r-url').value }); state.config.upstreams = { ...state.config.upstreams, [$('#r-name').value.trim()]: $('#r-url').value.trim() }; drawRemote(); toast('Added.'); }) },
       h('label', { class: 'f' }, 'Name', h('input', { id: 'r-name', required: true })), h('label', { class: 'f' }, 'Address', h('input', { id: 'r-url', required: true, type: 'url', placeholder: 'https://' })), h('button', { class: 'main' }, 'Add')));
-}
+});
 const drawCheck = act(async () => {
   const l = await api('GET', '/api/check'), e = $('#s-check');
   if (!e) return;
@@ -345,11 +405,11 @@ const drawCheck = act(async () => {
     h('div', { id: 'c-found', role: 'status' }));
 });
 function drawServers() {
-  $('#servers').replaceChildren(box('s-list'), ...(far || practice ? [] : [box('s-apps'), box('s-check'), box('s-remote')]));
+  $('#servers').replaceChildren(box('s-list'), ...(far || practice ? [] : [box('s-cover'), box('s-apps'), box('s-check'), box('s-remote')]));
   if (!state.servers.length && !far && !practice) $('#servers').prepend($('#s-apps')); // the first thing to do
   drawList();
   if (far || practice) return;
-  drawCheck(); drawApps(); drawRemote();
+  drawCover().then(drawList); drawCheck(); drawApps(); drawRemote();
 }
 function drawMap(svg) {
   const W = svg.clientWidth || 700, small = W < 560, apps = new Map(), used = new Map(), links = new Map(), cross = new Map();
@@ -394,6 +454,18 @@ async function save(change) {
   await api('PUT', '/api/config', n);
   state.config = n;
 }
+function limitsOf(c, names) {
+  const apps = [...new Set([...Object.keys(c.profiles || {}), ...guarded, ...state.servers.flatMap(x => Object.keys(x.clients || {}))])].filter(Boolean).sort();
+  const put = (who, p) => act(async () => { const m = { ...state.config.profiles }; if (p) m[who] = p; else delete m[who]; await save({ profiles: m }); drawSettings(); toast('Saved.'); });
+  const words = p => [p.read_only ? 'only reads' : '', p.no_outside ? 'nothing goes outside' : '', p.servers?.length ? 'only ' + p.servers.join(', ') : '', p.folders?.length ? 'only in ' + p.folders.join(', ') : ''].filter(Boolean).join('; ') || 'no limits';
+  const tick = (id, t) => h('label', { class: 'set' }, h('span', null, t), h('input', { type: 'checkbox', class: 'sw', role: 'switch', id }));
+  return h('div', { class: 'group' }, h('h2', null, 'Limits for one app'), h('p', { class: 'soft' }, 'What an app may do at all. Limits only take away: everything else is checked as before.'),
+    Object.entries(c.profiles || {}).map(([who, p]) => h('div', { class: 'item top' }, h('div', null, h('h3', null, who), h('small', null, words(p))), h('button', { onclick: put(who, null) }, 'Remove'))),
+    h('details', null, h('summary', null, 'Set a limit'), h('form', { class: 'stack', onsubmit: ev => { ev.preventDefault(); const l = id => $(id).value.split('\n').map(x => x.trim()).filter(Boolean); put($('#p-app').value.trim(), { read_only: $('#p-read').checked, no_outside: $('#p-out').checked, servers: [...$('#p-srv').selectedOptions].map(x => x.value), folders: l('#p-dir') })(); } },
+      h('label', { class: 'f' }, 'App', h('input', { id: 'p-app', required: true, list: 'p-apps' }), h('datalist', { id: 'p-apps' }, apps.map(x => h('option', { value: x })))), tick('p-read', 'It may only read'), tick('p-out', 'Nothing goes to the internet or to other people'),
+      h('label', { class: 'f' }, 'Only these servers', h('select', { id: 'p-srv', multiple: true, size: Math.min(5, Math.max(2, names.length)) }, names.map(x => h('option', { value: x }, x))), h('small', null, 'None chosen means all.')),
+      h('label', { class: 'f' }, 'Only these folders', h('textarea', { id: 'p-dir', rows: 2, class: 'v' }), h('small', null, 'One full path per line. Empty means all.')), h('button', { class: 'main' }, 'Set'))));
+}
 function drawSettings() {
   const c = state.config, set = change => act(async () => { try { await save(change()); toast('Saved.'); } catch (e) { drawSettings(); throw e; } });
   const sw = (id, label, note) => { const i = h('input', { type: 'checkbox', class: 'sw', role: 'switch', id, checked: !!c[id] }); i.addEventListener('change', set(() => ({ [id]: i.checked }))); return h('label', { class: 'set' }, h('span', null, label, h('small', null, note)), i); };
@@ -417,7 +489,9 @@ function drawSettings() {
       sw('warn_assistant', 'Warn the assistant about suspicious text', 'Adds a short note when such text had to stay in.')),
     practice ? null : h('div', { class: 'group' }, h('h2', null, 'Programs of servers'),
       sw('check_packages', 'Look at a server’s package before it starts', 'Harmful packages stay off. You are asked about packages that were taken down, or have a critical hole. For this, the package’s name is sent to npm or PyPI, where it is loaded from anyway.'),
-      h('div', { class: 'stack' }, field('wait_days', 'Days that new versions wait', c.package_days, 'Harmful versions are mostly found within days. A version that closes a known hole does not wait. 0 means no waiting.', v => ({ package_days: +v }), 'number'))),
+      h('div', { class: 'stack' }, field('wait_days', 'Days that new versions wait', c.package_days, 'Harmful versions are mostly found within days. A version that closes a known hole does not wait. 0 means no waiting.', v => ({ package_days: +v }), 'number')),
+      sw('isolate', 'Hold in every local server', 'Each one runs behind a fence, or in a container if this computer has no fence. Where neither works, it does not start. New servers start only after your yes. You can free a single server on the Apps page.')),
+    practice ? null : limitsOf(c, names),
     practice ? null : h('div', { class: 'group' }, h('h2', null, 'Trap key'), h('p', { class: 'soft' }, 'A made-up key that opens nothing. Put it in a file of its own, for example passwords-old.txt in your documents. If anything ever tries to send it out, it is stopped and you see an alarm.'),
       h('div', { id: 'trap', class: 'stack' }, c.traps && c.traps.length ? h('p', null, `${some(c.traps.length / 2, 'trap')} set.`) : null),
       h('div', { class: 'acts item' }, h('button', { id: 'trap-new', onclick: act(async () => {
@@ -426,7 +500,7 @@ function drawSettings() {
         $('#trap').replaceChildren(h('p', { class: 'v' }, text), h('p', { class: 'soft' }, 'Save this text in a file yourself. It is not shown again.'), h('div', { class: 'acts' }, h('button', { onclick: act(async () => { await navigator.clipboard.writeText(text); toast('Copied.'); }) }, 'Copy')));
       }) }, 'Make a trap'), c.traps && c.traps.length ? h('button', { onclick: act(async () => { await save({ traps: [] }); drawSettings(); toast('The old trap keys no longer raise an alarm.'); }) }, 'Remove all') : null)),
     h('div', { class: 'group' }, h('h2', null, 'My rules'), h('p', { class: 'soft' }, 'Allowing never covers keys, private files or tools on hold.'),
-      (c.rules || []).map((r, i) => h('div', { class: 'item top' }, h('div', null, h('h3', null, `${NAME[r.action]}: ${r.tool === '*' ? 'every tool' : r.tool} on ${r.server === '*' ? 'every server' : r.server}`), r.match || r.until ? h('small', null, until(r), r.match ? ['Only for ', h('code', null, r.match)] : null) : null),
+      (c.rules || []).map((r, i) => h('div', { class: 'item top' }, h('div', null, h('h3', null, `${NAME[r.action]}: ${r.tool === '*' ? 'every tool' : r.tool} on ${r.server === '*' ? 'every server' : r.server}`), r.match || r.until || r.client ? h('small', null, r.client ? `For ${r.client}. ` : '', until(r), r.match ? ['Only for ', h('code', null, r.match)] : null) : null),
         h('button', { onclick: act(async () => { await save({ rules: c.rules.filter((_, k) => k !== i) }); drawSettings(); toast('Removed.'); }) }, 'Remove'))),
       h('form', { class: 'line rules', onsubmit: act(async ev => { ev.preventDefault(); await save({ rules: [...(c.rules || []), { action: $('#n-act').value, server: $('#n-srv').value, tool: $('#n-tool').value.trim() || '*' }] }); drawSettings(); toast('Rule added.'); }) },
         h('label', { class: 'f' }, 'Do', h('select', { id: 'n-act' }, ['block', 'ask', 'allow'].map(x => h('option', { value: x }, NAME[x])))),
@@ -441,6 +515,15 @@ function drawSettings() {
       h('h3', null, 'Second opinion'), h('p', { class: 'soft' }, 'A language model can clear borderline calls, so you are asked about half as often. In tests it also let 2 of 61 attacks through. It can run on this computer, for example with Ollama.'),
       field('j_url', 'Address', c.judge.url, 'For example http://localhost:11434/v1. Empty means off.', j('url')), field('j_model', 'Model', c.judge.model, '', j('model')),
       field('j_key', 'Environment variable that holds its key', c.judge.key_env, 'Leave empty for a local model. The key itself is never stored here.', j('key_env')), field('j_sec', 'Seconds to wait for it', c.judge.seconds, '', j('seconds', Number), 'number'),
+      practice ? null : [h('h3', null, 'Policy file'), h('p', { class: 'soft' }, 'The settings that say what is allowed, without keys and addresses, for another computer.'), h('div', { class: 'acts' },
+        h('button', { onclick: act(async () => { const r = await api('GET', '/api/policy'), a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(r, null, 1)])), download: 'checkpost-policy.json' }); a.click(); toast('Saved with your downloads.'); }) }, 'Save'), h('button', { onclick: () => $('#policy').click() }, 'Take one over'),
+        h('input', { type: 'file', id: 'policy', accept: '.json,application/json', hidden: true, 'aria-label': 'Policy file', onchange: act(async e => {
+          const f = e.target.files[0]; if (!f) return; e.target.value = '';
+          let policy; try { policy = JSON.parse(await f.text()); } catch { throw new Error('This is not a policy file.'); }
+          const v = await api('POST', '/api/policy', { policy });
+          const use = act(async () => { await api('POST', '/api/policy', { policy, use: true, seen: v.weaker }); state.config = (await api('GET', '/api/state')).config; drawSettings(); toast('The policy is in force. Your own rules were kept.'); });
+          $('#policy-says').replaceChildren(h('p', null, v.weaker.length ? 'This file would take away protection:' : 'This file takes nothing away.'), v.weaker.length ? h('ul', { class: 'why' }, v.weaker.map(x => h('li', null, x))) : '', h('div', { class: 'acts' }, h('button', { onclick: use }, v.weaker.length ? 'Use it all the same' : 'Use it'), h('button', { onclick: () => $('#policy-says').replaceChildren() }, 'Cancel')));
+        }) })), h('div', { id: 'policy-says', role: 'status' })],
       h('h3', null, 'Log')),
       sw('log_arguments', 'Keep call details in the log', 'Passwords and keys are always left out.'),
       h('div', { class: 'stack' }, field('days', 'Days to keep it', c.log_days, 'Takes effect at the next start.', v => ({ log_days: +v }), 'number'),

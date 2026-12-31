@@ -378,10 +378,24 @@ func (s *Server) routes() http.Handler {
 		}
 	})
 	a("PUT /api/config", func(w http.ResponseWriter, r *http.Request) {
-		c := s.E.Config()
-		if body(w, r, &c) {
-			done(w, s.E.SetConfig(c))
+		var raw json.RawMessage
+		if !body(w, r, &raw) {
+			return
 		}
+		c := s.E.Config()
+		var has struct{ Upstreams, Profiles json.RawMessage }
+		_ = json.Unmarshal(raw, &has)
+		if has.Upstreams != nil { // or entries that were taken out would stay
+			c.Upstreams = nil
+		}
+		if has.Profiles != nil {
+			c.Profiles = nil
+		}
+		if err := json.Unmarshal(raw, &c); err != nil {
+			http.Error(w, "The settings could not be read: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		done(w, s.E.SetConfig(c))
 	})
 	s.phoneAPI(a)
 	if s.try != nil {

@@ -57,13 +57,13 @@ const said = m => JSON.stringify(m.result);
   await btn('Stop guarding').click(); await see('No longer guarded');
   check('Stop guarding puts them back', JSON.stringify(JSON.parse(fs.readFileSync(APP))) === JSON.stringify(JSON.parse(before)));
 
-  const novel = p.locator('.item', { has: p.getByRole('heading', { name: 'Newagent' }) }); await novel.getByRole('button', { name: 'Guard', exact: true }).click(); await novel.getByText('1 of 1 server guarded').waitFor();
+  const novel = p.locator('#s-apps .item', { has: p.getByRole('heading', { name: 'Newagent' }) }); await novel.getByRole('button', { name: 'Guard', exact: true }).click(); await novel.getByText('1 of 1 server guarded').waitFor();
   check('an app nobody told it about is found and guarded', JSON.parse(fs.readFileSync(OTHER)).mcp_servers.shop.command === KEPT);
   await novel.getByRole('button', { name: 'Stop guarding' }).click(); await wait(300);
 
   const HOOKS = path.join(HOME, '.claude', 'settings.json'); fs.mkdirSync(path.dirname(HOOKS)); fs.writeFileSync(HOOKS, '{"model":"opus"}');
   await p.locator('#tab-home').click(); await p.locator('#tab-servers').click();
-  const own = p.locator('.item', { has: p.getByRole('heading', { name: 'Claude Code’s own tools' }) });
+  const own = p.locator('#s-apps .item', { has: p.getByRole('heading', { name: 'Claude Code’s own tools' }) });
   await own.getByRole('button', { name: 'Guard', exact: true }).click(); await own.getByText('tools are guarded').waitFor();
   check('Guard also covers the app’s own terminal and file tools', JSON.parse(fs.readFileSync(HOOKS)).hooks.PreToolUse[0].hooks[0].command === KEPT); await shot('own-tools');
   await own.getByRole('button', { name: 'Stop guarding' }).click(); await own.getByText('not guarded').waitFor();
@@ -121,13 +121,13 @@ const said = m => JSON.stringify(m.result);
   check('Block stops a call', said(a).includes('blocked it') && said(d).includes('blocked it'));
   check('Redact sends it without the key', said(r).includes('done') && !out.includes(key) && out.includes('ops@example.org'));
   check('Allow once lets it run', said(w).includes('done'));
-  check('it is calm again afterwards', await see('All clear')); await shot('home');
+  check('it is calm again afterwards', await see('Nothing is waiting for you')); await shot('home');
 
   const many = ['a', 'b', 'c'].map(x => term.call('run_command', { command: 'rm -rf ~/' + x })); await see('3 questions waiting'); await wait(800); await btn('Block all 3').click();
   check('Block all answers every question', (await Promise.all(many)).every(m => said(m).includes('blocked it')));
   await btn('Stop everything').click(); await see('Everything is stopped');
   check('Stop everything stops ordinary calls too', said(await issues.call('list_issues', { repo: 'x' })).includes('paused'));
-  await btn('Start again').click(); await see('All clear');
+  await btn('Start again').click(); await see('Nothing is waiting for you');
   await btn('Stopped').click(); check('the filter works', await p.locator('#feed li').evaluateAll(l => l.length > 0 && l.every(x => x.className === 'blocked')));
   await btn('All').click(); await p.fill('#search', '~/a'); await wait(200); check('the search works', await p.locator('#feed li').count() === 1);
   await p.locator('#feed .row').click(); check('a line opens with its reasons', await see('looks destructive')); await p.fill('#search', '');
@@ -209,9 +209,9 @@ const said = m => JSON.stringify(m.result);
   const fsee = t => f.getByText(t).first().waitFor().then(() => true, () => false), fbtn = t => f.getByRole('button', { name: t, exact: true });
   check('the network address answers', await new Promise(ok => require('https').get(at, { rejectUnauthorized: false, agent: false }, r => { r.resume(); ok(r.statusCode === 200); }).on('error', () => ok(false))));
   // The browser itself uses the loopback address, since a sandboxed one may not reach the other.
-  await f.goto(at.replace(/\d+\.\d+\.\d+\.\d+/, '127.0.0.1')); check('the phone shows the alarm as well', await fsee('A trap key went off')); await fbtn('I have looked').tap(); check('the phone opens and connects', await fsee('All clear')); check('the computer notices', await see('Your phone is connected'));
+  await f.goto(at.replace(/\d+\.\d+\.\d+\.\d+/, '127.0.0.1')); check('the phone shows the alarm as well', await fsee('A trap key went off')); await fbtn('I have looked').tap(); check('the phone opens and connects', await fsee('Nothing is waiting for you')); check('the computer notices', await see('Your phone is connected'));
   check('the code is gone from the phone’s address bar', !f.url().includes('#'));
-  await f.reload(); check('it stays connected after closing the page', await fsee('All clear'));
+  await f.reload(); check('it stays connected after closing the page', await fsee('Nothing is waiting for you'));
   check('the phone has no settings', !(await f.locator('#tab-settings').isVisible()));
   // Three times No within a minute refuses the rest of that app's risky calls, so these are new apps.
   const term2 = new Server('terminal2', 'shell', 'Windsurf'), mail2 = new Server('mail2', 'mail', 'VS Code'); await term2.ask('tools/list'); await mail2.ask('tools/list');
@@ -222,7 +222,7 @@ const said = m => JSON.stringify(m.result);
   await f.locator('#feed .row').first().tap(); check('the activity says which device answered', await fsee('Answered on: Android phone'));
   const two = ['p', 'q'].map(x => mail2.call('send_mail', { to: 'x@example.org', body: `${x} ${key}` })); await fsee('2 questions waiting'); await wait(900); await fbtn('Block all 2').tap();
   check('Block all works from the phone', (await Promise.all(two)).every(m => said(m).includes('Checkpost did not run')));
-  await fbtn('Stop everything').tap(); await fsee('Everything is stopped'); check('the phone can stop everything', said(await issues.call('list_issues', { repo: 'x' })).includes('paused')); await fbtn('Start again').tap(); await fsee('All clear');
+  await fbtn('Stop everything').tap(); await fsee('Everything is stopped'); check('the phone can stop everything', said(await issues.call('list_issues', { repo: 'x' })).includes('paused')); await fbtn('Start again').tap(); await fsee('Nothing is waiting for you');
   await f.locator('#tab-servers').tap(); check('servers can be looked at on the phone', await fsee('Servers in use') && !(await f.getByText('Your AI apps').count()));
   for (const width of [412, 360, 320]) for (const t of ['home', 'servers']) {
     await f.setViewportSize({ width, height: 700 }); await f.locator('#tab-' + t).tap(); await wait(200);

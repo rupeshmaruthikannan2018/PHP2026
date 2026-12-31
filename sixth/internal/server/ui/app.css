@@ -156,3 +156,9 @@ body:not(.popup) main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .acts button.link{min-height:36px;padding:4px 10px;border:0;background:none;color:inherit;text-decoration:underline;font-weight:400;font-size:14px}
 .cut{border-left:3px solid var(--stop,#b3261e);padding-left:12px;margin:10px 0}.cut button{margin-top:8px}
 #notice{padding:14px 16px;margin-bottom:16px;border-radius:12px;background:var(--field);border-left:4px solid var(--sun)}
+.gist{padding:10px 0 12px;margin-bottom:10px;border-bottom:1px solid var(--line);max-height:none}
+.cover{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}.cover div{border-radius:12px;padding:14px 16px;background:var(--field);border-left:5px solid var(--off)}.cover b{display:block;font-size:28px;line-height:1.1}
+.cover .guarded{border-color:var(--teal)}.cover .waiting{border-color:var(--sun)}.cover .open{border-color:var(--red)}
+.how{font-size:14px;white-space:nowrap}.open .how{color:var(--red)}.guarded .how{color:var(--teal)}.way .acts{margin-top:10px}.why .bad{color:var(--red)}
+select[multiple]{min-height:88px}
+@media(max-width:680px){.cover{grid-template-columns:1fr 1fr}}

@@ -128,7 +128,7 @@ func (e *Engine) call(ctx context.Context, c *Conn, m obj, method string, id any
 			answer, by = "allow", ByPerson
 			ev.Reasons = append(ev.Reasons, Reason{"late_yes", "You approved this exact call a moment ago.", ByPerson})
 		} else {
-			card := &Card{Event: ev, Kind: "call", Hard: f.hard, keys: f.keys, Redact: f.redact, Judge: judged}
+			card := &Card{Event: ev, Kind: "call", Hard: f.hard, keys: f.keys, Redact: f.redact, Judge: judged, Summary: f.summary()}
 			if !f.hard {
 				card.Suggest = suggest(ev.Client, c.Server, tool, f)
 			}
