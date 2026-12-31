@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, advice, guard, logs, opa, owners, pr, report, restore, start, textfile
+from . import __version__, advice, guard, logs, opa, owners, pr, report, restore, start, support, textfile
 from .engine import CLOUDS, Inputs, run
 from .refine import Settings
 from .tfmodel import ENDINGS
@@ -35,6 +35,7 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--demo", action="store_true", help="copy a small example to ./trimguard-demo and check that")
     g.add_argument("--setup", action="store_true", help="fetch the one extra program needed, Open Policy Agent")
     g.add_argument("--logs-help", action="store_true", help="show how to get the logs out of each cloud")
+    g.add_argument("--support", action="store_true", help="show what the checks cover for each cloud, and what they do not")
     g = p.add_argument_group("what to read")
     g.add_argument("--cloud", default="auto", metavar="NAME", help="aws, gcp, azure, kubernetes, all, or several with "
                    "commas. The default, auto, takes every cloud there are logs for")
@@ -100,7 +101,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _settings(args) -> Settings:
     raw = (yaml.safe_load(textfile.read(args.config)) or {}) if args.config else {}
-    unknown = set(raw) - {"min_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
+    unknown = set(raw) - {"min_days", "min_active_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
                           "sensitive", "forget_days", "accept", "admin_ports", "public_ports", "sensitive_tags"}
     if unknown:
         raise ValueError(f"{args.config}: unknown settings {', '.join(sorted(unknown))}")
@@ -148,6 +149,9 @@ def main(argv=None) -> int:
     try:
         if args.logs_help:
             print(start.logs_help())
+            return 0
+        if args.support:
+            print(support.text())
             return 0
         if args.undo:
             back = start.undo(args.undo)

@@ -42,6 +42,7 @@ _RANDOM = re.compile(r"^(i|vol|snap|eni|sg|subnet|ami|vpc|lt|eipalloc)-[0-9a-f]{
 @dataclass
 class Settings:
     min_days: float = 90
+    min_active_days: int = 3  # days an identity must have been at work before silence about the rest means something
     narrow_resources: bool = True
     max_resources: int = 10
     keep_actions: list = field(default_factory=list)
@@ -97,6 +98,8 @@ class Change:
     cloud: str = "aws"  # aws, gcp, azure, kubernetes
     notes: list = field(default_factory=list)
     review: list = field(default_factory=list)  # reasons a person must look closely
+    unread: list = field(default_factory=list)  # parts that decide about access and could not be read. They stay as they are
+    scope: dict = field(default_factory=dict)  # the time the evidence covers, and on how many days each identity was at work
     proof: dict = field(default_factory=dict)
     blocked: str = ""
     source: object = None  # the Document, ManagedAttachment or Role this came from
@@ -472,7 +475,9 @@ class Refiner:
         known_all = rows and all(len(set(st.values)) == 1 for st in doc.statements) and \
             not any(is_unknown(a) for v in rows for a in v.actions) and not any(is_unknown(self.p.principals[a].name) for a in arns)
         after, why, text = [], doc.hold, ""
-        if known_all and any(self.by_principal.get(a) for a in arns):
+        if doc.strangers:
+            why += ". What it needs is not known, so no smaller policy is offered"
+        elif known_all and any(self.by_principal.get(a) for a in arns):
             used, known = self.evidence(arns, doc.module), self.symbols(doc.module)
             for v in rows:
                 after += [v] if v.effect != "Allow" or (v.sid or "").startswith(KEEP_SID) else \

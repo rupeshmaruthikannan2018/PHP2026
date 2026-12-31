@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,6 +63,8 @@ class AuditUsage:
     seen: Counter = field(default_factory=Counter)
     last: dict = field(default_factory=dict)
     first: dict = field(default_factory=dict)
+    active: dict = field(default_factory=dict)  # user or group -> days on which it did something
+    through: dict = field(default_factory=dict)  # (role, binding that let a request through) -> users, see _allowed_by
     events: int = 0
     refused: dict = field(default_factory=dict)  # Access -> last time it was refused
     denied: int = 0
@@ -75,7 +78,12 @@ class AuditUsage:
         for k, v in self.first.items():
             if v < cutoff:
                 out.seen[k], out.first[k], out.last[k] = self.seen[k], v, min(self.last[k], cutoff)
+        out.active = {p: some for p, days in self.active.items() if (some := {d for d in days if d < cutoff})}
         return out
+
+    def since(self, moment: str) -> float:
+        from .events import Usage
+        return Usage(end=self.end).since(moment)
 
     @property
     def days(self) -> float:
@@ -208,6 +216,8 @@ def _audit_event(u: AuditUsage, e: dict):
             u.refused[a] = max(u.refused.get(a, ""), when)
             continue
         _note(u, a, when)
+        if by := _allowed_by((item.get("annotations") or {}).get("authorization.k8s.io/reason") or ""):
+            u.through.setdefault(by, set()).add(who["username"])
         if item.get("impersonatedUser"):
             for group, resource, space, name in _acting_as(who):
                 _note(u, Access(item["user"]["username"], frozenset(item["user"].get("groups") or ()), "impersonate",
@@ -232,7 +242,20 @@ def _acting_as(who: dict):
         yield "authentication.k8s.io", f"userextras/{key.lower()}", "", ""
 
 
+_REASON = re.compile(r'RBAC: allowed by (ClusterRoleBinding|RoleBinding) "([^"]+)" of (ClusterRole|Role) "([^"]+)"')
+
+
+def _allowed_by(reason: str) -> tuple | None:
+    """(kind of role, its name, namespace of the binding or "", (kind of binding, its name))"""
+    if not (m := _REASON.search(reason)):
+        return None
+    name, _, space = m[2].partition("/") if m[1] == "RoleBinding" else (m[2], "", "")
+    return m[3], m[4], space, (m[1], name)
+
+
 def _note(u, a, when):
+    for who in (a.user, *a.groups):
+        u.active.setdefault(who, set()).add(when[:10])
     u.seen[a] += 1
     u.first[a] = min(u.first.get(a, "9999"), when)
     u.last[a] = max(u.last.get(a, ""), when)

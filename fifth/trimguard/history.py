@@ -23,7 +23,8 @@ def save(usage: Usage, path: Path):
         "unmapped": {p: dict(c) for p, c in usage.unmapped.items()}, "anonymous": dict(usage.anonymous),
         "dates": sorted(usage.dates), "regions": sorted(usage.regions), "shown_since": usage.shown_since,
         "aliases": usage.aliases, "worn": usage.worn, "born": usage.born,
-        "barred": [[*k, when] for k, when in sorted(usage.barred.items())], "looked_up": usage.looked_up}
+        "barred": [[*k, when] for k, when in sorted(usage.barred.items())], "looked_up": usage.looked_up,
+        "active": {p: sorted(days) for p, days in usage.active.items()}, "recorded": usage.recorded}
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_name(path.name + ".new")
@@ -48,6 +49,12 @@ def load(path: Path) -> Usage:
             u.seen[p, a, r], u.first[p, a, r], u.last[p, a, r] = n, first, last
         for p, a, r, when in data["refused"]:
             u.refused[p, a, r] = when
+        u.active = {p: set(days) for p, days in (data.get("active") or {}).items()}
+        u.recorded = data.get("recorded", 0 if u.looked_up else u.events)
+        for (p, _, _), first in u.first.items() if "active" not in data else ():  # written by an older version
+            u.active.setdefault(p, set()).add(first[:10])
+        for (p, _, _), last in u.last.items() if "active" not in data else ():
+            u.active.setdefault(p, set()).add(last[:10])
         u.barred = {(p, a): when for p, a, when in data.get("barred") or ()}
         return u
     except (OSError, EOFError, ValueError, KeyError, TypeError) as err:
@@ -62,6 +69,7 @@ def combine(old: Usage, new: Usage, forget_days: float = FORGET_DAYS) -> Usage:
     old.merge(new)
     old.seen, old.anonymous = Counter(seen), Counter(anonymous)
     old.events, old.denied, old.malformed, old.nameless = events, denied, malformed, nameless
+    old.recorded = min(old.recorded, events)
     if not old.end:
         return old
     limit = (_time(old.end) - timedelta(days=forget_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -73,6 +81,7 @@ def combine(old: Usage, new: Usage, forget_days: float = FORGET_DAYS) -> Usage:
         old.refused = {k: v for k, v in old.refused.items() if v >= limit}
         old.barred = {k: v for k, v in old.barred.items() if v >= limit}
         old.worn = {k: v for k, v in old.worn.items() if v >= limit}
+        old.active = {p: some for p, days in old.active.items() if (some := {d for d in days if d >= limit[:10]})}
         old.dates = {d for d in old.dates if d >= limit[:10]}
         old.shown_since = {k: max(v, limit) for k, v in old.shown_since.items()}
     return old

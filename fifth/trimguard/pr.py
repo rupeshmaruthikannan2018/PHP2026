@@ -146,6 +146,7 @@ def _change(c, base, box=False) -> list[str]:
     if blind:
         out.append(f"  - Kept because the logs cannot show them: {_short(blind, 6)}")
     out += [f"  - Check: {_plain(r)}" for r in c.review]
+    out += [f"  - Not checked: {_plain(r)}" for r in c.unread]
     out += [f"  - Note: {_plain(n)}" for n in c.notes]
     return out
 

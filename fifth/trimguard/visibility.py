@@ -30,6 +30,10 @@ class Coverage:
     home: str | None = None  # set when the trail records this one region only ("" = its name is not known)
     regions_known: bool = False
 
+    @property
+    def assumed(self) -> bool:
+        return self.source.startswith("assumed")
+
     @classmethod
     def default(cls):
         return cls([Selector("management")])

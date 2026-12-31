@@ -235,6 +235,8 @@ class Usage:
     barred: dict = field(default_factory=dict)  # (principal, action) -> last time a Deny of its own stopped it
     worn: dict = field(default_factory=dict)  # role ARN -> last time anybody, or an AWS service, took it on
     born: dict = field(default_factory=dict)  # ARN of a role or user -> when it was made, if the log shows that
+    active: dict = field(default_factory=dict)  # principal -> days on which it did something, YYYY-MM-DD
+    recorded: int = 0  # events that a trail wrote, whose settings decide what is missing
     looked_up: bool = False  # some of it comes from the event history, which is kept per Region
     aliases: dict = field(default_factory=dict)  # another name of a principal -> the one used here
     start: str = "9999"
@@ -245,6 +247,7 @@ class Usage:
         self.seen[key] += 1
         self.first[key] = min(self.first.get(key, "9999"), when)
         self.last[key] = max(self.last.get(key, ""), when)
+        self.active.setdefault(principal, set()).add(when[:10])
 
     def merge(self, other: "Usage"):
         self.seen.update(other.seen)
@@ -258,6 +261,9 @@ class Usage:
             self.worn[k] = max(self.worn.get(k, ""), v)
         for k, v in other.shown_since.items():
             self.shown_since[k] = min(self.shown_since.get(k, "9999"), v)
+        for k, v in other.active.items():
+            self.active.setdefault(k, set()).update(v)
+        self.recorded += other.recorded
         self.aliases.update(other.aliases)
         self.dates |= other.dates
         self.regions |= other.regions
@@ -289,6 +295,7 @@ class Usage:
         for k, v in self.first.items():
             if v < cutoff:
                 out.seen[k], out.first[k], out.last[k] = self.seen[k], v, min(self.last[k], cutoff)
+        out.active = {p: some for p, days in self.active.items() if (some := {d for d in days if d < cutoff})}
         return out
 
     def adopt(self, known) -> None:
@@ -319,6 +326,9 @@ class Usage:
             self.refused[key] = max(self.refused.get(key, ""), when)
         for p, c in old.unmapped.items():
             self.unmapped[rename.get(p, p)].update(c)
+        for p in [p for p in self.active if p in rename]:
+            days = self.active.pop(p)
+            self.active.setdefault(rename[p], set()).update(days)
 
     def silence(self) -> tuple[int, str, str]:
         """The longest stretch with no event from anyone: (days, last day before it, first day after)."""
@@ -383,6 +393,7 @@ def _consume(usage: Usage, event: dict):
     if event.get("awsRegion"):
         usage.regions.add(event["awsRegion"])
     usage.looked_up |= event.get("lookedUp") is True
+    usage.recorded += event.get("lookedUp") is not True
     ident = event.get("userIdentity") or {}
     acts = actions_for(event)
     for action in acts:
@@ -415,6 +426,7 @@ def _consume(usage: Usage, event: dict):
     svc = catalog.prefix_for_source(event.get("eventSource", ""))
     if not acts:
         usage.unmapped[who][svc] += 1
+        usage.active.setdefault(who, set()).add(when[:10])
         return
     for action in acts:
         for res in resources_for(event, action):

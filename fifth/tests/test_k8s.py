@@ -67,7 +67,7 @@ RULE = '  - apiGroups: [""]\n    resources: ["pods", "secrets"]\n    verbs: ["ge
 
 
 def test_unused_verbs_go_and_comments_stay(tmp_path):
-    r, new, rules = go(tmp_path, manifest(RULE), [call("get", "pods", "x"), call("get", "secrets", "db")])
+    r, new, rules = go(tmp_path, manifest(RULE), [call("get", r, n, day=d) for d in range(0, 119, 20) for r, n in (("pods", "x"), ("secrets", "db"))])
     assert rules == [{"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["db"], "verbs": ["get"]},
                      {"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}]
     assert "# after the rules" in new and r.changes[0].tier == "verified" and r.changes[0].proof["proved"]

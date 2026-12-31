@@ -10,7 +10,7 @@ GET = {"bucketName": "data", "key": "a/1"}
 
 def test_unused_actions_go_and_the_rest_of_the_file_stays(shop):
     tf = "# top comment\n" + role(allow(["s3:GetObject", "s3:DeleteObject"], '"arn:aws:s3:::data/*"')) + "\n# end\n"
-    result, new = shop(tf, [event("app", "s3", "GetObject", GET)])
+    result, new = shop(tf, [event("app", "s3", "GetObject", GET, day=d) for d in range(0, 121, 20)])
     c = policy_change(result)
     assert verdicts(c) == {"s3:GetObject": "used", "s3:DeleteObject": "unused"}
     assert c.tier == "verified" and c.proof["proved"] and not c.broken and c.replayed == 1
@@ -83,7 +83,7 @@ def test_secret_with_random_suffix_is_recognised(shop):
 
 def test_resources_are_narrowed_to_terraform_names(shop):
     tf = 'resource "aws_dynamodb_table" "t" {\n  name = "orders"\n}\n' + role(allow("dynamodb:GetItem"))
-    result, new = shop(tf, [event("app", "dynamodb", "GetItem", {"tableName": "orders"})])
+    result, new = shop(tf, [event("app", "dynamodb", "GetItem", {"tableName": "orders"}, day=d) for d in range(0, 121, 20)])
     assert "Resource = aws_dynamodb_table.t.arn" in new
     assert policy_change(result).tier == "verified"
 

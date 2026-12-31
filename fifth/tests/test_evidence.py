@@ -50,7 +50,7 @@ def test_iam_create_role_only_implies_tag_role():
 
 def test_data_events_switched_on_late_are_flagged(shop):
     tf = role(allow(["s3:GetObject", "s3:DeleteObject"], '"arn:aws:s3:::data/*"'))
-    early = policy_change(shop(tf, [event("app", "s3", "GetObject", GET, day=0)])[0])
+    early = policy_change(shop(tf, [event("app", "s3", "GetObject", GET, day=d) for d in range(0, 120, 20)])[0])
     late = policy_change(shop(tf, [event("app", "s3", "GetObject", GET, day=110)])[0])
     assert early.tier == "verified"
     assert late.tier == "review" and "only appear from 2026-11-19" in " ".join(late.review)
@@ -58,7 +58,7 @@ def test_data_events_switched_on_late_are_flagged(shop):
 
 def test_a_silent_stretch_is_flagged(shop, monkeypatch):
     tf = role(allow(["ec2:RunInstances", "ec2:StopInstances"]))
-    result, _ = shop(tf, [event("app", "ec2", "StopInstances")])
+    result, _ = shop(tf, [event("app", "ec2", "StopInstances", day=d) for d in range(0, 120, 20)])
     c = policy_change(result)
     assert c.tier == "verified"
     u = usage_of(event("a", "sts", "GetCallerIdentity", day=0), event("a", "sts", "GetCallerIdentity", day=40))
@@ -69,7 +69,7 @@ def test_a_trail_for_one_region_is_flagged(shop):
     tf = role(allow(["ec2:RunInstances", "ec2:StopInstances"]))
     for multi, tier in ((False, "review"), (True, "verified")):
         trail = {**ALL_DATA, "Trail": {"IsMultiRegionTrail": multi, "HomeRegion": "us-east-1"}}
-        assert policy_change(shop(tf, [event("app", "ec2", "StopInstances")], trail=trail)[0]).tier == tier
+        assert policy_change(shop(tf, [event("app", "ec2", "StopInstances", day=d) for d in range(0, 120, 20)], trail=trail)[0]).tier == tier
 
 
 # ---- who did it ------------------------------------------------------------------

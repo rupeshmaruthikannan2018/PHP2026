@@ -1,0 +1,28 @@
+# What stands behind the word "verified", and what does not. One list for the report, the README and `trimguard --support`.
+# how: proved (the solver covers it), read (it is read and counts in the verdict), kept (it stays as it is and is named),
+#      person (it takes the change out of "verified"), absent (this tool does not look at it)
+# test: a test that fails when the line is no longer true. A line without one says what is not done.
+aws:
+  - {what: Actions and resources with wildcards; NotAction; NotResource, how: proved, test: test_policy_language}
+  - {what: Deny statements in the same policy, how: proved, test: test_policy_language}
+  - {what: Conditions, how: kept, note: "Copied word for word. The proof treats a condition as a yes or no that it does not know, which can only make it stricter", test: test_policy_language}
+  - {what: A statement or an action list that cannot be worked out, how: kept, note: It is named beside the change, test: test_doubt}
+  - {what: Permissions boundaries, how: read, note: "They count for attack routes and the guard. One outside this code is named. Removing a permission is safe under any boundary", test: test_graph}
+  - {what: Bucket and key policies, how: read, note: "Only for attack routes. They can still allow what a role loses", test: test_graph}
+  - {what: Service and resource control policies; session policies; VPC endpoint policies, how: absent, note: "They can only take access away, so a removal stays safe. --aws-check asks AWS itself"}
+  - {what: Policies attached by hand or by other code, how: person, note: "Known when the policy is an output, or when --live gives the live account", test: test_doubt}
+gcp:
+  - {what: Permissions of basic and predefined roles and of custom roles, how: proved, test: test_gcp}
+  - {what: Conditions on a grant, how: kept, test: test_gcp}
+  - {what: Deny policies; principal access boundaries; organisation policies, how: absent, note: "They can only take access away, so a removal stays safe"}
+  - {what: Grants on folders and organisations; grants to groups, how: absent, note: Listed under Left alone}
+azure:
+  - {what: Actions; NotActions; DataActions; NotDataActions, how: proved, test: test_azure}
+  - {what: Conditions on an assignment, how: kept, test: test_azure}
+  - {what: Deny assignments; Key Vault access policies; Entra roles, how: absent, note: "The first can only take access away, so a removal stays safe"}
+  - {what: Assignments to groups, how: absent, note: Listed under Left alone}
+kubernetes:
+  - {what: Verbs; API groups; resources; resource names; URLs, how: proved, test: test_k8s}
+  - {what: Bindings that are not in these files, how: person, note: The audit log names the binding behind each request, test: test_doubt}
+  - {what: Aggregated and system roles, how: absent, note: Listed under Left alone}
+  - {what: Admission policies; webhooks; other authorisers, how: absent, note: "They can only take access away, or work beside these rules"}

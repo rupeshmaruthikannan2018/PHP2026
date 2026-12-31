@@ -134,6 +134,7 @@ class Document:
     hold: str = ""
     homes: list = field(default_factory=list)  # the module of each instance, in the order of the statements' values
 
+    strangers: bool = False  # it also applies to an identity that is not in this code
     copies: dict = field(default_factory=dict)  # ARN of an identity -> which instances it holds
 
     def __post_init__(self):
@@ -860,6 +861,7 @@ class Project:
     def _attach(self, doc, kind, target, addr, module, instance=None):
         p = self.named(kind, target, module)
         if p is None:
+            doc.strangers = True
             doc.hold = doc.hold or f"it is attached to a {kind} that is not in this code ({target})"
             self.notes.append(f"{addr}: {doc.hold}")
             return

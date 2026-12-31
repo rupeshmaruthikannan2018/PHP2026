@@ -140,7 +140,8 @@ function change(c){const d=el('details','');const word=c.blocked?(c.chosen?'Bloc
  d.addEventListener('toggle',()=>{if(!d.open||d.dataset.done)return;d.dataset.done=1;const i=el('div','in');
   i.append(el('p','meta',`${c.file}:${c.line}${c.who.length?' · '+c.who.join(', '):''}`));
   if(c.ask)i.append(el('p','','Who to ask: ',el('b','',c.ask)));
-  const pts=[];if(c.blocked)pts.push((c.chosen?'Blocked: ':'Left out: ')+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));c.notes.forEach(n=>pts.push(n));
+  const pts=[];if(c.blocked)pts.push((c.chosen?'Blocked: ':'Left out: ')+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));(c.unread||[]).forEach(r=>pts.push('Not checked: '+r));c.notes.forEach(n=>pts.push(n));
+  if(c.scope&&c.scope.from){const at=Object.entries(c.scope.active);pts.push(`Evidence: logs from ${c.scope.from} to ${c.scope.to}. `+at.slice(0,3).map(([n,d])=>`${n} was at work on ${plural(d,'day')}`).join(', ')+(at.length>3?` and ${at.length-3} more`:'')+'.')}
   if(!c.blocked&&!['harden','quarantine'].includes(c.kind)){pts.push('Proved that it allows nothing new.');pts.push(`${num(c.replayed)} distinct logged requests replayed, ${c.broken} would be refused.`);
    if(c.backtest.cutoff)pts.push(c.backtest.missed.length?`A run on ${c.backtest.cutoff} would have broken ${c.backtest.missed.length} later calls.`:`A run on ${c.backtest.cutoff} would have broken nothing that came after it.`)}
   const codes=(a,n)=>a.slice(0,n).flatMap((x,k)=>[k?', ':'',el('code','',x)]).concat(a.length>n?` and ${a.length-n} more`:[]);
@@ -182,7 +183,7 @@ if(some.length||pick==='all'&&R.notes.length){const x=sec('left','Left alone',he
  if(held.length)x.append(...listing(held,s=>el('div','path',tag(s.cloud),el('b','',s.title),el('div','meta',s.reason),s.text?el('pre','',s.text):null),8,'items'));
  if(notes.length)x.append(...listing(notes,n=>el('div','path',n),8,'notes'))}
 const x=sec('help','Help',null);const dl=el('dl','');[
- ['Passed every check','Four checks agree: a proof that nothing new is allowed, a replay of every logged request, a test on the last part of the log, and enough history.'],
+ ['Passed every check','A proof that nothing new is allowed, a replay of every logged request, a test on the last part of the log, enough history, an identity that was seen at work on several days, and no job in the code that still has to come round. It is strong evidence, not a promise: work that leaves no trace anywhere cannot be known.'],
  ['Needs your judgement','The logs cannot settle something, for example because they are short or do not record this kind of work. Each change says what to check.'],
  ['Kept: logs cannot show it','This kind of use leaves no trace in the logs, so its absence proves nothing. The permission stays.'],
  ['Removed, not fully proved','It came only with a broad wildcard, and nothing shows that it was meant.'],
@@ -190,6 +191,7 @@ const x=sec('help','Help',null);const dl=el('dl','');[
  ['Quarantine','One added line or block that denies everything to an identity nobody used. Delete it and the access is back. After some quiet weeks the identity itself can go.'],
  ['If a job breaks later','Get new logs and run the same command with --restore and the folder of this report. It gives back only what was refused. To take back the last --apply at once, use trimguard --undo and that folder.']
  ].forEach(([t,d])=>dl.append(el('dt','',t),el('dd','',d)));x.append(dl);
+Object.entries(R.support||{}).filter(([c])=>inside(c)).forEach(([c,rows])=>{const t=el('table','',el('thead','',el('tr','',...['Part','What happens to it','Note'].map(h=>el('th','',h)))));t.append(el('tbody','',...rows.map(r=>el('tr','',el('td','',r.what),el('td','',r.how),el('td','',r.note)))));x.append(el('div','box',el('details','',el('summary','',`What the checks cover in ${NAMES[c]}, and what they do not`),el('div','in',el('div','wrap',t)))))});
 const how=present.filter(c=>inside(c)&&c!=='kubernetes'&&C[c]).map(c=>`${NAMES[c]}: ${C[c].coverage||R.coverage}`);if(how.length)x.append(el('p','sub','What the logs record comes from '+how.join('; ')+'.'));
 return nav}
 function tick(set,key,label,again){const i=el('input','');i.type='checkbox';i.checked=set.has(key);i.setAttribute('aria-label',label);i.onchange=()=>{i.checked?set.add(key):set.delete(key);if(again)document.querySelectorAll(`input[data-f="${key}"]`).forEach(o=>o.checked=i.checked);draw.basket()};if(again)i.dataset.f=key;return el('label','',i)}

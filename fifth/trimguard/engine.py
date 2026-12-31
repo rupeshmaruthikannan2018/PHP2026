@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import age, azure, catalog, dormant, envs, gcp, grants, graph, harden, history, k8s, opa, owners, repair, textfile, visibility
+from . import age, azure, catalog, dormant, doubt, envs, gcp, grants, graph, harden, history, k8s, opa, owners, repair, textfile, visibility
 from .events import Usage, read_logs
 from .iam import as_list, expand
 from .prove import never_wider, rbac_never_wider
@@ -222,6 +222,8 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
     if project:
         notes += project.notes
         notes += [f"{x}: this code also runs there according to the logs, so that use was counted too" for x in found.joined]
+    usages = {"aws": usage, "kubernetes": audit, **{n: p.usage for n, p in parts.items()}}
+    notes += doubt.weigh(project, cluster, changes, usages, not coverage.assumed, cfg)
     lap("find unused")
 
     texts = {**(project.texts if project else {}), **(cluster.texts if cluster else {})}

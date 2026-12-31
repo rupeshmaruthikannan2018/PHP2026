@@ -51,6 +51,12 @@ def test_editor_becomes_a_custom_role_that_keeps_what_was_used(cloud):
     assert c.tier == "review"  # services that merely look idle were dropped
 
 
+def test_condition_on_a_grant_survives(cloud):
+    extra = '  condition {\n    title      = "t"\n    expression = "request.time < timestamp(\\"2027-01-01T00:00:00Z\\")"\n  }\n'
+    r, tf = cloud("gcp", PROJECT + account("builder", "roles/compute.admin", extra), every("builder", "compute.instances.create"))
+    assert not one(r).blocked and extra in tf
+
+
 def test_work_google_never_records_is_kept(cloud):
     """Pub/Sub publishing leaves no entry even with every log switched on."""
     role = '''

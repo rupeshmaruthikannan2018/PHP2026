@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from . import kin
+from . import kin, support
 from .iam import rank
 
 PAGE = Path(__file__).with_name("report.html")
@@ -34,7 +34,7 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
             "number": number, "chosen": c.chosen, "title": c.title, "tier": c.tier, "kind": c.kind, "ask": c.ask,
             "file": _rel(c.file, base), "line": c.line,
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
-            "review": c.review, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
+            "review": c.review, "unread": c.unread, "scope": c.scope, "notes": c.notes, "blocked": c.blocked, "proof": c.proof, "replayed": c.replayed,
             "broken": len(c.broken), "backtest": c.backtest, "verdicts": Counter(r["verdict"] for r in rows.values()),
             "decisions": list(rows.values())[:400], "decision_count": len(rows),
             "kin": kin.kin(*kin.split(c.decisions)), "near": kin.near(*kin.split(c.decisions)), "diff": diff})
@@ -45,6 +45,7 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
         "findings": [{**f, "file": _rel(f["file"], base)} for f in result.findings],
         "idle": [{"name": d["name"], "kind": d["kind"], "cloud": d["cloud"], "address": d["address"], "file": _rel(d["file"], base),
                   "line": d["line"], "size": d["size"], "days": d["days"], "off": d["off"], "hold": d["hold"]} for d in result.dormant],
+        "support": {n: support.rows(n) for n in sorted({c.cloud for c in result.changes})},
         "warnings": result.warnings, "notes": result.notes, "terraform_plan": plan,
         "paths": [{**p, "closed": (p["start"], p["goal"]) not in still} for p in result.paths_before]}
 
