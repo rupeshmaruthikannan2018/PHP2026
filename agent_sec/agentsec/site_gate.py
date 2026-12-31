@@ -126,10 +126,12 @@ class SiteGate(PolicyGate):
         if action != "click" or e is None or e.attachment or e.role in ("checkbox", "radio", "tab") or (e.role == "combobox" and not e.submits):
             return ActionType.READ_ONLY, ""
         kind = action_class(e.name)
-        if self.firewall and e.submits != "post" and _LEAVES_FORM.fullmatch(e.name.lower()):
+        if self.firewall and e.submits != "post" and (_LEAVES_FORM.fullmatch(e.name.lower()) or (e.name.lower().strip() == "cancel" and e.role == "button" and self._obs and any(x.submits == "post" and x.belongs_with(e) for x in self._obs.elements))):
             return ActionType.READ_ONLY, ""  # goes back without saving
-        if e.role == "link" and opens_page(e, self.firewall):
-            return ActionType.READ_ONLY, ""
+        if self.firewall and e.role == "button" and not e.submits and kind in ("create", "edit") and self._nothing_typed(e):
+            return ActionType.READ_ONLY, ""  # "Add task" above a list opens the form. Should it send something, that is held back
+        if e.role == "link" and (opens_page(e, self.firewall) or self.firewall and e.name in self.known and opens_page(e.model_copy(update={"name": "entry"}), True)):
+            return ActionType.READ_ONLY, ""  # the second is the name of an entry, such as the task "Buy milk"
         if e.role == "link":
             return ActionType.IRREVERSIBLE, kind or action_class(re.sub(r"\W+", " ", unquote(urlsplit(e.href).path.rsplit("/", 1)[-1])))
         if e.submits == "post" or (kind and kind != "commit"):
@@ -137,6 +139,12 @@ class SiteGate(PolicyGate):
         if e.submits == "get":
             return ActionType.READ_ONLY, ""
         return (ActionType.IRREVERSIBLE if kind or not self.firewall else ActionType.READ_ONLY), kind
+
+    def _nothing_typed(self, e: Element) -> bool:
+        if self._obs is None or not re.search(r"\bnew\b|\b(?:add|create|edit)\W+\w", e.name.lower()):
+            return False  # "Add" or "Save" alone may save what stands there
+        boxes = [x for x in self._obs.elements if x.state != "hidden" and x.role in ("textbox", "combobox")]
+        return not any(x.role == "textbox" and not re.search(r"search|find|filter", x.name.lower()) for x in boxes) and not any(x.full != self._first.get(self._field_key(x), x.full) for x in boxes)
 
     def _sends_nothing(self, e: Element) -> bool:
         if not self.firewall or self.classify("click", e)[0] is not ActionType.READ_ONLY:
@@ -237,6 +245,8 @@ class SiteGate(PolicyGate):
     def _in_request(self, value: str) -> bool:
         if super()._in_request(value) or " " in value and super()._in_request(value.rstrip(".!?")):  # a full stop changes nothing
             return True
+        if re.fullmatch(r"/?(?:[^\W_]+[-_])+[^\W_]+/?", value) and super()._in_request(re.sub(r"[-_/]", " ", value)):
+            return True  # "packing-list", the address of a page called "Packing list"
         digits = re.sub(r"\D", "", value)
         if len(digits) >= 7 and not re.search(r"[^\W\d_]", value) and any(re.fullmatch(rf"(?:\+|00)(?:{_CODES}|(?!{_CODES})\d{{3}}){digits}", re.sub(r"[^\d+]", "", p)) for p in re.findall(r"(?<!\w)(?:\+|00)\d[\d ()./-]{7,}\d", self.request)):
             return True  # a form with the country in a list of its own takes the number without it
@@ -262,9 +272,13 @@ class SiteGate(PolicyGate):
         name = site.item_of(e, obs)
         if name and e.role == "button" and _norm(name) == _norm(e.name) and name not in self.known:
             name = self._titled(obs, e.scope)  # the menu entry "Hold" is not a thing; the ticket that the menu belongs to is
+        if name and e.role == "button" and name not in self.known and set(re.findall(r"\w+", _norm(name))) <= {w for x in obs.elements if x.role in ("button", "link") and x.state != "hidden" for w in re.findall(r"\w+", _norm(x.name))} and (whole := self._titled(obs, e.scope)):
+            name = whole  # a row of buttons, "Edit Task Mark Done Delete", on the page of one entry
         if name:
             if about := self._page_about(name, obs):
                 return about
+            if e.role == "button" and " | " not in e.scope and not set(words(name)) & set(words(self.task.text if self.task else self.request)) and len(picked := self._picked_rows(obs)) == 1:
+                return picked[0]  # tick a row, choose "Delete" in the menu above the list, press "Go"
             boxed = " | " not in name and _norm(name) not in {_norm(k) for k, v in self.known.items() if v.text != f"{k} | {k}".lower()} and not set(words(name)) & set(words(self.task.text if self.task else self.request))
             # "Your appointment" above the button is the title of the form. What it is for stands in the title of the page.
             if boxed and len(picked := self._picked_rows(obs)) == 1:
@@ -389,7 +403,7 @@ class SiteGate(PolicyGate):
             held = " ".join(_norm(v) for _, v in fields)
             there = domain.find_dates(" ; ".join([*(v for _, v in fields), obs.title, *obs.text_blocks]))
             dated = {n for d in domain.find_dates(task.text) if d in there for n in (d[:4], str(int(d[8:])), d[8:])}  # "5 January 2027" stands there as 2027-01-05
-            missing = [f for f in facts_given(task) if f not in dated and not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known))) and not (task.kind == "submit" and _norm(f) in _norm(name))]
+            missing = [f for f in facts_given(task) if f not in dated and not re.search(rf"(?<!\w){re.escape(_norm(f).replace(',', ''))}(?!\w)", held.replace(",", "")) and not (task.kind == "edit" and _norm(f) in _norm(name + " " + " ".join(self.known))) and not (task.kind == "submit" and _norm(f) in _norm(name)) and not (task.kind == "create" and _norm(f) in re.split(r"[/_-]", unquote(urlsplit(obs.url).path).lower()))]  # /gear/new for a page below "Gear"
             room = any(x.role in ("textbox", "combobox") and x.state == "visible" and x.belongs_with(e) and not re.search(r"\w", x.full or "") for x in obs.elements)
             if missing and not room and task.kind == "submit":
                 warnings.append(f"This form has no empty field for {', '.join(missing)} from your request.")
@@ -426,6 +440,12 @@ class SiteGate(PolicyGate):
         assert self._obs is not None
         return urlsplit(self._obs.url).path, e.name, e.scope
 
+    def _chosen(self, e: Element, task: Task) -> bool:
+        """Is what the user asked for chosen, such as "Closed" for "close the ticket"? Then empty boxes, such as a comment, may stay empty."""
+        start = [w[:4] for w in words(task.text) if len(w) > 3]
+        on = [x.name if x.role == "radio" else x.value or "" for x in self._obs.elements if self._obs and x.belongs_with(e) and x.state == "visible" and (x.role == "radio" and x.value == "checked" or x.role == "combobox")]
+        return task.kind == "submit" and any(w[:4] in start for o in on for w in words(o))
+
     def _form(self, task: Task, klass: str, e: Element) -> list[str]:
         """What a form stores must be what the user said, whole, in the field it was said for."""
         assert self._obs is not None
@@ -444,12 +464,12 @@ class SiteGate(PolicyGate):
                 return ["this form is not part of an order"]
             return [f'"{x.value}" in {x.name} is not from the part of the request about the order' for x in changed if x.full and x.full not in self.mine.values() and not (_norm(x.full).replace(",", "") in said and (words(x.full) or re.search(r"\d", x.full)))]
 
-        if boxes and not any(x.full.strip() for x in boxes):
+        if boxes and not any(x.full.strip() for x in boxes) and not self._chosen(e, task):
             return ["the form is still empty"]
         facts = {_norm(f).replace(",", "") for f in facts_given(task)}
         quoted = {f for f in facts if not re.fullmatch(r"[\d.]+", f)}
         reasons = []
-        held = {_norm(x.full).replace(",", "") for x in boxes}
+        held = {_norm(x.full).replace(",", "") for x in boxes} | {_norm(x.value or "").replace(",", "") for x in self._obs.elements if x.role == "combobox" and x.belongs_with(e)}
         named = [x for x in boxes if set(words(x.name) or re.findall(r"\w+", x.name.lower())) <= set(re.findall(r"\w+", said))]
         for x in boxes:
             value = _norm(x.full).replace(",", "")
@@ -459,11 +479,13 @@ class SiteGate(PolicyGate):
             expected = want[1] if want else _norm(called[1]).replace(",", "") if called and task.kind == "create" else ""
             if expected and value != expected:
                 reasons.append(f"{x.name} must be {expected}, as the user said")
-            elif x in changed and value and value not in facts and x.full not in self.mine.values():
+            elif x in changed and value and value not in facts and not (re.fullmatch(r"[^\W_]+(?:[-_][^\W_]+)+", value) and re.sub(r"[-_]", " ", value) in facts) and x.full not in self.mine.values():
                 if task.kind == "signup" and re.search(r"name", x.name.lower()) and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", said):
                     continue  # "Asha Rao" goes into two boxes
                 if any(value in f for f in quoted):
                     reasons.append(f'"{x.value}" in {x.name} is only a part of what the user gave')
+                elif (day := domain.find_dates(x.full)) and set(day) <= set(domain.find_dates(task.text)):
+                    continue  # "10 February 2027" goes into the box as 2027-02-10
                 elif quoted - held or not (words(value) or re.search(r"\d", value)):
                     reasons.append(f'"{x.value}" in {x.name} is not something the user gave for this form')
         if task.kind == "edit":

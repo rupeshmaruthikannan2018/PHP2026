@@ -38,6 +38,15 @@ MAX_REOPENS = 2
 MAX_IDLE = 3  # looks at one unchanged page without a step
 REPEAT_ALWAYS = 24 * 3600  # seconds in which an action with an unknown outcome is remembered, and one that worked
 REPEAT_DONE = 15 * 60
+
+def _untried(obs: Observation, walked: Counter, links: dict[str, str], been: set[str]) -> str:
+    """Controls of the page that were never pressed. Models overlook the tab that holds the form."""
+    used = {(k[1], k[2]) for k in walked}
+    names = [e.name for role in ("tab", "button") for e in obs.elements if e.role == role and e.state == "visible" and (e.role, e.name) not in used and re.search(r"[^\W\d_]{3}", e.name)]
+    pages = [name for href, name in links.items() if href not in been and re.search(r"[^\W\d_]{3}", name)]
+    return (f". Not tried on this page yet: {', '.join(list(dict.fromkeys(names))[:8])}" if names else "") + (f". Links seen on the way and never opened: {', '.join(list(dict.fromkeys(pages))[:12])}" if pages else "")
+
+
 _DOWN = re.compile(r"\b(?:server error|error 5\d\d|5\d\d (?:error|internal|bad|service|gateway)|service unavailable|bad gateway|try again (?:later|in a))", re.I)  # often gone at the next try
 _PERSON = re.compile(r"\b(?:human|robot|captcha|bots?|automated|security (?:check|verification)|verify(?:ing)? (?:that )?you|checking your browser|unusual (?:traffic|activity)|just a moment)\b", re.I)
 READ_ONLY_MODE = "This needs an action on the portal, and the read-only mode cannot act. Nothing was changed."
@@ -392,6 +401,8 @@ class Run:
         last_page = ""
         look = False
         walked: Counter[tuple] = Counter()
+        links: dict[str, str] = {}
+        been: set[str] = set()
         for n in range(1, self.goal.max_steps + 1):
             step_id = f"s{n}"
             if self._asked_to_rest:
@@ -437,6 +448,8 @@ class Run:
                 await asyncio.sleep(3 if idle else 1)  # it may still be filling in, or say "please wait"
                 idle += 1
                 continue
+            been.add(raw.url.split("#")[0])
+            links.update((e.href.split("#")[0], e.name) for e in obs.elements if e.role == "link" and e.state == "visible" and e.href.startswith(raw.origin))
             # The records are read in the second tab while the model thinks, before its step is used.
             watch = asyncio.create_task(self._watch()) if look else None
             await self.driver.point_out(None, "Reading the page and choosing the next step")
@@ -455,7 +468,7 @@ class Run:
                 same = (page, step.target_semantic.role, step.target_semantic.name, step.target_semantic.within)
                 walked[same] += 1
                 if walked[same] == 3:
-                    self.history.append(f"{step_id}: this is the third time for the same click on the same page. Going round in circles shows nothing new: act on what is known, try another control, or finish and say what is missing")
+                    self.history.append(f"{step_id}: this is the third time for the same click on the same page. Going round in circles shows nothing new: act on what is known, try another control, or finish and say what is missing" + _untried(obs, walked, links, been))
             idle = idle + 1 if step.parameters.action == "observe" else 0
             if idle >= MAX_IDLE:
                 self._log(step_id, "READ_ONLY", "no_step", reasons=[h for h in self.history[-1:] if "not one valid" in h])

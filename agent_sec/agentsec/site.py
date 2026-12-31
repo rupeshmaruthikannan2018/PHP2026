@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
+from . import domain
 from .drivers.base import Driver, DriverError
 from .models import Element, Observation, Table, Task
 from .sanitizer import PRIVATE, REDACTED, Sanitizer, fold
@@ -85,6 +86,12 @@ _NO_ENTRIES = re.compile(r"\W*(?:(?:there are|you have) )?no (?:[^\W\d_]+ ){0,3}
 _AGO = re.compile(r"\b(?:(?:\d+|an?|one|a few|less than a) (?:second|sec|minute|min|hour|hr|day|week|month|year)s?(?:,? (?:and )?\d+ \w+)? ago|just now)\b", re.I)  # changes on its own
 
 
+def _titled_so(t: Table, row: list[str], name: str, obs: Observation) -> bool:
+    """A task may be called "Buy milk". Then it stands once, under the heading of its column, while "Remove" is on every row or under none."""
+    at = row.index(name) if name in row else -1
+    return t.headers[-1:] != ["details"] and 0 <= at < len(t.headers) and bool(t.headers[at].strip()) and len(name.split()) > 1 and sum(e.name == name for e in obs.elements) == 1
+
+
 def entries(obs: Observation) -> list[Entry]:
     """Every row or card on the page, with the amounts the page gives for it."""
     out = []
@@ -99,10 +106,12 @@ def entries(obs: Observation) -> list[Entry]:
         for row in t.rows:
             name, text = row_name(t, row), " | ".join(c for c in row if c)
             name = name or next((c for h, c in zip(t.headers, row) if c and re.search(r"\b(?:order|booking|ticket|invoice|receipt|reference)\b", h.lower())), "")  # a line of figures only
-            if not name or REDACTED in name or _NO_ENTRIES.match(name) or re.search(r"\b\d+ (?:to|-|–) \d+ of \d+\b", name) or (name in pressed and action_class(name)):  # a "Remove" link is no entry
+            if not name or REDACTED in name or _NO_ENTRIES.match(name) or re.search(r"\b\d+ (?:to|-|–) \d+ of \d+\b", name) or (name in pressed and action_class(name) and not _titled_so(t, row, name, obs)):  # a "Remove" link is no entry
                 continue
             if all(norm(c) == norm(name) for c in row if c) and any(e.name == name and e.role == "button" for e in obs.elements):
                 continue  # "Hold" in a menu
+            if (b := " ".join(norm(e.name) for e in obs.elements if e.role == "button" and e.state != "hidden" and e.item == name)) and norm(name) == b:
+                continue  # a row of buttons, "Edit Task Mark Done Delete"
             if t.headers[-1:] == ["details"] and norm(row[-1]) == norm(name) and any(e.name == name and e.role in ("textbox", "combobox") for e in obs.elements):
                 continue  # an empty field and its label, such as a filter above the list
             count, price, stock = _cell(row, column(t, QTY_COL)), _cell(row, column(t, PRICE_COL)), _cell(row, column(t, STOCK_COL))
@@ -246,6 +255,12 @@ def _labels(text: str) -> set[str]:
     return {stem(w) for w in tokens(text) if not w.isdigit()}
 
 
+def _same_day(a: str, b: str) -> bool:
+    """2027-01-15 and 01/15/2027 are one day."""
+    parts = [sorted(int(n) for n in re.findall(r"\d+", s)) if re.fullmatch(r"\W*\d{1,4}\D\d{1,2}\D\d{1,4}\W*", s) else [] for s in (a, b)]
+    return bool(parts[0]) and parts[0] == parts[1] or bool(d := domain.find_dates(a)) and d == domain.find_dates(b)
+
+
 def _mismatch(entry: Entry, values: list[tuple[str, str]]) -> str:
     """A field of the form whose own column in the list shows something else."""
     for name, value in values:
@@ -253,6 +268,8 @@ def _mismatch(entry: Entry, values: list[tuple[str, str]]) -> str:
             continue  # "------" is the empty choice of a list
         want = _labels(name)
         for header, cell in entry.cells.items():
+            if _same_day(value, cell) or tokens(value) == tokens(cell) != []:
+                continue
             if header != "details" and cell and not PRIVATE.search(cell) and want & _labels(header) and not _value_in(value, cell) and not (len(set(tokens(value))) > 1 and set(tokens(cell)) and set(tokens(cell)) <= set(tokens(value)) and re.match(r"\W*\d+\W+[^\W\d]", value)):  # "2" for the choice "2. High"
                 return f"{name} is {cell} instead of {value}"
     return ""
@@ -263,14 +280,15 @@ def _follows(task: Task, item: str, values: list[tuple[str, str]], before: State
     said = {w for w in words(task.text)}
     given = [v for n, v in values if len(v) > 2 and v not in ("checked", "not checked")]
     silent = ""
-    for u, page in after.pages.items():
+    # The line of the ticket itself says more than a counter, "6 Tickets", that went down as well.
+    for u, page in sorted(after.pages.items(), key=lambda p: not (item and any(same(e.name, item) for e in p[1].entries))):
         if u not in before.pages or page.kind != "list":
             continue
         old, new = (Counter(e.text for e in s.pages[u].entries) for s in (before, after))
         fresh = [e for e in page.entries if new[e.text] > old[e.text]]
         gone = [e for e in before.pages[u].entries if old[e.text] > new[e.text]]
         about = lambda e: same(e.name, item) or bool(said & set(words(e.text))) or any(_value_in(v, e.text) for v in given)  # noqa: E731
-        for e in fresh:
+        for e in sorted(fresh, key=lambda e: not (item and same(e.name, item))):
             if about(e):
                 if bad := _mismatch(e, [(n, v) for n, v in values if v and v not in ("checked", "not checked")]):
                     return Result("wrong", f"the entry was saved with different details: {bad}")
@@ -362,7 +380,16 @@ def check(kind: str, task: Task, item: str, values: list[tuple[str, str]], befor
         if other := [a.name for b, a in found if a.tick != b.tick and not same(a.name, item)]:
             return Result("wrong", f"the site also changed {', '.join(dict.fromkeys(other))}")
         mine = [a for _, a in found if same(a.name, item)]
-        if not mine:
+        if not mine:  # some lists have a button "Done" instead, and show what is done elsewhere
+            for u in shared:
+                old, new = (Counter(e.text for e in s.pages[u].entries if same(e.name, item)) for s in (before, after))
+                rest = [Counter(e.name for e in s.pages[u].entries if not same(e.name, item)) for s in (before, after)]
+                if lost := [n for n in rest[0] if not rest[1][n]]:
+                    return Result("wrong", f"the site also took {', '.join(lost)} out of the list")
+                if old and not new:
+                    return Result("done", f"{item} is no longer in the list of what is left to do")
+                if fresh := [t for t in new if not old[t]]:
+                    return Result("done", f"the list shows {fresh[0]}")
             return Result("unknown", f"I found no list that shows {item} with a tick box")
         shown = "marked as done" if mine[0].tick == "checked" else "not marked as done"
         return Result("done" if mine[0].tick == ticked(task) else "none", f"the list shows {item} {shown}")

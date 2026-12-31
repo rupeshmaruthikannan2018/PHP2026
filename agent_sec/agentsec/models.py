@@ -37,6 +37,7 @@ class Element(BaseModel):
     attachment: bool = False
     enter: bool = False  # set by the executor: press Enter in this field instead of clicking it
     fill: str | None = None  # set by the executor: an approved value for a field that saves itself
+    opens: str = ""  # names of the controls in the closed tab or menu that this control opens
     form: str = ""  # opaque per-snapshot form number, only used to group fields
 
     @property

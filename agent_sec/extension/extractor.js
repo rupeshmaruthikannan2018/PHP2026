@@ -445,10 +445,43 @@
       const sends = same.map((e) => list.find((b) => b.role === "button" && b.form === e.form && b.state !== "hidden")?.name);
       if (same.length > 1 && sends.every(Boolean) && new Set(sends).size === same.length) same.forEach((e, i) => (e.scope = clean(`${e.scope} (${sends[i]})`)));
     }
+    // Two buttons with one title side by side, such as the menus "list pages" and "add a page" of a wiki. What each opens tells
+    // them apart, else a number. Buttons that send a form stay as they are.
+    const twins = new Map();
+    for (const e of list) {
+      if (e.role !== "button" || e.state === "hidden" || formMethod(e.node)) continue;
+      const key = JSON.stringify([e.name, e.scope]);
+      twins.set(key, [...(twins.get(key) || []), e]);
+    }
+    for (const same of twins.values()) {
+      if (same.length < 2 || same.length > 9) continue;
+      const opens = same.map((e) => (e.node.matches("[aria-haspopup],[aria-expanded]") && e.node.nextElementSibling ? cut(clean(e.node.nextElementSibling.textContent), 60) : ""));
+      const told = opens.every(Boolean) && new Set(opens).size === same.length;
+      same.forEach((e, i) => (e.name = told ? `${e.name} (opens: ${opens[i]})` : i ? `${e.name} (${i + 1})` : e.name));
+    }
     return list;
   }
 
-  const publicElement = (e) => ({
+  /** What a closed tab, menu or section holds, by the names of its controls. Texts in there stay unread: only what can be pressed or filled in counts. */
+  function opensOf(e, hidden) {
+    const n = e.node;
+    if (e.state !== "visible" || !n.matches("[role='tab'],[aria-haspopup],[aria-expanded],[data-bs-toggle],[data-toggle],summary")) return "";
+    const id = (n.getAttribute("aria-controls") || n.getAttribute("data-bs-target") || n.getAttribute("data-target") || (/^#./.test(n.getAttribute("href") || "") ? n.getAttribute("href") : "")).replace(/^#/, "");
+    const region = (id && n.ownerDocument.getElementById(id)) || (n.matches("summary") ? n.parentElement : n.matches("[aria-haspopup],[aria-expanded]") ? n.nextElementSibling : null);
+    if (!region || region.contains(n) !== n.matches("summary")) return "";
+    const names = [];
+    for (const c of region.querySelectorAll("a[href],button,input:not([type='hidden']),select,textarea,[role='menuitem']")) {
+      if (c === n || !hidden(c)) continue;
+      const label = c.labels && c.labels[0] ? clean([...c.labels[0].childNodes].filter((x) => x !== c).map((x) => x.textContent).join(" ")) : clean(c.getAttribute("aria-label") || (c.matches("select,textarea,input") ? c.getAttribute("placeholder") || c.name || "" : c.textContent));
+      const choices = c.tagName === "SELECT" ? ` (${cut([...c.options].slice(0, 12).map((o) => clean(o.textContent)).join("; "), 120)})` : "";
+      const name = cut(label.replace(/[:*\s]+$/, ""), 30) + choices;
+      if (/\p{L}/u.test(name) && !names.includes(name)) names.push(name);
+      if (names.length > 14) break;
+    }
+    return names.join(", ");
+  }
+
+  const publicElement = (e, hidden) => ({
     role: e.role,
     name: e.name,
     scope: e.scope,
@@ -460,6 +493,7 @@
     input_type: e.node.tagName === "INPUT" ? e.node.type : "",
     submits: formMethod(e.node),
     attachment: isAttachment(e.node),
+    opens: hidden ? opensOf(e, hidden) : "",
     form: e.form,
   });
 
@@ -660,7 +694,7 @@
       title: document.title,
       lang: document.documentElement.lang || "",
       status: (nav && nav.responseStatus) || 0,
-      elements: els.slice(0, 400).map(publicElement),
+      elements: els.slice(0, 400).map((e) => publicElement(e, hidden)),
       text_blocks: [...visible.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 300),
       tables: tables(hidden, lists).slice(0, 30),
       hidden_content: [...concealed.values()].map((t) => cut(clean(t), MAX_TEXT)).filter(Boolean).slice(0, 100),
@@ -774,6 +808,8 @@
     const proto = node.tagName === "TEXTAREA" ? HTMLTextAreaElement : node.tagName === "SELECT" ? HTMLSelectElement : HTMLInputElement;
     Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(node, value);
     node.dispatchEvent(new Event("input", { bubbles: true }));
+    // Some pages follow the keys instead, for example to make the address of a new page from its title.
+    if (node.tagName !== "SELECT") node.dispatchEvent(new KeyboardEvent("keyup", { key: value.slice(-1) || "Backspace", bubbles: true }));
     // A browser reports the change of a text when Enter is pressed or the field is left. Without a form, sites save at that moment.
     if (node.form || node.tagName === "SELECT" || !/^(text|search|)$/.test(node.getAttribute("type") || "")) node.dispatchEvent(new Event("change", { bubbles: true }));
     else globalThis.__agentsecUnsaid = node;
@@ -886,6 +922,14 @@
       return f.error ? f : { element: describe(f.hit, f.all) };
     },
 
+    /** Closes a menu that was left open over the page, as Escape does. A dialog stays: it wants an answer. */
+    escape() {
+      const open = [...document.querySelectorAll("dialog[open],[aria-modal='true'],[role='dialog'],[role='alertdialog']")].some((n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden" && !n.matches("[role='dialog']:not([aria-modal='true'])"));
+      if (open) return { closed: false };
+      const at = document.activeElement || document.body;
+      for (const type of ["keydown", "keyup"]) at.dispatchEvent(new KeyboardEvent(type, { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+      return { closed: true };
+    },
     point(c) {
       const f = only(c.target);
       if (f.error) return f;

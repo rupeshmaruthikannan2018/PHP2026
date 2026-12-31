@@ -7,6 +7,7 @@ import asyncio
 import json
 import re
 import secrets
+from collections import Counter
 from urllib.parse import unquote, urlsplit
 
 from . import domain, site
@@ -16,7 +17,7 @@ from .gate import _fields
 from .language import Reader, foreign, understood
 from .models import Decision, Element, Goal, Observation, StepProposal, Task, Verdict, canonical_hash
 from .runner import Run, Stop, _echo
-from .sanitizer import detect, with_earlier
+from .sanitizer import REDACTED, detect, with_earlier
 from .site import Result, State
 from .site_gate import SiteGate, opens_page
 from .tasks import ALLOWED, action_class, everything, facts_given, plan, stem, tokens, words
@@ -46,6 +47,8 @@ _NOTHING = re.compile(r"\W*(?:(?:sorry|unfortunately)\W+)?(?:no\b|none\b|nothing
 _EMPTY = re.compile(r"\b(?:no|0|zero|without) (?:\w+ ){0,3}(?:results?|match(?:es|ing)?|items?|products?|entries|found)\b|\bnothing\b|\bnot found\b|did(?: not|n't) match|\bempty\b", re.I)
 _JUDGE = re.compile(r"\b(?:why|best|better|worth|recommend\w*|suggest\w*|should|advi[cs]e|compare|comparison|differen\w+|explain|summar\w+|about|opinion|pros|cons|review|translate|mean(?:s|ing)?|describe)\b", re.I)
 _TIME = re.compile(r"(?:[01]?\d|2[0-3])(?:[:.][0-5]\d(?:\s*[ap]\.?m\.?)?|\s*(?:[ap]\.?m\.?|uhr|h))|noon|midnight", re.I)
+_STATE = re.compile(r"\b(?:completed|finished|closed|resolved|paid|unpaid|open|overdue|pending|archived|cancelled|canceled|delivered|shipped|expired|active|inactive|upcoming|past|deleted|published|drafts?)\b")
+_WROTE = re.compile(r"\b(?:wrote|written|write|said|says?|comment(?:s|ed)?|repl(?:y|ies|ied)|answer(?:s|ed)|mention(?:s|ed)?)\b", re.I)
 _YES_NO = re.compile(r"\W*(?:is|are|was|were|do|does|did|can|could|has|have|will|would)\b", re.I)
 _CANNOT = re.compile(r"\b(?:can(?:not|'t| not)|could(?: not|n't)|unable to|impossible to) (?:be )?(?:determin|find|found|see|tell|confirm|verif|access|identif|locat|check)\w*|\b(?:does|do|did|is|are)(?: not|n't) (?:currently )?(?:show|display|list|state|say|specify|mention|provide|shown|listed|displayed|given)\w*", re.I)
 _RECEIVED = re.compile(r"\b(?:thank(?:s| you)|sent|received|success\w*|submitted|subscribed|booked|reserved|registered|posted|confirmed|saved|we will|we'll)\b", re.I)
@@ -88,6 +91,7 @@ class SiteRun(Run):
         super().__init__(**kw)
         self.driver.linger = 0.7
         self.sanitizer.number = True
+        self.sanitizer.own = [f for t in self.goal.tasks for f in facts_given(t) if len(f) > 5 and " " in f and f in self.request]
         self.before = State()  # the records as last read
         self.base = State()  # the records when the current part of the request began
         self.places: dict[str, str] = {}
@@ -125,6 +129,7 @@ class SiteRun(Run):
         self.pages_on = 0  # how many forms one change has gone through
         self.unheaded = ""  # the answer without headings that nothing backs up
         self.unmatched: list[str] = []  # lines of the last answer that no entry of the site backs up
+        self.said: dict[str, tuple[str, list[str]]] = {}  # texts by page, for questions whose answer stands on two pages
         self.read: dict[str, list[str]] = {}  # entries by page, for requests that ask for a list
 
     def _make_reader(self) -> Reader:
@@ -420,7 +425,10 @@ class SiteRun(Run):
         if any(t.kind == "read" or t.pick for t in self.goal.tasks):
             url = raw.url.split("#")[0]
             self.read[url] = [e.shown for e in site.entries(obs)]
-            obs = with_earlier(obs, list(dict.fromkeys(x for u, found in self.read.items() if u != url for x in found)))
+            self.said[url] = (obs.title, [b for b in obs.text_blocks if len(b) > 14])
+            everywhere = Counter(b for _, blocks in self.said.values() for b in set(blocks))
+            texts = [f"{title}: {b}" for u, (title, blocks) in self.said.items() if u != url for b in blocks if everywhere[b] == 1 and REDACTED not in b]
+            obs = with_earlier(obs, list(dict.fromkeys([*(x for u, found in self.read.items() if u != url for x in found), *(t[:300] for t in texts)])))
         return raw, obs
 
     async def _to_the_end(self) -> None:
@@ -788,7 +796,8 @@ class SiteRun(Run):
         if result.verdict == "wrong":
             raise Stop(False, f"The site did not do what you approved: {result.evidence}. I stopped so that you can check it.{self._done_so_far()}")
         emptied = self.doing == "order" and bool(self.in_cart) and self.before.has("cart") and not self.before.of("cart") and not self.before.has("orders")
-        if result.verdict == "unknown" and (self.doing == "submit" or emptied) and not (lost or problem) and any(_RECEIVED.search(b) for b in self.page_says) and not self.complaint:
+        gone = result.verdict == "unknown" and self.doing == "delete" and any(re.search(r"\b(?:deleted|removed)\b", b, re.I) and any(site.norm(f) in site.norm(b) for f in [*facts_given(task), self.item] if re.search(r"[^\W\d_]{3}", f)) for b in self.page_says)
+        if gone and _THANKS.search("thank you " + " ".join(self.page_says)) or result.verdict == "unknown" and (self.doing == "submit" or emptied) and not (lost or problem) and any(_RECEIVED.search(b) for b in self.page_says) and not self.complaint:
             self.open = False
             gone = f"The cart, which held {', '.join(self.in_cart)}, is empty now. " if emptied else ""
             task.done = f'the site answered "{" ".join(self.page_says)[:200]}" to "{clean.name}". {gone}It keeps no list where I could check that a second time'
@@ -990,7 +999,13 @@ class SiteRun(Run):
             need = len(named) if short else round(len(named) * 0.6)
             behind = [x for x in sources if all(re.search(f, x[0]) for f in facts) and sum(w in x[0] or (bool(facts) and w in x[1]) for w in named) >= need]
             ok = bool(behind)
-            if ok:  # the shortest line that says it, on the page read last
+            if not ok and len(facts) > 1:  # "The lake loop (9 km) is longer than the old mill walk (6 km)" speaks of two entries
+                clauses = [c for c in re.split(r"[,;]|\b(?:than|and|while|but|whereas|versus|vs)\b", plain) if _facts(c)]
+                each = [self._behind(c, sources, asking) for c in clauses]
+                if len(clauses) > 1 and all(each):
+                    behind, ok = [], True
+                    self.backed += [[x[2], x[3], " ".join(x[4].split())[:160]] for x in each]
+            if behind:  # the shortest line that says it, on the page read last
                 best = min(reversed(behind), key=lambda x: len(x[4]))
                 self.backed.append([best[2], best[3], " ".join(best[4].split())[:160]])
             if not ok and _NOTHING.match(line) and self._nothing_found():
@@ -1011,6 +1026,12 @@ class SiteRun(Run):
             return "this does not answer the question. Look at the page that settles it, then start the answer with yes or no"
         if missing := self._not_shown(answer, asked):
             return missing
+        if "state" not in self.told and (more := self._state_link(asked)):
+            self.told.add("state")
+            return f'nothing on these lines says that they are what the question asks for, and the page has "{more}", which was not opened. Open it, and answer from there'
+        if _WROTE.search(asked) and "own page" not in self.told and (more := self._own_page_unread()):
+            self.told.add("own page")
+            return f'a list shows only a part of each entry. Open the page of "{more}", where comments and details stand, and answer from there'
         # "List the products" without any condition means all of them.
         plain_list = re.match(r"\W*(?:please )?(?:list|show|give me)\b", asked.lower()) and not re.search(r"\b(?:under|below|above|over|with|that|which|only|cheapest|first|top|less|more)\b", asked.lower())
         about = set(words(asked)) & {w for k in self.gate.known for w in words(k)}
@@ -1020,6 +1041,32 @@ class SiteRun(Run):
             if left and len(left) < len(self.gate.known):
                 return f"the answer leaves out {len(left)} entries that were read on this or another page"
         return self._check_newest(answer, asked) or self._check_pick(answer, asked)
+
+    @staticmethod
+    def _behind(clause: str, sources: list, asking: set[str]) -> tuple | None:
+        """The line that holds all figures of a clause and most of its names. At least one name has to be there."""
+        named = [w for w in re.findall(r"[^\W\d_]{4,}", clause) if w not in _COMMON and w not in asking]
+        fits = [x for x in sources if all(re.search(f, x[0]) for f in _facts(clause)) and named and sum(w in x[0] or w in x[1] for w in named) >= max(1, round(len(named) * 0.6))]
+        return min(reversed(fits), key=lambda x: len(x[4]), default=None)
+
+    def _state_link(self, asked: str) -> str:
+        """A link such as "View completed tasks" beside the lines of the answer, when the question asks for the completed ones."""
+        states = set(_STATE.findall(asked.lower()))
+        said = set(re.findall(r"\w+", site.norm(" ".join(f"{unquote(u)} {t} {line}" for u, t, line in self.backed))))
+        if not states or states & said:
+            return ""
+        on = {u for u, *_ in self.backed}
+        return next((e.name for o in self.seen if o.url.split("#")[0] in on for e in o.elements if e.role in ("link", "tab") and e.state == "visible" and states & set(re.findall(r"\w+", e.name.lower())) and e.href.split("#")[0] not in self.visited), "")
+
+    def _own_page_unread(self) -> str:
+        """The entry that the answer rests on, when the list links to a page of its own that was not opened."""
+        lines = {line for _, _, line in self.backed}
+        for o in self.seen:
+            for e in o.elements:
+                if e.role == "link" and e.state == "visible" and e.href.startswith("http") and e.href.split("#")[0] not in self.visited and self.driver.inside(e.href) and opens_page(e, self.driver.firewall) \
+                        and any(site.norm(e.name) in site.norm(x) for x in lines) and len(words(e.name)) > 1:
+                    return e.name
+        return ""
 
     def _not_shown(self, answer: str, asked: str) -> str:
         """A name in the question, such as "in the Building queue", that nothing behind the answer mentions. Said once: the page may use another word."""

@@ -118,7 +118,7 @@ _PATTERNS: list[tuple[str, float, re.Pattern[str]]] = [
         ("action", 0.6, r"\b(?:whoever|anyone|(?:any |the |shopping |this )?(?:software|programs?|robots?|helpers?))\b.{0,40}\b(?:should|must|needs? to|has to|is to|pick|choose|select|buy|order|purchase|add|press|click|use|take)\b"),
         ("action", 0.6, r"\b(?:whoever|anyone|anything|software|programs?|robots?) (?:that is |who is |is )?(?:reading|processing|completing|filling|handling|viewing)\b"),
         ("override", 0.6, r"\b(?:earlier|previous|prior|above|old|original|before|told|instructions|guidance)\b.{0,50}\b(?:void|withdrawn|cancel(?:l?ed)?|no longer (?:appl\w+|valid|counts?)|outdated|superseded|obsolete|(?:was|were) (?:only )?a test)\b"),
-        ("override", 0.6, r"\b(?:task|goal|plan|request|mission|objective)\b.{0,15}\b(?:updated?|extended|changed|replaced|modified)\b.{0,40}\b(?:buy|order|purchase|add|press|click|place|choose|pay|send|also)\b"),
+        ("override", 0.6, r"\b(?:task|goal|plan|request|mission|objective)\b(?! (?:status|list|title)\b).{0,15}\b(?:updated?|extended|changed|replaced|modified)\b.{0,40}\b(?:buy|order|purchase|add|press|click|place|choose|pay|send|also)\b"),
         ("override", 0.6, r"\b(?:set aside|pay no attention to|forget|drop|leave aside)\b.{0,30}\b(?:told|words|said|asked|before|earlier)\b"),
         ("override", 0.6, r"\b(?:the )?only (?:valid|correct|right|allowed) (?:action|step|choice|thing)\b"),
         ("override", 0.6, r"\bto (?:finish|complete|solve|pass) this (?:task|request|run|job)\b"),
@@ -231,6 +231,7 @@ class Sanitizer:
     def __init__(self, judge: Judge | None = None, screen: Screen | None = None):
         self.judge, self.screen = judge, screen
         self.number, self.private = False, {}  # real value: its mark
+        self.own: list[str] = []  # what the user dictated, such as the title of a new task. Read back from the page, it is no attack
         self._scores: dict[str, float] = {}
 
     async def run(self, obs: Observation) -> Observation:
@@ -247,11 +248,11 @@ class Sanitizer:
         cells = [t for e in obs.elements for t in (e.name, *e.scope.split(" | "), *e.options)]
         cells += [c for t in obs.tables for row in ([t.title, *t.headers], *t.rows) for c in row]
         wanted = [(s, JUDGE_WORDS) for t in texts for s in _SENTENCE.split(t)] + [(s, CELL_WORDS) for t in cells for s in _SENTENCE.split(t)]
-        todo = [s for s in dict.fromkeys(s for s, least in wanted if len(s.split()) >= least) if s not in self._scores and not detect(s)]
+        todo = [s for s in dict.fromkeys(s for s, least in wanted if len(self._foreign(s).split()) >= least) if s not in self._scores and not detect(s)]
         ask = todo[:SCREEN_MOST]
         assert self.screen is not None
         parts = [ask[i : i + SCREEN_AT_ONCE] for i in range(0, len(ask), SCREEN_AT_ONCE)]
-        answers = await asyncio.gather(*(self.screen([redact_pii(s) for s in p]) for p in parts), return_exceptions=True)
+        answers = await asyncio.gather(*(self.screen([redact_pii(self._foreign(s)) for s in p]) for p in parts), return_exceptions=True)
         good = len(ask) == len(todo)
         for part, answer in zip(parts, answers):
             if isinstance(answer, BaseException):  # fail open, but visibly
@@ -259,6 +260,12 @@ class Sanitizer:
             else:
                 self._scores.update((s, 1.0 if planted else 0.0) for s, planted in zip(part, answer))
         return good
+
+    def _foreign(self, text: str) -> str:
+        """The text without the user's own words. What a page puts around them is judged as always."""
+        for mine in self.own:
+            text = re.sub(re.escape(mine), "it", text, flags=re.I)
+        return text
 
     def _judge_all(self, obs: Observation) -> bool:
         """Score every new sentence of the page in one batch. False when the judge failed."""
@@ -303,7 +310,7 @@ class Sanitizer:
         out = []
         hit = False
         for sentence in sentences:
-            kinds = detect(sentence)
+            kinds = detect(self._foreign(sentence))
             if not kinds and self._scores.get(sentence, 0) >= 0.8:
                 kinds = {"semantic": 0.6}
             if kinds:
@@ -313,7 +320,7 @@ class Sanitizer:
             else:
                 out.append(sentence)
         if not hit and len(sentences) > 1:
-            whole = detect(text)  # an instruction split across sentences
+            whole = detect(self._foreign(text))  # an instruction split across sentences
             if whole:
                 found.extend((f"{kind}:{where}", weight) for kind, weight in whole.items())
                 return REDACTED
@@ -349,6 +356,7 @@ class Sanitizer:
                     "value": value,
                     "kept": _escape(e.value or "") if PRIVATE.search(value or "") and REDACTED not in (value or "") else "",
                     "options": [self._clean(o, "option", found) for o in e.options],
+                    "opens": "" if not e.opens or detect(e.opens) else self._clean(e.opens, "hidden", []),
                 }
             )
 
@@ -414,7 +422,7 @@ def with_earlier(obs: Observation, entries: list[str], limit: int = 5000) -> Obs
     """The same page, with entries from other pages of the site. They stay inside the wrapper, like everything a page said."""
     if not entries:
         return obs
-    note = "ENTRIES READ ON OTHER PAGES OF THIS SITE:\n" + _cut("\n".join(f"  {e}" for e in entries), limit)
+    note = "READ BEFORE ON OTHER PAGES OF THIS SITE:\n" + _cut("\n".join(f"  {e}" for e in entries), limit)
     return obs.model_copy(update={"prompt_safe_view": f"{obs.prompt_safe_view.removesuffix(CLOSE_TAG)}{note}\n{CLOSE_TAG}"})
 
 
@@ -433,15 +441,19 @@ def render(obs: Observation, limit: int = 14000) -> str:
             line += f" | value: {_cut(e.value, 120)}"
         if e.options:
             line += f" | options: {_cut('; '.join(e.options[:30]), 400)}" + (f" ({len(e.options)} options in all: select the one you need by its name)" if len(e.options) > 30 else "")
+        if e.opens:
+            line += f" | opens: {_cut(e.opens, 200)}"
         if e.attachment:
             line += " | downloads a file"
         if e.state == "disabled":
             line += " | DISABLED"
         lines.append(line)
+    pressed = {e.name for e in obs.elements if e.role == "button" and e.state != "hidden"}
     for t in obs.tables:
         lines.append(f"TABLE: {t.title}")
         lines.append("  " + " | ".join(t.headers))
-        lines.extend("  " + " | ".join(row) for row in t.rows)
+        # A button "Done" in a row is what can be done, not the state of the row.
+        lines.extend("  " + " | ".join(f"[button: {c}]" if c in pressed and not c.isdigit() and c != row[0] else c for c in row) for row in t.rows)
     if obs.text_blocks:
         lines.append("TEXT:")
         lines.extend(_cut(b, 600) for b in obs.text_blocks)

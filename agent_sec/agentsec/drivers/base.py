@@ -365,7 +365,11 @@ class BrowserDriver(Driver):
 
     async def _click(self, target: Element) -> None:
         assert self.page is not None
-        at = self._check(await self._call({"cmd": "point", "target": self._target(target)}))
+        at = await self._call({"cmd": "point", "target": self._target(target)})
+        if at.get("error") == "covered" and (await self._call({"cmd": "escape"})).get("closed"):
+            await asyncio.sleep(0.5)  # a menu that was left open fades out
+            at = await self._call({"cmd": "point", "target": self._target(target)})
+        at = self._check(at)
         await self.page.click(at["x"], at["y"])
 
     async def point_out(self, target: Element | None, caption: str = "", stay: float = 6) -> None:
