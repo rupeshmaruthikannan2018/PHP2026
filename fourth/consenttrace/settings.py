@@ -29,6 +29,7 @@ CHOICES = {
                   lambda v: isinstance(v, list) and len(v) > 0 and all(type(n) is int and n > 0 for n in v)
                   and sorted(set(v)) == v, "a list of whole numbers, smallest first"),
     "rebuildWithinDays": ("consent", "rebuildWithinDays", *_number(1, 90)),
+    "afterExpiry": ("consent", "afterExpiry", lambda v: v in ("leave", "stay"), "leave or stay"),
     # Rule 8(3): a year at least. Zero erases at once.
     "sealDays": ("retention", "days", lambda v: type(v) is int and (v == 0 or 365 <= v <= 3650),
                  "0, or at least 365 (rule 8(3))"),

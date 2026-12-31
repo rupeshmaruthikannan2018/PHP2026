@@ -184,10 +184,10 @@ def test_the_attack_learns_nothing_from_our_model_but_would_from_one_that_rememb
     assert abs(out["score"] - 0.5) < out["chance"] < 0.2
     provider = run.providers[0]
     data = provider._load()
-    honest = provider.attack(run.coordinator.store.get("served", "models"))["0"][0]
+    honest = provider.attack(run.coordinator.store.get("served", "models"), *run.fresh_list())["0"][0]
     # A model that remembers: its own people always get the label they were trained with.
     data["y"] = np.where(data["shard"] == 0, provider_guess(run, data), 1 - provider_guess(run, data)).astype(float)
-    assert provider.attack(run.coordinator.store.get("served", "models"))["0"][0] > 0.9 > honest
+    assert provider.attack(run.coordinator.store.get("served", "models"), *run.fresh_list())["0"][0] > 0.9 > honest
     assert make_run("one", overrides={"training": {"shards": 1, "rounds": 3}}).attack() == {"score": None, "chance": None}
 
 

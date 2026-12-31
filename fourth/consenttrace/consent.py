@@ -298,6 +298,11 @@ class ConsentManager:
         return self.signer.sign({"type": "ConsentStatement", "consentId": consent_id,
                                  "revokedAt": self.revoked_at(consent_id), "at": self.clock()})
 
+    def withdrawal_record(self):
+        """Everyone who has withdrawn, signed. Kept outside the project, so an old backup can catch up."""
+        with self._lock:
+            return self.signer.sign({"type": "WithdrawalRecord", "at": self.clock(), "consents": sorted(self.revocations())})
+
     def revocations(self):
         return self.store.all("revocation")
 

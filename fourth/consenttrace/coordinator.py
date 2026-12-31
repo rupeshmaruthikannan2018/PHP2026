@@ -3,6 +3,8 @@
 It only ever sees masked, noisy updates and signed receipts, never a record.
 """
 
+import secrets
+
 import numpy as np
 
 from .bundle import step_key
@@ -180,6 +182,7 @@ class Coordinator:
 
     def _round(self, shard, round_no):
         t = self.contract["training"]
+        self._not_held()
         cap = self.contract["privacy"]["epsilonCap"]
         if self.epsilon(extra_steps=1, shard=shard) > cap:
             raise BudgetExhausted(f"shard {shard} would pass epsilon {cap}")
@@ -275,6 +278,10 @@ class Coordinator:
 
     # --- Release and revocation
 
+    def _not_held(self):
+        if self.store.get("meta", "held"):
+            raise TrainingError("this project was restored from a backup, so first confirm that later withdrawals are in it")
+
     def forget_answers(self):
         """Ask the providers again. Needed after a consent was replaced, not withdrawn."""
         self._tainted.clear()
@@ -285,22 +292,32 @@ class Coordinator:
         Raises Offline if a provider that must be asked does not answer.
         """
         head, bits = self.manager.latest()
-        live = self.live_synthetic()
-        steps = {step_key(e): e for done in self.lineage().values() for e in done.values()}
-        if live:
-            steps[step_key(live)] = live
         hit = set()
         for name, provider in self.providers.items():
-            keys = sorted(k for k, e in steps.items() if any(
-                r["provider"] == name for r in e["receipts"]))
+            keys = self._steps_with(name)
             question = [head["listHash"], keys]
             if self._tainted.get(name, [None])[0] != question:
                 self._tainted[name] = [question, provider.tainted(keys, bits)]
             hit.update(self._tainted[name][1])
+        return self._by_part(hit)
+
+    def lapsed(self):
+        """Like `blockers`, for consents that ran out. They may stay in the model in use, not in a new one."""
+        if self.contract["consent"].get("afterExpiry", "leave") != "leave":
+            return {}
+        return self._by_part({k for name, p in self.providers.items() for k in p.lapsed(self._steps_with(name))})
+
+    def _steps_with(self, provider):
+        """The steps behind the current model and synthetic set in which this provider took part."""
+        live = self.live_synthetic()
+        steps = [e for done in self.lineage().values() for e in done.values()] + ([live] if live else [])
+        return sorted(step_key(e) for e in steps if any(r["provider"] == provider for r in e["receipts"]))
+
+    def _by_part(self, hit):
         bad = {}
         for key in hit:
             if key.startswith("synthetic/"):
-                bad["synthetic"] = [live["run"]]
+                bad["synthetic"] = [int(key.split("/")[1])]
             else:
                 shard, round_no, _ = key.split("/")
                 bad.setdefault(shard, []).append(int(round_no))
@@ -316,36 +333,45 @@ class Coordinator:
         return live
 
     def release(self):
+        self._not_held()
         rounds = self.contract["training"]["rounds"]
         lineage = self.lineage()
         if not lineage or any(len(done) != rounds for done in lineage.values()):
             raise TrainingError("there is no complete model to release")
-        head = self.manager.latest()[0]
+        head = self._fresh_head()[0]
         if self.blockers():
             raise TrainingError("a revoked consent is still in this model")
+        if self.lapsed():
+            raise TrainingError("a consent in this model has run out, so it must be rebuilt before a new release")
         problems = self._inspect([e for done in lineage.values() for e in done.values()])
         if problems:
             raise TrainingError("the auditor found a problem: " + problems[0])
         models = {str(s): self.weights(s, rounds) for s in lineage}
-        scores = self._scores(list(models.values()))
+        scores, receipts = self._scores(list(models.values()))
         groups = {k: v for k, v in scores.items() if k != "all"}
         released = self._append({
             "type": "Release", "models": {s: weights_hash(w) for s, w in models.items()},
             "headSeq": head["seq"], "epsilon": round(self.epsilon(), 6),
-            "auc": scores.get("all"), "groups": groups, "fair": self._fair(groups)}, head["seq"], served=models)
+            "scoring": receipts, "auc": scores.get("all"), "groups": groups, "fair": self._fair(groups)}, head["seq"], served=models)
         if released is None:
             raise TrainingError("a consent changed during the release")
         return released
 
     def _scores(self, models):
-        """Average each provider's scores, weighted by how many people it tested."""
-        sums = {}
+        """Average each provider's scores, weighted by how many people it tested. Also their receipts."""
+        sums, receipts, (head, bits) = {}, [], self._fresh_head()
+        key = f"scoring/{len(self.log)}-{secrets.token_hex(3)}"  # a failed release must not share it
         for name in self.present():
-            for group, (value, people) in self.providers[name].evaluate(models).items():
+            found, receipt = self.providers[name].evaluate(models, key, head, bits)
+            provider = next(p["key"] for p in self.contract["providers"] if p["id"] == name)
+            if not verify(provider, receipt) or receipt["step"] != key:
+                raise TrainingError(f"the scoring receipt from {name} does not hold")
+            receipts.append(receipt)
+            for group, (value, people) in found.items():
                 total = sums.setdefault(group, [0.0, 0])
                 total[0] += value * people
                 total[1] += people
-        return {g: round(total / people, 4) for g, (total, people) in sums.items()}
+        return {g: round(total / people, 4) for g, (total, people) in sums.items()}, receipts
 
     def _fair(self, groups):
         """Does any feature's best and worst group differ by more than the contract allows?"""
@@ -360,6 +386,7 @@ class Coordinator:
 
     def model(self):
         """The weights that may be used right now: released shards with no revoked consent."""
+        self._not_held()
         try:
             bad = self.blockers()
         except Offline as error:
@@ -426,7 +453,7 @@ class Coordinator:
     def plan(self):
         """What a rebuild would redo and cost, before anyone starts it."""
         rounds, cap = self.contract["training"]["rounds"], self.contract["privacy"]["epsilonCap"]
-        blockers = self.blockers()
+        blockers = self._to_rebuild(self.blockers())
         steps = {int(s): rounds - min(bad) + 1 for s, bad in blockers.items() if s != "synthetic"}
         dropped = [s for s, again in steps.items() if self.epsilon(again, s) > cap]
         kept = [s for s in self.lineage() if s not in dropped]
@@ -435,6 +462,14 @@ class Coordinator:
                  for extra in (redo, 0)]
         return {"steps": sum(v for s, v in steps.items() if s in kept), "drops": dropped,
                 "epsilonAfter": after[0] if after[0] <= cap else after[1]}
+
+    def _to_rebuild(self, bad):
+        """A new release may hold no consent that ran out, so those parts are rebuilt with the withdrawn ones."""
+        served = self.store.get("served", "models", {})
+        if bad or {int(s) for s in served} != set(self.lineage()):
+            for part, steps in self.lapsed().items():
+                bad = {**bad, part: sorted({*bad.get(part, []), *steps})}
+        return bad
 
     def can_start_over(self):
         rounds, cap = self.contract["training"]["rounds"], self.contract["privacy"]["epsilonCap"]
@@ -468,6 +503,15 @@ class Coordinator:
         rounds = self.contract["training"]["rounds"]
         if everyone:
             bad = self._start_over(head["seq"])
+        else:
+            bad = self._to_rebuild(bad)
+            served = self.store.get("served", "models", {})
+            also = sorted(s for s in served if s in bad)
+            if also:
+                self._append({"type": "Pause", "shards": [int(s) for s in also], "headSeq": head["seq"], "reason": "ended"},
+                             served={s: w for s, w in served.items() if s not in also})
+            if "synthetic" in bad and self.live_synthetic():
+                self._withdraw_synthetic(head["seq"])
         report = {"erased": erased, "rebuilt": {}, "retired": [], "synthetic": None}
         for shard in [int(s) for s in bad if s != "synthetic"]:
             first = min(bad[str(shard)])

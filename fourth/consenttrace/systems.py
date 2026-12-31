@@ -16,6 +16,7 @@ from .crypto import sha
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 KEEP_DAYS = 365
+FAILED_AFTER = 3  # days without a confirmation
 KINDS = ("withdrawn", "changed", "ended", "ending", "answered", "breach")
 
 
@@ -67,12 +68,14 @@ class Systems:
         return [e for e in self.store.all("event").values()
                 if system_id in (None, e["system"]) and not (waiting and e["confirmedAt"])]
 
-    def tell(self, kind, consent_ids):
-        """Queue one message per system and consent."""
+    def tell(self, kind, consent_ids, only=None):
+        """Queue one message per system and consent. `only` is one system."""
         if kind not in KINDS:
             raise ValueError(kind)
         now, events = self.clock(), []
         for system in self.store.all("system").values():
+            if only not in (None, system["id"]):
+                continue
             for consent_id in consent_ids:
                 event_id = secrets.token_hex(8)
                 events.append((event_id, {
@@ -89,15 +92,35 @@ class Systems:
     def _public(event):
         return {k: event[k] for k in ("id", "kind", "consentId", "at")}
 
-    def confirm(self, system_id, event_ids):
+    def confirm(self, system_id, event_ids, stopped=False):
+        """The system has these messages. `stopped` says it also stopped using the data."""
         done = []
         for event_id in event_ids:
             event = self.store.get("event", event_id)
-            if event and event["system"] == system_id and not event["confirmedAt"]:
-                done.append((event_id, {**event, "confirmedAt": self.clock()}))
+            if event and event["system"] == system_id and (not event["confirmedAt"] or stopped and not event.get("stoppedAt")):
+                now = self.clock()
+                done.append((event_id, {**event, "confirmedAt": event["confirmedAt"] or now, **({"stoppedAt": now} if stopped else {})}))
         if done:
             self.store.put_many("event", done)
         return len(done)
+
+    def missed(self, system_id, event_ids):
+        """Sending these did not work."""
+        self.store.put_many("event", [(e["id"], {**e, "tries": e["tries"] + 1}) for e in self._events(system_id, True)
+                                      if e["id"] in set(event_ids)])
+
+    def about(self, consent_ids):
+        """What each system did with the withdrawal of this person."""
+        names, out, mine = {s["id"]: s["name"] for s in self.store.all("system").values()}, {}, set(consent_ids)
+        for e in self._events():
+            if e["kind"] == "withdrawn" and e["consentId"] in mine:
+                state = "stopped" if e.get("stoppedAt") else "told" if e["confirmedAt"] else "failed" if self._late(e) else "waiting"
+                order = ("failed", "waiting", "told", "stopped")  # the least finished of its messages counts
+                out[e["system"]] = min(out.get(e["system"], state), state, key=order.index)
+        return [{"name": names[s], "state": state} for s, state in out.items()]
+
+    def _late(self, event):
+        return not event["confirmedAt"] and self.clock() - event["at"] > FAILED_AFTER * 86400
 
     def listing(self):
         out = []
@@ -105,7 +128,8 @@ class Systems:
             events = self._events(s["id"])
             open_ones = [e for e in events if not e["confirmedAt"]]
             out.append({"id": s["id"], "name": s["name"], "url": s["url"], "answers": bool(s.get("answers")), "trains": bool(s.get("trains")), "told": len(events),
-                        "waiting": len(open_ones), "since": min((e["at"] for e in open_ones), default=None)})
+                        "waiting": len(open_ones), "tries": max((e["tries"] for e in open_ones), default=0),
+                        "failed": any(map(self._late, open_ones)), "since": min((e["at"] for e in open_ones), default=None)})
         return out
 
     def outbox(self):

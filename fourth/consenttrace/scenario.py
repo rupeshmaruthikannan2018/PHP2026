@@ -10,9 +10,11 @@ from pathlib import Path
 
 from . import settings
 from .auditor import Auditor
+from .bundle import step_key
 from .consent import TRAINING_PURPOSE, ConsentManager, is_revoked
 from .contract import sign_contract
 from .coordinator import Coordinator, Offline, TrainingError
+from .crypto import verify
 from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
 from .elsewhere import Elsewhere
@@ -39,6 +41,8 @@ DEFAULTS = {
     "synthetic": {"bins": 12, "rows": 2000, "noiseMultiplier": 8.0},
     "consent": {"maxListAgeSeconds": 300, "clockSkewSeconds": 2, "rebuildWithinDays": 30,
                 "days": 365, "remindDays": 30,
+                # A consent that ran out: "leave" keeps it out of every new release, "stay" does not.
+                "afterExpiry": "leave",
                 # what a person can pick on the consent form, besides no limit
                 "useLimits": list(settings.DEFAULT_LIMITS)},
     # Rule 8(3) of the DPDP Rules: keep data and logs for a year. Zero days means erase at once.
@@ -76,8 +80,9 @@ class Run:
         self.hold = Hold(Path(folder) / f"{scenario}.lock")
         self.clock = lambda: round(clock(), 3)
         self.stores, self.processes = {}, {}
-        self._recovered = False
+        self._recovered, self._recorded = False, None
         self.coordinator = Coordinator(self.spec["consumer"], self._store("consumer"), self.clock)
+        self._hold_if_restored()
         self.custodian = Custodian(self._store("retention-officer"), self.clock)
         self.desk = RightsDesk(self._store("rights-desk"), self.clock)
         self.systems = Systems(self.desk.store, self.clock)
@@ -424,10 +429,11 @@ class Run:
             held = {c for p in self.providers for c in p.consent_ids()}
             self.manager.revoke([c for _, c in half if c not in held])
             self._joining([])
-        cut = store.get("meta", "withdrawing", [])
+        cut = [*store.get("meta", "withdrawing", []), *store.all("withdrawing")]  # the first is how it was kept before
         if cut:
             self.manager.revoke(cut)
             self._told(cut)
+            store.put("meta", "withdrawing", [])
         self.coordinator.recover()
         self._recovered = True
 
@@ -526,7 +532,15 @@ class Run:
 
     def rebuild(self, everyone=False):
         self.finish_renewals()  # so that no step runs under a consent that was replaced
-        report = self.coordinator.remediate(everyone=everyone)
+        for left in (2, 1, 0):
+            try:
+                report = self.coordinator.remediate(everyone=everyone)
+                break
+            except TrainingError:
+                # Somebody withdrew, or a consent ran out, while this was running. Start from the new state.
+                if not left or not (self.coordinator.blockers() or self.coordinator.lapsed()):
+                    raise
+                everyone = False
         if everyone:
             self._count_in()
         return report
@@ -546,6 +560,7 @@ class Run:
         """
         if not self._recovered:
             self.recover()
+            self._look_beside()
         done = []
         since = self.desk.store.get("meta", "endedUntil", self.coordinator.contract["createdAt"])
         now = self.clock()
@@ -558,14 +573,21 @@ class Run:
         if self.desk.store.all("renewal"):
             self.finish_renewals()
             done.append("renewals")
-        late = [p for p in self.providers if p.overdue()]
+        self._write_record()
+        late, now_listed = [], self.fresh_list()
+        for p in self.providers:
+            try:
+                if p.overdue(*now_listed):
+                    late.append(p)
+            except Offline:  # asked again next time
+                continue
         if late:
             for p in late:
                 p.purge()
             self.coordinator.react()
             done.append("records")
         due = self.rebuild_by()
-        if due is not None and self.clock() >= due:
+        if due is not None and self.clock() >= due and not self.held:
             self.rebuild()
             done.append("rebuild")
         return done
@@ -629,12 +651,23 @@ class Run:
         made, number = self.desk.make_links([first[p] for p in live]), {c: n for n, (c, _) in self.numbers(provider).items()}
         return [[number.get(first[p], ""), newest[p]["consentId"], made[first[p]]] for p in live]
 
+    def connect_system(self, name, url="", answers=False, trains=False):
+        """A new system also hears of everyone who withdrew before it was connected."""
+        made = self.systems.add(name, url, answers, trains)
+        self.systems.tell("withdrawn", self.manager.withdrawn_ids(), made["id"])
+        return made
+
+    def stop_list(self, consent_ids):
+        """Of these consents, the ones another system must stop using: {ID: why}. To compare whole lists at once."""
+        found = {c: self.consent_status(c) for c in dict.fromkeys(consent_ids)}
+        return {c: s["why"] for c, s in found.items() if not s["live"]}
+
     def attack(self):
         """Can someone who holds the model tell who was in it? 0.5 is a coin toss, 1 is always."""
         served = self.coordinator.store.get("served", "models", {})
         hits, pairs, spread = 0.0, 0, 0.0
         for p in self.providers:
-            for share, members, others in p.attack(served).values():
+            for share, members, others in p.attack(served, *self.fresh_list()).values():
                 n = members * others
                 hits, pairs, spread = hits + share * n, pairs + n, spread + n * (members + others + 1) / 12
         if not pairs:
@@ -658,19 +691,110 @@ class Run:
         return self.auditor.certify_removal(co.contract, versions[-1], release,
                                             entries + ([live] if live else []), *self.fresh_list())
 
-    def withdraw(self, consent_ids):
+    def note_withdrawal(self, consent_ids):
+        """Record withdrawals at once. Safe while a rebuild runs: its next step or release is then refused."""
         new = [c for c in dict.fromkeys(consent_ids)
                if self.manager.history(c) and not self.manager.revoked_at(c)]
-        self.desk.store.put("meta", "withdrawing", new)  # so that a sudden stop cannot lose it
+        self.desk.store.put_many("withdrawing", [(c, self.clock()) for c in new])  # a sudden stop cannot lose it
         self.manager.revoke(consent_ids)
-        self._told(new)
+
+    def withdraw(self, consent_ids):
+        self.note_withdrawal(consent_ids)
+        self._told(list(self.desk.store.all("withdrawing")))
         return self.coordinator.react()
 
     def _told(self, consent_ids):
         with self.desk.store.together():
             for consent_id in consent_ids:
                 self._tell("withdrawn", consent_id)
-            self.desk.store.put("meta", "withdrawing", [])
+                self.desk.store.delete("withdrawing", consent_id)
+        self._write_record()
+
+    # --- A project that came back from a backup
+
+    @property
+    def held(self):
+        """Set while nobody has confirmed that a restored project knows the later withdrawals."""
+        return self.coordinator.store.get("meta", "held")
+
+    def _write_record(self):
+        """Keep the signed list of withdrawals next to the project, where a restore will look for it."""
+        path = self.folder.parent / f"{self.scenario}.withdrawals.json"
+        gone = self.manager.withdrawn_ids()
+        if self.held or not gone or (path.is_file() and self._recorded == len(gone)):
+            return
+        half = path.with_suffix(".half")
+        half.write_text(json.dumps(self.manager.withdrawal_record()), encoding="utf-8")
+        half.replace(path)
+        self._recorded = len(gone)
+
+    def catch_up(self, text):
+        """Repeat the withdrawals in such a list. Returns (how many were new, when the list was signed)."""
+        try:
+            record = json.loads(text)
+            genuine = record["type"] == "WithdrawalRecord" and verify(self.coordinator.contract["consentManager"]["key"], record)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            genuine = False
+        if not genuine:
+            raise NotPossible("this is not the list of withdrawals of this project")
+        known = self.manager.artefacts(record["consents"])  # people who joined after the backup are not here
+        new = [c for c in known if not self.manager.revoked_at(c)]
+        if new:
+            self.withdraw(new)
+        if self.held:
+            self.coordinator.store.put("meta", "held", {**self.held, "listAt": max(record["at"], self.held.get("listAt") or 0)})
+        return len(new), record["at"]
+
+    def _hold_if_restored(self):
+        mark = self.folder / "restored.json"
+        if mark.is_file():
+            self.coordinator.store.put("meta", "held", {"at": json.loads(mark.read_text(encoding="utf-8"))["at"], "listAt": None})
+            mark.unlink()
+
+    def _look_beside(self):
+        """Bring in the withdrawals that lie next to a restored project."""
+        beside = self.folder.parent / f"{self.scenario}.withdrawals.json"
+        if self.held and self.held["listAt"] is None and beside.is_file():
+            self.catch_up(beside.read_text(encoding="utf-8"))
+
+    def release_hold(self, reason, by="The operator"):
+        """Someone answers for it that no withdrawal is missing."""
+        if not self.held:
+            raise NotPossible("this project is not on hold")
+        if not reason.strip():
+            raise NotPossible("please say how you know that no withdrawal is missing")
+        self.desk.store.put("restored", str(self.clock()), {**self.held, "by": by, "reason": reason.strip()[:500], "liftedAt": self.clock()})
+        self.coordinator.store.delete("meta", "held")
+        self.coordinator.react()
+
+    # --- What became of a withdrawal
+
+    def trace(self, consent_id):
+        """How far a withdrawal has come. Each answer is read from the records, never from a promise."""
+        first = self.manager.history(consent_id)
+        at = first and self.manager.revoked_at(first[-1]["consentId"])
+        if not at:
+            return None
+        co, consent = self.coordinator, first[-1]
+        provider, unit = self.provider(consent["dataProvider"]), consent["principal"]["ref"]
+        mine, served = set(provider.batches_of(unit)), co.store.get("served", "models", {})
+        parts = {str(s) for s, done in co.lineage().items() for e in done.values() if step_key(e) in mine}
+        live = co.live_synthetic()
+        told = self.systems.about([v["consentId"] for v in first])
+        return {"at": at, "stopped": not parts & set(served) and not (live and step_key(live) in mine),
+                "custody": provider.custody(unit), "rebuilt": not parts, "systems": told}
+
+    def owed(self):
+        """What withdrawals still ask for, over everybody."""
+        records, unknown = 0, []
+        for p in self.providers:
+            try:
+                records += p.overdue(*self.fresh_list())
+            except Offline:
+                unknown.append(p.name)
+        listed = self.systems.listing()
+        return {"records": records, "unknown": unknown, "messages": sum(s["waiting"] for s in listed),
+                "failed": [s["name"] for s in listed if s["failed"]]}
 
     def _tell(self, kind, consent_id):
         """Systems may know a person by any version of the consent, so each one is named."""
@@ -739,6 +863,7 @@ class Run:
         return {
             "record": provider.record_of(unit), "custody": provider.custody(unit),
             "requests": self.desk.requests(versions[0]["consentId"]),
+            "trace": self.trace(consent_id),
             "breaches": self.desk.breach_letters([v["consentId"] for v in versions]),
             "sharedWith": [
                 {"who": contract["consumer"]["id"],

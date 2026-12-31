@@ -138,6 +138,25 @@
   "Debts": "कर्ज़",
   "Loan amount": "ऋण राशि",
   "Price of the item": "वस्तु की कीमत",
-  "Did not repay on time": "समय पर नहीं चुकाया"
+  "Did not repay on time": "समय पर नहीं चुकाया",
+  "What became of the withdrawal": "वापसी के बाद क्या हुआ",
+  "No longer used": "अब उपयोग में नहीं",
+  "No model in use learned from this record.": "उपयोग में मौजूद किसी मॉडल ने इस रिकॉर्ड से नहीं सीखा है।",
+  "The model is being taken out of use.": "मॉडल को उपयोग से हटाया जा रहा है।",
+  "Taken out of the model": "मॉडल से हटाया गया",
+  "No step behind today's model used this record.": "आज के मॉडल के किसी चरण में इस रिकॉर्ड का उपयोग नहीं हुआ।",
+  "Still to do. The part stays paused until it is trained again.": "अभी बाकी है। दोबारा प्रशिक्षण होने तक यह भाग रुका रहेगा।",
+  "Record deleted": "रिकॉर्ड मिटाया गया",
+  "Record sealed": "रिकॉर्ड सील किया गया",
+  "Record not sealed yet": "रिकॉर्ड अभी सील नहीं हुआ",
+  "{0} could not be reached. It is tried again every minute.": "{0} से संपर्क नहीं हो सका। हर मिनट फिर कोशिश होती है।",
+  "Nothing is kept.": "कुछ भी रखा नहीं गया है।",
+  "It confirmed that it stopped.": "इसने पुष्टि की कि उपयोग बंद हो गया है।",
+  "It was told, and confirmed the message.": "इसे बता दिया गया है और इसने संदेश की पुष्टि की है।",
+  "It has not confirmed the message yet.": "इसने अभी संदेश की पुष्टि नहीं की है।",
+  "It did not answer for days. The operator has to follow up.": "इसने कई दिनों से जवाब नहीं दिया। संचालक को आगे कार्रवाई करनी होगी।",
+  "Copies outside this system": "इस सिस्टम के बाहर की प्रतियाँ",
+  "This system cannot see or remove a copy that somebody made elsewhere.": "किसी ने कहीं और प्रति बनाई हो तो यह सिस्टम उसे न देख सकता है, न हटा सकता है।",
+  "The record was also used {0} times to measure how good the model is. The model did not learn from that.": "मॉडल कितना अच्छा है, यह मापने के लिए भी रिकॉर्ड का {0} बार उपयोग हुआ। मॉडल ने उससे कुछ नहीं सीखा।"
  }
 }

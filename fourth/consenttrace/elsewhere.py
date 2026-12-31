@@ -30,6 +30,9 @@ def unusable(consent, contract, bits, now):
             "refused" if why else "limit" if consent["permission"]["maxUses"] else None)
 
 
+HELD = "this project was restored from a backup, so first confirm that later withdrawals are in it"
+
+
 class Elsewhere:
     def __init__(self, run):
         self.run, self.store = run, run.desk.store
@@ -39,6 +42,7 @@ class Elsewhere:
     def clear(self, people, provider=None, fields=()):
         """Which of these people may be used right now. `people` are consent IDs, or numbers of `provider`."""
         run, asked = self.run, [str(p).strip() for p in people]
+        need(not run.held, HELD)
         need(0 < len(asked) <= MOST, f"please send between 1 and {MOST:,} people")
         need(provider in (None, "", *run.spec["providers"]), f"{provider} is not an organisation in this project")
         numbers = run.numbers(provider) if provider else {}
@@ -149,7 +153,7 @@ class Elsewhere:
         due = first and max(first, entry["at"]) + run.choice("rebuildWithinDays") * DAY
         return {**entry, "people": saved["asked"] if entry["whole"] else saved["clearance"]["people"], "without": without,
                 "gone": len(gone), "due": due, "late": bool(due) and run.clock() > due,
-                "current": not entry["retiredAt"] and not gone and not without}
+                "held": bool(run.held), "current": not run.held and not entry["retiredAt"] and not gone and not without}
 
     def listing(self):
         models = sorted(self.store.all("othermodel").values(), key=lambda m: (m["retiredAt"] is not None, -m["at"]))

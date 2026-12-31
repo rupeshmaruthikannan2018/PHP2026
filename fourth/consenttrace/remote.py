@@ -27,7 +27,7 @@ from .store import Store
 
 ROLES = {
     "provider": {
-        "trainer": {"ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted"},
+        "trainer": {"ping", "contribute", "synthesise", "evaluate", "erase_ended", "tainted", "lapsed"},
         "auditor": {"open_steps", "people_in"},
         "evidence": {"evidence", "proof", "batches_of", "step_sizes", "summary", "custody", "attack",
                      "statement"},
@@ -38,7 +38,7 @@ ROLES = {
     "manager": {
         "trainer": {"ping", "record", "latest", "publish"},
         "evidence": {"heads", "snapshots", "artefact", "artefacts", "notices", "revoked_at",
-                     "withdrawn_ids", "counts", "history", "ending", "ended",
+                     "withdrawn_ids", "withdrawal_record", "counts", "history", "ending", "ended",
                      "versions", "statement"},
         "desk": {"issue_many", "revoke", "refuse", "add_notice", "publish", "latest"},
     },

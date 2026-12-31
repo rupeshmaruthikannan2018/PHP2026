@@ -149,6 +149,11 @@ h2:focus { outline: none; }
   section { border: 0; padding: 0; margin: 0 0 18px; box-shadow: none; break-inside: avoid; } a { color: inherit; text-decoration: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+.trace { list-style: none; padding: 0; margin: 0 0 18px; }
+.trace li { padding: 8px 0 8px 30px; position: relative; }
+.trace li::before { content: "…"; position: absolute; left: 4px; font-weight: 700; color: var(--gone); }
+.trace li.done::before { content: "✓"; color: var(--live); }
+.trace li.none::before { content: "–"; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -250,6 +255,7 @@ function hero() {
     h("div", {}, h("h2", {}, title), h("p", {}, text)), action);
   const away = S.parties.filter(p => !p.online).map(p => p.name).join(" and ");
   if (!S.known) return card(true, "The model is paused", `${away} is offline, so nobody can confirm which consents are still live.`, startButton());
+  if (S.held) return card(true, "This project was restored from a backup", "People may have withdrawn after the backup was made. Nothing is used until those withdrawals are here and someone confirms it.");
   const parts = S.shards.filter(s => !s.retired), off = parts.filter(s => !s.inUse), dropped = S.shards.length - parts.length;
   if (off.length) {
     const some = off.length < parts.length;
@@ -266,6 +272,31 @@ function hero() {
   return card(false, "Every batch has live consent", dropped ? `${dropped} of ${S.shards.length} parts were dropped when the privacy limit was reached.` :
     `Checked against the withdrawal list signed ${when(S.list.at)}.`,
     boss() && !S.origin.own && button("", "Try a withdrawal", "Withdrawing…", async () => { const r = await api("/api/try", {}, {}); changed(); await reload(); draw(); say(r.said); }));
+}
+// A restored backup forgets the withdrawals that came after it.
+function heldBox() {
+  if (!S.held) return "";
+  if (!boss()) return muted("Ask the operator to bring in the later withdrawals.");
+  const file = h("input", { type: "file", accept: ".json,application/json", class: "away", id: "later", onchange: e => busy(null, "", async () => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = await api("/api/catch-up", {}, { text: await f.text() }); changed(); await reload(); draw();
+    say(`${r.new ? plural(r.new, "later withdrawal") + " brought in" : "No new withdrawals in this list"}. It was signed ${when(r.at)}.`); }) });
+  const why = h("input", { placeholder: "For example: the old computer was off since the backup" });
+  return h("section", { class: "ask" }, h("h2", {}, "Bring the withdrawals up to date"),
+    h("ol", { class: "todo" }, h("li", {}, "Choose the newest file that ends in ", h("b", {}, "withdrawals.json"), ". The program keeps it next to the project, on the computer you used before."),
+      h("li", {}, "Say how you know that nobody withdrew after that list was made.")),
+    h("p", { class: S.held.listAt ? "ok-t" : "bad-t" }, S.held.listAt ? `✓ The list is from ${when(S.held.listAt)}.` : `No list yet. The backup is from ${when(S.held.at)}.`),
+    h("div", { class: "row" }, file, h("label", { for: "later", class: "act" }, "Choose the list")),
+    h("label", { style: "display:grid;gap:6px;margin:16px 0" }, "How do you know that no withdrawal is missing?", why),
+    button("plain", "Confirm and use the project", "Saving…", async () => {
+      await api("/api/release-hold", {}, { reason: why.value }); changed(); await reload(); draw(); say("The project is in use again. Your answer is kept with it."); }));
+}
+function owedBox() {
+  const o = S.owed, list = [o.records > 0 && `${plural(o.records, "record")} of people who left ${o.records > 1 ? "are" : "is"} not sealed yet. This is tried again every minute.`,
+    o.unknown.length > 0 && `${o.unknown.join(" and ")} is offline, so its records can not be checked.`,
+    o.failed.length > 0 && ["No answer for days from ", o.failed.join(" and "), ". Tell them another way, or ", link("duties/team", "remove the system"), "."],
+    o.messages > 0 && !o.failed.length && `${plural(o.messages, "message")} to connected systems not confirmed yet.`].filter(Boolean);
+  return list.length ? h("section", { class: o.records || o.failed.length || o.unknown.length ? "ask" : "" }, h("h2", {}, "Still to finish"), h("ul", {}, list.map(x => h("li", {}, x)))) : "";
 }
 const share = eps => Math.round(100 * eps / S.contract.privacy.epsilonCap);
 function planText() {
@@ -396,7 +427,7 @@ function welcome() {
     h("div", { class: "row" }, link("guide", "What the pages and words mean"), S.canSetUp && link("setup", "Use your own data"),
       h("button", { class: "plain", onclick: () => { try { localStorage.setItem("welcome", "hidden"); } catch { /* asked again next time */ } draw(); } }, "Hide this")));
 }
-const overview = () => [hero(), S.modelsDue > 0 && h("section", { class: "ask" }, h("b", {}, `${plural(S.modelsDue, "model")} from another tool ${S.modelsDue > 1 ? "need" : "needs"} training again. `), link("models", "See which")), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
+const overview = () => [hero(), heldBox(), owedBox(), S.modelsDue > 0 && h("section", { class: "ask" }, h("b", {}, `${plural(S.modelsDue, "model")} from another tool ${S.modelsDue > 1 ? "need" : "needs"} training again. `), link("models", "See which")), S.building && muted(`Still getting ready: ${S.building}. It joins the list at the top when it is done.`),
   joined(), welcome(), journey(), quality(), boss() && askModel(), batchMap(), programs(),
   h("p", { class: "small muted" }, S.origin.own ? `This project uses ${S.origin.rows}.` :
     `Outcomes: ${S.origin.rows}. Names, ID numbers and notes are invented for the demo.`)];
@@ -435,6 +466,7 @@ function personPage() {
     await show(); say(done || r.answer);
   };
   const max = c.permission.maxUses, trained = r.uses.filter(u => u.receipt.type === "BatchReceipt").length;
+  const scored = r.uses.filter(u => u.receipt.type === "ScoreReceipt").length;
   const tongue = S.me ? held.lang : spoken(r.notice.language), words = S.languages[tongue];
   const box = h("textarea", { "aria-label": "Your message", placeholder: t("Your complaint, or the name and contact of someone who may act for you") });
   const state = gone ? "Withdrawn" : where.state === "in use" ? "Live" : "Ended";
@@ -453,15 +485,16 @@ function personPage() {
       h("p", { style: "margin-top:14px" }, h("button", { class: "danger", onclick: () => { held.sure = true; draw(); } }, t("Withdraw consent")))),
     held.renewal && fold("renew", t("Renew, or change what is allowed"), renewal(c)),
     gone && live > 0 && h("div", { class: "ask" }, S.me ? t("The model part that used this record is paused until it is rebuilt.") : ["The model part that used this record is paused. ", link("overview", "Rebuild it without this person"), "."]),
+    own.trace && traceList(own.trace, c),
     h("h3", {}, t("How the data was used")),
     h("dl", { class: "pair" }, h("dt", {}, t("Purpose")), h("dd", {}, S.me && held.lang !== "en" ? S.purpose[held.lang] : S.contract.purpose.text),
       h("dt", {}, t("Training steps")), h("dd", {}, max ? h("b", {}, t("{0} of at most {1}", trained, max)) : t("{0}, no limit set", trained)),
       h("dt", {}, t("Synthetic data")), h("dd", {}, t(c.permission.uses.includes("synthetic") ? "Allowed" : "Not allowed")),
-      h("dt", {}, t("In today's model")), h("dd", {}, t(live ? "Yes" : "No")),
-      h("dt", {}, t("Record now")), h("dd", {}, where.state === "in use" ? t("Encrypted at {0}", c.dataProvider) :
-        where.state === "sealed" ? t("Sealed until {0} because the law requires it, then deleted", day(where.until)) : t("Deleted")),
+      !own.trace && [h("dt", {}, t("In today's model")), h("dd", {}, t(live ? "Yes" : "No")), h("dt", {}, t("Record now")), h("dd", {}, where.state === "in use" ? t("Encrypted at {0}", c.dataProvider) :
+        where.state === "sealed" ? t("Sealed until {0} because the law requires it, then deleted", day(where.until)) : t("Deleted"))],
       own.sharedWith.map(x => [h("dt", {}, t("Seen by {0}", x.who)), h("dd", {}, t(x.what))]),
       h("dt", {}, t("Notice shown")), h("dd", { lang: r.notice.language }, r.notice.title)),
+    scored > 0 && h("p", { class: "muted small" }, t("The record was also used {0} times to measure how good the model is. The model did not learn from that.", scored)),
     h("p", { class: check.ok ? "ok-t" : live && gone ? "muted" : "bad-t" }, check.ok ? t("✓ This person's receipt checks out") :
       live && gone ? t("The receipt will check out after the rebuild") : "✕ " + check.checks.flatMap(x => x.problems)[0]),
     h("div", { class: "row" }, button("plain", t("Download receipt"), "…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json")),
@@ -480,6 +513,18 @@ function personPage() {
       button("act", t("Send grievance"), "…", ask("grievance", () => ({ text: box.value }), t("Grievance sent."))),
       button("plain", t("Name this person"), "…", ask("nomination", () => ({ text: box.value }), t("Request sent.")))),
     own.requests.length > 0 && [h("h3", {}, t("Requests so far")), requestList(own.requests)])];
+}
+// How far a withdrawal has come, each line read from the records.
+function traceList(x, c) {
+  const kept = x.custody.state, line = (done, title, text) => h("li", { class: done ? "done" : done === null ? "none" : "" }, h("b", {}, title), h("div", { class: "muted small" }, text));
+  const SAY = { stopped: "It confirmed that it stopped.", told: "It was told, and confirmed the message.", waiting: "It has not confirmed the message yet.", failed: "It did not answer for days. The operator has to follow up." };
+  return [h("h3", {}, t("What became of the withdrawal")), h("ul", { class: "trace" },
+    line(x.stopped, t("No longer used"), t(x.stopped ? "No model in use learned from this record." : "The model is being taken out of use.")),
+    line(x.rebuilt, t("Taken out of the model"), t(x.rebuilt ? "No step behind today's model used this record." : "Still to do. The part stays paused until it is trained again.")),
+    line(kept !== "in use", t(kept === "erased" ? "Record deleted" : kept === "sealed" ? "Record sealed" : "Record not sealed yet"),
+      kept === "sealed" ? t("Sealed until {0} because the law requires it, then deleted", day(x.custody.until)) : kept === "in use" ? t("{0} could not be reached. It is tried again every minute.", c.dataProvider) : t("Nothing is kept.")),
+    x.systems.map(s => line(s.state === "told" || s.state === "stopped", s.name, t(SAY[s.state]))),
+    line(null, t("Copies outside this system"), t("This system cannot see or remove a copy that somebody made elsewhere.")))];
 }
 function willChange(p) {
   return [p.steps && t(p.dropped ? "The model part it trained is dropped, because the privacy limit allows no rebuild." :
@@ -634,7 +679,7 @@ function systems(list) {
   const redraw = async () => { await loadDuties(); draw(); };
   return h("section", {}, h("h2", {}, "Connected systems"), muted("Your other software can ask if a consent is still live. It is told of every withdrawal, change and end, of consents that end soon, and of answers and breach notices to pass on, until it confirms."),
     list.length > 0 && table(["System", "Told", "Status", "Change"], list.map(s => [[s.name, s.url && h("div", { class: "small muted", style: "overflow-wrap:anywhere" }, s.url)], n(s.told),
-      h("td", { class: s.waiting ? "bad-t" : "ok-t" }, s.waiting ? `${plural(s.waiting, "message")} waiting since ${when(s.since)}` : "✓ Up to date"),
+      h("td", { class: s.waiting ? "bad-t" : "ok-t" }, s.waiting ? `${s.failed ? "✕ No answer. " : ""}${plural(s.waiting, "message")} waiting since ${when(s.since)}${s.tries ? `, tried ${plural(s.tries, "time")}` : ""}` : "✓ Up to date"),
       button("plain", "Remove", "Removing…", async () => { await api("/api/system-remove", {}, { id: s.id }); held.key = null; await redraw(); say(`${s.name} can no longer ask, and is no longer told.`); })])),
     key && h("div", { class: "notice", style: "padding-bottom:18px" }, h("b", {}, `Key for ${key.name}`), h("p", {}, "Copy it now. It is not shown again. The guide in docs/CONNECT.md shows how to use it."),
       h("input", { readonly: true, value: key.key, "aria-label": "Key", style: "width:100%", onfocus: e => e.target.select() })),
@@ -690,8 +735,10 @@ function evidence() {
       button("act", "Check everything", "Checking…", async () => { held.report = await api("/api/check", {}, {}); draw(); }),
       report && h("div", { style: "margin-top:18px" }, h("p", { class: report.ok ? "ok-t" : "bad-t" }, report.ok
           ? `✓ All passed. ${n(report.traced)} uses of a record traced to a consent.` : "✕ The evidence does not hold"),
+        muted(`This describes the state on ${when(report.asOf)}. Later withdrawals are not in it.`),
         table(null, report.checks.map(c => [h("td", { class: c.problemCount ? "bad-t" : "ok-t", style: "width:28px" }, c.problemCount ? "✕" : "✓"),
-          [c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))]]))),
+          [c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))]])),
+        fold("unchecked", "What no check can show", h("ul", {}, report.notChecked.map(x => h("li", {}, x))))),
       fold("files", "Files for an auditor", h("div", { class: "row" }, download("Download evidence", "audit.json.gz"), download("Download public keys", "trust.json")))),
     h("section", {}, h("h2", {}, "Try to cheat"), muted("Tampers with a copy of the evidence in six ways to see if the checker notices. Your data is not changed."),
       button("plain", "Run tamper tests", "Tampering…", async () => { held.drills = await api("/api/drill", {}, {}); draw(); }),

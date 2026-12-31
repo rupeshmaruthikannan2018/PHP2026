@@ -173,9 +173,14 @@ def keep_safe(args):
 
     if args.command == "restore":
         names, at = backup.restore(args.code, args.data, password())
+        if args.withdrawals:
+            if len(names) != 1:
+                raise backup.BackupError("--withdrawals fits a backup of one project. Put the other lists next to the projects yourself")
+            shutil.copyfile(args.withdrawals, Path(args.data) / f"{names[0]}.withdrawals.json")
         when = time.strftime("%d-%m-%Y %H:%M", time.localtime(at))
         print(f"restored {', '.join(names)} as of {when}. Withdrawals, corrections and requests made after "
-              "that are NOT in it. Repeat them before you use the model")
+              "that are NOT in it. The project stays on hold until you confirm on the dashboard that its later withdrawals are in. "
+              "A copy of NAME.withdrawals.json from the old data folder brings them in by itself")
         return 0
     names = sorted(p.parent.name for p in Path(args.data).glob("*/consumer.db"))
     out = args.out or f"consenttrace-{time.strftime('%Y%m%d-%H%M%S')}.backup"
@@ -214,6 +219,7 @@ def main(argv=None):
     parser.add_argument("--lock", action="store_true", help="encrypt all stored data with a password")
     parser.add_argument("--port", type=int, default=8740)
     parser.add_argument("--provider", help="for add: whose file it is")
+    parser.add_argument("--withdrawals", help="for restore: the NAME.withdrawals.json kept next to the project")
     parser.add_argument("--public", help="for serve: the https address that other people use")
     party = parser.add_argument_group("party", "run one provider, the consent manager or the auditor alone")
     party.add_argument("--kind", choices=["provider", "manager", "auditor"])

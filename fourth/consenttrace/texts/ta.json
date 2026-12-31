@@ -138,6 +138,25 @@
   "Debts": "கடன்கள்",
   "Loan amount": "கடன் தொகை",
   "Price of the item": "பொருளின் விலை",
-  "Did not repay on time": "உரிய நேரத்தில் செலுத்தவில்லை"
+  "Did not repay on time": "உரிய நேரத்தில் செலுத்தவில்லை",
+  "What became of the withdrawal": "திரும்பப் பெற்ற பின் என்ன ஆனது",
+  "No longer used": "இனி பயன்படுத்தப்படவில்லை",
+  "No model in use learned from this record.": "பயன்பாட்டில் உள்ள எந்த மாதிரியும் இந்தப் பதிவிலிருந்து கற்கவில்லை.",
+  "The model is being taken out of use.": "மாதிரி பயன்பாட்டிலிருந்து நீக்கப்படுகிறது.",
+  "Taken out of the model": "மாதிரியிலிருந்து நீக்கம்",
+  "No step behind today's model used this record.": "இன்றைய மாதிரியின் எந்தப் படியும் இந்தப் பதிவைப் பயன்படுத்தவில்லை.",
+  "Still to do. The part stays paused until it is trained again.": "இன்னும் செய்யப்படவில்லை. மீண்டும் பயிற்சி பெறும் வரை இந்தப் பகுதி நிறுத்தப்பட்டிருக்கும்.",
+  "Record deleted": "பதிவு நீக்கப்பட்டது",
+  "Record sealed": "பதிவு முத்திரையிடப்பட்டது",
+  "Record not sealed yet": "பதிவு இன்னும் முத்திரையிடப்படவில்லை",
+  "{0} could not be reached. It is tried again every minute.": "{0} ஐ அணுக முடியவில்லை. ஒவ்வொரு நிமிடமும் மீண்டும் முயற்சி செய்யப்படுகிறது.",
+  "Nothing is kept.": "எதுவும் வைக்கப்படவில்லை.",
+  "It confirmed that it stopped.": "பயன்பாட்டை நிறுத்தியதை இது உறுதி செய்தது.",
+  "It was told, and confirmed the message.": "இதற்குத் தெரிவிக்கப்பட்டது; செய்தியை உறுதி செய்தது.",
+  "It has not confirmed the message yet.": "இது செய்தியை இன்னும் உறுதி செய்யவில்லை.",
+  "It did not answer for days. The operator has to follow up.": "இது பல நாட்களாகப் பதிலளிக்கவில்லை. இயக்குபவர் தொடர வேண்டும்.",
+  "Copies outside this system": "இந்த அமைப்புக்கு வெளியே உள்ள நகல்கள்",
+  "This system cannot see or remove a copy that somebody made elsewhere.": "வேறு எங்காவது ஒருவர் எடுத்த நகலை இந்த அமைப்பால் பார்க்கவோ நீக்கவோ முடியாது.",
+  "The record was also used {0} times to measure how good the model is. The model did not learn from that.": "மாதிரி எவ்வளவு சிறந்தது என்பதை அளவிடவும் இந்தப் பதிவு {0} முறை பயன்படுத்தப்பட்டது. மாதிரி அதிலிருந்து கற்கவில்லை."
  }
 }

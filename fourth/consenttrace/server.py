@@ -50,8 +50,9 @@ LOGGED = {
     "/api/add-file": "added people from a file", "/api/links": "made personal links for many people",
     "/api/clear": "checked training data", "/api/clear-file": "checked a training file",
     "/api/model": "registered a model", "/api/model-retire": "took a model out of the list",
-    "/api/clearance": "downloaded a training check"}
-BIG = {"/api/setup/files", "/api/add-file", "/api/clear", "/api/clear-file"}  # these may carry a whole file
+    "/api/clearance": "downloaded a training check", "/api/catch-up": "brought in later withdrawals",
+    "/api/release-hold": "confirmed a restored project"}
+BIG = {"/api/setup/files", "/api/add-file", "/api/clear", "/api/clear-file", "/api/catch-up", "/api/stop-list"}  # these may carry a whole file
 
 
 def policy(page):
@@ -148,6 +149,7 @@ class Dashboard:
             "exampleNote": run.spec.get("exampleNote", {}).get("known", "").format(1), "endingSoon": len(run.ending()),
             "rebuildBy": run.rebuild_by(),
             "synthetic": bool(live) and "synthetic" not in blockers,
+            "held": run.held, "owed": run.owed(),
             "epsilon": co.epsilon(),
             "auditorEpsilon": auditor_epsilon(contract, worst, co.synthetic_runs()),
             "list": {"seq": head["seq"], "at": head["issuedAt"]},
@@ -269,7 +271,7 @@ class Dashboard:
             "POST": {"/api/request", "/api/renew", "/api/removal"}}
 
     # What a connected system's key may call.
-    SYSTEM = {"GET": {"/api/status", "/api/events"}, "POST": {"/api/events", "/api/predict"}}
+    SYSTEM = {"GET": {"/api/status", "/api/events"}, "POST": {"/api/events", "/api/stop-list", "/api/predict"}}
     TRAINS = {"GET": SYSTEM["GET"] | {"/api/models", "/api/clearance"}, "POST": SYSTEM["POST"] | {"/api/clear", "/api/model"}}
 
     def system(self, key):
@@ -318,9 +320,9 @@ class Dashboard:
             with self.lock:
                 outbox = run.systems.outbox()
             for system, messages in outbox:  # without the lock: the network can be slow
-                if send(system, messages):
-                    with self.lock:
-                        run.systems.confirm(system["id"], [m["id"] for m in messages])
+                took, ids = send(system, messages), [m["id"] for m in messages]
+                with self.lock:
+                    (run.systems.confirm if took else run.systems.missed)(system["id"], ids)
 
     def tidy(self):
         """Do the timed duties of every run. A party that is away is tried again next time."""
@@ -403,8 +405,11 @@ class Dashboard:
             "/api/try": lambda: self.withdraw_random(name),
             "/api/rebuild": lambda: run.rebuild(body.get("everyone") is True),
             "/api/link": lambda: {"token": run.personal_link(body["id"])},
-            "/api/events": lambda: {"confirmed": run.systems.confirm(body["id"], list(body["events"]))},
-            "/api/system": lambda: run.systems.add(str(body["name"]), str(body.get("url", "")), body.get("answers") is True, body.get("trains") is True),
+            "/api/events": lambda: {"confirmed": run.systems.confirm(body["id"], list(body["events"]), body.get("stopped") is True)},
+            "/api/system": lambda: run.connect_system(str(body["name"]), str(body.get("url", "")), body.get("answers") is True, body.get("trains") is True),
+            "/api/stop-list": lambda: {"stop": run.stop_list([str(c) for c in list(body["consents"])])},
+            "/api/catch-up": lambda: dict(zip(("new", "at"), run.catch_up(str(body["text"])))),
+            "/api/release-hold": lambda: run.release_hold(str(body["reason"])) or {},
             "/api/staff": lambda: run.staff.add(str(body["name"]), body["role"]),
             "/api/staff-remove": lambda: run.staff.remove(body["id"]) or {},
             "/api/predict": lambda: self.predict(name, body, body.get("id")),
@@ -442,7 +447,7 @@ def about(entry):
     if kind == "Release":
         return "model released after inspection"
     if kind == "Pause":
-        return f"part {', '.join(str(s + 1) for s in entry['shards'])} taken out of use after a withdrawal"
+        return f"part {', '.join(str(s + 1) for s in entry['shards'])} taken out of use{' for a rebuild, because a consent ran out' if entry.get('reason') else ' after a withdrawal'}"
     if kind == "Rollback":
         return f"part {entry['shard'] + 1} rolled back to step {entry['toRound']}"
     if kind == "Retire":
@@ -523,6 +528,8 @@ def make_handler(dash, token, port, public=None):
                 action = (dash.post if post else dash.get)(url.path, name, q)
                 if action is None:
                     return self.reply(404, {"error": "no such page"})
+                if post and url.path == "/api/request" and q["kind"] == "erasure":
+                    dash.runs[name].note_withdrawal([q["id"]])  # counts from now, even while a rebuild runs
                 with dash.lock:
                     out = action()
                     if url.path in LOGGED:

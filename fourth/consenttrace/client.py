@@ -5,7 +5,7 @@
     model.fit(X[keep], y[keep])
     check.register("risk-model", clearance, "model.pkl")
     ...
-    check.current("risk-model")                             # before each use: raises when somebody left
+    check.current("risk-model", "model.pkl")                # before each use: raises when somebody left
 """
 
 import hashlib
@@ -18,6 +18,11 @@ import urllib.request
 
 class ConsentProblem(Exception):
     pass
+
+
+def _fingerprint(file):
+    with open(file, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 class ConsentCheck:
@@ -50,15 +55,22 @@ class ConsentCheck:
 
     def register(self, name, clearance, file=None):
         """Watch a model that was trained on the cleared people. The same name replaces the one before."""
-        fingerprint = ""
-        if file:
-            with open(file, "rb") as f:
-                fingerprint = hashlib.sha256(f.read()).hexdigest()
-        return self._call("/api/model", {"name": name, "clearance": clearance, "file": fingerprint})
+        return self._call("/api/model", {"name": name, "clearance": clearance, "file": _fingerprint(file) if file else ""})
 
-    def current(self, name):
-        """The model's state. Raises when it must be trained again, or when nobody can say."""
+    def must_stop(self, consents):
+        """Of the consent IDs you hold, the ones you must stop using: {ID: why}. Compare your whole list now and then."""
+        return self._call("/api/stop-list", {"consents": list(consents)})["stop"]
+
+    def current(self, name, file=None):
+        """The model's state. Raises when it must be trained again, or when nobody can say.
+
+        Give the model `file` too, so that another file under the same name is refused.
+        """
         state = self._call("/api/models?" + urllib.parse.urlencode({"name": name}))
+        if file and _fingerprint(file) != state["file"]:
+            raise ConsentProblem(f"{file} is not the file that was registered as {name}")
+        if state["held"]:
+            raise ConsentProblem("the project was restored from a backup and waits for a person's confirmation")
         if not state["current"]:
             raise ConsentProblem(f"{state['gone']} people in {name} have withdrawn. Train it again without them")
         return state

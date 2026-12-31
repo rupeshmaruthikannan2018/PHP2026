@@ -190,6 +190,9 @@ class Provider:
                 record[f["name"]] = row["record"].get(f["name"])
         if record[self.contract["label"]["name"]] not in (0, 1):
             return None, masked, "no label"
+        # Checked here too, so that text can never sit in a field meant for a number or a choice.
+        if any(record[f["name"]] is not None and not valid_value(record[f["name"]], f) for f in self.contract["features"]):
+            return None, masked, "bad value"
         return record, masked, None
 
     def _seal(self, unit, consent_id, record):
@@ -259,7 +262,7 @@ class Provider:
             if use == "federated" and limit is not None and len(self._uses.get(unit, ())) >= limit:
                 continue  # the person allowed only this many training steps
             if (not is_revoked(bits, artefact["statusIndex"])
-                    and refusal(artefact, self.contract, self.name, now, use) is None):
+                    and refusal(artefact, self.contract, self.name, now, "federated" if use == "scoring" else use) is None):
                 keep.append(int(i))
         return keep
 
@@ -327,7 +330,7 @@ class Provider:
         return receipt
 
     def _count(self, step, leaves):
-        if not step.startswith("synthetic/"):
+        if not step.startswith(("synthetic/", "scoring/")):
             for leaf in leaves:
                 self._uses.setdefault(leaf["unit"], []).append(step)
 
@@ -363,10 +366,23 @@ class Provider:
             parts.append(table.ravel())
         return np.concatenate(parts)
 
-    def evaluate(self, models):
-        """Scores of the averaged model on held-out people, overall and by group."""
+    def evaluate(self, models, key, head, bits):
+        """Scores of the averaged model on held-out people, overall and by group, with a signed receipt.
+
+        Scoring uses their records too, so it passes the same consent check and is listed on their page.
+        """
+        self._check_head(head, bits)
+        if not key.startswith("scoring/") or key in self._leaves:
+            raise ProviderError("this scoring already ran")
         data, c = self._load(), self.contract
-        test = np.flatnonzero(data["holdout"])
+        test = np.array(self._allowed(np.flatnonzero(data["holdout"]), bits, "scoring"), dtype=int)
+        leaves = [data["leaves"][i] for i in test]
+        receipt = self.signer.sign({
+            "type": "ScoreReceipt", "provider": self.name, "contract": self.contract_hash, "at": self.clock(), "step": key,
+            "headSeq": head["seq"], "headHash": digest(head), "models": sorted(weights_hash(w) for w in models),
+            "batchRoot": merkle_root([leaf_hash(v) for v in leaves]).hex()})
+        self.store.put("leaves", key, leaves)
+        self._leaves[key] = leaves
         scores, y = score(c["model"], models, data["x"][test]), data["y"][test]
         out = {"all": [auc(scores, y), len(test)]}
         for name in c["fairness"]["groups"]:
@@ -376,22 +392,25 @@ class Provider:
                 mine = np.array([str(v) == g for v in groups])
                 if mine.sum() >= c["fairness"]["minPeople"]:  # small groups would expose people
                     out[f"{name}: {g}"] = [auc(scores[mine], y[mine]), int(mine.sum())]
-        return {k: v for k, v in out.items() if v[0] is not None}
+        return {k: v for k, v in out.items() if v[0] is not None}, receipt
 
-    def attack(self, models):
+    def attack(self, models, head, bits):
         """A known attack on our own model: people it learned from may get better scores than others.
 
         For each part, compare people in it with people who are only in other parts. Returns
         {part: [how often the attack picks the right one of two, people in it, others]}.
         """
+        self._check_head(head, bits)
         data, c, out = self._load(), self.contract, {}
+        live = np.zeros(len(data["units"]), dtype=bool)
+        live[self._allowed(range(len(live)), bits, "scoring")] = True
         trained = np.array([bool(self._uses.get(u)) for u in data["units"]], dtype=bool)
         for part, weights in models.items():
             p = np.clip(score(c["model"], [weights], data["x"]), 1e-9, 1 - 1e-9)
             fit = np.where(data["y"] == 1, np.log(p), np.log(1 - p))
             inside = trained & (data["shard"] == int(part))
             others = data["shard"] != int(part)
-            known = ~np.isnan(data["y"]) & (inside | others)
+            known = live & ~np.isnan(data["y"]) & (inside | others)
             if min((known & inside).sum(), (known & others).sum()) >= c["fairness"]["minPeople"]:
                 out[part] = [auc(fit[known], inside[known].astype(float)), int((known & inside).sum()), int((known & others).sum())]
         return out
@@ -462,10 +481,11 @@ class Provider:
         self.purge()
         return len(gone)
 
-    def overdue(self):
-        """How many records are kept past their time: ended consents, and sealed copies."""
+    def overdue(self, head, bits):
+        """How many records are kept past their time: withdrawn or ended consents, and sealed copies."""
+        self._check_head(head, bits)
         now = self.clock()
-        ended = [u for u, a in self._artefacts.items() if now >= a["permission"]["expiresAt"]]
+        ended = [u for u, a in self._artefacts.items() if now >= a["permission"]["expiresAt"] or is_revoked(bits, a["statusIndex"])]
         return (sum(self.store.get("vault", u) is not None for u in ended)
                 + sum(now >= row["until"] for row in self.store.all("held").values()))
 
@@ -524,6 +544,12 @@ class Provider:
             return is_revoked(bits, artefact["statusIndex"]) or (
                 step.startswith("synthetic/") and "synthetic" not in artefact["permission"]["uses"])
         return [k for k in keys if any(ended(k, leaf["unit"]) for leaf in self._leaves.get(k, []))]
+
+    def lapsed(self, keys):
+        """Which of these steps used someone whose consent has run out and was not renewed."""
+        now = self.clock()
+        return [k for k in keys if any(now >= self._artefacts[leaf["unit"]]["permission"]["expiresAt"]
+                                       for leaf in self._leaves.get(k, []))]
 
     def ping(self):
         return self.name

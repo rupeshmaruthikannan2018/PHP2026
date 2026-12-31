@@ -16,6 +16,7 @@ import json
 import math
 import struct
 import sys
+import time
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -23,6 +24,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 DOMAIN = b"consenttrace/v1\x00"
 MAX_BYTES = 2 * 1024**3
 GUARDIAN_CHECKS = ("details already held", "details provided", "authorised token", "digital locker")
+DAY = 86400
+# What no evidence file can show. Printed with every result, so that a pass is not read as more than it is.
+NOT_CHECKED = (
+    "that the person who agreed is who they say they are, and that the source wrote down the truth",
+    "that nobody at a provider, together with the auditor, certified a false step",
+    "copies outside this system: exports, backups, or a model somebody took earlier",
+    "whether the law allows this use. That is a lawyer's judgement")
 ORDERS = tuple(range(2, 65)) + (80, 96, 128, 192, 256)
 
 
@@ -137,7 +145,7 @@ def consent_refusal(consent, contract, provider, at, use):
 
 class Report:
     def __init__(self):
-        self.checks = []
+        self.checks, self.as_of, self.pinned = [], None, False
 
     def section(self, title):
         self.checks.append({"check": title, "count": 0, "problems": []})
@@ -154,7 +162,7 @@ class Report:
         return all(not c["problems"] for c in self.checks)
 
     def as_dict(self):
-        return {"ok": self.ok, "checks": [
+        return {"ok": self.ok, "asOf": self.as_of, "pinned": self.pinned, "notChecked": NOT_CHECKED, "checks": [
             {**c, "problems": c["problems"][:20], "problemCount": len(c["problems"])}
             for c in self.checks]}
 
@@ -163,6 +171,7 @@ def check_contract(contract, keys, trust, report):
     report.section("Contract is signed by every party")
     terms = {k: v for k, v in contract.items() if k != "signatures"}
     pinned = trust or keys
+    report.pinned = trust is not None
     report.test(keys == pinned, "the keys inside this file are not the ones you were given")
     report.test(digest(terms) == pinned["contract"], "contract is not the expected one")
     report.test(contract["consentManager"]["key"] == pinned["consentManager"],
@@ -207,6 +216,7 @@ def check_audit(b, trust=None):
         before = raw
     if not report.test(bool(heads), "there are no revocation lists"):
         return report
+    report.as_of = heads[-1]["issuedAt"]
 
     report.section("Training log is an unbroken signed chain")
     for i, e in enumerate(log):
@@ -217,6 +227,7 @@ def check_audit(b, trust=None):
                 "the log does not start with this contract")
 
     report.section("Batches ran after the revocation list they cite, and before the next")
+    skew = contract["consent"]["clockSkewSeconds"]
     # Each list signs the log length at that moment, so order does not rest on any clock.
     starts = []
     for h in heads:
@@ -237,7 +248,6 @@ def check_audit(b, trust=None):
             report.test(starts[seq] <= e["index"]
                         and (following is None or e["index"] < starts[seq + 1]),
                         f"{where} ignored a newer revocation list")
-            skew = contract["consent"]["clockSkewSeconds"]
             report.test(heads[seq]["issuedAt"] - skew <= r["at"]
                         and (following is None or r["at"] <= following["issuedAt"] + skew)
                         and r["at"] - heads[seq]["issuedAt"]
@@ -307,6 +317,29 @@ def check_audit(b, trust=None):
                                 f"{where}: person {u[:12]} is in the wrong shard")
                     participation[r["provider"], u] = participation.get((r["provider"], u), 0) + 1
     report.traced = traced
+
+    report.section("Scoring used only people with a live consent, and nobody it was trained on")
+    trained_on = set(participation)
+    for e in (e for e in log if e["type"] == "Release"):
+        report.test(contract["consent"].get("afterExpiry") is None or bool(e.get("scoring")), f"entry {e['index']} has no scoring receipts")
+        for r in e.get("scoring") or ():
+            where, seq = f"the scoring in entry {e['index']} at {r['provider']}", r["headSeq"]
+            refs, table = b["batches"].get(r["provider"], {}).get(r["step"]), b["leaves"].get(r["provider"], {})
+            if not report.test(signed_by(provider_keys.get(r["provider"], ""), r) and r["type"] == "ScoreReceipt" and r["contract"] == chash
+                               and r["models"] == sorted(e["models"].values()) and 0 <= seq < len(heads)
+                               and r["headHash"] == digest(heads[seq]) and starts[seq] <= e["index"]
+                               and refs is not None and all(i in table for i in refs)
+                               and merkle_root([leaf_hashes[r["provider"], i] for i in refs]).hex() == r["batchRoot"],
+                               f"{where} does not hold"):
+                continue
+            for i in refs:
+                leaf = table[i]
+                c = b["consents"].get(leaf["consentId"])
+                report.test(c is not None and good[leaf["consentId"]] and c["principal"]["ref"] == leaf["unit"]
+                            and leaf["consentHash"] == consent_hash[leaf["consentId"]] and not revoked(lists[seq], c["statusIndex"])
+                            and consent_refusal(c, contract, r["provider"], r["at"], "federated") is None,
+                            f"{where} used a consent that did not allow it")
+                report.test((r["provider"], leaf["unit"]) not in trained_on, f"{where} tested someone it was trained on")
 
     report.section("Each person's own use limit and latest choice were kept")
     newest, count = {}, {}
@@ -410,6 +443,11 @@ def check_audit(b, trust=None):
                 bad += c is None or revoked(now, c["statusIndex"]) or (
                     key.startswith("synthetic/")
                     and "synthetic" not in newest[c["principal"]["ref"]][-1]["permission"]["uses"])
+            if contract["consent"].get("afterExpiry") == "leave" and release and not key.startswith("synthetic/"):
+                for i in table.get(key, []):
+                    c = newest.get(b["leaves"][p].get(i, {}).get("unit"), [None])
+                    end = max((v["permission"]["expiresAt"] for v in c if v and v["createdAt"] <= release["at"]), default=0)
+                    report.test(end + skew > release["at"], f"step {key} went into a new release after a consent in it had run out")
         report.test(not bad, f"step {key} used {bad} since-ended consent(s) and is still in use")
 
     report.section("An independent auditor redid every step in use")
@@ -484,6 +522,7 @@ def check_person(b, trust=None):
     report.section("Each party signed that nothing is left out")
     said, mine = b["statements"], consent["consentId"]
     held, state, model = said["provider"], said["consentManager"], said["modelBuilder"]
+    report.as_of = min(held["at"], state["at"], model["at"])
     report.test(signed_by(keys.get(consent["dataProvider"], ""), held) and held["type"] == "UseStatement"
                 and held["contract"] == chash and held["consentId"] == mine
                 and held["person"] == consent["principal"]["ref"]
@@ -574,6 +613,7 @@ def check_clearance(b, trust=None):
     report.section("The model builder signed this check of a training file")
     report.test(signed_by(contract["consumer"]["key"], c) and c["type"] == "Clearance" and c["contract"] == chash
                 and c["purpose"] == contract["purpose"]["text"], "the clearance does not hold")
+    report.as_of = c["at"]
     ids = sorted(v["consentId"] for v in consents)
     report.test(digest(ids) == c["consents"] and len(set(ids)) == c["people"], "these are not the consents that were cleared")
     report.test(len({v["principal"]["ref"] for v in consents}) == len(ids), "one person is counted twice")
@@ -607,7 +647,17 @@ def load(path):
     return json.loads(data)
 
 
-def check(bundle, trust=None):
+def check(bundle, trust=None, max_age=None, now=None):
+    """`max_age` in days refuses older evidence: people may have withdrawn since."""
+    report = _check(bundle, trust)
+    if max_age is not None:
+        report.section(f"The evidence is not older than {max_age:g} days")
+        age = (time.time() if now is None else now) - (report.as_of or 0)
+        report.test(-DAY < age <= max_age * DAY, f"it is {age / DAY:.0f} days old. Ask for a new file")
+    return report
+
+
+def _check(bundle, trust):
     try:
         if bundle.get("format") == "consenttrace-person/4":
             return check_person(bundle, trust)
@@ -629,9 +679,10 @@ def main(argv=None):
     parser.add_argument("file")
     parser.add_argument("--answer", help="also check one signed answer of the model")
     parser.add_argument("--trust", help="keys you obtained separately from the evidence")
+    parser.add_argument("--max-age", type=float, metavar="DAYS", help="refuse evidence older than this")
     args = parser.parse_args(argv)
     evidence, trust = load(args.file), load(args.trust) if args.trust else None
-    report = check_answer(load(args.answer), evidence, trust) if args.answer else check(evidence, trust)
+    report = check_answer(load(args.answer), evidence, trust) if args.answer else check(evidence, trust, args.max_age)
     if not args.trust:
         print("WARNING: no --trust file. This only shows the evidence agrees with itself.\n")
     for c in report.checks:
@@ -645,6 +696,12 @@ def main(argv=None):
               f"epsilon {report.epsilon:.2f} for model users, "
               f"{report.auditor_epsilon:.2f} for a reader of these receipts")
         print(f"Model parts in use: {', '.join(map(str, report.served)) or 'none'}")
+    if report.as_of:
+        print(f"\nThis shows the state on {time.strftime('%d-%m-%Y %H:%M', time.gmtime(report.as_of))} UTC, "
+              f"{max(0, time.time() - report.as_of) / DAY:.0f} days ago. Withdrawals after that are not in it.")
+    print("Not checked, because no file can show it:")
+    for line in NOT_CHECKED:
+        print(f"  - {line}")
     print("\nRESULT:", "PASS" if report.ok else "FAIL")
     return 0 if report.ok else 1
 

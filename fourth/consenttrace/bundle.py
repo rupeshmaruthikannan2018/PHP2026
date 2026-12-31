@@ -26,7 +26,9 @@ def audit_bundle(run):
     anchor = manager.latest()[0]["logAnchor"]
     if (anchor or {}).get("length") != len(coordinator.log):
         manager.publish()  # so the manager's signature covers the log up to its last entry
+    run.fresh_list()  # the newest list dates this file
     steps = [step_key(e) for e in coordinator.log if e["type"] in ("Round", "Synthetic")]
+    steps += [e["scoring"][0]["step"] for e in coordinator.log if e.get("scoring")]
     parts = {p.name: p.evidence(steps) for p in run.providers}
     used = sorted({leaf["consentId"] for part in parts.values()
                    for leaf in part["leaves"].values()})
@@ -65,10 +67,11 @@ def personal_receipt(run, consent_id):
         live.add(step_key(synthetic))
     mine, uses = set(provider.batches_of(unit)), []
     for entry in coordinator.log:
-        if entry["type"] in ("Round", "Synthetic") and step_key(entry) in mine:
-            leaf, proof = provider.proof(step_key(entry), unit)
-            receipt = next(r for r in entry["receipts"] if r["provider"] == provider.name)
-            uses.append({"step": step_key(entry), "inCurrentModel": step_key(entry) in live,
+        step = entry["scoring"][0]["step"] if entry.get("scoring") else step_key(entry) if entry["type"] in ("Round", "Synthetic") else None
+        if step in mine:
+            leaf, proof = provider.proof(step, unit)
+            receipt = next(r for r in entry.get("receipts") or entry["scoring"] if r["provider"] == provider.name)
+            uses.append({"step": step, "inCurrentModel": step in live,
                          "leaf": leaf, "proof": proof, "receipt": receipt})
     used = sorted(u["step"] for u in uses if u["inCurrentModel"])
     # Steps the provider ran that never became part of any model, because something failed.

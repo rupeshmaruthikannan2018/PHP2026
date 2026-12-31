@@ -241,8 +241,9 @@ def test_a_connected_system_can_only_ask_and_confirm(client):
     call("/api/request", {"run": "health", "kind": "erasure", "id": who})
     assert call(f"/api/status?consent={who}", headers=key)[1]["why"] == "withdrawn"
     events = call("/api/events?id=someone-else", headers=key)[1]["events"]
-    assert [e["consentId"] for e in events] == [who]
-    assert call("/api/events", {"events": [events[0]["id"]]}, key)[1]["confirmed"] == 1
+    earlier = set(run.manager.withdrawn_ids()) - {who}  # it is told about those before it was connected too
+    assert {e["consentId"] for e in events} == {who, *earlier} and events[-1]["consentId"] == who
+    assert call("/api/events", {"events": [e["id"] for e in events]}, key)[1]["confirmed"] == len(events)
     assert call("/api/events", headers=key)[1]["events"] == []
     for path, body in (("/api/state", None), ("/api/person?id=" + who, None), ("/api/rebuild", {})):
         assert call(path, body, key)[0] == 403

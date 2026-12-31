@@ -1,7 +1,8 @@
 """One password-locked file with everything a project keeps on this computer.
 
 A backup is a copy from one moment. Withdrawals made later are not in it, so restoring an old
-one brings people back who have left. `restore` says so, with the date.
+one brings people back who have left. So a restored project is on hold until its later withdrawals are
+brought in and somebody confirms that none is missing.
 """
 
 import io
@@ -74,4 +75,6 @@ def restore(file, folder, password):
                 raise BackupError("the backup holds a file that does not belong there")
         folder.mkdir(parents=True, exist_ok=True)
         z.extractall(folder, [n for n in z.namelist() if n != "backup.json"])
+    for name in about["projects"]:  # nothing is trained or served until later withdrawals are in
+        (folder / name / "restored.json").write_text(json.dumps({"at": about["at"]}), encoding="utf-8")
     return about["projects"], about["at"]
