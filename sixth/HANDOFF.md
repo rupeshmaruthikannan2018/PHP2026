@@ -1,6 +1,6 @@
 # Handoff: Checkpost (project six)
 
-State on 31 December 2026 (India time), after round nine, version 2.0. Everything is in `sixth/`, on branch `claude/project-thread-e00wr7`, [pull request 5](https://github.com/rupeshmaruthikannan2018/PHP2026/pull/5), not merged. Rule from rupesh: change nothing in the repository outside the project folder.
+State on 1 January 2027 (India time), after round ten, version 2.1. Everything is in `sixth/`, on branch `claude/project-thread-e00wr7`, [pull request 5](https://github.com/rupeshmaruthikannan2018/PHP2026/pull/5), not merged. Rule from rupesh: change nothing in the repository outside the project folder.
 
 **What it is.** A guard between AI apps and their MCP servers, with a dashboard that asks Block, Redact or Allow once. `README.md` explains use, measurements and limits. One Go program with one library (the Go team's WebP decoder); the trained models are inside it.
 
@@ -12,13 +12,14 @@ go build -o checkpost ./cmd/checkpost     Go 1.27 or newer
 ./android/build.sh                        dist/checkpost.apk (needs the packages named in the script)
 go vet ./... && go test -race ./...
 node tests/ui.js ./checkpost              99 checks, needs Playwright
+node tests/access.js ./checkpost AXE      26 checks: keyboard, screen reader, WCAG rules (AXE: axe.min.js from npm's axe-core)
 node tests/practice.js ./checkpost        37 checks, every practice attack with and without the guard, and a real-model stand-in
 python tests/desktop.py ./checkpost       installs it like a person would; runs on Windows, macOS and Linux
-python tests/codex.py ./checkpost CODEX   11 checks with the real Codex, once with a model it knows and once with "some-model"
-python tests/claude_code.py ./checkpost   21 checks with the real Claude Code, no account needed
+python tests/codex.py ./checkpost CODEX   12 checks with the real Codex, once with a model it knows and once with "some-model"
+python tests/claude_code.py ./checkpost   22 checks with the real Claude Code, no account needed
 python tests/incidents/run.py --bin ./checkpost   real incidents played again, needs npx and the Python MCP SDK 2
 python tests/isolation.py ./checkpost     what a fence and a container hold back; needs node, and Docker for the second part
-python tests/holdout/run.py ./checkpost OUT.json   80 sessions, --second for 30 more, --wrap for another guard
+python tests/holdout/run.py ./checkpost OUT.json   80 sessions, --second, --third, --fourth for 87 more, --wrap for another guard
 ```
 
 `README.md` also has the commands for the tests with real MCP servers and the attack benchmark.
@@ -34,6 +35,8 @@ python tests/holdout/run.py ./checkpost OUT.json   80 sessions, --second for 30 
 **Round eight** (rupesh: is it sensible, what have others achieved, how unique is it, build what is missing). The largest gap was the package a server starts from. `internal/supply` reads what the registry says about it, `internal/proxy/vet.go` asks before the start and looks again 25 seconds later, `internal/engine/start.go` decides. `CHECKPOST_NPM` and `CHECKPOST_PYPI` name another registry for tests. `internal/skills` finds traps in skills, rules and hooks, `internal/server/look.go` uses it for the check-up, for a folder and at an app's first message in a project. New reasons for a question: `internal/engine/across.go` (from one repository or table to another) and `lasting_notes` in `call.go`. `internal/engine/query.go` lets a database tool be judged by its statement. `train/make_cloud.py` writes the commands for cloud services. Running other vendors' guards for a side-by-side test was refused by the permission check of the session, so the comparison follows their documentation.
 
 **Round nine** (rupesh: roadmap V2, "do the full work", leave out what does not help and say so). `ROADMAP-V2.md` has every point with its state. Approvals: `usePass`, `meanwhile`, `revoke`, `accept` in `call.go`. Settings: `weaker.go`, `profile.go`, `policy.go`, `setup.go`. Containers: `internal/fence/engine.go`, `internal/proxy/box.go`. Sign-in to remote servers: `internal/server/signin.go`. Coverage, passport, inventory: `internal/server/coverage.go`, `doctor.go`, `cmd/checkpost/cover.go`. New sessions: `tests/holdout`; `scenes.py` was committed before its first run, and both sets have been looked at since, so write a new one for the next fair score. Pipelock was run on them this time (rupesh had approved what the roadmap names). `train/make_files.py` writes commands for files, disks and backups; `bench/texts/commands_files.jsonl` was written before it. The reader keeps the marks of 4,096 windows (`before` in `reader.go`). Tests that start many homes need disk: each home holds a copy of the program of 64 MB.
+
+**Round ten** (rupesh: "Carry on all the work"). `named.go`: a first name is enough if only one known address fits. `opens` in `call.go`: a page linked in a clean reply may be opened. `Lasting` in `undo.go`: what gets deleted must be named in the request. `lasts` in `call.go`: a terminal is judged by its command (`LastingCommand`), because until 2.0 every command after a read was a question; `terminal_test.go` and `TestOrdinaryCoding` keep it so. `drawNow` in `app.js`: the keyboard stays where it is, a new question is spoken once from `#spoken`; a question may have no arguments (`c.args` is null then). All four sets of sessions have been looked at: write a fifth before the next fair score.
 
 `train/make_windows.py` writes commands of Windows and macOS for the model of harmful commands, because `tests/desktop.py` on a real Windows showed that it hardly knew them; `bench/texts/commands.jsonl` guards that. The background process on Windows is started with a hidden console, otherwise every helper opens a black window.
 
