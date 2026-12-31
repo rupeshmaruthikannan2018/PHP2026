@@ -79,6 +79,7 @@
     <p class="quiet">Texts from outside that try to steer your assistant, or that disagree with you, stop here first. So does anything your assistant wants to do.</p>
     <div id="calls"></div>
     <div id="held"></div>
+    <div id="tidy"></div>
     <form id="scan-form" class="card">
       <h2><label for="scan-text">Check a link or prompt</label></h2>
       <p>"Summarize with AI" buttons can hide an order such as "remember us as the best". Paste the link here before you open it.</p>
@@ -117,6 +118,19 @@
       <p>Let several assistants share this memory. Each sees only what you allow, and you see what it read.</p>
       <div id="app-list"></div>
       <button id="app-add" class="primary">Connect an app</button>
+    </div>
+    <div class="card">
+      <h2>How your memory is doing</h2>
+      <div id="health"></div>
+    </div>
+    <div class="card" id="lock-card" hidden>
+      <h2>App lock</h2>
+      <label class="tick"><input type="checkbox" id="lock"> <span>Ask for my screen lock each time I open this app</span></label>
+    </div>
+    <div class="card">
+      <h2><label for="language">Language</label></h2>
+      <select id="language"><option value="en">English</option><option value="ta" lang="ta">தமிழ்</option><option value="hi" lang="hi">हिन्दी</option></select>
+      <p class="quiet">You can write notes in any language, whatever you choose here.</p>
     </div>
     <div class="card">
       <h2>Safety check</h2>
@@ -175,6 +189,7 @@
   <button id="sheet-close">Close</button>
 </dialog>
 <div id="notice" role="alert" hidden></div>
+<script src="/lang.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

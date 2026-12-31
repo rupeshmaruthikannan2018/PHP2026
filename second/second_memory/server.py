@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from . import apps, backup, bring, chat, forgetting, gate, imports, links, llm, upcoming
+from . import apps, backup, bring, chat, context, forgetting, gate, imports, links, llm, upcoming, upkeep
 from .locked import ERRORS
 from .memory import Memory, NotFound
 from .pool import MemoryPool
@@ -23,7 +23,8 @@ MAX_BODY = 200_000
 MAX_IMPORT = 20_000_000
 BIG = ("/api/import", "/api/restore", "/api/bring/preview", "/api/bring/keep")
 WEB = Path(__file__).parent / "web"
-PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+PAGES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
+         "/lang.js": ("lang.js", "text/javascript")}
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,11 @@ class Api:
             ("POST", "/api/undo"): (self.undo, True),
             ("GET", "/api/why"): (self.why, True), ("GET", "/api/learned"): (self.learned, True),
             ("POST", "/api/intent"): (self.intent, True),
-            ("POST", "/api/still_true"): (self.still_true, True), ("POST", "/api/import"): (self.load, True),
+            ("POST", "/api/still_true"): (self.still_true, True), ("POST", "/api/vouch"): (self.vouch, True),
+            ("GET", "/api/overview"): (self.overview, True), ("POST", "/api/merge"): (self.merge, True),
+            ("POST", "/api/still_so"): (self.still_so, True), ("GET", "/api/receipts"): (self.receipts, True),
+            ("POST", "/api/receipts/check"): (self.genuine, True), ("GET", "/api/brief"): (self.brief, False),
+            ("POST", "/api/label"): (self.label, True), ("POST", "/api/import"): (self.load, True),
             ("GET", "/api/coming"): (self.coming, False), ("POST", "/api/coming/done"): (self.done, True),
             ("GET", "/api/coming/calendar"): (self.calendar, True), ("POST", "/api/scan"): (self.scan, True),
             ("POST", "/api/bring/preview"): (self.preview, True), ("POST", "/api/bring/keep"): (self.keep, True),
@@ -110,6 +115,7 @@ class Api:
                 m, a, _text(b, "text"), _text(b, "origin", "agent"), _text(b, "source", ""), _text(b, "session"),
                 _ids(b, "parents")),
             ("POST", "/api/check"): lambda m, a, b: apps.check(m, a, _text(b, "tool"), b.get("arguments", {})),
+            ("GET", "/api/brief"): lambda m, a, b: apps.brief(m, a, _whole(b, "words", 300)),
             ("GET", "/api/coming"): lambda m, a, b: apps.due(m, a, _whole(b, "days", 30), _whole(b, "minutes", 0)),
         }
 
@@ -252,7 +258,8 @@ class Api:
     def recall(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         budget = b.get("token_budget")
         return m.recall(a.space, _text(b, "query"), _number(b, "k", 8), purpose=_text(b, "purpose", "answer"),
-                                  as_of=b.get("as_of"), session=self.session(a, b),
+                                  as_of=b.get("as_of"), session=self.session(a, b), since=b.get("since"), until=b.get("until"),
+                                  origins=_ids(b, "origins"), kinds=_ids(b, "kinds"),
                                   token_budget=None if budget is None else _number(b, "token_budget", 0)).to_dict()
 
     def answer(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
@@ -305,7 +312,7 @@ class Api:
         return backup.make(m, a.space)
 
     def restore(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
-        return backup.restore(m, a.space, b.get("data"))
+        return backup.restore(m, a.space, b.get("data"), mine=b.get("mine") is True)
 
     def undo(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
         return asdict(m.undo(a.space, _text(b, "id")))
@@ -339,7 +346,36 @@ class Api:
         return m.still_true(a.space, _text(b, "id")).to_dict()
 
     def load(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
-        return imports.load(m, a.space, b.get("data"), origin=Origin(_text(b, "origin", "agent")))
+        return imports.load(m, a.space, b.get("data"), origin=Origin(_text(b, "origin", "import")))
+
+    def overview(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
+        return upkeep.overview(m, a.space)
+
+    def merge(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return upkeep.merge(m, a.space, _text(b, "keep"), _text(b, "drop"))
+
+    def still_so(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        m.still_so(a.space, _text(b, "id"))
+        return {"ok": True}
+
+    def receipts(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        return gate.receipts(m, a.space, min(500, max(1, _whole(q, "limit", 50))))
+
+    def genuine(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        """Was this receipt, of an action or of an erase, made by this memory and left as it was?"""
+        return {"genuine": m.check_receipt(b.get("receipt"), "receipt") or m.check_receipt(b.get("receipt"), "erase")}
+
+    def brief(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
+        return context.brief(m, a.space, words=_whole(q, "words", 300))
+
+    def label(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        """What a memory is about, by the owner's word. Without 'topics' it only tells; with null it is judged again."""
+        if "topics" not in b:
+            return {"topics": sorted(apps.topics(m, m.get(a.space, _text(b, "id"))))}
+        return {"topics": apps.label(m, a.space, _text(b, "id"), b.get("topics"))}
+
+    def vouch(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
+        return {"confirmed": m.vouch(a.space, _ids(b, "ids"))}
 
     def coming(self, m: Memory, a: Access, q: dict[str, Any]) -> Any:
         days = min(400, max(1, _whole(q, "days", 60)))
@@ -366,7 +402,7 @@ class Api:
         return [asdict(e) for e in found]
 
     def keep(self, m: Memory, a: Access, b: dict[str, Any]) -> Any:
-        return bring.keep(m, a.space, b.get("entries"), _text(b, "source", ""))
+        return bring.keep(m, a.space, b.get("entries"), _text(b, "source", ""), confirmed=b.get("confirmed") is True)
 
     def apps(self, m: Memory, a: Access, _: dict[str, Any]) -> Any:
         """The phone app has no server that an app could reach, and with one file for each person there is no shared list."""

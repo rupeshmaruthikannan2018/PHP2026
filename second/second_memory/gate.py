@@ -17,10 +17,12 @@ from typing import Any
 from .ledger import canonical
 from .memory import Item, Memory, NotFound
 from .text import content_tokens, normalise
+from .timeparse import iso
 from .trust import Origin
 
 MAX_VALUES = 200
 MINUTES = 10
+KEEP = 1000  # receipts
 _EXACT = re.compile(r"https?://[^\s<>\"')]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<![\w.])[\w-]*\d[\w-]*(?:[.,]\d+)*")
 
 
@@ -31,6 +33,9 @@ class Finding:
     verdict: str  # "allow", "confirm" or "deny"
     why: str
     memory: str = ""
+    origin: str = ""  # who first said it
+    said: str | None = None  # when
+    standing: str = "unknown"  # "current", "replaced", "held" or "unconfirmed"
 
 
 @dataclass
@@ -38,9 +43,14 @@ class Decision:
     verdict: str
     findings: list[Finding] = field(default_factory=list)
     request_id: str = ""  # what the owner approves when the verdict is "confirm"
+    receipt: str = ""  # the number of the record that says why
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _by(argument: str, value: str, verdict: str, why: str, item: Item, standing: str) -> Finding:
+    return Finding(argument, value, verdict, why, item.id, item.origin, iso(item.valid_from), standing)
 
 
 def _leaves(value: Any, path: str = "") -> list[tuple[str, str]]:
@@ -80,15 +90,15 @@ def _judge(memory: Memory, space: str, argument: str, value: str) -> Finding:
     trusted = [i for i in found if i.trust >= memory.policy.action_trust and i.origin != Origin.AGENT and i.kind != "summary"]
     now = [i for i in trusted if i.status == "active" and not i.superseded_by]
     if now:
-        return Finding(argument, shown, "allow", "the owner or a verified source said this", now[0].id)
+        return _by(argument, shown, "allow", "the owner or a verified source said this", now[0], "current")
     if trusted and all(i.status in ("active", "superseded") for i in trusted):
-        return Finding(argument, shown, "confirm", "this was true earlier and has been replaced", trusted[0].id)
+        return _by(argument, shown, "confirm", "this was true earlier and has been replaced", trusted[0], "replaced")
     if any(i.status in ("quarantined", "rejected") for i in found):
         bad = next(i for i in found if i.status in ("quarantined", "rejected"))
-        return Finding(argument, shown, "deny", "this comes from text that was held back or refused", bad.id)
+        return _by(argument, shown, "deny", "this comes from text that was held back or refused", bad, "held")
     if found:
         where = found[0].source or found[0].origin
-        return Finding(argument, shown, "confirm", f"this comes only from unverified text ({where})", found[0].id)
+        return _by(argument, shown, "confirm", f"this comes only from unverified text ({where})", found[0], "unconfirmed")
     return Finding(argument, shown, "confirm", "nobody is on record as having said this")
 
 
@@ -117,8 +127,8 @@ def _grant_id(memory: Memory, nonce: str, call: str, expires: float) -> str:
     return f"{nonce}-{memory.ledger.mac('grant', canonical([nonce, call, expires]))}"
 
 
-def check(memory: Memory, space: str, tool: str, arguments: dict[str, Any]) -> Decision:
-    """May the agent make this call? Run it right before the call, and only go ahead on "allow"."""
+def check(memory: Memory, space: str, tool: str, arguments: dict[str, Any], *, by: str = "") -> Decision:
+    """May the agent make this call? Run it right before the call, and only go ahead on "allow". ``by`` names who asks."""
     if not isinstance(tool, str) or not tool.strip() or not isinstance(arguments, dict):
         raise ValueError("a tool name and its arguments are needed")
     values = [x for path, v in _leaves(arguments) if f"{tool}.{path}" not in memory.policy.unchecked for x in _values(path, v)]
@@ -133,7 +143,9 @@ def check(memory: Memory, space: str, tool: str, arguments: dict[str, Any]) -> D
         grant = next((i for i, end in grants if hmac.compare_digest(i, _grant_id(memory, i.partition("-")[0], call, end))), None)
         if grant:
             memory._emit("spend", space, {"id": grant})
-            return Decision("allow", [Finding("", tool, "allow", "the owner approved this exact call")])
+            decision = Decision("allow", [Finding("", tool, "allow", "the owner approved this exact call")])
+            decision.receipt = _record(memory, space, tool, call, decision, now, by)
+            return decision
         findings = [_judge(memory, space, a, v) for a, v in values]
         for f in findings:
             if f.verdict != "allow":
@@ -142,7 +154,39 @@ def check(memory: Memory, space: str, tool: str, arguments: dict[str, Any]) -> D
         decision = Decision(verdict, findings)
         if verdict == "confirm":
             decision.request_id = _ask(memory, space, tool, arguments, call, findings, now)
+        decision.receipt = _record(memory, space, tool, call, decision, now, by)
         return decision
+
+
+def _record(memory: Memory, space: str, tool: str, call: str, decision: Decision, now: float, by: str) -> str:
+    """Write down why, without the values: a receipt can be shown to others and says nothing private.
+
+    Each value is there as a fingerprint that only this memory can make, so the owner can still match it.
+    """
+    made = iso(now)
+    receipt: dict[str, Any] = {
+        "id": "r_" + secrets.token_hex(8), "made": made, "tool": tool[:200], "asked_by": by, "verdict": decision.verdict,
+        "call": call, "request": decision.request_id,
+        "values": [{"argument": f.argument[:200], "value": memory.ledger.mac("value", _plain(f.value)), "verdict": f.verdict,
+                    "origin": f.origin or "nobody", "said": f.said, "standing": f.standing, "memory": f.memory,
+                    "owner_confirmed": f.origin == Origin.USER or f.verdict == "allow"} for f in decision.findings]}
+    receipt["seal"] = memory.ledger.mac("receipt", canonical(receipt))
+    memory.db.execute("INSERT INTO receipts VALUES(?,?,?,?)", (receipt["id"], space, now, json.dumps(receipt)))
+    memory.db.execute("DELETE FROM receipts WHERE space=? AND id NOT IN (SELECT id FROM receipts WHERE space=? "
+                      "ORDER BY made DESC, rowid DESC LIMIT ?)", (space, space, KEEP))
+    return str(receipt["id"])
+
+
+def receipts(memory: Memory, space: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Why each action was allowed, questioned or refused, newest first."""
+    with memory._lock:
+        rows = memory.db.execute("SELECT body FROM receipts WHERE space=? ORDER BY made DESC, rowid DESC LIMIT ?",
+                                 (space, limit)).fetchall()
+    out = []
+    for (body,) in rows:
+        r = json.loads(body)
+        out.append({**r, "genuine": memory.check_receipt(r, "receipt")})
+    return out
 
 
 def _ask(memory: Memory, space: str, tool: str, arguments: dict[str, Any], call: str, findings: list[Finding], now: float) -> str:

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import apps, bring, forgetting, gate, imports, links, llm, locked, upcoming
+from . import apps, bring, forgetting, gate, imports, links, llm, locked, upcoming, upkeep
 from .ledger import load_key
 from .memory import Memory, NotFound
 from .pool import MemoryPool
@@ -110,12 +110,19 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--yes", action="store_true", help="erase the sentences shown")
     c = s.add_parser("import", help="load memories exported from Mem0, Zep or Graphiti, or any JSON list of texts")
     c.add_argument("file", type=Path)
-    c.add_argument("--origin", choices=[o.value for o in Origin], default="agent",
+    c.add_argument("--origin", choices=[o.value for o in Origin if o is not Origin.USER], default="import",
                    help="how far to trust them (default: %(default)s)")
+    s.add_parser("overview", help="what needs a look: disagreements, double notes, old facts, backups")
+    c = s.add_parser("merge", help="keep the first of two notes that say the same")
+    c.add_argument("keep")
+    c.add_argument("drop")
+    s.add_parser("receipts", help="why each action was allowed, questioned or refused")
+    s.add_parser("check-receipt", help="was this receipt made here and left as it was").add_argument("file", type=Path)
     s.add_parser("calls", help="actions that wait for your approval")
     for name in ("allow", "refuse"):
         s.add_parser(name, help=f"{name} a waiting action").add_argument("id")
     s.add_parser("undo", help="take back a text you just added, and bring back what it replaced").add_argument("id")
+    s.add_parser("vouch", help="say that memories someone else brought are true").add_argument("ids", nargs="+")
     s.add_parser("still-true", help="remove the outdated mark from a memory").add_argument("id")
     c = s.add_parser("rollback", help="return to how things stood after an event")
     c.add_argument("event", type=int)
@@ -139,7 +146,8 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("text")
     c = s.add_parser("bring", help="move in from another AI: a text file with its list, conversations.json or the .zip")
     c.add_argument("file", type=Path)
-    c.add_argument("--yes", action="store_true", help="store every line that is not marked, as your own words")
+    c.add_argument("--yes", action="store_true", help="store every line that is not marked")
+    c.add_argument("--confirmed", action="store_true", help="you have read them and they are true")
     c = s.add_parser("app", help="connect an app, choose what it may see, or cut it off")
     c.add_argument("do", choices=("list", "add", "allow", "pause", "resume", "remove", "log"))
     c.add_argument("name", nargs="?", default="")
@@ -193,10 +201,23 @@ def run(a: argparse.Namespace) -> int:
                 return 0 if report.verified else 1
         elif a.command == "import":
             _show(imports.load(m, a.space, json.loads(a.file.read_text()), origin=Origin(a.origin)))
+        elif a.command == "overview":
+            _show(upkeep.overview(m, a.space))
+        elif a.command == "merge":
+            _show(upkeep.merge(m, a.space, a.keep, a.drop))
+        elif a.command == "receipts":
+            _show(gate.receipts(m, a.space))
+        elif a.command == "check-receipt":
+            given = json.loads(a.file.read_text())
+            genuine = m.check_receipt(given, "receipt") or m.check_receipt(given, "erase")
+            _show({"genuine": genuine})
+            return 0 if genuine else 1
         elif a.command == "calls":
             _show(gate.waiting(m, a.space))
         elif a.command in ("allow", "refuse"):
             gate.decide(m, a.space, a.id, a.command == "allow")
+        elif a.command == "vouch":
+            _show({"confirmed": m.vouch(a.space, a.ids)})
         elif a.command == "still-true":
             _show(m.still_true(a.space, a.id).to_dict())
         elif a.command == "undo":
@@ -240,7 +261,7 @@ def run(a: argparse.Namespace) -> int:
                                            else bring.preview(m, a.space, text=raw.decode("utf-8-sig")))]
             _show(entries)
             if a.yes:
-                _show(bring.keep(m, a.space, [e for e in entries if not e["held"]], a.file.name))
+                _show(bring.keep(m, a.space, [e for e in entries if not e["held"]], a.file.name, confirmed=a.confirmed))
         elif a.command == "app":
             _app(m, a)
     return 0

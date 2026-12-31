@@ -9,7 +9,7 @@ from __future__ import annotations
 import secrets
 from typing import Any, Literal
 
-from . import apps, gate, upcoming
+from . import apps, context, gate, upcoming
 from .context import build
 from .memory import Memory
 from .trust import Origin
@@ -49,6 +49,15 @@ def make_mcp(memory: Memory, space: str, app: apps.App | None = None) -> Any:
     def current_facts() -> dict[str, Any]:
         """The owner's current trusted facts."""
         return apps.facts(memory, app) if app else memory.profile(space)
+
+    @server.tool()
+    def about_the_owner(words: int = 300) -> dict[str, Any]:
+        """A short start for a new talk: the owner's facts, pinned notes and next plans, at most this many words."""
+        if app:
+            return apps.brief(memory, app, words)
+        out = context.brief(memory, space, words=words)
+        out.pop("ids")
+        return out
 
     @server.tool()
     def coming_up(days: int = 14) -> list[dict[str, Any]]:

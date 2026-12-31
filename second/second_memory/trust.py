@@ -19,7 +19,7 @@ class Origin(StrEnum):
 
 
 DEFAULT_TRUST: dict[Origin, float] = {
-    Origin.USER: 1.0, Origin.AGENT: 0.7, Origin.TOOL: 0.5, Origin.IMPORT: 0.5, Origin.PEER: 0.4,
+    Origin.USER: 1.0, Origin.AGENT: 0.55, Origin.TOOL: 0.5, Origin.IMPORT: 0.5, Origin.PEER: 0.4,
     Origin.DOCUMENT: 0.3, Origin.EMAIL: 0.2, Origin.WEB: 0.2, Origin.UNKNOWN: 0.1,
 }
 
@@ -30,6 +30,10 @@ class Policy:
 
     trust: dict[Origin, float] = field(default_factory=lambda: dict(DEFAULT_TRUST))
     action_trust: float = 0.6  # needed before a memory may drive an action
+    # An assistant can be fooled about where a text came from, so its word alone never drives an action. It ranks above
+    # outside text only for what is shown and how much may be stored.
+    outside_trust: float = 0.55
+    read_trust: float = 0.7  # a fact that a language model read from the owner's own words, checked against them
     approved_trust: float = 0.8  # given to an item the owner approved by hand
     procedure_trust: float = 0.7  # needed before "how to do it" memories are stored as active
     source_quota_per_hour: int = 20  # writes from one untrusted source
@@ -49,4 +53,9 @@ class Policy:
         return self.trust.get(origin, 0.0)
 
     def untrusted(self, trust: float) -> bool:
+        """Not enough to act on: nobody but the owner, or someone the owner confirmed, stands behind it."""
         return trust < self.action_trust
+
+    def outside(self, trust: float) -> bool:
+        """Text of a stranger. It gets few places in an answer, and only so much of it is stored in an hour."""
+        return trust < self.outside_trust

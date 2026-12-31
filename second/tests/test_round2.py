@@ -309,7 +309,7 @@ def test_imports(m):
     assert (r["read"], r["no_longer_true"], len(r["problems"])) == (5, 1, 3)
     assert any("(true until 2024-06-01)" in i.text for i in m.items("b"))
     assert imports.load(m, "c", [f"Plain note number {n} about topic {n * 7}." for n in range(300)])["stored"]["active"] == 300
-    assert all(i.origin == "agent" for i in m.items("c"))
+    assert all(i.origin == "import" for i in m.items("c"))
     for bad in ({}, 5, None, {"results": 3}):
         with pytest.raises(ValueError):
             imports.load(m, "a", bad)

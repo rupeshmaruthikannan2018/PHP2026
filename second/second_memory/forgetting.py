@@ -18,7 +18,8 @@ from .extract import SURE, attribute_name
 from .memory import SLOT_WORDS, Item, Memory
 from .shorthand import asks
 from .text import content_tokens, is_relative, meaning_tokens, normalise, own_parts, relative, sentences, stem, words
-from .timeparse import MONTHS
+from .timeparse import MONTHS, find_range
+from .trust import Origin
 from .understand import Understanding
 
 Chat = Callable[[list[dict[str, str]]], str]
@@ -93,7 +94,8 @@ class Match:
 @dataclass
 class Plan:
     matches: list[Match] = field(default_factory=list)
-    maybe: list[Match] = field(default_factory=list)  # less sure; the owner has to pick these one by one
+    maybe: list[Match] = field(default_factory=list)  # less sure; the owner has to pick these
+    likely: int = 0  # how many of ``maybe``, from the start, are probably meant
     scope: str = ""
     used_model: bool = False
 
@@ -183,14 +185,108 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
     items = [i for i in memory.items(space, limit=10**9) if i.kind != "fact"]
     pool = [(i, s) for i in items for s in dict.fromkeys(sentences(i.text))]
     out = Plan(used_model=chat is not None)
+    span = find_range(request, memory.clock())
+    if span and not {w for w in content_tokens(request) - _FRAME - _FILLING - _WHEN if not w.isdigit()}:
+        # "Everything from March": what was said then, and what speaks of then.
+        out.scope = "from then"
+        months = [(m, y) for m, y in _months(request)]
+        for item, sentence in pool:
+            if span[0] <= item.valid_from < span[1]:
+                out.matches.append(Match(item.id, sentence, "saved then", item.text))
+            elif _speaks_of(sentence, months):
+                out.matches.append(Match(item.id, sentence, "speaks of then", item.text))
+            elif (told := find_range(sentence, item.valid_from)) and told[0] < span[1] and span[0] < told[1] and (
+                    told[1] - told[0] <= span[1] - span[0]):
+                out.maybe.append(Match(item.id, sentence, "may speak of then", item.text))
+        return out
+    if person := _person(memory, space, request, pool):
+        return person
+    out = _plan(memory, space, request, chat, share, pool, out)
+    # "My interview in March": what is from another time is offered, not ticked. In a list the date belongs to one thing only.
+    if span and len(request.split()) <= 12 and not re.search(r"\band\b|,", request):
+        def then(m: Match) -> bool:
+            told = find_range(m.sentence, by_id[m.id].valid_from)
+            return span[0] <= by_id[m.id].valid_from < span[1] or bool(told and told[0] < span[1] and span[0] < told[1])
+
+        by_id = {i.id: i for i in items}
+        if any(then(m) for m in [*out.matches, *out.maybe]):
+            everything = [*out.matches, *out.maybe]
+            out.matches = [m for m in out.matches if then(m)]
+            ticked = {(m.id, m.sentence) for m in out.matches}
+            rest = [m for m in everything if (m.id, m.sentence) not in ticked]
+            out.maybe = [m for m in rest if then(m)] + [m for m in rest if not then(m)]
+    return out
+
+
+# Words that only say when, in a request.
+_WHEN = frozenset(stem(w) for m in MONTHS for w in (m,)) | frozenset(stem(w) for w in """
+    day days week weeks month months year years weekend yesterday today tonight last past this morning night ago before since
+    during between monday tuesday wednesday thursday friday saturday sunday one two three four five six seven eight nine ten
+    few couple 1st 2nd 3rd""".split())
+
+
+def _speaks_of(sentence: str, months: list[tuple[str, int]]) -> bool:
+    low = sentence.lower()
+    return any(re.search(rf"\b(?:{m}|{m[:3]})\b\.?,? (?:of )?{y}\b|\b{y}-{MONTHS[m]:02d}\b", low) for m, y in months)
+
+
+_MY = re.compile(r"\b[Mm]y (?:\w+ )?(\w+)(?:,| is called| is named|'s name is)? ([A-Z][a-z]+)\b")
+_SHE = re.compile(r"(?:she|he|they|her|his|their)\b", re.I)
+
+
+def _person(memory: Memory, space: str, request: str, pool: list[tuple[Item, str]]) -> Plan | None:
+    """A request for all about one person, by name or by what they are to the owner. "My sister" is also "Priya"."""
+    asked = normalise(request)
+    names: dict[str, set[str]] = {}  # a relation, and the names known for it
+    for f in memory.items(space, kind="fact", limit=10**9):
+        if f.attribute == "name" and f.value and f.entity and is_relative(f.entity.split()[-1]):
+            names.setdefault(relative(f.entity.split()[-1].lower()), set()).add(f.value.split()[0].lower())
+        elif f.entity == "user" and is_relative(f.attribute) and f.value[:1].isupper():
+            names.setdefault(relative(f.attribute), set()).add(f.value.split()[0].lower())
+    for item, sentence in pool:
+        if item.origin == Origin.USER:
+            for word, name in _MY.findall(sentence):
+                if is_relative(word):  # "my brother Arun"
+                    names.setdefault(relative(word.lower()), set()).add(name.lower())
+    kin = {relative(w.lower()) for w in words(asked) if is_relative(w)}
+    called = {w.lower() for w in words(asked)} & {n for v in names.values() for n in v}
+    kin |= {k for k, v in names.items() if v & called}
+    if len(kin) != 1 or not names.get(next(iter(kin))):
+        return None
+    who = next(iter(kin))
+    own = content_tokens(asked) - _FRAME - _FILLING - {stem(w) for w in words(asked) if is_relative(w) or w.lower() in called}
+    if own:
+        return None
+    # With two sisters, "my sister" says too little, and a name that two people share does too.
+    known = called or names[who]
+    single = len(names[who]) == 1
+    shared = {n for n in known if sum(n in v for v in names.values()) > 1}
+    out = Plan(scope="about " + ", ".join(sorted(n.title() for n in known)))
+    before: tuple[str, bool] = ("", False)
+    for item, sentence in pool:
+        said = {w.lower() for w in words(normalise(sentence))}
+        named = bool(said & (known - shared))
+        related = any(is_relative(w) and relative(w) == who for w in said)
+        if named or related and (single or not called):
+            other = related and not named and not single
+            (out.maybe if other else out.matches).append(Match(item.id, sentence, out.scope, item.text))
+            before = (item.id, True)
+        elif said & shared or related or before == (item.id, True) and _SHE.match(sentence):
+            out.maybe.append(Match(item.id, sentence, "may be about them too", item.text))
+        else:
+            before = (item.id, False)
+    return out if out.matches else None
+
+
+def _plan(memory: Memory, space: str, request: str, chat: Chat | None, share: float, pool: list[tuple[Item, str]],
+          out: Plan) -> Plan:
     months = _months(request)
     # A month on its own means everything from then. With more words it is a detail of one memory.
     if months and not {w for w in content_tokens(request) - _FRAME - _FILLING if not re.fullmatch(r"(?:19|20)\d\d", w)
                        and w not in {stem(m) for m, _ in months}}:
         out.scope = "mentions " + ", ".join(f"{m.title()} {y}" for m, y in months)
         for item, sentence in pool:
-            low = sentence.lower()
-            if any(re.search(rf"\b(?:{m}|{m[:3]})\b\.?,? (?:of )?{y}\b|\b{y}-{MONTHS[m]:02d}\b", low) for m, y in months):
+            if _speaks_of(sentence, months):
                 out.matches.append(Match(item.id, sentence, out.scope, item.text))
         return out
     if named := _named_fact(memory, space, request):
@@ -205,6 +301,7 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
     topic = _any_topic(request) if memory.mind else None
     foreign = memory.mind is not None and _foreign(request)
     maybe: list[tuple[Item, str]] = []
+    likely: set[tuple[str, str]] = set()
     things = _things(request)
     unclear, named_here = False, list[tuple[Item, str]]()
     if memory.mind and not group and not months and len(things) < 3:
@@ -232,6 +329,7 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
             near = named_here or _closest(pool, _topics(request), share, wide=False)
             sure = []
         order = sorted((n for n, (p, _, _) in enumerate(found) if p >= _UNSURE), key=lambda n: -found[n][0])
+        likely = {(said[n][0].id, said[n][1]) for n in order if found[n][0] >= _LIKELY}
         # What the assistant may be repeating and what the owner may have meant take turns on the list.
         mixed = [x for pair in zip_longest((said[n] for n in order if n not in set(sure)), perhaps) for x in pair if x]
         maybe = list({(i.id, s): (i, s) for i, s in mixed}.values())
@@ -282,6 +380,9 @@ def plan(memory: Memory, space: str, request: str, chat: Chat | None = None, *, 
     taken = {(i.id, s) for i, s in near}
     out.maybe = [Match(i.id, s, "may be about it too", i.text) for i, s in maybe if (i.id, s) not in taken]
     out.maybe = out.maybe[: MAX_MAYBE_KIND if group else MAX_MAYBE]
+    if likely:
+        out.maybe.sort(key=lambda m: (m.id, m.sentence) not in likely)  # keeps the order within each part
+        out.likely = sum((m.id, m.sentence) in likely for m in out.maybe)
     return out
 
 
@@ -289,7 +390,7 @@ _ALL = re.compile(r"\b(?:all|any\w*|every\w*|nothing|none|no|whole|entire|whatev
 MAX_MAYBE = 40
 MAX_MAYBE_KIND = 300  # a whole kind can hide in many half-sentences; the likeliest come first
 _FILLING = frozenset(stem(w) for w in "ive id youve youd saved every each left".split())  # says nothing beside a month
-_SURE, _UNSURE = 0.13, 0.02  # shares from ``area_of``, chosen on the even BEMULA dialogues
+_SURE, _LIKELY, _UNSURE = 0.13, 0.06, 0.02  # shares from ``area_of``, chosen on the even BEMULA dialogues
 _ENGLISH = re.compile(r"\b(?:the|my|that|about|i|i'm|you|your|please|and|of|to|have|it|what|any|all|forget|erase|delete)\b")
 _OTHER_SCRIPT = re.compile(r"[^\W\d_a-zA-Z\u00c0-\u024f]")
 

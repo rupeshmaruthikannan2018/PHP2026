@@ -145,7 +145,10 @@ def whole_kinds(job: tuple[dict, dict]) -> list[dict]:
                 p = plan(m, "s", f"Please delete all the {word} information you have about me.")
                 ticked = {(x.id, x.sentence) for x in p.matches}
                 listed = ticked | {(x.id, x.sentence) for x in p.maybe}
-                rows.append({"kind": kind, "ticked": all(w <= ticked for w in wanted), "listed": all(w <= listed for w in wanted),
+                likely = ticked | {(x.id, x.sentence) for x in p.maybe[: p.likely]}
+                rows.append({"likely": all(w <= likely for w in wanted), "lost likely": sum(w <= likely for w in others),
+                             "likely sentences": p.likely, "kind": kind,
+                             "ticked": all(w <= ticked for w in wanted), "listed": all(w <= listed for w in wanted),
                              "lost": sum(w <= ticked for w in others), "others": len(others), "maybe": len(p.maybe)})
     return rows
 
@@ -155,6 +158,10 @@ def report_kinds(rows: list[dict]) -> dict:
     for kind in ("all", *KINDS):
         sub = [r for r in rows if kind in ("all", r["kind"])]
         out[kind] = {"requests": len(sub), "everything ticked": round(sum(r["ticked"] for r in sub) / len(sub), 3),
+                     "everything ticked, with the likely ones": round(sum(r["likely"] for r in sub) / len(sub), 3),
+                     "other facts lost, with the likely ones": round(
+                         sum(r["lost likely"] for r in sub) / sum(r["others"] for r in sub), 3),
+                     "likely sentences per request": round(sum(r["likely sentences"] for r in sub) / len(sub)),
                      "everything on the list": round(sum(r["listed"] for r in sub) / len(sub), 3),
                      "other facts ticked by mistake": round(sum(r["lost"] for r in sub) / sum(r["others"] for r in sub), 3),
                      "unsure sentences per request": round(sum(r["maybe"] for r in sub) / len(sub))}

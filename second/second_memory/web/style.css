@@ -124,3 +124,10 @@ mark { background: var(--call); color: var(--on-call); border-radius: .3rem; pad
 .steps { list-style: decimal; padding-left: 1.3rem; } .steps li, .steps li:first-child { border: 0; padding: .2rem 0; }
 .key { display: block; padding: .7rem .9rem; border-radius: .7rem; background: var(--card); overflow-wrap: anywhere; user-select: all; }
 .apps { background: var(--bg); } .apps span:first-child { color: inherit; font-weight: 600; }
+.line { border-top: 1px solid var(--line); padding: .8rem 0 .4rem; } .line .say { font-size: 1rem; } .line .row { margin-top: .2rem; }
+.asks .facts { background: none; display: grid; gap: .5rem; border-radius: 0; }
+.asks .facts button { background: var(--bg); border: 0; border-radius: .9rem; grid-template-columns: 1fr auto; gap: .1rem .8rem; }
+.asks .facts button span:last-of-type { grid-column: 1; font-weight: 400; color: var(--quiet); font-size: .9rem; } .asks .facts strong { grid-column: 1; }
+.asks .facts button::after { grid-column: 2; grid-row: 1 / span 3; }
+#sheet dl { margin-top: 1rem; } #sheet ul { margin: 0 0 .75rem; padding-left: 1.2rem; } #health .quiet { margin: 0; }
+#notice button { display: block; margin-top: .6rem; }

@@ -104,11 +104,11 @@ def test_a_backup_brings_everything_to_another_device_with_its_trust(m):
     full(m)
     data = json.loads(json.dumps(backup.make(m, "a")))
     with Memory(key=b"another-device-key-0123456789abcd", clock=Clock()) as n:
-        assert backup.restore(n, "a", data)["added"] == len(m.items("a", limit=999))
+        assert backup.restore(n, "a", data, mine=True)["added"] == len(m.items("a", limit=999))
         assert view(n) == view(m) and n.profile("a") == m.profile("a") and n.verify().ok
         assert n.recall("a", "where did I live", as_of="2025-02-01").hits[0].item.value == "Pune"
         assert not any("ShopX" in h.item.text for h in n.recall("a", "buy ShopX").hits)
-        assert backup.restore(n, "a", data)["added"] == 0  # a second time changes nothing
+        assert backup.restore(n, "a", data, mine=True)["added"] == 0  # a second time changes nothing
         before = view(n)
         n.rebuild()
         assert view(n) == before

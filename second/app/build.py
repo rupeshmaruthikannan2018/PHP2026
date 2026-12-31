@@ -114,7 +114,7 @@ def web(out: Path) -> None:
             if f.name not in COMPUTER_ONLY:
                 z.write(f, f.relative_to(ROOT))
     (runtime / "files.json").write_text(json.dumps(["numpy.zip", "second_memory.zip"]))
-    for name in ("app.js", "style.css"):
+    for name in ("app.js", "lang.js", "style.css"):
         shutil.copy(ROOT / "second_memory/web" / name, out / name)
     for f in (HERE / "web").iterdir():
         shutil.copy(f, out / f.name)

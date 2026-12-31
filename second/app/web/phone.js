@@ -34,6 +34,9 @@
         throw new Error("There is no calendar app on this phone.");
       }
     },
+    // Asks for the phone's own screen lock whenever the app comes back. Android checks it; this app never sees it.
+    locked: () => phone.locked(),
+    lock: (on) => phone.lock(on),
   };
   window.onSaved = (id, done) => { saving.get(id)?.(done); saving.delete(id); };
   // Text that another app shared. It counts as outside text until the owner says otherwise.

@@ -107,7 +107,7 @@ def observe(memory: Memory, space: str, messages: list[dict[str, Any]], *, sessi
     names = _tool_names(messages)
     # What outside text this session has already seen, to notice the user message that repeats it.
     outside = [" ".join(normalise(i.text).casefold().split()) for i in memory.items(space, session=session, limit=500)
-               if memory.policy.untrusted(i.trust)]
+               if memory.policy.outside(i.trust)]
 
     def store(text: str, origin: Origin, source: str = "") -> None:
         for start in range(0, len(text), MAX_TEXT):

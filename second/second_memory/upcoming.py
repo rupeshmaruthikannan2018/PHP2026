@@ -207,6 +207,14 @@ _CHANGE = re.compile(
 )
 
 
+def _undated(sentence: str) -> str:
+    """The same sentence about some Friday: whether it tells of a change must not hang on which date it names."""
+    s = normalise(sentence)
+    for pattern in (_ISO, _FIGURES, _PLAIN):
+        s = pattern.sub("Friday", s)
+    return re.sub(r"\b(?:at )?" + _CLOCK.pattern, "", s, flags=re.I).strip()
+
+
 def _change(memory: Memory, sentence: str, earlier: str) -> str:
     """Does a later note move a plan, call it off, or neither? Two classes in one week are two plans, so the later note has to
     sound more like a change than the earlier one does."""
@@ -215,6 +223,7 @@ def _change(memory: Memory, sentence: str, earlier: str) -> str:
             return ""
         over = re.search(r"cancel|\boff\b|no longer|\bnot\b|\bover\b|\bdone\b|\bpaid\b", sentence, re.I)
         return "called off" if over else "moved"
+    sentence, earlier = _undated(sentence), _undated(earlier)
     sure = {name: _score(memory, name, sentence) for name in ("moved", "called off")}
     best = max(sure, key=lambda name: sure[name])
     return best if sure[best] >= 0.5 and sure[best] >= _score(memory, best, earlier) + MORE else ""
@@ -244,6 +253,7 @@ def coming(
     items = memory.items(space, limit=10**9)
     replaced = _replaced(items)
     done = memory.done(space)
+    trust = {i.id: i.trust for i in items}  # what an assistant wrote never moves or calls off the owner's own plan
     # Oldest first, so that a later note can move or call off what an earlier one said.
     notes = [
         (i, s)
@@ -251,7 +261,7 @@ def coming(
         if i.status == "active"
         and i.kind not in ("fact", "procedure", "summary")
         and not i.superseded_by
-        and not memory.policy.untrusted(i.trust)
+        and not memory.policy.outside(i.trust)
         for s in sentences(i.text)
         if not asks(s)
     ]
@@ -261,7 +271,7 @@ def coming(
         # More than half of its words, so that "physics exam" does not move "maths exam".
         earlier = [p for p in plans if len(p[0] & about) > 0.5 * len(p[0])]
         nearest = max(earlier, key=lambda p: len(p[0] & about) / len(p[0] | about)) if earlier else None
-        change = _change(memory, sentence, nearest[1].text) if nearest else ""
+        change = _change(memory, sentence, nearest[1].text) if nearest and item.trust >= trust[nearest[1].id] else ""
         said = (datetime.fromtimestamp(item.valid_from, UTC) + shift).date()
         found = None
         if nearest and change:

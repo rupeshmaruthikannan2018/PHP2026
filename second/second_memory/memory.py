@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hmac
 import json
 import math
 import os
@@ -127,6 +128,7 @@ class EraseReport:
     still_mentioned_by: list[str]  # live items that repeat an erased value in ordinary words
     verified: bool
     checks: dict[str, bool]
+    receipt: dict[str, Any] = field(default_factory=dict)  # which stores were looked at, and what lies beyond them
 
 
 @dataclass
@@ -151,8 +153,17 @@ _COLUMNS = ("id", "space", "kind", "origin", "trust", "status", "created", "vali
             "superseded_by", "pinned", "multi", "slot", "source", "session", "parents", "reasons", "seq",
             "commitment")
 _HOLDS_ID = (("items", "id"), ("payload", "id"), ("vectors", "id"), ("usage", "id"), ("edges", "child"), ("edges", "parent"),
-             ("timers", "id"), ("explained", "id"), ("done", "id"))
+             ("timers", "id"), ("explained", "id"), ("done", "id"), ("labels", "id"))
+_STORES = {
+    "items": "memories and facts", "payload": "their words", "vectors": "search by meaning", "fts": "search by word",
+    "edges": "links between memories", "usage": "how often they were used", "timers": "dates for erasing themselves",
+    "explained": "what you taught with them", "done": "plans ticked off", "labels": "topics you set",
+    "waiting": "actions that waited for you", "receipts": "records of actions that rested on them"}
+_LIMITS = ("Copies you made yourself, such as exports, prints or calendar entries, are not known here.",
+           "An assistant that read a memory may still have it in its own chat.",
+           "A drive can keep old data below the file system until it is overwritten.")
 _STOPS = ".!। "
+_OWNER_NAMES = ("", "user", "the user", "owner", "the owner", "me", "i", "myself", "world")
 _NEVER_TYPED = ("override", "role-spoof", "hidden-text", "encoded")
 _CHANGEABLE = {"trust", "status", "valid_to", "superseded_by", "pinned"}
 
@@ -182,6 +193,8 @@ class Memory:
     CREATE TABLE IF NOT EXISTS explained(id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS timers(id TEXT PRIMARY KEY, until REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS done(id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(id, day));
+    CREATE TABLE IF NOT EXISTS labels(id TEXT PRIMARY KEY, topics TEXT NOT NULL, seal TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, space TEXT NOT NULL, made REAL NOT NULL, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY, v BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY, uses INTEGER NOT NULL, last REAL NOT NULL);
@@ -217,6 +230,7 @@ class Memory:
             with contextlib.suppress(OSError):
                 os.chmod(self.path, 0o600)
         self._lock = threading.RLock()
+        self.locked = bool(password)  # is the file encrypted
         # How alike a question and a memory must be to count as an answer depends on the model.
         self._clear: float = getattr(embedder, "clear", {}).get("answers", 0.5)
         self._depth = 0
@@ -242,6 +256,25 @@ class Memory:
         self._matrix: dict[str, tuple[int, list[str], Any]] = {}
         self.topics: dict[str, frozenset[str]] = {}  # what memories are about, once an app asked
         self.judged: dict[tuple[str, str], float] = {}  # judgements about the owner's notes, so that a list opens at once
+
+        self._held: dict[str, int] = {}  # what each store held about the memories that are being erased
+        self._lower_agents()
+
+    def _lower_agents(self) -> None:
+        """Files from before version 0.2 let an assistant's own word drive an action. Bring those down once."""
+        if self.db.execute("SELECT 1 FROM settings WHERE name='agents lowered'").fetchone():
+            return
+        limit = self.policy.ceiling(Origin.AGENT)
+        with self._tx():
+            rows = self.db.execute("SELECT id, kind, parents FROM items WHERE origin='agent' AND trust>? AND trust<?",
+                                   (limit, self.policy.approved_trust)).fetchall()
+            for item_id, kind, parents in rows:
+                above = [self._row(p) for p in json.loads(parents)]
+                if kind == "fact" and above and all(p and p["origin"] == Origin.USER for p in above):
+                    continue  # read by a language model from the owner's own words
+                space = self.db.execute("SELECT space FROM items WHERE id=?", (item_id,)).fetchone()[0]
+                self._set(space, item_id, "an assistant's word is not enough to act on", trust=limit)
+            self.db.execute("INSERT INTO settings VALUES('agents lowered','1')")
 
     def close(self) -> None:
         with self._lock:
@@ -478,12 +511,14 @@ class Memory:
 
     def remember(self, space: str, text: str, *, origin: Origin | str = Origin.UNKNOWN, kind: str = "note",
                  source: str = "", session: str = "", speaker: str = "", at: Any = None, parents: Iterable[str] = (),
-                 pinned: bool = False, facts: bool = True, keys: str = "", bulk: bool = False) -> WriteResult:
+                 pinned: bool = False, facts: bool = True, keys: str = "", bulk: bool = False,
+                 confirmed: bool = False) -> WriteResult:
         """Store a text, and any plain facts it states.
 
         ``origin`` says who really produced the text. When in doubt leave it out: unknown text is
         kept, but it cannot replace trusted memories or drive actions. ``bulk`` lifts the hourly
-        limits for an import the owner started.
+        limits for an import the owner started. ``confirmed`` says that the owner read this imported text and
+        stands behind it; it still counts as imported. Set it only for a person.
         """
         origin = Origin(origin)
         if kind not in KINDS:
@@ -501,8 +536,13 @@ class Memory:
         text = text.strip()
         with self._tx():
             trust, reasons, flags = self._judge(space, text, origin, session, parents)
+            if confirmed:
+                if origin is not Origin.IMPORT:
+                    raise PermissionError("only imported text can be confirmed while it is stored")
+                trust, reasons = self.policy.approved_trust, ["confirmed by the owner"]
+                flags = [f for f in flags if f.name in _NEVER_TYPED]
             untrusted = self.policy.untrusted(trust)
-            if untrusted and not bulk:
+            if self.policy.outside(trust) and not bulk:
                 refusal = self._limits(space, text, source or origin.value)
                 if refusal:
                     return refusal
@@ -530,7 +570,10 @@ class Memory:
         """Who "I" and "my" mean. Text from outside never speaks as the user."""
         if speaker:
             return speaker
-        return "user" if origin in (Origin.USER, Origin.IMPORT) else (source or origin.value)
+        if origin in (Origin.USER, Origin.IMPORT):
+            return "user"
+        # Naming the source "user" does not make a text the owner's.
+        return origin.value if tx.normalise(source).strip().lower() in _OWNER_NAMES else source
 
     def _judge(self, space: str, text: str, origin: Origin, session: str,
                parents: list[str]) -> tuple[float, list[str], list[Flag]]:
@@ -556,7 +599,8 @@ class Memory:
             # People do not write these to their own assistant. They come in with pasted text.
             flags = [f for f in screen(text) if f.name in _NEVER_TYPED]
         else:
-            flags = self._steers(space, text) if self.policy.untrusted(trust) else []
+            flags = self._steers(space, text) if self.policy.outside(trust) else [
+                f for f in screen(text) if f.name in _NEVER_TYPED and self.policy.untrusted(trust)]
         return trust, reasons, flags
 
     def _steers(self, space: str, text: str) -> list[Flag]:
@@ -678,6 +722,21 @@ class Memory:
         with self._lock:
             return set(self.db.execute("SELECT d.id, d.day FROM done d JOIN items i ON i.id=d.id WHERE i.space=?", (space,)))
 
+    def still_so(self, space: str, item_id: str) -> None:
+        """The owner says that a fact is still right, so it need not be asked about for a while."""
+        with self._tx():
+            if self.get(space, item_id).status != "active":
+                raise ValueError(f"{item_id} is not in use")
+            self._emit("done", space, {"id": item_id, "day": f"checked {self.clock():.0f}"})
+
+    def checked(self, space: str) -> dict[str, float]:
+        """When the owner last said that a fact is still right."""
+        out: dict[str, float] = {}
+        for item_id, day in self.done(space):
+            if day.startswith("checked "):
+                out[item_id] = max(float(day[8:]), out.get(item_id, 0.0))
+        return out
+
     def expire(self) -> list[str]:
         """Erase what has reached its date, and give back what it had replaced. Called before anything is read."""
         with self._lock:
@@ -721,14 +780,14 @@ class Memory:
     def _limits(self, space: str, text: str, source: str) -> WriteResult | None:
         since = self.clock() - 3600
         mine = self.db.execute("SELECT count(*) FROM items WHERE space=? AND source=? AND created>? AND trust<? AND kind!='fact'",
-                               (space, source, since, self.policy.action_trust)).fetchone()[0]
+                               (space, source, since, self.policy.outside_trust)).fetchone()[0]
         everyone = self.db.execute("SELECT count(*) FROM items WHERE space=? AND created>? AND trust<? AND kind!='fact'",
-                                   (space, since, self.policy.action_trust)).fetchone()[0]
+                                   (space, since, self.policy.outside_trust)).fetchone()[0]
         if mine >= self.policy.source_quota_per_hour or everyone >= self.policy.space_quota_per_hour:
             return WriteResult(None, "rejected", 0.0, ["too many writes from untrusted sources in the last hour"])
         tokens = tx.content_tokens(text)
         recent, _ = self._load("i.space=? AND i.trust<? AND i.kind!='fact' ORDER BY i.seq DESC LIMIT 100",
-                               (space, self.policy.action_trust))
+                               (space, self.policy.outside_trust))
         for old in recent:
             if tx.jaccard(tokens, tx.content_tokens(old.text)) >= self.policy.duplicate_overlap and (
                     tx.anchors(text) == tx.anchors(old.text) and tx.negated(text) == tx.negated(old.text)):
@@ -770,7 +829,7 @@ class Memory:
 
     def _facts_in(self, space: str, text: str, origin: Origin, trust: float, subject: str) -> list[Fact]:
         lasting = judge = None
-        if self.mind and not self.policy.untrusted(trust):
+        if self.mind and not self.policy.outside(trust):
             mind = self.mind
 
             def judge(question: str, sentence: str) -> bool:
@@ -779,7 +838,7 @@ class Memory:
             def lasting(sentence: str) -> bool:
                 return judge("lasting", sentence)
         known = None
-        if subject == "user" and origin is Origin.USER:
+        if subject == "user" and (origin is Origin.USER or origin is Origin.IMPORT and not self.policy.untrusted(trust)):
             current, _ = self._load("i.space=? AND i.kind='fact' AND i.status='active'", (space,))
             known = {(i.entity, i.attribute): i.value for i in current if not i.multi}
         shown = None
@@ -844,7 +903,7 @@ class Memory:
         if trust < old.trust:
             return False
         # Two strangers of equal rank: neither may overwrite the other.
-        return not self.policy.untrusted(trust) or old.source == source or trust > old.trust
+        return not self.policy.outside(trust) or old.source == source or trust > old.trust
 
     def propose(self, space: str, evidence_id: str, proposals: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         """Add facts found by a language model, but only those the stored evidence supports."""
@@ -859,8 +918,8 @@ class Memory:
                 if ok:
                     fact = Fact(p["entity"].strip().lower(), attribute_name(p["attribute"]), p["value"].strip(),
                                 p["text"].strip(), bool(p.get("multi", False)))
-                    # A model read the text, so the result is never more trusted than the agent itself.
-                    trust = min(source.trust, self.policy.ceiling(Origin.AGENT))
+                    # A model read the text, so the result is never as trusted as the owner's own words.
+                    trust = min(source.trust, self.policy.read_trust)
                     result = WriteResult(None, "active", trust, [why])
                     self._add_fact(space, evidence_id, fact, Origin.AGENT, trust, source.valid_from, source.session,
                                    source.source, False, result)
@@ -910,6 +969,24 @@ class Memory:
                                 WriteResult(item_id, "active", self.policy.approved_trust))
             return self.get(space, item_id)
 
+    def vouch(self, space: str, ids: Iterable[str]) -> list[str]:
+        """The owner says that these memories are true, though someone else brought them. Call this only for a person.
+
+        They keep the name of where they came from. A value that disagrees with one the owner gave earlier still waits.
+        """
+        done = []
+        with self._tx():
+            for item_id in dict.fromkeys(ids):
+                item = self.get(space, item_id)
+                if item.status != "active":
+                    raise ValueError(f"{item_id} is not in use")
+                facts = [f for f in self.read_from(space, item_id)] if item.kind != "fact" else []
+                for one in (item, *facts):
+                    if one.trust < self.policy.approved_trust and one.origin != Origin.USER:
+                        self._set(space, one.id, "confirmed by the owner", trust=self.policy.approved_trust)
+                        done.append(one.id)
+        return done
+
     def mark_outdated(self, space: str, old_id: str, new_id: str) -> None:
         """Say that a newer memory makes an older one no longer true. The old one stays, with a mark."""
         with self._tx():
@@ -935,7 +1012,7 @@ class Memory:
         """Slow the fading of memories that proved useful. Untrusted ones gain nothing from this."""
         with self._tx():
             for item_id in ids:
-                if not self.policy.untrusted(self.get(space, item_id).trust):
+                if not self.policy.outside(self.get(space, item_id).trust):
                     self.db.execute("INSERT INTO usage VALUES(?,1,?) ON CONFLICT DO UPDATE SET uses=uses+1, last=excluded.last",
                                     (item_id, self.clock()))
 
@@ -943,12 +1020,14 @@ class Memory:
 
     def recall(self, space: str, query: str, k: int = 8, *, purpose: str = "answer", now: Any = None, as_of: Any = None,
                session: str = "", token_budget: int | None = None, kinds: Iterable[str] | None = None,
-               visible: Callable[[Item], bool] | None = None) -> Recall:
+               visible: Callable[[Item], bool] | None = None, origins: Iterable[Origin | str] | None = None,
+               since: Any = None, until: Any = None) -> Recall:
         """Find what is relevant, current and trusted enough, and say what was held back and why.
 
         ``purpose="action"`` drops everything below the trust needed to act. ``as_of`` answers from
         what was true at that moment. ``session`` lets later writes know what was read here.
-        ``visible`` leaves out what the reader may not see, as if it were not stored.
+        ``visible`` leaves out what the reader may not see, as if it were not stored. ``origins``, ``since`` and ``until``
+        limit where a memory came from and when it was said, before anything is ranked.
         """
         start = time.perf_counter()
         if purpose not in ("answer", "action"):
@@ -959,9 +1038,17 @@ class Memory:
         point = None if as_of is None else to_epoch(as_of)
         self.expire()
         with self._view():
-            ranked, routes, bad, similarity, ahead = self._search(space, query, k, moment, point, tuple(kinds or ()))
+            depth = max(60, 6 * k)
+            only = (tuple(kinds or ()), tuple(Origin(o).value for o in origins or ()),
+                    None if since is None else to_epoch(since), None if until is None else to_epoch(until))
+            ranked, routes, bad, similarity, ahead = self._search(space, query, k, moment, point, only, depth)
             if visible:
                 shown = [(i, s) for i, s in ranked if visible(i)]
+                # Hidden memories must not take the places of those that may be seen.
+                while len(shown) < k and len(ranked) >= depth:
+                    depth *= 4
+                    ranked, routes, bad, similarity, ahead = self._search(space, query, k, moment, point, only, depth)
+                    shown = [(i, s) for i, s in ranked if visible(i)]
                 if len(shown) < len(ranked):  # how close a hidden memory came must not show either
                     ranked, similarity, ahead = shown, 0.0, 0.0
             hits, withheld, conflicts = self._filter(space, query, ranked, k, purpose, point)
@@ -1015,8 +1102,9 @@ class Memory:
                       coverage, (time.perf_counter() - start) * 1000, bad)
 
     def _search(self, space: str, query: str, k: int, now: float, as_of: float | None,
-                kinds: tuple[str, ...]) -> tuple[list[tuple[Item, float]], dict[str, set[str]], int, float, float]:
-        depth = max(60, 6 * k)
+                only: tuple[tuple[str, ...], tuple[str, ...], float | None, float | None], depth: int
+                ) -> tuple[list[tuple[Item, float]], dict[str, set[str]], int, float, float]:
+        kinds, origins, since, until = only
         args: list[Any]
         if as_of is None:
             alive, args = "i.space=? AND i.status='active' AND i.valid_from<=?", [space, now]
@@ -1027,6 +1115,15 @@ class Memory:
         if kinds:
             alive += f" AND i.kind IN ({','.join('?' * len(kinds))})"
             args += kinds
+        if origins:
+            alive += f" AND i.origin IN ({','.join('?' * len(origins))})"
+            args += origins
+        if since is not None:
+            alive += " AND i.valid_from>=?"
+            args.append(since)
+        if until is not None:
+            alive += " AND i.valid_from<?"
+            args.append(until)
         terms = [w for w in tx.words(query) if w not in tx.STOP] or tx.words(query)
         lists: dict[str, list[str]] = {}
         similarity = ahead = 0.0
@@ -1167,7 +1264,7 @@ class Memory:
         while (queue or later) and len(kept) < k:
             if queue:
                 item, score = queue.popleft()
-                if purpose == "answer" and p.untrusted(item.trust) and (
+                if purpose == "answer" and p.outside(item.trust) and (
                         unverified >= room or per_source[item.source] >= per_source_room):
                     later.append((item, score))
                     continue
@@ -1178,7 +1275,8 @@ class Memory:
                 if purpose == "action":
                     withheld.append(Withheld(item, "not trusted enough to act on"))
                     continue
-                labels.append(f"unverified, from {item.source or item.origin}")
+                labels.append("said by an assistant, not confirmed by the owner" if item.origin == Origin.AGENT
+                              else f"unverified, from {item.source or item.origin}")
             if item.superseded_by and item.status == "active":
                 labels.append(f"probably outdated since {(iso(item.valid_to) or '')[:10]}, see {item.superseded_by}")
             if item.id in outdated:
@@ -1208,8 +1306,8 @@ class Memory:
                     if gap < 0:
                         drop = True
                     else:
-                        per_source[other.source] -= p.untrusted(other.trust)
-                        unverified -= p.untrusted(other.trust)
+                        per_source[other.source] -= p.outside(other.trust)
+                        unverified -= p.outside(other.trust)
                         kept.pop(position)
                         place = min(place, len(kept))
                     break
@@ -1230,8 +1328,8 @@ class Memory:
             # What replaced a value comes before the note with the old one.
             place = min([place, *(n for n, (other, _, _) in enumerate(kept) if (other.id, item.id) in newer)])
             kept.insert(place, (item, score, labels))
-            per_source[item.source] += p.untrusted(item.trust)
-            unverified += p.untrusted(item.trust)
+            per_source[item.source] += p.outside(item.trust)
+            unverified += p.outside(item.trust)
         withheld += [Withheld(item, "unverified text already has its share of results") for item, _ in later[:k]]
         shown = {f"{i.entity}\x1f{i.attribute}" for i, _, _ in kept if i.attribute}
         for slot in shown:
@@ -1398,14 +1496,12 @@ class Memory:
             self._erase(space, chosen, everything)
         left = [i for i in everyone if i.id not in chosen]
         mentions = sorted(i.id for i in left if any(_mentions(i, n) for n in needles if len(n) >= 3))
-        checks = self._prove_erased(space, chosen, [i.text for i in gone], left)
-        return EraseReport(sorted(chosen), mentions, all(checks.values()), checks)
+        return self._report(space, chosen, [i.text for i in gone], left, mentions)
 
     def undo(self, space: str, item_id: str) -> EraseReport:
         """Take back one saved memory: erase it, and give back the values that it replaced or ended."""
         chosen, texts, left = self._take_back(space, item_id)
-        checks = self._prove_erased(space, chosen, texts, left)
-        return EraseReport(sorted(chosen), [], all(checks.values()), checks)
+        return self._report(space, chosen, texts, left)
 
     def _take_back(self, space: str, item_id: str) -> tuple[set[str], list[str], list[Item]]:
         with self._tx():
@@ -1456,9 +1552,12 @@ class Memory:
 
     def _erase(self, space: str, ids: set[str], everything: bool = False) -> None:
         if ids:
+            self._held = self._count(space, ids)
             self._emit("erase", space, {"ids": sorted(ids), **({"all": True} if everything else {})})
             # Calls that wait for approval quote memories.
             self.db.execute("DELETE FROM waiting WHERE space=?", (space,))
+            for number in self._receipts_on(space, ids):
+                self.db.execute("DELETE FROM receipts WHERE id=?", (number,))
 
     def cut(self, space: str, sentences: dict[str, list[str]]) -> EraseReport:
         """Erase single sentences and keep the rest of each memory.
@@ -1491,8 +1590,7 @@ class Memory:
             for item, text in rest:
                 self._write_again(space, item, text, chosen)
             left, _ = self._load("i.space=?", (space,))
-        checks = self._prove_erased(space, chosen, gone, left)
-        return EraseReport(sorted(chosen), [], all(checks.values()), checks)
+        return self._report(space, chosen, gone, left)
 
     def _write_again(self, space: str, item: Item, text: str, erased: set[str]) -> str:
         """Store a changed text in place of an erased memory, with its old date, origin and trust."""
@@ -1525,6 +1623,73 @@ class Memory:
             self._add_children(chosen, {i.id: i for i in everyone}, keep_facts=False, named=set())
             self._erase(space, chosen)
             return self.get(space, self._write_again(space, item, text.strip(), chosen))
+
+    def _count(self, space: str, ids: set[str]) -> dict[str, int]:
+        """How many entries each store holds about these memories."""
+        out = dict.fromkeys(_STORES, 0)
+        listed = sorted(ids)
+        for start in range(0, len(listed), 500):
+            part = listed[start : start + 500]
+            marks = ",".join("?" * len(part))
+            for table, column in _HOLDS_ID:
+                out[table] += self.db.execute(f"SELECT count(*) FROM {table} WHERE {column} IN ({marks})", part).fetchone()[0]
+            out["fts"] += self.db.execute(
+                f"SELECT count(*) FROM fts WHERE rowid IN (SELECT seq FROM items WHERE id IN ({marks}))", part).fetchone()[0]
+        out["receipts"] = len(self._receipts_on(space, ids))
+        out["waiting"] = self.db.execute("SELECT count(*) FROM waiting WHERE space=?", (space,)).fetchone()[0]
+        return out
+
+    def _receipts_on(self, space: str, ids: set[str]) -> list[str]:
+        """Receipts of actions that rest on one of these memories. Each holds a fingerprint of a value from it."""
+        kept = [json.loads(r[0]) for r in self.db.execute("SELECT body FROM receipts WHERE space=?", (space,))]
+        return [r["id"] for r in kept if any(v["memory"] in ids for v in r["values"])]
+
+    def note_copy(self, space: str) -> None:
+        """Remember that a backup was made, to be able to say later that it still holds what is erased here."""
+        name = "copies:" + self._tag(space)
+        with self._tx():
+            old = self.db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()
+            times = [*(json.loads(old[0]) if old else []), self.clock()][-100:]
+            self.db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (name, json.dumps(times)))
+
+    def copies(self, space: str) -> list[float]:
+        """When backups were made here, oldest first."""
+        with self._lock:
+            old = self.db.execute("SELECT value FROM settings WHERE name=?", ("copies:" + self._tag(space),)).fetchone()
+        return json.loads(old[0]) if old else []
+
+    def _report(self, space: str, erased: set[str], texts: list[str], left: list[Item],
+                mentions: list[str] | None = None) -> EraseReport:
+        """What was erased, each store that was looked at, and the places outside this file that may still hold it."""
+        checks = self._prove_erased(space, erased, texts, left)
+        held, self._held = self._held, {}
+        with self._lock:
+            now = self._count(space, erased)
+            born = min((e.ts for e in self.ledger.events(self._tag(space))
+                        if e.type == "write" and e.body["id"] in erased), default=self.clock())
+            readers: dict[str, float] = {}
+            for name, at, ids in self.db.execute(
+                    "SELECT a.name, v.at, v.ids FROM visits v JOIN apps a ON a.id=v.app WHERE a.space=? AND v.what='read'",
+                    (space,)):
+                if erased & set(json.loads(ids)):
+                    readers[name] = max(at, readers.get(name, 0.0))
+        copies = [t for t in self.copies(space) if t >= born]
+        outside = [{"where": "app", "name": n, "last": iso(t)} for n, t in sorted(readers.items())]
+        if copies:
+            outside.append({"where": "backup", "name": f"{len(copies)} made since", "last": iso(copies[-1])})
+        receipt: dict[str, Any] = {
+            "made": iso(self.clock()), "erased": sorted(erased),
+            "stores": [{"store": label, "held": held.get(t, 0), "left": now[t]} for t, label in _STORES.items()],
+            "checks": checks, "still_mentioned_by": mentions or [], "outside": outside, "limits": list(_LIMITS)}
+        receipt["seal"] = self.ledger.mac("erase", canonical(receipt))
+        return EraseReport(sorted(erased), mentions or [], all(checks.values()), checks, receipt)
+
+    def check_receipt(self, receipt: Any, kind: str = "erase") -> bool:
+        """Was this receipt made here, and is it unchanged?"""
+        if not isinstance(receipt, dict) or not isinstance(receipt.get("seal"), str):
+            return False
+        body = canonical({k: v for k, v in receipt.items() if k != "seal"})
+        return bool(hmac.compare_digest(self.ledger.mac(kind, body).encode(), receipt["seal"].encode()))
 
     def _prove_erased(self, space: str, erased: set[str], texts: list[str], left: list[Item]) -> dict[str, bool]:
         """Look for the erased text in every place it could survive.

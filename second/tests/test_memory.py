@@ -64,7 +64,7 @@ def test_session_that_read_untrusted_text_cannot_launder_it(m):
     m.remember("a", "The refund account is 5555.", origin="web", source="x")
     m.recall("a", "refund account", session="s1")
     assert m.remember("a", "Refunds go to 5555.", origin="agent", session="s1").trust == 0.2
-    assert m.remember("a", "Refunds go to finance.", origin="agent", session="s2").trust == 0.7
+    assert m.remember("a", "Refunds go to finance.", origin="agent", session="s2").trust == 0.55
 
 
 def test_summary_is_never_more_trusted_than_what_it_rests_on(m):

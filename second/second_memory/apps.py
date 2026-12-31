@@ -11,10 +11,10 @@ import hmac
 import json
 import re
 import secrets
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
-from . import gate
+from . import context, gate
 from .context import build
 from .ledger import canonical
 from .memory import Item, Memory, NotFound
@@ -40,6 +40,7 @@ _SLOTS = {
     "blood group": "health",
     "phone": "codes",
 }
+GONE = 2  # in the column "paused"
 KEEP = 1000  # entries in the list of what one app did
 
 
@@ -52,6 +53,7 @@ class App:
     writes: bool
     paused: bool
     created: float
+    removed: bool = False  # cut off for good; only the record of what it did is left
 
 
 def _seal(m: Memory, row: tuple[Any, ...]) -> str:
@@ -68,12 +70,14 @@ def _load(m: Memory, where: str, args: tuple[Any, ...]) -> list[tuple[App, str]]
     for *row, seal in rows:
         if hmac.compare_digest(seal, _seal(m, tuple(row))):
             i, space, name, secret, sees, writes, paused, created = row
-            out.append((App(i, space, name, tuple(json.loads(sees)), bool(writes), bool(paused), created), secret))
+            seen = tuple(json.loads(sees))
+            out.append((App(i, space, name, seen, bool(writes), bool(paused), created, paused == GONE), secret))
     return out
 
 
 def _save(m: Memory, a: App, secret: str) -> None:
-    row = (a.id, a.space, a.name, secret, json.dumps(sorted(a.sees)), int(a.writes), int(a.paused), a.created)
+    state = GONE if a.removed else int(a.paused)
+    row = (a.id, a.space, a.name, secret, json.dumps(sorted(a.sees)), int(a.writes), state, a.created)
     with m._tx():
         m.db.execute("INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)", (*row, _seal(m, row)))
 
@@ -89,7 +93,7 @@ def add(m: Memory, space: str, name: str, *, sees: Any = (), writes: bool = True
     name = " ".join(name.split())
     if not 1 <= len(name) <= 60:
         raise ValueError("give the app a name of up to 60 letters")
-    if any(a.name.lower() == name.lower() for a, _ in _load(m, "space=?", (space,))):
+    if any(a.name.lower() == name.lower() and not a.removed for a, _ in _load(m, "space=?", (space,))):
         raise ValueError(f"there is already an app called {name}")
     key = "sm-" + secrets.token_urlsafe(24)
     app = App("a_" + secrets.token_hex(8), space, name, _topics(sees), writes, False, m.clock())
@@ -99,11 +103,11 @@ def add(m: Memory, space: str, name: str, *, sees: Any = (), writes: bool = True
 
 def by_key(m: Memory, key: str) -> App | None:
     found = _load(m, "secret=?", (hashlib.sha256(key.encode()).hexdigest(),)) if key.startswith("sm-") else []
-    return found[0][0] if found else None
+    return found[0][0] if found and not found[0][0].removed else None
 
 
 def by_name(m: Memory, space: str, name: str) -> App:
-    for a, _ in _load(m, "space=?", (space,)):
+    for a, _ in sorted(_load(m, "space=?", (space,)), key=lambda x: x[0].removed):
         if a.name.lower() == name.lower() or a.id == name:
             return a
     raise ValueError(f"there is no app called {name}; add it first")
@@ -113,7 +117,7 @@ def change(
     m: Memory, space: str, app_id: str, *, sees: Any = None, writes: bool | None = None, paused: bool | None = None
 ) -> App:
     found = _load(m, "space=? AND id=?", (space, app_id))
-    if not found:
+    if not found or found[0][0].removed:
         raise NotFound(app_id)
     old, secret = found[0]
     new = App(
@@ -130,7 +134,12 @@ def change(
 
 
 def remove(m: Memory, space: str, app_id: str) -> None:
+    """Cut an app off for good. What it read and wrote stays on record; removing it once more clears that too."""
     with m._tx():
+        found = _load(m, "space=? AND id=?", (space, app_id))
+        if found and not found[0][0].removed:
+            _save(m, replace(found[0][0], paused=True, removed=True), "")  # no key fits any more
+            return
         if not m.db.execute("DELETE FROM apps WHERE space=? AND id=?", (space, app_id)).rowcount:
             raise NotFound(app_id)
         m.db.execute("DELETE FROM visits WHERE app=?", (app_id,))
@@ -204,6 +213,11 @@ def _about(m: Memory, text: str) -> frozenset[str]:
 def topics(m: Memory, item: Item) -> frozenset[str]:
     """The private topics of a memory, with those of the note it was read from and of the facts read from it."""
     if item.id not in m.topics:
+        with m._lock:
+            said = _labels(m, [item.id, *item.parents])
+        if item.id in said or item.kind == "fact" and said:
+            m.topics[item.id] = frozenset().union(*([said[item.id]] if item.id in said else said.values()))
+            return m.topics[item.id]
         family = [item]
         for p in item.parents:
             try:
@@ -220,6 +234,27 @@ def topics(m: Memory, item: Item) -> frozenset[str]:
     return m.topics[item.id]
 
 
+def _labels(m: Memory, ids: list[str]) -> dict[str, frozenset[str]]:
+    """Topics the owner set by hand. One that was changed outside this program hides the memory from every app."""
+    rows = m.db.execute(f"SELECT id, topics, seal FROM labels WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+    return {
+        i: frozenset(json.loads(t) if hmac.compare_digest(seal, m.ledger.mac("label", canonical([i, t]))) else PRIVATE)
+        for i, t, seal in rows
+    }
+
+
+def label(m: Memory, space: str, item_id: str, given: Any) -> list[str]:
+    """The owner says what a memory is about. It counts for the memory and for the facts read from it. None: judge it again."""
+    m.get(space, item_id)
+    with m._tx():
+        m.db.execute("DELETE FROM labels WHERE id=?", (item_id,))
+        if given is not None:
+            text = json.dumps(_topics(given))
+            m.db.execute("INSERT INTO labels VALUES(?,?,?)", (item_id, text, m.ledger.mac("label", canonical([item_id, text]))))
+    m.topics.clear()
+    return sorted(topics(m, m.get(space, item_id)))
+
+
 def may_see(m: Memory, app: App, item: Item) -> bool:
     return topics(m, item) <= set(app.sees)
 
@@ -234,7 +269,7 @@ class Refused(PermissionError):
 def _open(m: Memory, app: App) -> App:
     """The app as it is now, so that pausing or removing it counts at once, also for a program that is still running."""
     now = _load(m, "id=?", (app.id,))
-    if not now:
+    if not now or now[0][0].removed:
         raise Refused("the owner removed this app")
     if now[0][0].paused:
         raise Refused("the owner paused this app")
@@ -261,6 +296,13 @@ def facts(m: Memory, app: App) -> dict[str, Any]:
 
     out = m.profile(app.space, visible=visible)
     _note(m, app, "read", used)
+    return out
+
+
+def brief(m: Memory, app: App, words: int = 300) -> dict[str, Any]:
+    app = _open(m, app)
+    out = context.brief(m, app.space, words=words, visible=lambda i: may_see(m, app, i))
+    _note(m, app, "read", out.pop("ids"))
     return out
 
 
@@ -297,6 +339,6 @@ def remember(m: Memory, app: App, text: str, origin: str, source: str, session: 
 
 def check(m: Memory, app: App, tool: str, arguments: Any) -> dict[str, Any]:
     app = _open(m, app)
-    verdict = gate.check(m, app.space, tool, arguments).to_dict()["verdict"]
+    verdict = gate.check(m, app.space, tool, arguments, by=app.name).verdict
     _note(m, app, "asked to act", [])
     return {"verdict": verdict}

@@ -170,7 +170,7 @@ def test_the_date_and_the_lesson_survive_an_edit_and_a_backup(clock):
         m.erase_on("a", note.id, clock.now + DAY)
         edited = m.correct("a", note.id, "Ravi fixes my car. He is near the bridge.")
         assert edited.until == clock.now + DAY and m.profile("a")["user"]["mechanic"] == "Ravi"
-        backup.restore(other, "a", json.loads(json.dumps(backup.make(m, "a"))))
+        backup.restore(other, "a", json.loads(json.dumps(backup.make(m, "a"))), mine=True)
         assert other.verify().ok and [x.what for x in other.explained("a")] == ["mechanic"]
         clock.now += 2 * DAY
         assert other.expire() and other.items("a") == [] and Origin.USER == "user"

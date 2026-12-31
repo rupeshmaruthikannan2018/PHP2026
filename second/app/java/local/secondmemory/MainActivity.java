@@ -2,11 +2,14 @@ package local.secondmemory;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.CalendarContract;
+import android.view.View;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -28,12 +31,17 @@ public final class MainActivity extends Activity {
     private static final String HOME = "https://second-memory.invalid/"; // answered from the app's own files
     private static final int PICK = 1;
     private static final int SAVE = 2;
+    private static final int UNLOCK = 3;
+    private static final String LOCK = "lock";
 
     private WebView page;
     private ValueCallback<Uri[]> picking;
     private int saving;
     private String unsaved;
     private String shared = "";
+    private boolean open; // the owner has passed the screen lock
+    private boolean asking;
+    private boolean away; // a screen that this app opened itself is in front
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,6 +60,7 @@ public final class MainActivity extends Activity {
                 picking = answer;
                 Intent open = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                 try {
+                    away = true;
                     startActivityForResult(open, PICK);
                 } catch (RuntimeException e) {
                     picking = null;
@@ -61,6 +70,8 @@ public final class MainActivity extends Activity {
             }
         });
         page.addJavascriptInterface(new Bridge(), "Phone"); // this view can load nothing but the app's own files
+        page.setVisibility(locked() ? View.INVISIBLE : View.VISIBLE);
+        hideFromRecents(locked());
         setContentView(page);
         page.loadUrl(HOME + "index.html");
     }
@@ -86,12 +97,53 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private boolean locked() {
+        return getPreferences(MODE_PRIVATE).getBoolean(LOCK, false);
+    }
+
+    /** With the lock on, the list of recent apps and screenshots show nothing either. */
+    private void hideFromRecents(boolean on) {
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        away = false;
+        if (!locked() || open || asking) return;
+        page.setVisibility(View.INVISIBLE);
+        KeyguardManager guard = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        Intent ask = guard.createConfirmDeviceCredentialIntent("Second Memory", "Unlock to see your memory");
+        if (ask == null) { // the owner took the screen lock off the phone, so there is nothing left to ask for
+            open = true;
+            page.setVisibility(View.VISIBLE);
+            return;
+        }
+        asking = true;
+        startActivityForResult(ask, UNLOCK);
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        if (locked() && !asking && !away && !isChangingConfigurations()) {
+            open = false;
+            page.setVisibility(View.INVISIBLE);
+        }
+    }
+
     @Override protected void onDestroy() {
         page.destroy();
         super.onDestroy();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == UNLOCK) {
+            asking = false;
+            open = result == RESULT_OK;
+            if (open) page.setVisibility(View.VISIBLE);
+            else moveTaskToBack(true);
+            return;
+        }
         Uri file = result == RESULT_OK && data != null ? data.getData() : null;
         if (request == PICK && picking != null) {
             picking.onReceiveValue(file == null ? null : new Uri[] {file});
@@ -120,6 +172,7 @@ public final class MainActivity extends Activity {
                     Intent ask = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name);
                     try {
+                        away = true;
                         startActivityForResult(ask, SAVE);
                     } catch (RuntimeException e) {
                         unsaved = null;
@@ -146,6 +199,24 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException e) {
                 return false;
             }
+        }
+
+        @JavascriptInterface public boolean locked() {
+            return MainActivity.this.locked();
+        }
+
+        /** Turns the lock on or off. False if the phone has no screen lock to ask for. */
+        @JavascriptInterface public boolean lock(final boolean on) {
+            KeyguardManager guard = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (on && !guard.isDeviceSecure()) return false;
+            getPreferences(MODE_PRIVATE).edit().putBoolean(LOCK, on).apply();
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    open = true;
+                    hideFromRecents(on);
+                }
+            });
+            return true;
         }
 
         /** Text that another app shared, once. */

@@ -25,8 +25,10 @@ def _rows(data: Any) -> list[Any]:
     return data
 
 
-def load(memory: Memory, space: str, data: Any, *, origin: Origin = Origin.AGENT) -> dict[str, Any]:
+def load(memory: Memory, space: str, data: Any, *, origin: Origin = Origin.IMPORT) -> dict[str, Any]:
     """Store every memory in the list, oldest first. Bad rows are counted and left out."""
+    if origin is Origin.USER:
+        raise ValueError("what stood in a file is not the owner's own word; import it, then confirm what is true")
     ready: list[tuple[float, str, dict[str, Any]]] = []
     problems: list[str] = []
     for n, row in enumerate(_rows(data), 1):

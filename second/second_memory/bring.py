@@ -275,8 +275,11 @@ def preview(memory: Memory, space: str, *, text: str = "", data: Any = None, pac
     return list(out.values())
 
 
-def keep(memory: Memory, space: str, entries: Any, source: str = "") -> dict[str, int]:
-    """Store the entries that the owner ticked, as their own words. Entries without a date count as older than everything
+def keep(memory: Memory, space: str, entries: Any, source: str = "", *, confirmed: bool = False) -> dict[str, int]:
+    """Store the entries that the owner ticked. They stay marked as moved in: that a line stood in an export does not make it
+    the owner's word, and nothing acts on it. With ``confirmed`` the owner says that they are true.
+
+    Entries without a date count as older than everything
     said here, so an old address from another assistant never replaces the present one."""
     if (
         not isinstance(entries, list)
@@ -291,6 +294,6 @@ def keep(memory: Memory, space: str, entries: Any, source: str = "") -> dict[str
     rows = [(min(now, to_epoch(e["at"])) if e.get("at") else undated, e["text"]) for e in entries]
     counts: dict[str, int] = {}
     for at, text in sorted(rows, key=lambda r: r[0]):
-        r = memory.remember(space, text, origin=Origin.USER, source=source or "moved in", at=at, bulk=True)
+        r = memory.remember(space, text, origin=Origin.IMPORT, source=source or "moved in", at=at, bulk=True, confirmed=confirmed)
         counts[r.status] = counts.get(r.status, 0) + 1
     return counts

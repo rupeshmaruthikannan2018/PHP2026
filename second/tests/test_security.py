@@ -73,7 +73,8 @@ def test_an_agent_gets_only_the_open_routes(m):
     api = Api(m, {})
     opened = {path for (method, path) in api.routes
               if api.respond(method, path, Access("a", "agent"), {})[0] != 403}
-    assert opened == {"/api/state", "/api/remember", "/api/recall", "/api/answer", "/api/derive", "/api/check", "/api/coming"}
+    assert opened == {"/api/state", "/api/remember", "/api/recall", "/api/answer", "/api/derive", "/api/check", "/api/coming",
+                      "/api/brief"}
 
 
 def test_a_changed_backup_cannot_raise_trust(tmp_path, clock):
@@ -83,7 +84,7 @@ def test_a_changed_backup_cannot_raise_trust(tmp_path, clock):
     file["memories"][0]["trust"] = 1.0
     with Memory(tmp_path / "b.db", key=KEY, clock=clock) as m:
         backup.restore(m, "a", file)
-        assert m.items("a")[0].trust == m.policy.approved_trust
+        assert m.items("a")[0].trust == 0.2
 
 
 def test_damaged_backups_are_refused_whole(tmp_path, clock):
