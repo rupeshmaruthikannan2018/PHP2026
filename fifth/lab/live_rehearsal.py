@@ -151,7 +151,7 @@ def play(work: Path, fault: str, stop: int | None) -> tuple[bool, str]:
             said += subprocess.run([*base, "--clean"], env=env, capture_output=True, text=True).stdout
         empty = account_is_empty(admin) and not list(home.glob("*/main.tf"))
         said += f"exit code {code}, nothing left: {empty}\n"
-        ended = (code == 0) == (fault in ("", "only look")) and ("PASS" in said) == (not fault) and "PASS" not in said
+        ended = (code == 0) == (fault in ("", "only look")) and ("PASS" in said) == (not fault)
         return ended and empty and EXPECTED[fault] in said, said
     finally:
         server.terminate()

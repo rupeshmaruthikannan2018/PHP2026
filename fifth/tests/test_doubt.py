@@ -96,6 +96,14 @@ def test_timetable_in_the_same_code(shop, when, late):
         assert c.tier == "verified"
 
 
+def test_a_run_before_the_identity_was_at_work_shows_nothing(shop):
+    """Found by tools/compare.py --mixed: the day came round while the logs were kept, but the role was not there yet."""
+    late = work(days=range(40, 121, 8))
+    asks(only(shop(rule("cron(0 3 5 8 ? *)"), late)[0]), "was due on 2026-08-05, when the logs show no work")
+    assert only(shop(rule("cron(0 3 25 9 ? *)"), late)[0]).tier == "verified"
+    asks(only(shop(rule("rate(100 days)"), late)[0]), "the logs cover 80")
+
+
 def test_a_scheduled_function_is_followed_to_its_role(shop):
     tf = APP + '''
 resource "aws_lambda_function" "f" {

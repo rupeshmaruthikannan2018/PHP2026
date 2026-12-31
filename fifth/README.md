@@ -52,7 +52,45 @@ the use in all its places together, and proved for each.
 `trimguard-out/report.html` opens in any browser, also on a phone, and needs no network. The menu at the top jumps between
 changes, risky settings, identities nobody uses, attack routes and what was left alone, and the search box filters all of them. Each change says in one
 sentence who loses what. Tick the ones you want, and the command that makes exactly those appears at the bottom.
-Beside it are `report.json`, `report.sarif` (for GitHub code scanning), `changes.patch` and `pull-request.md`.
+Beside it are `report.json`, `report.sarif` (for GitHub code scanning), `changes.patch`, `pull-request.md` and `receipt.json`.
+
+"Passed every check" is strong evidence, not a promise. A change goes to a person instead when an identity was at work on fewer than
+three days or only for a short time, when a job in the same code still has to come round, when others may hold the same policy, when
+nobody said what the trail records, or when another tool disagrees. `trimguard --support` lists for each cloud what the checks
+cover, what stays as it is, and what this tool does not look at. The report carries the same list.
+
+## Deciding, and proving it later
+
+```
+trimguard . --reject 3 --why "the auditors need it in January"     # stays away until the logs are 90 days newer
+trimguard . --approve 4 --why "agreed with the web team"           # noted for exactly this change
+trimguard . --sign ~/.ssh/id_ed25519                               # sign the receipt of this run with your own key
+trimguard . --check-receipt trimguard-out --signers people.txt     # does it still fit the code? who signed it?
+```
+
+* Decisions are kept in `trimguard-decisions.yaml` beside the code, so commit it. A rejected change comes back only with newer logs
+  (`--until 2027-06-30` picks the day), or when the policy itself has changed, and then it says who rejected it and why.
+* What `--restore` gives back carries a dated `trimguard:keep` comment and is never taken away again by itself. When the logs reach 90
+  days past that date, the report says so, and you decide.
+* `receipt.json` holds fingerprints of the code before and after, the logs and the results, and four separate answers for every change:
+  the evidence, what the logs could show, what the proof covers, and the replayed work. No key is ever stored here.
+
+## Ask other tools too
+
+Put their output in the folder, or name it with `--evidence`. They never cause a removal: agreement is noted, and a contradiction
+goes to a person.
+
+| What | Command |
+|---|---|
+| The live AWS account | `aws iam get-account-authorization-details`. Finds policies changed by hand, and who else holds a policy |
+| The live project, subscription or cluster | `gcloud projects get-iam-policy PROJECT --format=json`, `az role assignment list --all`, `kubectl get clusterroles,roles,clusterrolebindings,rolebindings -A -o json` |
+| IAM Access Analyzer | `aws accessanalyzer get-finding-v2 ...` for each finding about unused access. AWS charges for that analyzer |
+| Google's role recommender | `gcloud recommender recommendations list --recommender=google.iam.policy.Recommender --format=json ...` |
+| What a program needs | `--needs ROLE=FILE`, with an IAM policy, the output of [iam-policy-autopilot](https://github.com/awslabs/iam-policy-autopilot), or one permission per line |
+| The AWS policy simulator | `--aws-check`. Free and read-only, but the policies are sent to the account your `aws` command is signed in to |
+
+`--render` writes out Helm charts and Kustomize folders with `helm` and `kubectl` first. Their roles are judged, and the smaller
+rules are printed for you to put into the chart, since the text comes from there.
 
 ## If something breaks
 
@@ -124,6 +162,26 @@ The same run with a tool that reads "not in the logs" as "not used" also stops t
 default. In the two simulated shops it would break 4 of 6 and 3 of 5 jobs, because Google Cloud never logs a Pub/Sub
 message and Azure never logs a read. That difference is the reason this project exists.
 
+## Compared with the version before, and with a plain list
+
+`tools/compare.py` makes roles whose needs are known, writes the log CloudTrail would have kept, and counts what breaks when somebody
+takes every change that was called safe. In this test each role gets a random start, 1 to 60 working days, and any mix of timetables,
+shared policies, unrecorded work and rare needs. The rules were not
+tuned on these 1,200 roles (seeds 101 to 104), but the kinds of trouble in them are the ones we already knew about:
+
+| | Called safe | Of these, broke something | Sent to a person | Useless permissions gone, safe changes only |
+|---|---|---|---|---|
+| "Not in the logs" taken as unused | 1,200 | 657 (55%) | 0 | 100% |
+| Version 0.11.0 | 925 | 402 (43%) | 275 | 78% |
+| This version | 382 | 34 (9%) | 818 | 34% |
+
+* The 34 are all of one kind: a need that is written nowhere in the code and did not come up while the logs were kept. No tool that
+  reads code and logs can know it. That is what `--restore`, `--needs` and "ask the owner" are for.
+* The price is more questions. Of the 818 changes sent to a person, 478 (58%) would really have broken something and 340 would not.
+* A made-up mix is not a real account. Most of these roles are thinly used on purpose. Tested one kind at a time, roles with steady work
+  or a monthly job were called safe in all 80 cases, and none broke.
+* Access Analyzer and Google's recommender are not in the table, because they need a live account.
+
 ## Try it on your own AWS account
 
 `live/` runs the whole tool against real AWS. Open CloudShell in the AWS website or the AWS phone app, where you are
@@ -133,14 +191,17 @@ already signed in, and paste:
 git clone --depth 1 -b claude/project-thread-h58on3 https://github.com/rupeshmaruthikannan2018/php2026 && bash php2026/fifth/live/start.sh
 ```
 
-It asks before it starts. Then it builds one user, two roles, two settings and one queue, lets them work, reads AWS's own record of
+It only looks at first: which account this is, exactly what it would make, what it reads, and what it costs. Nothing is made until you
+type `build`, and then exactly the plan it showed is built. `--look` stops after looking. Use an account for tests.
+
+After that it builds one user, two roles, two settings and one queue, lets them work, reads AWS's own record of
 that work, trims the permissions, tries the work and five thefts again, repairs a rare job from its refusal, and removes
 everything. Every name starts with `trimguard-live-`, and the test's identities can only touch those names. The things it makes
-are ones AWS does not charge for at this size. It takes 10 to 30 minutes, because AWS shows its records some minutes late.
+are ones AWS does not charge for at this size, and it stops by itself after 3,000 requests. It takes 10 to 30 minutes, because AWS shows its records some minutes late.
 If CloudShell closes half way, `bash php2026/fifth/live/start.sh --clean` removes the rest.
 
-This has been rehearsed on Moto (`lab/live_rehearsal.py`), also with a trim that does nothing, a trim that cuts too much, a
-lost record, a window closed at two moments and a killed program. **It has not been run on a real account yet.**
+It also compares the code with the live account and asks AWS's policy simulator, and keeps a `result.json`. This has been rehearsed on Moto (`lab/live_rehearsal.py`), also with a trim that does nothing, a trim that cuts too much, a
+lost record, a window closed at two moments and a killed program. Moto has no simulator, so that one step has only met a stand-in. **It has not been run on a real account yet.**
 
 ## Choosing the cloud
 
@@ -231,6 +292,8 @@ they are ahead.
 12. **It checks the whole, not only the parts.** At the end all chosen edits are read together once more. What would break or open a
     route in combination is held back, also when you pick only some of the changes.
 
+13. **It keeps the evidence with the decision.** Receipt, signature, reasons, and a rejected change that waits for newer logs.
+
 [docs/architecture.md](docs/architecture.md) shows the steps in order and which file does what.
 
 ### Is it worth using?
@@ -312,25 +375,26 @@ A job that runs once a year is the classic way such clean-ups go wrong. Three th
   private as the logs.
 * `trimguard --restore REPORT --terraform infra --logs logs` (or `--k8s DIR`) gives back what is refused since that
   report. `REPORT` is one `report.json` or a folder of them. A restored statement carries a `trimguard:keep`
-  comment, or in JSON an id that starts with `TrimguardKeep`, so the next run leaves it alone. In Google Cloud and Azure
-  roles the refusal itself is the reason to keep it, so use `--history` there to remember it. Always check that you know the job: a stolen key trying doors
+  comment with the date, or in JSON an id that starts with `TrimguardKeep`, so the next run leaves it alone. Always check that you know the job: a stolen key trying doors
   leaves the same trace, so these changes are never marked as verified.
 * `keep_actions` and `trimguard:keep` protect what you already know about.
 
 To protect something, put `trimguard:keep` (or `trimguard:keep until 2027-03-31`) in a comment on a policy, or list actions and identities
-in a `--config` file (`keep_actions`, `keep_principals`, `min_days`).
+in a `--config` file (`keep_actions`, `keep_principals`, `min_days`, `min_active_days`). `keep_tags: {trimguard: exempt}` leaves every AWS role or user and
+Azure identity with that tag alone.
 [examples/trimguard.yml](examples/trimguard.yml) is a weekly GitHub Actions job that does all of this for AWS, with
 [one for Google Cloud](examples/trimguard-gcp.yml) and [one for Azure](examples/trimguard-azure.yml). Its shell
 steps pass a two-week run against emulators (`lab/weekly.py`): the clean-up is merged, a yearly job is
-refused, and the next run proposes giving back that one permission. It has not run on GitHub itself.
+refused, and the next run proposes giving back that one permission. That workflow has not run on GitHub itself. The tests, the guard and a trim
+of the example do run there for this repository, on Linux and Windows ([fifth.yml](../.github/workflows/fifth.yml)), with read-only rights.
 [examples/trimguard-watch.yml](examples/trimguard-watch.yml) does not wait for Monday: it starts with each merge, looks every five
 minutes for 50 minutes, and turns red with a pull request ready when work is refused. With `--fail-on-findings`, `--restore` ends
 with exit code 3 whenever something needs to go back, so any scheduler can do the same for the other clouds.
 
 ## Does it scale?
 
-One million log events and 500 roles took about 22 seconds on 4 CPU cores (1,000 changes, all proved), and the
-largest process used 230 MB. Reading the log took 4 to 5 of those seconds. 50,000 events and 50 roles took 2.
+One million log events and 500 roles took about 21 seconds on 4 CPU cores (1,000 changes, all proved), and the
+largest process used 243 MB. Reading the log took 4 to 5 of those seconds. 50,000 events and 50 roles took 2.
 All 1,644 AWS managed policies in the bundled catalogue were trimmed against random usage, and every
 result was proved.
 
@@ -342,7 +406,7 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
 ## Limits
 
 * A place that appears neither in a variable file beside the code, nor in the logs, nor on the command line is not known. Values that a pipeline passes with
-  `-var` are such a case: put them in a file and name it with `--var-file`. Kubernetes overlays must be rendered, one folder for each.
+  `-var` are such a case: put them in a file and name it with `--var-file`.
 * The age of a permission comes from git. Without the history (a shallow clone, or a folder outside git) only AWS roles and users made during the log are recognised as new, and the
   report says so when the clone is shallow.
 * No Oracle, Alibaba or IBM Cloud. A cloud with roles needs one module like `trimguard/azure.py` and a list of its
@@ -376,11 +440,14 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
   judgement and none is on by default. Settings that would make Terraform rebuild something have no repair.
 * When the logs record almost nothing, a very broad AWS policy cannot be written out within AWS's size limit. It is then left
   as it is, with the reason.
-* Helm charts and Kustomize must be rendered first. Policies whose text depends on values only Terraform
+* What a Helm chart or Kustomize folder makes is judged with `--render`, but not edited. Policies whose text depends on values only Terraform
   knows need `--state`; otherwise they are skipped and listed.
 
 * `--quarantine` covers AWS roles and users and Google service accounts. Unused Azure and Kubernetes identities are not listed yet.
   A role that is only named in Kubernetes YAML counts as used only if the logs show it.
+* A job is known to be due only when its timetable is in the code and leads to its identity in a few steps. Timetables of other systems, such as
+  Airflow or a CI service, are not read.
+* The files other tools print carry no signature. The report names their date where they have one.
 * `--guard` compares code with code. Access changed by hand in the console is not seen. It does not judge AWS service control
   policies, Google Cloud deny policies or organisation policies.
 
@@ -388,15 +455,16 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
 
 ```
 pip install './fifth[lab]'
-cd fifth && pytest                                 # about two minutes
+cd fifth && pytest                                 # 590 tests, about ten minutes
 TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py   # a quarter of all 1,644 AWS managed policies
 python tools/benchmark.py --roles 500 --events 1000000
+python tools/compare.py --old FOLDER_OF_0.11.0 --mixed 300 --seed 104
 
 docker run -d --name ls -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock localstack/localstack:4.14.0
 python lab/run.py --kube-bin DIR                   # DIR holds kube-apiserver, etcd and kubectl
 python lab/clouds.py                               # Google Cloud and Azure; needs nothing else
 python lab/expressions.py --work /tmp/x --seed 5   # random Terraform expressions, compared with Terraform
-python lab/live_rehearsal.py                       # the live AWS test on Moto, with six deliberate failures
+python lab/live_rehearsal.py                       # the live AWS test on Moto, with six deliberate failures and a look without building
 ```
 
 LocalStack 4.14.0 is the last version found that needs no account. On a machine that cannot resolve

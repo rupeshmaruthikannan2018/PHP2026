@@ -131,6 +131,7 @@ def _bound_elsewhere(c, cluster, audit) -> list[str]:
 def _timetables(project, cluster, changes, usages) -> list[str]:
     notes, late = [], defaultdict(list)  # identity -> what to say
     span = lambda cloud: (usages[cloud].start, usages[cloud].end) if cloud in usages else ("9999", "")
+    days = lambda cloud, who: usages[cloud].active.get(who) or () if cloud in usages else ()
     for o in cluster.of("CronJob") if cluster else ():
         spec = o.raw.get("spec") or {}
         account = k8s.pod_spec(o).get("serviceAccountName") or "default"
@@ -140,17 +141,20 @@ def _timetables(project, cluster, changes, usages) -> list[str]:
         for who, clouds in [(f"system:serviceaccount:{o.namespace}:{account}", ("kubernetes",)),
                             *((x, ("aws", "gcp")) for x in outside)]:
             for cloud in clouds:
-                if why := schedules.missed(spec.get("schedule", ""), *span(cloud)):
+                if why := schedules.missed(spec.get("schedule", ""), *span(cloud), days(cloud, who)):
                     late[cloud, who].append(f"{o.title} works as {who.rsplit(':', 1)[-1]}: {why}")
+    links = None
     for r in project.resources if project else ():
         cloud = "aws" if r["type"].startswith("aws_") else "gcp" if r["type"].startswith("google_") else "azure"
         for text in dict.fromkeys(_plans(r["values"])):
+            links = links or _Links(project)
+            who, sure = _workers(links, r)
+            for w in who:
+                if why := schedules.missed(text, *span(cloud), days(cloud, w)):
+                    late[cloud, w].append(f"{plain(r['address'])}: {why}")
             if not (why := schedules.missed(text, *span(cloud))):
                 continue
-            who, sure = _workers(project, r)
             said = f"{plain(r['address'])}: {why}"
-            for w in who:
-                late[cloud, w].append(said)
             if not who and not sure:
                 notes.append(f"{plain(r['address'])}: {why}. Which identity it works as could not be worked out, so every "
                              "change was marked for your judgement")
@@ -172,15 +176,30 @@ def _plans(values, key="") -> list[str]:
     return [values] if ours and schedules.runs_on(values) not in (None, "often") else []
 
 
-def _workers(project, start) -> tuple[set, bool]:
+class _Links:
+    """Which resource names which, in the words of the code."""
+    def __init__(self, project):
+        self.here, self.named, self.lost, self.by = defaultdict(list), {}, set(), defaultdict(list)
+        self.accounts = {str(_value(r, k)): w for r in project.resources for w in [_identity(r)] if w
+                         for k in ("arn", "email", "id", "principal_id")}
+        for r in project.resources:
+            text = project.texts[r["file"]][r["block"].start:r["block"].end]
+            self.named[r["address"]] = {m[1] for m in _NAME.finditer(text)}
+            if re.search(r"\b(module|data|var)\.", text):
+                self.lost.add(r["address"])
+            self.here[id(r["module"]), f"{r['type']}.{r['name']}"].append(r)
+            for name in self.named[r["address"]]:
+                self.by[id(r["module"]), name].append(r)
+
+
+_NAME = re.compile(r"\b([a-z]\w*\.[A-Za-z_][\w-]*)")
+
+
+def _workers(links: _Links, start) -> tuple[set, bool]:
     """The identities a job may work as: named by what it starts, up to a few steps away. False when a trace gets lost."""
-    module, text = start["module"], lambda r: project.texts[r["file"]][r["block"].start:r["block"].end]
-    here = [r for r in project.resources if r["module"] is module]
-    names = lambda r: re.compile(rf"\b{re.escape(r['type'])}\.{re.escape(r['name'])}\b")
+    home, me = id(start["module"]), f"{start['type']}.{start['name']}"
     found, sure, seen = set(), True, set()
-    todo = [start, *(r for r in here if r is not start and names(start).search(text(r)))]
-    accounts = {str(_value(r, k)): w for r in project.resources for w in [_identity(r)] if w
-                for k in ("arn", "email", "id", "principal_id")}
+    todo = [start, *(r for r in links.by[home, me] if r is not start)]
     for _ in range(HOPS):
         following = []
         for r in todo:
@@ -190,12 +209,11 @@ def _workers(project, start) -> tuple[set, bool]:
             if who := _identity(r):
                 found.add(who)
                 continue
-            hits = {accounts[s] for s in _strings(r["values"]) if s in accounts}
+            hits = {links.accounts[s] for s in _strings(r["values"]) if s in links.accounts}
             found |= hits
-            written = text(r)
-            sure &= bool(hits) or not re.search(r"\b(module|data|var)\.", written)
-            following += [x for x in here if x["address"] not in seen and x is not r and names(x).search(written)
-                          and x["type"] not in ("aws_iam_policy",)]
+            sure &= bool(hits) or r["address"] not in links.lost
+            following += [x for name in sorted(links.named[r["address"]]) for x in links.here.get((home, name), ())
+                          if x["address"] not in seen and x["type"] != "aws_iam_policy"]
         todo = following
     return found, sure
 

@@ -174,3 +174,24 @@ Each was reproduced first: a change that carried the mark "passed every check" w
 | Two edits are right alone and wrong together, or only some are applied | the whole result is read again with exactly the chosen edits |
 | Logs from last spring say nothing about today | a note when they ended more than 14 days ago |
 | `terraform workspace select -or-create` can create a workspace in a shared backend | the plan check sets `TF_WORKSPACE` and creates nothing |
+
+## Traps and tools looked at for version 0.12.0 (31 December 2026)
+
+Each trap was reproduced first: a change that carried the mark "passed every check" would have stopped real work.
+
+| Trap | What it does now |
+|---|---|
+| A job in the same code runs once a year | its timetable is read; a run the logs did not cover needs a person |
+| An identity was at work on one or two days, or only for a short time | fewer than three days need a person |
+| Nobody said what the trail records | the result says so, and what depends on it needs a person |
+| Another code base may hold the same policy (an output, a shared name) | needs a person, or the live account export settles it |
+| A permission boundary that could not be read | needs a person |
+| A role bound from outside the files (Kubernetes) | needs a person |
+| A yearly run inside the log, but before the identity had begun its work | counts as not seen |
+
+| Others have | Here |
+|---|---|
+| [IAM Policy Autopilot](https://github.com/awslabs/iam-policy-autopilot): permissions from application code | its output can stop a removal (`--needs`). It does not replace the logs, since it cannot know what never runs |
+| IAM Access Analyzer for unused access: paid by the role each month, sees the live account | its findings are read as a second opinion. Not measured against each other: that needs an account |
+| [Google's role recommender](https://docs.cloud.google.com/iam/docs/recommender-overview) | the same |
+| Commercial tools remove access by themselves | not built: a wrong removal costs more than a slow one, and the comparison in the README shows how often a guess is wrong |

@@ -999,22 +999,24 @@ class Project:
         return file
 
     def _contains(self, block, node) -> bool:
-        stack = [a.expr for a in block.attrs.values()]
-        blocks = list(block.blocks)
-        while stack or blocks:
-            if stack:
-                n = stack.pop()
-                if n is node:
-                    return True
-                for x in n.items:
-                    stack += [y for y in (x if isinstance(x, tuple) else (x,)) if isinstance(y, Node)]
-                if isinstance(n.value, Node):
-                    stack.append(n.value)
-            else:
-                b = blocks.pop()
-                stack += [a.expr for a in b.attrs.values()]
-                blocks += b.blocks
-        return False
+        """Whether an expression is written in this file. Each file is walked once, or a big one would be walked for every policy."""
+        known = self.__dict__.setdefault("_nodes", {})
+        if id(block) not in known:
+            found, stack, blocks = set(), [], [block]
+            while stack or blocks:
+                if stack:
+                    n = stack.pop()
+                    found.add(id(n))
+                    for x in n.items:
+                        stack += [y for y in (x if isinstance(x, tuple) else (x,)) if isinstance(y, Node)]
+                    if isinstance(n.value, Node):
+                        stack.append(n.value)
+                else:
+                    b = blocks.pop()
+                    stack += [a.expr for a in b.attrs.values()]
+                    blocks += b.blocks
+            known[id(block)] = block, found  # the block is kept, so that its id stays its own
+        return id(node) in known[id(block)][1]
 
     # ---- reading statements -----------------------------------------------
     def _read(self, kind, m, src, scope, file) -> Document:

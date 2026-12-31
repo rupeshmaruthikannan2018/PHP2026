@@ -87,15 +87,23 @@ def runs_on(text: str):
     return test
 
 
-def missed(text: str, start: str, end: str) -> str | None:
-    """What to say about a timetable that never came round between two moments. None when it did, or when it is none."""
+def missed(text: str, start: str, end: str, active=None) -> str | None:
+    """What to say about a timetable that never came round between two moments. None when it did, or when it is none.
+    `active`: the days its identity was at work. A run on a day without any work of it shows nothing."""
     test = runs_on(text)
     if test is None or test == "often" or start > end:
         return None
     first, last = _time(start).date(), _time(end).date()
     if isinstance(test, float | int):
+        if active:
+            first = max(first, date.fromisoformat(min(active)))
         return f"it runs every {test:.0f} days, and the logs cover {(last - first).days}" if (last - first).days < test else None
-    if any(test(first + timedelta(days=n)) for n in range((last - first).days + 1)):
+    due = [day for n in range((last - first).days + 1) if test(day := first + timedelta(days=n))]
+    near = lambda day: any((day + timedelta(days=n)).isoformat() in active for n in (-1, 0, 1))  # timetables have time zones
+    if any(active is None or near(day) for day in due):
         return None
     coming = next((d for n in range(1, AHEAD) if test(d := last + timedelta(days=n))), None)
-    return f"it next runs on {coming.isoformat()} and did not run while the logs were kept" if coming else None
+    then = f"it next runs on {coming.isoformat()} and " if coming else ""
+    if due:
+        return f"{then}was due on {due[-1].isoformat()}, when the logs show no work of this identity"
+    return f"{then}did not run while the logs were kept" if coming else None

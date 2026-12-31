@@ -50,12 +50,22 @@ several places was judged by one place only (`trimguard/envs.py`: every place is
 counted as unused (`trimguard/age.py`). Chosen edits were never checked together (`settle` in `engine.py`). Old logs gave no warning, and
 unused AWS managed policies could not be detached. Tests: `tests/test_places.py`.
 
+Version 0.12.0: the owner sent an improvement roadmap and asked for all of it, leaving out what would not help. Eight cases were found in
+which a change was wrongly called safe (yearly timetables, identities hardly seen, unknown trail settings, shared or exported policies, unread
+boundaries, bindings elsewhere, short lives, a run before the identity was at work): `trimguard/doubt.py`, `trimguard/schedules.py`, tests in
+`tests/test_doubt.py`. New: receipts and signatures, remembered decisions, comparison with the live account (`tests/test_memory.py`); findings of
+other tools, `--needs`, `--aws-check`, `--render` (`tests/test_others.py`); a read-only first look and a request limit in `live/`; a workflow
+that really runs on GitHub (`.github/workflows/fifth.yml`); and `tools/compare.py`, a comparison with 0.11.0 and with a plain list, with its losses in the README.
+
+Left out on purpose: special handling of late log delivery (the log's own times already cover it), an AWS budget as an emergency stop (it is updated only a few times a
+day, so a request limit does it), removal without a person, access on request, and more clouds.
+
 ## Run and test
 
 ```
 pip install './fifth[lab]'          # also needs the opa and terraform programs, see README.md
 cd fifth
-pytest                              # about two minutes
+pytest                              # 590 tests, about ten minutes; two and a half in four parallel parts
 TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py     # also 2/4, 3/4 and 4/4: all 1,644 AWS managed policies
 python tools/eval_advice.py          # how often the hints are right; add --url and --model for the AI part
 python lab/expressions.py --work /tmp/x --seed 5    # random expressions, compared with Terraform
@@ -70,7 +80,7 @@ releases.hashicorp.com into a filesystem mirror. For an offline Google plan set 
 
 ## What is left
 
-* Not tried: any live cloud account (`live/start.sh` is ready for AWS), the sample GitHub Actions workflows on GitHub, `--advice` with a large hosted model.
+* Not tried: any live cloud account (`live/start.sh` is ready for AWS), `--open-pr` and the sample workflows on GitHub, `--aws-check` against AWS itself (only a stand-in), `--advice` with a large hosted model.
   It was measured with Qwen3 4B (Docker Hub `ai/qwen3:4b-instruct-2507`, run with llama-cpp-python).
 * Not covered: Oracle, Alibaba and IBM Cloud; narrowing the scope of Google Cloud and Azure grants. See Limits in README.md.
 * No Google Cloud emulator was used. Running floci-gcp was refused by the safety check in the earlier session, as

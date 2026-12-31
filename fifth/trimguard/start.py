@@ -45,15 +45,23 @@ LOGS = {
     aws cloudtrail lookup-events --region us-east-1 --output json > logs/us-east-1.json
 If you have a trail, copy its files instead. They go back further and can show work on files and tables:
     aws s3 cp --recursive s3://YOUR-TRAIL-BUCKET/AWSLogs logs/
-    aws cloudtrail get-event-selectors --trail-name YOUR-TRAIL > trail.json"""),
+    aws cloudtrail get-event-selectors --trail-name YOUR-TRAIL > trail.json
+To compare the code with what the account really holds (optional):
+    aws iam get-account-authorization-details > account.json"""),
     "gcp": ("Google Cloud", """Everything the project still keeps:
     gcloud logging read 'logName:cloudaudit.googleapis.com' --freshness=400d \\
-        --format=json > logs/gcp.json"""),
+        --format=json > logs/gcp.json
+What the project really grants (optional):
+    gcloud projects get-iam-policy PROJECT --format=json > policy.json"""),
     "azure": ("Azure", """The last 90 days:
-    az monitor activity-log list --offset 90d --max-events 100000 > logs/azure.json"""),
+    az monitor activity-log list --offset 90d --max-events 100000 > logs/azure.json
+What the subscription really grants (optional):
+    az role assignment list --all > assignments.json"""),
     "kubernetes": ("Kubernetes", """The API server writes an audit log when it has an audit policy. Copy both files:
     cp /var/log/kubernetes/audit.log logs/audit.log
-On EKS, GKE and AKS the audit log is in the cloud's own log service and has to be switched on there.""")}
+On EKS, GKE and AKS the audit log is in the cloud's own log service and has to be switched on there.
+What the cluster really holds (optional):
+    kubectl get clusterroles,roles,clusterrolebindings,rolebindings -A -o json > cluster.json""")}
 
 
 # ---- finding files -----------------------------------------------------------------
