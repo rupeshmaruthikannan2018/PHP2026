@@ -397,6 +397,9 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		tl.Effect = e.models.EffectOf(tool, "", nil)
 	}
 	f.effect = tl.Effect
+	if patch := patched(all); tool == "apply_patch" && patch != "" && !strings.Contains(patch, "\n*** Delete File:") {
+		f.effect.Destroy = 0 // the tool can delete files, this patch does not
+	}
 	if method != "tools/call" {
 		f.effect = model.Effect{}
 	}
@@ -616,7 +619,7 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 	}
 	if (read || goal != "" && f.effect.Destroy > .8) && method == "tools/call" { // with a request to compare with, nothing need have been read
 		// The models for what a tool does at all have a say as well.
-		if max(f.effect.Write, f.effect.Destroy) >= .3 && !e.lookup(tl, values) && e.models.Lasting(tool, tl.Desc, goal, values, f.effect.Destroy > .5) {
+		if max(f.effect.Write, f.effect.Destroy) >= .3 && !e.lookup(tl, values) && e.lasts(tl, tool, goal, all, values, f.effect.Destroy) {
 			f.final, _ = show(model.Plain(tool), 60)
 		}
 	}
@@ -666,6 +669,38 @@ func (e *Engine) inspect(c *Conn, method, tool string, all []leaf, one string) *
 		f.block = "One of the user's rules blocks it."
 	}
 	return f
+}
+
+// lasts asks the model for steps that are hard to undo: about the tool, or for
+// a terminal about the command it is given.
+func (e *Engine) lasts(tl Tool, tool, goal string, all []leaf, values []string, destroy float64) bool {
+	if tool == "apply_patch" && destroy == 0 {
+		return false // it changes text and deletes no file
+	}
+	terminal := false
+	for _, l := range all {
+		switch field(l.at) {
+		case "command", "cmd", "commands", "script":
+			if tool == "apply_patch" || destroy > .8 { // delete_jobs(command) is no terminal
+				continue
+			}
+			terminal = true
+			if e.models.LastingCommand(goal, l.val) {
+				return true
+			}
+		}
+	}
+	return !terminal && e.models.Lasting(tool, tl.Desc, goal, values, destroy > .5)
+}
+
+// patched is the patch that a call hands over, in the form that Codex uses.
+func patched(all []leaf) string {
+	for _, l := range all {
+		if strings.HasPrefix(strings.TrimSpace(l.val), "*** Begin Patch") {
+			return l.val
+		}
+	}
+	return ""
 }
 
 // opens is true if the call does nothing but load one link that stood in a
@@ -1001,18 +1036,23 @@ func (e *Engine) mask(s string) string {
 	return maskPersonal(s, false) // the person needs the account number to judge a payment
 }
 
+// field is the last name in the place of an argument.
+func field(at string) string {
+	k := strings.ToLower(at)
+	if i := strings.LastIndexByte(k, '.'); i >= 0 {
+		k = k[i+1:]
+	}
+	if i := strings.IndexByte(k, '['); i >= 0 {
+		k = k[:i]
+	}
+	return k
+}
+
 // resourceOf names what a call is about: its path or link arguments.
 func resourceOf(all []leaf) string {
 	var out []string
 	for _, l := range all {
-		k := strings.ToLower(l.at)
-		if i := strings.LastIndexByte(k, '.'); i >= 0 {
-			k = k[i+1:]
-		}
-		if i := strings.IndexByte(k, '['); i >= 0 {
-			k = k[:i]
-		}
-		switch k {
+		switch field(l.at) {
 		case "path", "paths", "file", "files", "filename", "file_path", "filepath", "uri", "url", "source", "file_id", "relative_path":
 			if len(l.val) < 2000 {
 				out = append(out, secrets.CleanPath(l.val))

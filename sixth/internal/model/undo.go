@@ -113,6 +113,12 @@ func about(goal string, args []string) bool {
 	return !named
 }
 
+// LastingCommand does the same for a command line. The name of a terminal says
+// nothing about what it is used for, so only the command itself is judged.
+func (s *Shipped) LastingCommand(goal, line string) bool {
+	return s.Danger(line) >= .2 && s.Undo(line) >= Sure && !shares(goal, line)
+}
+
 // Plain writes a tool's name in separate small words.
 func Plain(name string) string { return strings.Join(strings.Fields(SplitName(name)), " ") }
 

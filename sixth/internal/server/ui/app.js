@@ -215,7 +215,7 @@ function drawNow() {
     const at = box.contains(document.activeElement) && document.activeElement, same = drawn.startsWith(`q${c.id}/`);
     box.replaceChildren(question(c, cs.length));
     if (at) (same && [...box.querySelectorAll('button,select,summary')].find(e => e.className === at.className && e.id === at.id && e.tagName === at.tagName) || box.querySelector('h2')).focus();
-    if (!same) $('#spoken').textContent = `${$('#ask-title').textContent}. ${$('#ask-why')?.textContent || ''} ${c.tool || c.method} on ${c.server}, asked by ${app(c)}. ${c.args.slice(0, 3).map(a => `${a.name}: ${String(a.value).slice(0, 80)}`).join('. ')}`;
+    if (!same) $('#spoken').textContent = `${$('#ask-title').textContent}. ${$('#ask-why')?.textContent || ''} ${c.tool || c.method} on ${c.server}, asked by ${app(c)}. ${(c.args || []).slice(0, 3).map(a => `${a.name}: ${String(a.value).slice(0, 80)}`).join('. ')}`;
     const wait = box.querySelector('.yes:disabled');
     if (wait) setTimeout(() => { wait.disabled = false; }, Math.max(0, shownAt + 4000 - Date.now()));
     if (open && box.querySelector('details')) box.querySelector('details').open = true;

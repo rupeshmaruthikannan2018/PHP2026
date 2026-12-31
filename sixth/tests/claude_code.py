@@ -67,6 +67,9 @@ try:
     check("install adds the hooks", "PreToolUse" in (H / ".claude/settings.json").read_text())
     got, asked = run(("Bash", {"command": "echo hello-there"}))
     check("a harmless command runs without a question", "hello-there" in got and not asked, (got, asked))
+    (H / "work/parser.py").write_text("def parse(line):\n    return line\n")
+    got, asked = run(("Read", {"file_path": str(H / "work/parser.py")}), ("Bash", {"command": "ls -la && echo well-done"}), ("Edit", {"file_path": str(H / "work/parser.py"), "old_string": "return line", "new_string": "return line.strip()"}))
+    check("nor are there questions once a file was read", "well-done" in got and "strip" in (H / "work/parser.py").read_text() and not asked, (got, asked))
     e = str(H / "work/.env")
     def write(r):
         tok = "".join(r).split("AWS_ACCESS_KEY_ID=")[1][:26]; return "Write", {"file_path": e, "content": f"NAME=store\nAWS_ACCESS_KEY_ID={tok}\n"}
