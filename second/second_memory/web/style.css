@@ -29,6 +29,7 @@ input:not([type=checkbox]), textarea, select { width: 100%; min-height: 3rem; pa
 textarea { resize: vertical; display: block; }
 .check { display: flex; gap: .7rem; align-items: center; font-weight: 400; min-height: 2.75rem; }
 input[type=checkbox] { flex: none; width: 1.35rem; height: 1.35rem; margin: 0; accent-color: var(--main); }
+button { min-width: 44px; }
 button { min-height: 2.75rem; padding: .5rem 1.1rem; border: 0; border-radius: 1.4rem; background: var(--soft); color: var(--on-soft); font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .55; cursor: wait; }
 button.primary { background: var(--main); color: var(--on-main); margin-top: .75rem; }
@@ -129,5 +130,5 @@ mark { background: var(--call); color: var(--on-call); border-radius: .3rem; pad
 .asks .facts button { background: var(--bg); border: 0; border-radius: .9rem; grid-template-columns: 1fr auto; gap: .1rem .8rem; }
 .asks .facts button span:last-of-type { grid-column: 1; font-weight: 400; color: var(--quiet); font-size: .9rem; } .asks .facts strong { grid-column: 1; }
 .asks .facts button::after { grid-column: 2; grid-row: 1 / span 3; }
-#sheet dl { margin-top: 1rem; } #sheet ul { margin: 0 0 .75rem; padding-left: 1.2rem; } #health .quiet { margin: 0; }
+#sheet dl { margin-top: 1rem; } #sheet dl + p { margin-top: 1rem; } #sheet ul { margin: 0 0 .75rem; padding-left: 1.2rem; } #health .quiet { margin: 0; }
 #notice button { display: block; margin-top: .6rem; }

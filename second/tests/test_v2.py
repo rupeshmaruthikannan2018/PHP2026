@@ -1,6 +1,8 @@
 """Roadmap V2: who may speak as the owner, what an erase leaves, and what needs a look."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -332,3 +334,14 @@ def test_recall_can_be_limited_by_source_and_date(m):
     assert [h.item.origin for h in m.recall("a", "tea Ravi cafe", until="2026-02-01").hits] == ["user"]
     with pytest.raises(ValueError):
         m.recall("a", "tea", origins=["king"])
+
+
+def test_translations_name_sentences_that_the_page_really_shows():
+    web = Path(__file__).parents[1] / "second_memory" / "web"
+    shown = (web / "app.js").read_text(encoding="utf-8") + (web / "index.html").read_text(encoding="utf-8").replace("&amp;", "&")
+    rows = re.findall(r'^    \["((?:[^"\\]|\\.)+)",\s*"((?:[^"\\]|\\.)+)",\s*"((?:[^"\\]|\\.)+)"\],$',
+                      (web / "lang.js").read_text(encoding="utf-8"), re.M)
+    assert len(rows) > 250 and len({r[0] for r in rows}) == len(rows)
+    for english, tamil, hindi in rows:
+        assert english in shown or english.replace('\\"', '"') in shown, english
+        assert re.search("[\u0b80-\u0bff]", tamil) and re.search("[\u0900-\u097f]", hindi), english
