@@ -11,7 +11,7 @@ State on 31 December 2026, version 0.2.0. Everything for this project is in `thi
 ```bash
 cd third
 pip install -e '.[dev]'
-pytest                 # 186 tests, about two minutes, no model needed (one needs langgraph; those in test_libraries.py need openai, anthropic and openai-agents)
+pytest                 # 243 tests, about two minutes, no model needed (one needs langgraph; those in test_libraries.py need openai, anthropic and openai-agents)
 faultline demo         # everything at once, no model needed; README.md has the rest
 ```
 
@@ -36,6 +36,8 @@ The music store and coding agent examples run in the closed space of `isolation.
 1. Try it on a large hosted model and on an agent someone really uses. `--program` makes the second easy: a command, a folder and checkable tasks are enough.
 2. Training on proven failures did not clearly beat training on successes (498 against 486 of 800, p = 0.24). More failures per round, or a much stronger helper model, may change that. The trained agent as helper solved only 2 of 40 failures the agent never recovers from.
 3. Compare with tracefork 1.0.0 side by side. It records at the Anthropic client, so the test agent needs an adapter.
+
+The coding agent trial: `examples/coding_agent/README.md`. On CPUs, use a llama.cpp built for the machine; the conda build was four times slower.
 
 ## Repeat the measurements
 

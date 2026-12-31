@@ -1,0 +1,2513 @@
+{
+ "failures": 60,
+ "verdicts": {
+  "beyond_agent": 25,
+  "confirmed": 34,
+  "no_single_step": 1
+ },
+ "seconds": 1098.1999821662903,
+ "rows": [
+  {
+   "id": "04b960efe6e1",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 4,
+   "replays": 40,
+   "model_calls": 56,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "bb4a3466e266",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 64,
+   "curve": [
+    [
+     0,
+     4
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     4,
+     15
+    ],
+    [
+     5,
+     19
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "a56ef835b351",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 4,
+   "replays": 48,
+   "model_calls": 53,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "c75301ccc94e",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 6,
+   "replays": 56,
+   "model_calls": 119,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0,
+     22
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 24,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "81783592f5a2",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 5,
+   "replays": 44,
+   "model_calls": 78,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "c8e638cacdee",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 10,
+   "replays": 56,
+   "model_calls": 193,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "429b5a2ab7cb",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 4,
+   "replays": 40,
+   "model_calls": 57,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "47dd501720ff",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 5,
+   "replays": 44,
+   "model_calls": 80,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "f951a33ab049",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 52,
+   "model_calls": 112,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "0a15ff940b37",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 67,
+   "curve": [
+    [
+     2,
+     4
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     16
+    ],
+    [
+     8,
+     18
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 4,
+    "fixed": 23,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "2dda92079235",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 9,
+   "replays": 131,
+   "model_calls": 355,
+   "curve": [
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     1,
+     15
+    ],
+    [
+     1,
+     18
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 5,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "a03fcae1f08c",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 8,
+   "replays": 52,
+   "model_calls": 164,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     22
+    ],
+    [
+     0,
+     23
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "0cefb9db76ad",
+   "verdict": "confirmed",
+   "step": 1,
+   "steps": 4,
+   "replays": 118,
+   "model_calls": 256,
+   "curve": [
+    [
+     3,
+     8
+    ],
+    [
+     3,
+     12
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 1,
+    "fixed": 12,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 1,
+    "fixed": 12,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "b696d920f8be",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 48,
+   "model_calls": 102,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0,
+     21
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "d6659328a4c5",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 116,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     11
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 30,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "8facfde9b4a2",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 5,
+   "replays": 64,
+   "model_calls": 71,
+   "curve": [
+    [
+     0,
+     4
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     4,
+     11
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 32,
+    "kept": 3,
+    "of": 32
+   }
+  },
+  {
+   "id": "3f5adfedf32f",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 48,
+   "model_calls": 114,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     19
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "3d2d4432b7ed",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 7,
+   "replays": 54,
+   "model_calls": 110,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     23
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "eeccbe4d36d9",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 52,
+   "model_calls": 105,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "553e5205ec35",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 6,
+   "replays": 68,
+   "model_calls": 108,
+   "curve": [
+    [
+     2,
+     4
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     12
+    ],
+    [
+     5,
+     13
+    ],
+    [
+     7,
+     16
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 31,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "7eda24932471",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 5,
+   "replays": 69,
+   "model_calls": 139,
+   "curve": [
+    [
+     2,
+     8
+    ],
+    [
+     3,
+     12
+    ],
+    [
+     3,
+     16
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 27,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 2,
+    "fixed": 27,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "47ab460b1a51",
+   "verdict": "confirmed",
+   "step": 1,
+   "steps": 7,
+   "replays": 124,
+   "model_calls": 500,
+   "curve": [
+    [
+     2,
+     8
+    ],
+    [
+     3,
+     12
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0,
+     22
+    ],
+    [
+     0,
+     22
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 1,
+    "fixed": 21,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 1,
+    "fixed": 22,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "2f30f2b67550",
+   "verdict": "no_single_step",
+   "step": null,
+   "steps": 7,
+   "replays": 133,
+   "model_calls": 411,
+   "curve": [
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     2,
+     16
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "59ea079c4934",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 4,
+   "replays": 40,
+   "model_calls": 63,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "b5d5f9498955",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 5,
+   "replays": 64,
+   "model_calls": 131,
+   "curve": [
+    [
+     4,
+     4
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     8,
+     12
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 22,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 2,
+    "fixed": 23,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "a913132fa24e",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 6,
+   "replays": 68,
+   "model_calls": 155,
+   "curve": [
+    [
+     3,
+     4
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     12
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 22,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "c5a6bbc6bcbe",
+   "verdict": "confirmed",
+   "step": 7,
+   "steps": 8,
+   "replays": 60,
+   "model_calls": 135,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     4,
+     12
+    ],
+    [
+     6,
+     16
+    ],
+    [
+     6,
+     16
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     8,
+     21
+    ],
+    [
+     9,
+     18
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 7,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 7,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "442c87af44fe",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 60,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     6,
+     12
+    ],
+    [
+     9,
+     15
+    ],
+    [
+     13,
+     19
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "0862c436c2ce",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 51,
+   "model_calls": 125,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "8f5b3534ee73",
+   "verdict": "confirmed",
+   "step": 3,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 59,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     6,
+     12
+    ],
+    [
+     7,
+     16
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "64ff5ede3d5b",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 3,
+   "replays": 36,
+   "model_calls": 36,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "64ca3137ce49",
+   "verdict": "confirmed",
+   "step": 3,
+   "steps": 4,
+   "replays": 48,
+   "model_calls": 40,
+   "curve": [
+    [
+     0,
+     4
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     5,
+     12
+    ],
+    [
+     7,
+     15
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "2481090df35d",
+   "verdict": "confirmed",
+   "step": 1,
+   "steps": 3,
+   "replays": 48,
+   "model_calls": 41,
+   "curve": [
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 1,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "84bb2bac0705",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 5,
+   "replays": 44,
+   "model_calls": 75,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "one_retry": {
+    "step": 2,
+    "fixed": 19,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "1e80064c5eb7",
+   "verdict": "confirmed",
+   "step": 3,
+   "steps": 7,
+   "replays": 60,
+   "model_calls": 108,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     4,
+     12
+    ],
+    [
+     5,
+     16
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "321def55ec37",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 4,
+   "replays": 40,
+   "model_calls": 58,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     18
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "2bd6076f23b6",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 60,
+   "curve": [
+    [
+     3,
+     4
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     10,
+     12
+    ],
+    [
+     12,
+     16
+    ],
+    [
+     14,
+     20
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "bdc1a13a8607",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 51,
+   "model_calls": 117,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "60328b7aedb3",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 6,
+   "replays": 60,
+   "model_calls": 124,
+   "curve": [
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     12
+    ],
+    [
+     5,
+     16
+    ],
+    [
+     5,
+     18
+    ],
+    [
+     5,
+     19
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 26,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "e74b85e6b2b2",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 8,
+   "replays": 52,
+   "model_calls": 153,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     21
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "6bca0633fe23",
+   "verdict": "confirmed",
+   "step": 1,
+   "steps": 6,
+   "replays": 72,
+   "model_calls": 201,
+   "curve": [
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     0,
+     19
+    ],
+    [
+     0,
+     22
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 1,
+    "fixed": 16,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "fecc79b325bd",
+   "verdict": "confirmed",
+   "step": 3,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 117,
+   "curve": [
+    [
+     4,
+     4
+    ],
+    [
+     8,
+     8
+    ],
+    [
+     12,
+     12
+    ],
+    [
+     16,
+     16
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 3,
+    "fixed": 25,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 3,
+    "fixed": 26,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "06abaad3ff55",
+   "verdict": "confirmed",
+   "step": 3,
+   "steps": 4,
+   "replays": 48,
+   "model_calls": 39,
+   "curve": [
+    [
+     0,
+     4
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     5,
+     12
+    ],
+    [
+     7,
+     14
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 3,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "6f7f848946d7",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 48,
+   "model_calls": 112,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "e23e656df1eb",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 60,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     5,
+     13
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "932ea52ca2c1",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 48,
+   "model_calls": 107,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     21
+    ],
+    [
+     0,
+     23
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "9748c55b40f8",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 5,
+   "replays": 47,
+   "model_calls": 89,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "e0e25529803d",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 6,
+   "replays": 56,
+   "model_calls": 75,
+   "curve": [
+    [
+     4,
+     4
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     10,
+     12
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     4,
+     8
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "1d99ebf779bd",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 7,
+   "replays": 52,
+   "model_calls": 140,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     24
+    ],
+    [
+     0,
+     28
+    ],
+    [
+     0,
+     31
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "1a263303947e",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 5,
+   "replays": 64,
+   "model_calls": 77,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 32,
+    "kept": 5,
+    "of": 32
+   }
+  },
+  {
+   "id": "1ad32990a304",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 60,
+   "curve": [
+    [
+     2,
+     4
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     9,
+     12
+    ],
+    [
+     11,
+     16
+    ],
+    [
+     14,
+     20
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "60ad079474b4",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 58,
+   "curve": [
+    [
+     3,
+     4
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     11,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "eab7bdd13299",
+   "verdict": "confirmed",
+   "step": 4,
+   "steps": 5,
+   "replays": 52,
+   "model_calls": 62,
+   "curve": [
+    [
+     3,
+     4
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     9,
+     12
+    ],
+    [
+     10,
+     16
+    ],
+    [
+     6,
+     11
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 4,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "e19657fff880",
+   "verdict": "confirmed",
+   "step": 1,
+   "steps": 3,
+   "replays": 56,
+   "model_calls": 48,
+   "curve": [
+    [
+     0,
+     4
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 1,
+    "fixed": 31,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 1,
+    "fixed": 31,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "f5e7fed7280d",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 7,
+   "replays": 52,
+   "model_calls": 137,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     17
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     0,
+     19
+    ],
+    [
+     0,
+     22
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "bc640afb2928",
+   "verdict": "confirmed",
+   "step": 5,
+   "steps": 6,
+   "replays": 56,
+   "model_calls": 84,
+   "curve": [
+    [
+     2,
+     4
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     8,
+     12
+    ],
+    [
+     11,
+     15
+    ],
+    [
+     14,
+     19
+    ],
+    [
+     17,
+     23
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 5,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 5,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "81d8a0893379",
+   "verdict": "confirmed",
+   "step": 1,
+   "steps": 3,
+   "replays": 44,
+   "model_calls": 36,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     0,
+     9
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 1,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   },
+   "one_retry": {
+    "step": 1,
+    "fixed": 32,
+    "kept": 0,
+    "of": 32
+   }
+  },
+  {
+   "id": "02c782ba139b",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 7,
+   "replays": 56,
+   "model_calls": 140,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     11
+    ],
+    [
+     0,
+     15
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     14
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "ff529bea0a6a",
+   "verdict": "beyond_agent",
+   "step": null,
+   "steps": 6,
+   "replays": 48,
+   "model_calls": 108,
+   "curve": [
+    [
+     0,
+     8
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     0,
+     16
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     22
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     0,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "1877cc8e01b4",
+   "verdict": "confirmed",
+   "step": 2,
+   "steps": 6,
+   "replays": 116,
+   "model_calls": 411,
+   "curve": [
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     0,
+     13
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     10
+    ],
+    [
+     0,
+     20
+    ]
+   ],
+   "faultline": {
+    "step": 2,
+    "fixed": 18,
+    "kept": 0,
+    "of": 32
+   }
+  }
+ ],
+ "mean_replays": 58.3,
+ "mean_model_calls": 118.85,
+ "faultline": {
+  "checked_failures": 60,
+  "claims": 34,
+  "held_up": 33
+ },
+ "one_retry": {
+  "checked_failures": 60,
+  "claims": 19,
+  "held_up": 19
+ }
+}

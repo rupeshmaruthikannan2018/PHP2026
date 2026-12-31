@@ -173,6 +173,16 @@ Tested on SmolLM2-135M, a small language model taught the example shop desk from
 | Always blame the last step | 23 |
 | Pick at random (expected) | 17 |
 
+**Version 0.2 needs about 30% fewer model calls for the same result.** Both versions got the same runs and the same small model.
+
+| | Version 0.1 | Version 0.2 |
+|---|---|---|
+| Planted mistakes: right step, of 60 | 58 (169 calls each) | 57 (119 calls each) |
+| Real failures: causes proven, of 60 | 32 (171 calls each) | 34 (119 calls each) |
+| Of those, held up in 64 fresh replays | 32 | 33 |
+
+On long runs the saving is larger, see "Does it scale?". The rest of this section was measured with version 0.1.
+
 **Next to a published tool, on the same failures.** [causal-agent-replay](https://pypi.org/project/causal-agent-replay/) 0.0.1 was installed and given the same made-up agent, model and check, 60 failures of each kind. Its headline method retries 16 times from every step and names the last one that helps.
 
 | Right answer, of 60 (model calls per failure) | One wrong decision | Two wrong decisions | Agent never does it right | Result is a coin toss |
