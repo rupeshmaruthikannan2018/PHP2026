@@ -5,11 +5,11 @@ import threading
 
 import pytest
 from conftest import SMALL, someone_trained
-from consenttrace import bundle, verify
+from consenttrace import bundle, cli, verify
 from consenttrace.consent import ConsentManager
 from consenttrace.coordinator import Offline, TrainingError
 from consenttrace.crypto import Signer
-from consenttrace.remote import Remote, make_party_server
+from consenttrace.remote import LocalParty, Remote, make_party_server
 from consenttrace.scenario import Run
 from consenttrace.store import Store
 
@@ -110,3 +110,32 @@ def test_a_recorded_request_cannot_be_sent_again(manager, monkeypatch):
 
 
 __all__ = ["someone_trained"]
+
+
+def test_parties_started_by_hand_are_joined_with_a_file(tmp_path, monkeypatch, capsys):
+    """The way for real separate computers: our keys go to them, their addresses and keys come to us."""
+    import sys
+    monkeypatch.setitem(sys.modules, "rdatasets", None)
+    data, started = tmp_path / "ours", {}
+    assert cli.main(["keys", "--data", str(data)]) == 0
+    keys = json.loads(capsys.readouterr().out)
+    peers, places, joined = tmp_path / "peers.json", tmp_path / "places.json", tmp_path / "parties.json"
+    peers.write_text(json.dumps(keys))
+    try:
+        for name, kind in (("data-auditor", "auditor"), ("consent-manager", "manager"),
+                           *((f"hospital-{x}", "provider") for x in "abc")):
+            started[name] = LocalParty(kind, name, tmp_path / f"{name}.db", peers, providers=places)
+            if kind == "auditor":
+                peers.write_text(json.dumps({**keys, "auditor": started[name].key}))
+        parties = {n: {"url": p.url, "key": p.key} for n, p in started.items()}
+        places.write_text(json.dumps(parties))
+        joined.write_text(json.dumps({k: v for k, v in parties.items() if k != "hospital-b"}))
+        command = ["export", "--data", str(data), "--limit", "300", "--parties", str(joined), "--out", str(tmp_path / "out")]
+        assert cli.main(command) == 2 and "hospital-b" in capsys.readouterr().err
+        joined.write_text(json.dumps(parties))
+        assert cli.main(command) == 0
+        report = verify.check(verify.load(tmp_path / "out" / "audit.json.gz"), verify.load(tmp_path / "out" / "trust.json"))
+        assert report.ok and {p.name for p in (data / "health").glob("*.db")}.isdisjoint({"hospital-a.db", "consent-manager.db"})
+    finally:
+        for p in started.values():
+            p.stop()

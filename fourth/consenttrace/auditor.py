@@ -122,6 +122,21 @@ class Auditor:
             raise ValueError("a signature does not hold")
         if not is_revoked(bits, consent["statusIndex"]):
             raise ValueError("this consent has not been withdrawn")
+        self._follow(contract, release, entries)
+        if any(v["unit"] == consent["principal"]["ref"] for v in self._people(name, key, entries)):
+            raise ValueError("this person is still in the model")
+        certificate = self.signer.sign({
+            "type": "RemovalCertificate", "auditor": self.name, "contract": contract_hash(contract),
+            "consentId": consent["consentId"], "person": consent["principal"]["ref"],
+            "at": self.clock(), "listSeq": head["seq"], "release": release["index"],
+            "models": release["models"], "stepsChecked": len(entries),
+            "synthetic": any(e["type"] == "Synthetic" for e in entries)})
+        self.store.put("certificate", consent["consentId"], certificate)
+        return certificate
+
+    @staticmethod
+    def _follow(contract, release, entries):
+        """The steps must lead from the starting weights to every released part, with none left out."""
         for shard, final in release["models"].items():
             chain = sorted((e for e in entries if e["type"] == "Round" and str(e["shard"]) == shard),
                            key=lambda e: e["round"])
@@ -132,22 +147,53 @@ class Auditor:
                 at = e["weightsOut"]
             if at != final or len(chain) != contract["training"]["rounds"]:
                 raise ValueError("these steps do not lead to the released model")
+
+    def _people(self, name, key, entries):
+        """Everyone in these steps at one provider, from lists that match the signed receipts."""
         mine = [(e, r) for e in entries for r in e["receipts"] if r["provider"] == name]
         lists = self.reach(name, key).people_in([step_key(e) for e, _ in mine])
         for e, r in mine:
             leaves = lists[step_key(e)]
             if not verify(key, r) or merkle_root([leaf_hash(v) for v in leaves]).hex() != r["batchRoot"]:
                 raise ValueError(f"the list of people in step {step_key(e)} was changed")
-            if any(v["unit"] == consent["principal"]["ref"] for v in leaves):
-                raise ValueError("this person is still in the model")
-        certificate = self.signer.sign({
-            "type": "RemovalCertificate", "auditor": self.name, "contract": contract_hash(contract),
-            "consentId": consent["consentId"], "person": consent["principal"]["ref"],
-            "at": self.clock(), "listSeq": head["seq"], "release": release["index"],
-            "models": release["models"], "stepsChecked": len(entries),
-            "synthetic": any(e["type"] == "Synthetic" for e in entries)})
-        self.store.put("certificate", consent["consentId"], certificate)
-        return certificate
+            yield from leaves
+
+    def certify_release(self, contract, release, entries, withdrawn, head, bits, approval, days):
+        """A passport for the released model: what was checked, when, and until when to rely on it.
+
+        `withdrawn` is the consent manager's signed list of everyone who left, with every earlier
+        version of their consent. The people behind each step are read at the providers.
+        """
+        if contract_hash(contract) != self.store.get("meta", "contract"):
+            raise ValueError("this is not the contract the auditor signed")
+        manager, consumer, now = contract["consentManager"]["key"], contract["consumer"]["key"], self.clock()
+        if not (verify(manager, withdrawn) and withdrawn["type"] == "WithdrawalRecord" and verify(manager, head)
+                and sha(bits) == head["listHash"] and verify(consumer, release) and all(verify(consumer, e) for e in entries)):
+            raise ValueError("a signature does not hold")
+        if max(now - withdrawn["at"], now - head["issuedAt"]) > contract["consent"]["maxListAgeSeconds"]:
+            raise ValueError("the withdrawal list is too old")
+        if contract.get("release", {}).get("approval") and not (
+                approval and verify(consumer, approval) and approval["type"] == "Approval" and approval["releaseHash"] == digest(release)):
+            raise ValueError("this release was not approved")
+        self._follow(contract, release, entries)
+        done, gone, people = self.done(), set(withdrawn["consents"]), 0
+        for e in entries:
+            for r in e["receipts"]:
+                if done.get(r["provider"], {}).get(step_key(e)) != r["update"]:
+                    raise ValueError(f"step {step_key(e)} was not redone yet")
+        for p in contract["providers"]:
+            here = {}
+            for leaf in self._people(p["id"], p["key"], entries):
+                here[leaf["unit"]] = leaf["consentId"]
+            if gone & set(here.values()):
+                raise ValueError("someone who left is still in the model")
+            people += len(here)
+        return self.signer.sign({
+            "type": "ReleasePassport", "auditor": self.name, "contract": contract_hash(contract), "at": now,
+            "until": now + days * 86400, "release": release["index"], "releaseHash": digest(release),
+            "releasedAt": release["at"], "models": release["models"], "epsilon": release["epsilon"],
+            "delta": contract["privacy"]["delta"], "stepsRedone": len(entries), "peopleAtLeast": people // 50 * 50,
+            "headSeq": head["seq"], "listHash": head["listHash"], "approved": bool(approval)})
 
     @staticmethod
     def _keys_hold(contract, name, opened):

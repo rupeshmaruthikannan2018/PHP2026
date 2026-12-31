@@ -61,6 +61,20 @@ class ConsentCheck:
         """Of the consent IDs you hold, the ones you must stop using: {ID: why}. Compare your whole list now and then."""
         return self._call("/api/stop-list", {"consents": list(consents)})["stop"]
 
+    def state(self, name, registration=None):
+        """One word for a registry: `current`, `stop`, or `unknown` when nobody can say now.
+
+        `registration` is the ID that register() gave, so a model that was replaced since says `stop`."""
+        try:
+            found = self._call("/api/models?" + urllib.parse.urlencode({"name": name}))
+        except ConsentProblem as problem:
+            return "stop" if "no such model" in str(problem) else "unknown"
+        return "current" if found["current"] and registration in (None, found["id"]) else "stop"
+
+    def passport(self, name):
+        """A signed statement to keep next to the model file. verify.py checks it offline."""
+        return self._call("/api/passport?" + urllib.parse.urlencode({"name": name}))
+
     def current(self, name, file=None):
         """The model's state. Raises when it must be trained again, or when nobody can say.
 

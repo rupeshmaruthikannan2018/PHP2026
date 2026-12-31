@@ -40,6 +40,22 @@ def main():
             server.terminate()
 
 
+def saved(page, button, shots):
+    """Download a file the way a person does, and keep it."""
+    with page.expect_download() as got:
+        page.click(f"button:has-text('{button}')")
+    path = Path(shots) / got.value.suggested_filename
+    got.value.save_as(path)
+    return str(path)
+
+
+def independent(*args):
+    """The checker as a stranger runs it, on files that went through a browser."""
+    tool = Path(__file__).resolve().parents[1] / "consenttrace" / "verify.py"
+    done = subprocess.run([sys.executable, str(tool), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def personal(page, link, shot, errors):
     """What one person sees: their own page, in their language, and nothing else."""
     own = page.context.browser.new_page(viewport={"width": 390, "height": 800})
@@ -208,6 +224,7 @@ def walk(page, url, shots):
     page.wait_for_selector("text=✓ The auditor signed")
     page.wait_for_selector("text=receipt checks out")
     shot("proof-of-removal")
+    independent(saved(page, "Download receipt", shots))
 
     other_models(page, shot)
     page.click("nav >> text=People")
@@ -235,7 +252,7 @@ def walk(page, url, shots):
     page.wait_for_selector("text=/✓ Up to date|waiting since/")
     shot("connected")
     page.click("text=Add a colleague")
-    page.locator("details:has-text('Add a colleague') input").fill("Asha")
+    page.fill("label:text-is('Name') input", "Asha")
     page.click("text=Create the link")
     page.wait_for_selector("text=Link for Asha")
     colleague(page, page.input_value("[aria-label=Link]"), shot, errors)
@@ -276,6 +293,11 @@ def walk(page, url, shots):
     page.wait_for_selector("td:text-is('Order 12 of 2026')")
     shot("duties")
 
+    page.click("nav >> text=Overview")
+    page.wait_for_selector(".hero")
+    if page.locator("text=Rebuild without them").count():  # the person above may have been trained on
+        page.click("text=Rebuild without them")
+        page.wait_for_selector("text=Every batch has live consent")
     page.click("nav >> text=Proof")
     page.click("text=Check everything")
     page.wait_for_selector("text=All passed")
@@ -284,7 +306,14 @@ def walk(page, url, shots):
     assert page.locator("text=✕ Missed").count() == 0
     page.click("text=Run the attack")
     page.wait_for_selector("text=Chance alone gives 50%")
+    page.click("text=Files for an auditor")
+    trust = saved(page, "Download public keys", shots)
+    independent(saved(page, "Make a passport", shots), "--trust", trust, "--model", saved(page, "Download the model", shots))
+    independent(saved(page, "Download evidence", shots), "--trust", trust, "--max-age", "1")
     shot("evidence")
+    page.click(".tabs >> text=Privacy")
+    page.wait_for_selector("text=People in more than one project")
+    shot("privacy")
     page.click(".tabs >> text=Rules")
     page.wait_for_selector("text=CERT-In")
     shot("rules")
@@ -294,7 +323,7 @@ def walk(page, url, shots):
     page.emulate_media(color_scheme="dark")
     page.set_viewport_size({"width": 390, "height": 800})
     for path in ("overview", "people", "people/join", "people/links", "models", "duties", "duties/breach", "duties/team", "duties/records", "proof",
-                 "proof/rules", "proof/log", "guide", "setup"):
+                 "proof/privacy", "proof/rules", "proof/log", "guide", "setup"):
         page.goto(url.split("#")[0] + "#/" + path)
         page.wait_for_selector("main:not(.busy)")
         page.wait_for_timeout(500)

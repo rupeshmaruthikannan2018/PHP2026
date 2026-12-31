@@ -220,11 +220,14 @@ const table = (heads, rows) => h("div", { class: "scroll" }, h("table", {},
 const fold = (key, title, ...kids) => h("details", { open: held.open.has(key),
   ontoggle: e => held.open[e.target.open ? "add" : "delete"](key) }, h("summary", {}, title), ...kids);
 
+// Signed files are saved exactly as they came: a browser writes 1.0 as 1, and then no signature fits.
+const signed = new WeakMap(), saveSigned = (out, name) => save(new Blob([signed.get(out)]), name);
 async function api(path, params, body) {
   const res = await fetch(path + "?" + new URLSearchParams({ run, ...params }), {
     headers: { "X-Token": token, "X-Sitting": sessionStorage.getItem("sitting") || "" }, method: body ? "POST" : "GET", body: body && JSON.stringify(body) });
   if (path === "/api/export" && res.ok) return res.blob();
-  const out = await res.json();
+  const text = await res.text(), out = JSON.parse(text);
+  if (typeof out === "object") signed.set(out, text);
   if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status, code: out.code });
   return out;
 }
@@ -427,7 +430,7 @@ function askModel() {
       h("p", {}, `The model's estimate for: ${S.contract.label.meaning || S.contract.label.name}.`),
       weak() && h("p", { class: "bad-t" }, "This model is hardly better than guessing. Do not rely on it."),
       muted("This is an estimate from noisy training, not a decision. A person has to decide."),
-      button("plain", "Download the signed answer", "…", async () => save(new Blob([JSON.stringify(a)]), "answer.json"))));
+      button("plain", "Download the signed answer", "…", async () => saveSigned(a, "answer.json"))));
 }
 function welcome() {
   let hidden = false;
@@ -512,7 +515,7 @@ function personPage() {
     scored > 0 && h("p", { class: "muted small" }, t("The record was also used {0} times to measure how good the model is. The model did not learn from that.", scored)),
     h("p", { class: check.ok ? "ok-t" : live && gone ? "muted" : "bad-t" }, check.ok ? t("✓ This person's receipt checks out") :
       live && gone ? t("The receipt will check out after the rebuild") : "✕ " + check.checks.flatMap(x => x.problems)[0]),
-    h("div", { class: "row" }, button("plain", t("Download receipt"), "…", async () => save(new Blob([JSON.stringify(r)]), "my-receipt.json")),
+    h("div", { class: "row" }, button("plain", t("Download receipt"), "…", async () => saveSigned(await api("/api/receipt", { id: c.consentId }), "my-receipt.json")),
       button("plain", t("Download in standard format"), "…", async () =>
         save(new Blob([JSON.stringify(await api("/api/standard", { id: c.consentId }), null, 1)], { type: "application/ld+json" }), "consent-record.jsonld")),
       h("button", { class: "plain", onclick: () => print() }, t("Print or save as PDF"))),
@@ -746,7 +749,7 @@ function save(blob, name) {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const download = (text, file, kind) => button(kind || "plain", text, "Preparing…", async () => save(await api("/api/export", { file }), file));
-const proofTabs = () => tabs([["proof", "Evidence"], ["proof/rules", "Rules"], ["proof/log", "History"]]);
+const proofTabs = () => tabs([["proof", "Evidence"], ["proof/privacy", "Privacy"], ["proof/rules", "Rules"], ["proof/log", "History"]]);
 function evidence() {
   const { report, drills } = held;
   return [proofTabs(), h("section", {}, h("h2", {}, "Check the evidence"),
@@ -758,7 +761,11 @@ function evidence() {
         table(null, report.checks.map(c => [h("td", { class: c.problemCount ? "bad-t" : "ok-t", style: "width:28px" }, c.problemCount ? "✕" : "✓"),
           [c.check, c.problems.slice(0, 3).map(p => h("div", { class: "small muted" }, p))]])),
         fold("unchecked", "What no check can show", h("ul", {}, report.notChecked.map(x => h("li", {}, x))))),
-      fold("files", "Files for an auditor", h("div", { class: "row" }, download("Download evidence", "audit.json.gz"), download("Download public keys", "trust.json")))),
+      fold("files", "Files for an auditor", h("div", { class: "row" }, download("Download evidence", "audit.json.gz"), download("Download public keys", "trust.json"), download("Download for a data catalogue", "lineage.ndjson")),
+        muted("The evidence lists people by pseudonym. The file for a catalogue (OpenLineage) names nobody."))),
+    h("section", {}, h("h2", {}, "Release passport"), muted("A small signed file that travels with the model. It names nobody. Anyone can check offline that the auditor redid every step, that nobody in the model had left, and that the model file is the right one. It ends after 7 days, because people may withdraw later."),
+      h("div", { class: "row" }, button("act", "Make a passport", "Checking every step…", async () => saveSigned(await api("/api/passport"), "passport.json")), download("Download the model", "model.json")),
+      fold("howpass", "How to check it", h("pre", {}, "python consenttrace/verify.py passport.json\n  --trust trust.json --model model.json"))),
     h("section", {}, h("h2", {}, "Try to cheat"), muted("Tampers with a copy of the evidence in six ways to see if the checker notices. Your data is not changed."),
       button("plain", "Run tamper tests", "Tampering…", async () => { held.drills = await api("/api/drill", {}, {}); draw(); }),
       drills && h("div", { style: "margin-top:14px" }, table(null, drills.map(d => [d.title,
@@ -773,6 +780,17 @@ function attackSection() {
       h("p", { class: held50 ? "ok-t" : "bad-t" }, held50 ? "✓ The attack did no better than a coin toss" : "✕ The attack did better than a coin toss"),
       h("p", {}, `Shown one person who was in and one who was not, it picked the right one ${(100 * a.score).toFixed(1)}% of the time. Chance alone gives 50%, give or take ${(100 * a.chance).toFixed(1)}.`),
       muted("This is one simple attack. The guarantee comes from the privacy limit, not from this test."))));
+}
+function privacyPage() {
+  const L = held.ledger, pct = e => Math.round(100 * e / L.limit);
+  return [proofTabs(), h("section", {}, h("h2", {}, "Where the privacy limit went"), h("div", { class: "big" }, `${pct(L.epsilon)}% used`),
+      muted("Each step adds noise and uses a little of the limit. Steps that were thrown away count too, because their results had been seen."),
+      table(["Part", "Steps paid for", "In the model", "Used"], L.parts.map(p => [`Part ${p.part}`, `${n(p.steps)}${p.discarded ? `, ${p.discarded} thrown away` : ""}`, p.dropped ? "Dropped" : n(p.inModel), `${pct(p.epsilon)}%`])),
+      L.syntheticSets > 0 && h("p", {}, `${plural(L.syntheticSets, "set")} of synthetic data ${L.syntheticSets > 1 ? "are" : "is"} included. Alone that takes ${pct(L.syntheticAlone)}%.`),
+      fold("releases", "At each release", table(["Released", "Epsilon"], L.releases.map(r => [when(r.at), r.epsilon.toFixed(2)])), h("p", { class: "small" }, `The limit is epsilon ${L.limit} at delta ${L.delta}.`))),
+    h("section", {}, h("h2", {}, "What the limit does not cover"), h("ul", {}, L.notCovered.map(x => h("li", {}, upper(x) + ".")))),
+    h("section", {}, h("h2", {}, "People in more than one project"), muted("What several models reveal about one person adds up. People are compared by the number each organisation uses for them."),
+      L.across.length ? table(["Projects", "People", "Epsilon together"], L.across.map(a => [a.projects.join(", "), n(a.people), a.epsilon.toFixed(2)])) : h("p", {}, "None found."))];
 }
 function rulesPage() {
   const built = held.rules.filter(r => r[2] === "Built in").length;
@@ -810,13 +828,14 @@ const WHY = { withdrawn: "Consent withdrawn", ended: "Consent ended", unknown: "
 function modelsPage() {
   const using = held.models.filter(m => !m.retiredAt), old = held.models.filter(m => m.retiredAt);
   const redraw = async () => { await reload(); held.models = await api("/api/models"); draw(); };
-  const proof = m => button("plain", "Download proof", "…", async () => save(new Blob([JSON.stringify(await api("/api/clearance", { clearance: m.clearance }))]), "clearance.json"));
+  const pass = m => m.current && m.file && button("plain", "Passport", "…", async () => saveSigned(await api("/api/passport", { name: m.name }), "passport.json"));
+  const proof = m => button("plain", "Download proof", "…", async () => saveSigned(await api("/api/clearance", { clearance: m.clearance }), "clearance.json"));
   const card = m => h("div", { class: "rule" }, h("div", { class: "row apart" }, h("b", {}, m.name),
       h("span", { class: "tag" + (m.current ? "" : " gone") }, m.current ? "✓ In order" : m.late ? "Late" : "Train again")),
     h("p", { class: "muted small" }, `${plural(m.people, "person", "people")}. Registered ${when(m.at)}${m.by === "The operator" ? "" : ` by ${m.by.toLowerCase()}`}.`),
     m.without > 0 && h("p", { class: "bad-t" }, `It was trained on ${plural(m.without, "row")} without a usable consent. Train it again on the clean file.`),
     m.gone > 0 && h("p", { class: "bad-t" }, `${plural(m.gone, "person has", "people have")} withdrawn since. Train it again without them by ${day(m.due)}.`),
-    boss() && h("div", { class: "row" }, proof(m), button("plain", "No longer used", "…", async () => { await api("/api/model-retire", {}, { model: m.id }); await redraw(); say(`${m.name} is no longer watched.`); })));
+    boss() && h("div", { class: "row" }, proof(m), pass(m), button("plain", "No longer used", "…", async () => { await api("/api/model-retire", {}, { model: m.id }); await redraw(); say(`${m.name} is no longer watched.`); })));
   return [h("section", {}, h("h2", {}, "Models made in other tools"), muted("A model that was trained somewhere else can be watched too. When someone in it withdraws, it shows here, with the day by which it should be trained again."),
       using.length ? using.map(card) : muted("None yet. Check its training data below, then register it."),
       old.length > 0 && fold("oldmodels", "No longer used", table(["Model", "Until"], old.map(m => [m.name, when(m.retiredAt)])))),
@@ -1034,6 +1053,7 @@ async function prepare() {
   if (page === "models") held.models = await api("/api/models");
   if (page === "setup") await loadSetup();
   if (page === "duties") await loadDuties();
+  if (page === "proof" && sub === "privacy") held.ledger = await api("/api/privacy");
   if (page === "proof" && sub === "rules") { held.policy = await api("/api/policy"); held.rules = held.rules || await api("/api/rules"); }
 }
 // Drawing replaces what had the focus. Give it back, or put it on the page's heading, so that a
@@ -1055,7 +1075,7 @@ function draw() {
 }
 function render() {
   if (S.me) { view.replaceChildren(...[personPage()].flat(9).filter(Boolean)); return frame(); }
-  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : sub === "file" ? fromFile : sub === "links" ? manyLinks : personPage, models: modelsPage, guide, setup: setupPage, proof: { rules: rulesPage, log }[sub] || evidence };
+  const pages = { overview, duties: dutiesPage, people: !sub ? people : sub === "join" ? join : sub === "file" ? fromFile : sub === "links" ? manyLinks : personPage, models: modelsPage, guide, setup: setupPage, proof: { rules: rulesPage, privacy: privacyPage, log }[sub] || evidence };
   view.replaceChildren(...[pages[page]()].flat(9).filter(Boolean)); frame();
 }
 function frame() {

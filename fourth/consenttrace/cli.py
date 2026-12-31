@@ -1,4 +1,4 @@
-"""Command line: python -m consenttrace <serve|demo|export|new|template|add|language|backup|restore|rekey|party>"""
+"""Command line: python -m consenttrace <serve|demo|export|new|template|add|language|backup|restore|rekey|keys|party>"""
 
 import argparse
 import getpass
@@ -14,24 +14,24 @@ from .coordinator import Offline, TrainingError
 from .demo_data import EXAMPLES, SCENARIOS
 from .provider import Provider
 from .remote import run_party
-from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run
+from .scenario import CONTRACT_VERSION, NETWORK, NotPossible, Run, our_keys
 from .store import PASSWORD, SHORTEST, Hold, InUse, Locked, Store
 
 
 HOW = "start.bat" if os.name == "nt" else "python -m consenttrace"  # what people type here
 
 
-def build(folder, name, limit=None, separate=False, network=False, progress=None):
+def build(folder, name, limit=None, separate=False, network=False, progress=None, parties=None):
     """Open a project, and train it if that was not done yet. `progress(stage, share)` hears how far it is."""
     progress = progress or (lambda stage, share: None)
-    run = Run(folder, name, separate=separate)
+    run = Run(folder, name, separate=separate, parties=parties)
     contract = run.coordinator.contract
     if contract and contract["version"] != CONTRACT_VERSION:
         run.close()  # made by an earlier ConsentTrace: keep it, and start a new one
         old = Path(folder) / f"{name}-old-{time.strftime('%Y%m%d-%H%M%S')}"
         (Path(folder) / name).rename(old)
         print(f"[{name}] the data of an earlier version was moved to {old}", flush=True)
-        run = Run(folder, name, separate=separate)
+        run = Run(folder, name, separate=separate, parties=parties)
     if run.ready:
         try:
             run.check_project()
@@ -46,7 +46,7 @@ def build(folder, name, limit=None, separate=False, network=False, progress=None
     if run.coordinator.log:
         run.close()  # a half-finished set-up: start that scenario again
         shutil.rmtree(Path(folder) / name)
-        run = Run(folder, name, separate=separate)
+        run = Run(folder, name, separate=separate, parties=parties)
     started = time.time()
     try:
         print(f"[{name}] rows: {run.set_up(limit, NETWORK if network else None)}", flush=True)
@@ -252,7 +252,7 @@ def main(argv=None):
         argv = ["new", *argv]
     parser = argparse.ArgumentParser(prog="consenttrace")
     parser.add_argument("command", choices=["serve", "demo", "export", "new", "template", "add", "language", "backup",
-                                            "restore", "rekey", "party"])
+                                            "restore", "rekey", "keys", "party"])
     parser.add_argument("code", nargs="*", help="for new: your CSV files. For language: its letters. "
                         "For add: the new CSV file. For restore: the backup")
     parser.add_argument("--label", help="for new: the column with the outcome to predict")
@@ -270,6 +270,7 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8740)
     parser.add_argument("--provider", help="for add: whose file it is")
     parser.add_argument("--withdrawals", help="for restore: the NAME.withdrawals.json kept next to the project")
+    parser.add_argument("--parties", help="a JSON file with the address and key of each party on another computer")
     parser.add_argument("--public", help="for serve: the https address that other people use")
     party = parser.add_argument_group("party", "run one provider, the consent manager or the auditor alone")
     party.add_argument("--kind", choices=["provider", "manager", "auditor"])
@@ -322,8 +323,13 @@ def main(argv=None):
         names = [own] if own else [*earlier, *([] if dropped else EXAMPLES)] if args.command == "serve" else [args.scenario]
         unlock(args, names)
 
+        if args.command == "keys":
+            print(json.dumps(our_keys(args.data, names[0]), indent=2))
+            return 0
+        parties = json.loads(Path(args.parties).read_text(encoding="utf-8")) if args.parties else None
+
         def make(name, progress=None):
-            return build(args.data, name, args.limit, not args.one_process, args.network, progress)
+            return build(args.data, name, args.limit, not args.one_process, args.network, progress, parties)
 
         # What still has to be trained is done while the browser shows how far it is.
         later = [n for n in names if args.open and not (Path(args.data) / n / "consumer.db").is_file()]

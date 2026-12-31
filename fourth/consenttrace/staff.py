@@ -19,11 +19,11 @@ TRIES, WAIT = 5, 900  # wrong codes in a row, and the seconds to wait after that
 ROLES = {
     "support": {
         "title": "Helps people with their consent",
-        "GET": {"/api/state", "/api/consents", "/api/person", "/api/standard", "/api/notice", "/api/duties"},
+        "GET": {"/api/state", "/api/consents", "/api/person", "/api/receipt", "/api/standard", "/api/notice", "/api/duties"},
         "POST": {"/api/link", "/api/enrol", "/api/renew", "/api/request", "/api/removal", "/api/answer"}},
     "reviewer": {
         "title": "Checks the evidence and the rules",
-        "GET": {"/api/state", "/api/batch", "/api/rules", "/api/export", "/api/models", "/api/clearance", "/api/policy"},
+        "GET": {"/api/state", "/api/batch", "/api/rules", "/api/export", "/api/models", "/api/clearance", "/api/policy", "/api/passport", "/api/privacy"},
         "POST": {"/api/check", "/api/drill", "/api/attack", "/api/policy-approve", "/api/release-approve"}},
 }
 

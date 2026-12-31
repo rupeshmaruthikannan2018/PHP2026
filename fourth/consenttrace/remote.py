@@ -44,7 +44,7 @@ ROLES = {
     },
     "auditor": {
         "trainer": {"ping", "inspect"},
-        "evidence": {"reports", "done", "certificate", "certify_removal"},
+        "evidence": {"reports", "done", "certificate", "certify_removal", "certify_release"},
         "desk": {"sign_terms"},
     },
 }
@@ -55,6 +55,7 @@ class Stale(Exception):
 
 
 ERRORS = {**{e.__name__: e for e in (ConsentError, ProviderError, ValueError, KeyError)}, "Stale": Offline}
+ANSWER, LONGEST = 5, 300  # seconds to pick up, and to do the work
 WINDOW = 60  # seconds a signed request stays valid
 MAX_BODY = 256 * 1024 * 1024
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -101,10 +102,11 @@ class Remote:
                           "at": time.time(), "nonce": secrets.token_hex(16)})
         signer = self._signers[role]
         host, port = self._url.hostname, self._url.port
-        timeout = 5 if method == "ping" else 300
-        link = (http.client.HTTPSConnection(host, port, timeout=timeout, context=self._tls)
-                if self._tls else http.client.HTTPConnection(host, port, timeout=timeout))
+        link = (http.client.HTTPSConnection(host, port, timeout=ANSWER, context=self._tls)
+                if self._tls else http.client.HTTPConnection(host, port, timeout=ANSWER))
         try:
+            link.connect()  # a computer that is off or cut away is noticed soon, long work is not cut short
+            link.sock.settimeout(ANSWER if method == "ping" else LONGEST)
             link.request("POST", "/", body, {
                 "X-Caller": signer.public, "X-Digest": sha(body),
                 "X-Signature": signer.sign_detached(sha(body))})
@@ -181,7 +183,13 @@ def make_party_server(kind, party, peers, host="127.0.0.1", port=0, cert=None, k
             self.end_headers()
             self.wfile.write(data)
 
-    server = ThreadingHTTPServer((host, port), Handler)
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            """A caller that hangs up or has no valid TLS is not our fault. Anything else is still shown."""
+            if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError, ssl.SSLError)):
+                super().handle_error(request, client_address)
+
+    server = Server((host, port), Handler)
     if cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)

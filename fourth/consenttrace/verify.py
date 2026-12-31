@@ -17,6 +17,7 @@ import math
 import struct
 import sys
 import time
+from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -645,6 +646,40 @@ def check_clearance(b, trust=None):
     return report
 
 
+def check_passport(b, trust=None, now=None, file=None):
+    """Does this passport hold today, and is it for this model file (bytes)?"""
+    report = Report()
+    contract, s, now = b["contract"], b["statement"], time.time() if now is None else now
+    chash = check_contract(contract, b["keys"], trust, report)
+    ours = s["type"] == "ReleasePassport"
+    report.as_of = s["at"]
+    report.section("The independent auditor signed this passport" if ours else
+                   "The model builder signed this passport. Nobody here saw this model being trained")
+    report.test(s["type"] in ("ReleasePassport", "OutsidePassport") and s["contract"] == chash
+                and signed_by(contract["auditor" if ours else "consumer"]["key"], s), "the passport does not hold")
+    report.section("It is still valid")
+    report.test(s["at"] - contract["consent"]["clockSkewSeconds"] <= now, "it was signed in the future")
+    report.test(now < s["until"], f"it ended {(now - s['until']) / DAY:.0f} days ago. Ask for a new one")
+    if ours:
+        report.section("The release is within the contract")
+        report.test(s["epsilon"] <= contract["privacy"]["epsilonCap"], "the privacy limit was passed")
+        report.test(s["approved"] or not contract.get("release", {}).get("approval"), "the contract asks for an approval, and there is none")
+        want = b["builder"]
+        report.test(signed_by(contract["consumer"]["key"], want) and want["type"] == "PassportFile" and want["statement"] == digest(s),
+                    "the model builder did not sign which file this is for")
+        want = want["file"]
+    else:
+        want = s["file"]
+    if file is None:
+        report.unlinked = True
+        return report
+    report.section("It belongs to this model file")
+    if report.test(sha(file) == want, "this is another model file") and ours:
+        weights = json.loads(file)["weights"]
+        report.test({k: weights_hash(w) for k, w in weights.items()} == s["models"], "the file holds other weights than the auditor checked")
+    return report
+
+
 def load(path):
     with open(path, "rb") as f:
         data = f.read(MAX_BYTES)
@@ -654,9 +689,9 @@ def load(path):
     return json.loads(data)
 
 
-def check(bundle, trust=None, max_age=None, now=None):
+def check(bundle, trust=None, max_age=None, now=None, file=None):
     """`max_age` in days refuses older evidence: people may have withdrawn since."""
-    report = _check(bundle, trust)
+    report = _check(bundle, trust, now, file)
     if max_age is not None:
         report.section(f"The evidence is not older than {max_age:g} days")
         age = (time.time() if now is None else now) - (report.as_of or 0)
@@ -664,12 +699,14 @@ def check(bundle, trust=None, max_age=None, now=None):
     return report
 
 
-def _check(bundle, trust):
+def _check(bundle, trust, now=None, file=None):
     try:
         if bundle.get("format") == "consenttrace-person/4":
             return check_person(bundle, trust)
         if bundle.get("format") == "consenttrace-audit/3":
             return check_audit(bundle, trust)
+        if bundle.get("format") == "consenttrace-passport/1":
+            return check_passport(bundle, trust, now, file)
         if bundle.get("format") == "consenttrace-clearance/1":
             return check_clearance(bundle, trust)
         problem = "unknown file format"
@@ -687,9 +724,10 @@ def main(argv=None):
     parser.add_argument("--answer", help="also check one signed answer of the model")
     parser.add_argument("--trust", help="keys you obtained separately from the evidence")
     parser.add_argument("--max-age", type=float, metavar="DAYS", help="refuse evidence older than this")
+    parser.add_argument("--model", metavar="FILE", help="for a passport: the model file it should belong to")
     args = parser.parse_args(argv)
     evidence, trust = load(args.file), load(args.trust) if args.trust else None
-    report = check_answer(load(args.answer), evidence, trust) if args.answer else check(evidence, trust, args.max_age)
+    report = check_answer(load(args.answer), evidence, trust) if args.answer else check(evidence, trust, args.max_age, file=Path(args.model).read_bytes() if args.model else None)
     if not args.trust:
         print("WARNING: no --trust file. This only shows the evidence agrees with itself.\n")
     for c in report.checks:
@@ -698,6 +736,8 @@ def main(argv=None):
             print(f"        {problem}")
         if len(c["problems"]) > 5:
             print(f"        and {len(c['problems']) - 5} more")
+    if hasattr(report, "unlinked"):
+        print("\nWARNING: no --model file. This does not say which model the passport is for.")
     if hasattr(report, "traced") and hasattr(report, "epsilon"):
         print(f"\n{report.batches} batches, {report.traced} uses of a record traced to a consent, "
               f"epsilon {report.epsilon:.2f} for model users, "

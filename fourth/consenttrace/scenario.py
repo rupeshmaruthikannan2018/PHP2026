@@ -10,11 +10,11 @@ from pathlib import Path
 
 from . import settings
 from .auditor import Auditor
-from .bundle import step_key
+from .bundle import step_key, trust_file
 from .consent import TRAINING_PURPOSE, ConsentManager, is_revoked
 from .contract import sign_contract
 from .coordinator import Coordinator, Offline, TrainingError
-from .crypto import verify
+from .crypto import digest, sha, verify
 from .custodian import Custodian
 from .demo_data import SCENARIOS, load_rows, make_identity, make_note
 from .elsewhere import Elsewhere
@@ -92,7 +92,11 @@ class Run:
         self.policy = Policy(self.coordinator, self.desk, self.clock)
         self.elsewhere = Elsewhere(self)
         if separate or parties:
-            self._join(parties)
+            try:
+                self._join(parties)
+            except BaseException:
+                self.close()
+                raise
         else:
             self.manager = ConsentManager(
                 "consent-manager", self._store("consent-manager"), self.clock)
@@ -108,11 +112,13 @@ class Run:
 
     def _join(self, parties):
         store = self._store("operator")
-        signers = {"trainer": self.coordinator.signer, "evidence": role_signer(store, "evidence"),
-                   "desk": role_signer(store, "desk"), "officer": role_signer(store, "officer")}
+        signers = {"trainer": self.coordinator.signer, **{r: role_signer(store, r) for r in ("evidence", "desk", "officer")}}
         self.peers, self.directory = self.folder / "peers.json", self.folder / "providers.json"
         peers = {r: s.public for r, s in signers.items()}
         self._where = {}
+        missing = [n for n in ["data-auditor", "consent-manager", *self.spec["providers"]] if parties and n not in parties]
+        if missing:
+            raise NotPossible(f"the file with the other computers does not name {', '.join(missing)}")
         for name in ["data-auditor", "consent-manager", *self.spec["providers"]]:
             kind = KINDS.get(name, "provider")
             self.peers.write_text(json.dumps(peers), encoding="utf-8")
@@ -539,9 +545,13 @@ class Run:
             try:
                 report = self.coordinator.remediate(everyone=everyone)
                 break
-            except TrainingError:
+            except TrainingError as error:
                 # Somebody withdrew, or a consent ran out, while this was running. Start from the new state.
-                if not left or not (self.coordinator.blockers() or self.coordinator.lapsed()):
+                try:
+                    changed = self.coordinator.blockers() or self.coordinator.lapsed()
+                except Offline:
+                    raise error from None  # it already says who is away
+                if not left or not changed:
                     raise
                 everyone = False
         if everyone:
@@ -686,14 +696,38 @@ class Run:
         co, versions = self.coordinator, self.manager.history(consent_id)
         if not versions or not self.manager.revoked_at(versions[-1]["consentId"]):
             raise NotPossible("this consent has not been withdrawn")
-        release, served = co.last_release(), co.store.get("served", "models", {})
-        if co.blockers() or set(served) != set(release["models"]):
-            raise NotPossible("the model must be rebuilt first")
-        entries = [e for shard, done in co.lineage().items() if str(shard) in served
-                   for e in done.values()]
+        release, entries = self._release_steps()
         live = co.live_synthetic()
         return self.auditor.certify_removal(co.contract, versions[-1], release,
                                             entries + ([live] if live else []), *self.fresh_list())
+
+    def _release_steps(self):
+        """The release in use with every step behind it. Refused while a part is missing."""
+        co = self.coordinator
+        release, served = co.last_release(), co.store.get("served", "models", {})
+        if co.blockers() or not release or set(served) != set(release["models"]):
+            raise NotPossible("the model must be rebuilt first")
+        return release, [e for shard, done in co.lineage().items() if str(shard) in served for e in done.values()]
+
+    def model_file(self):
+        """The model in use as a small file, for use without this program."""
+        c, models = self.coordinator.contract, self.coordinator.model()
+        return json.dumps({"format": "consenttrace-model/1", "title": c["title"], "purpose": c["purpose"]["text"],
+                           "model": c["model"], "features": c["features"], "label": c["label"], "weights": models},
+                          sort_keys=True, ensure_ascii=False).encode()
+
+    def passport(self, days=7):
+        """A short signed statement about the model in use. It names nobody, so it can travel with the model."""
+        if type(days) is not int or not 1 <= days <= 30:
+            raise NotPossible("a passport can be valid for 1 to 30 days")
+        co = self.coordinator
+        co.model()  # refuses on hold, without approval, or without a clean part
+        release, entries = self._release_steps()
+        approval = next((e for e in co.log if e["type"] == "Approval" and e["releaseHash"] == digest(release)), None)
+        statement = self.auditor.certify_release(co.contract, release, entries, self.manager.withdrawal_record(),
+                                                 *self.fresh_list(), approval, days)
+        return {"format": "consenttrace-passport/1", "keys": trust_file(self), "contract": co.contract, "statement": statement,
+                "builder": co.signer.sign({"type": "PassportFile", "statement": digest(statement), "file": sha(self.model_file())})}
 
     def note_withdrawal(self, consent_ids):
         """Record withdrawals at once. Safe while a rebuild runs: its next step or release is then refused."""
@@ -880,6 +914,19 @@ class Run:
         held = self.provider(provider).consent_ids()
         return self.desk.report_breach(
             provider, facts, held, self.coordinator.contract["rights"]["contact"])
+
+
+def our_keys(folder, scenario):
+    """The public keys that parties on other computers must accept, by role. Made here if they are new."""
+    path = Path(folder) / scenario
+    path.mkdir(parents=True, exist_ok=True)
+    consumer, operator = Store(path / "consumer.db"), Store(path / "operator.db")
+    try:
+        return {"trainer": Coordinator(SCENARIOS[scenario]["consumer"], consumer, time.time).signer.public,
+                **{r: role_signer(operator, r).public for r in ("evidence", "desk", "officer")}}
+    finally:
+        consumer.close()
+        operator.close()
 
 
 __all__ = ["Offline", "Run", "NotPossible", "DEFAULTS", "NETWORK"]

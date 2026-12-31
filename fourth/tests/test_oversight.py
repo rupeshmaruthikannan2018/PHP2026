@@ -16,7 +16,7 @@ from consenttrace.crypto import digest
 from consenttrace.policy import PolicyError
 from consenttrace.scenario import DAY, Run
 from consenttrace.server import make_server
-from consenttrace.staff import StaffError, totp
+from consenttrace.staff import totp
 from consenttrace.store import PASSWORD, Locked, Store
 
 VALUES = {"age": 60, "sex": "F", "kappa": 1.0, "lambda": 1.0, "creatinine": 1.0, "mgus": 0}

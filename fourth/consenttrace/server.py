@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import bundle, compliance, drills, standard, verify
+from . import bundle, compliance, drills, ledger, lineage, standard, verify
 from .consent import ConsentError, is_revoked
 from .coordinator import Offline, TrainingError
 from .notice import TEXT
@@ -39,7 +39,7 @@ PAGE = Path(__file__).parent / "static" / "index.html"
 
 # What goes into the access log, in the words the dashboard shows.
 LOGGED = {
-    "/api/person": "opened the record", "/api/standard": "downloaded the consent",
+    "/api/person": "opened the record", "/api/receipt": "downloaded the receipt", "/api/standard": "downloaded the consent",
     "/api/batch": "opened a training step", "/api/export": "downloaded the evidence",
     "/api/staff": "gave someone a link", "/api/staff-remove": "removed someone's link",
     "/api/predict": "asked the model", "/api/try": "tried a withdrawal", "/api/rebuild": "rebuilt the model", "/api/link": "made a personal link",
@@ -51,7 +51,7 @@ LOGGED = {
     "/api/add-file": "added people from a file", "/api/links": "made personal links for many people",
     "/api/clear": "checked training data", "/api/clear-file": "checked a training file",
     "/api/model": "registered a model", "/api/model-retire": "took a model out of the list",
-    "/api/clearance": "downloaded a training check", "/api/catch-up": "brought in later withdrawals",
+    "/api/clearance": "downloaded a training check", "/api/passport": "made a release passport", "/api/catch-up": "brought in later withdrawals",
     "/api/release-hold": "confirmed a restored project", "/api/system-key": "gave a system a new key",
     "/api/policy": "changed what a field is", "/api/policy-approve": "approved what the fields are",
     "/api/release-approve": "approved a model for use"}
@@ -209,11 +209,15 @@ class Dashboard:
         found = run.manager.artefacts(ids[:25])
         return {"total": len(ids), "items": [self._line(found[c], bits) for c in ids[:25] if c in found]}
 
+    def receipt(self, name, consent_id):
+        found = bundle.personal_receipt(self.runs[name], consent_id)
+        if found is None:
+            raise NotFound("no such consent")
+        return found
+
     def person(self, name, consent_id):
         run = self.runs[name]
-        receipt = bundle.personal_receipt(run, consent_id)
-        if receipt is None:
-            raise NotFound("no such consent")
+        receipt = self.receipt(name, consent_id)
         report = verify.check(receipt, bundle.trust_file(run))
         live, ends = receipt["revokedAt"] is None, receipt["consent"]["permission"]["expiresAt"]
         gone = receipt["revokedAt"] is not None
@@ -222,9 +226,7 @@ class Dashboard:
 
     def standard(self, name, consent_id):
         run = self.runs[name]
-        receipt = bundle.personal_receipt(run, consent_id)
-        if receipt is None:
-            raise NotFound("no such consent")
+        receipt = self.receipt(name, consent_id)
         return standard.consent_record(receipt, run.clock())
 
     def withdraw_random(self, name):
@@ -272,12 +274,12 @@ class Dashboard:
             "release": {"index": run.coordinator.last_release()["index"]}}
 
     # What a personal link may call. The server fills in whose data it is.
-    MINE = {"GET": {"/api/me", "/api/person", "/api/notice", "/api/standard"},
+    MINE = {"GET": {"/api/me", "/api/person", "/api/receipt", "/api/notice", "/api/standard"},
             "POST": {"/api/request", "/api/renew", "/api/removal"}}
 
     # What a connected system's key may call.
     SYSTEM = {"GET": {"/api/status", "/api/events"}, "POST": {"/api/events", "/api/stop-list", "/api/predict"}}
-    TRAINS = {"GET": SYSTEM["GET"] | {"/api/models", "/api/clearance"}, "POST": SYSTEM["POST"] | {"/api/clear", "/api/model"}}
+    TRAINS = {"GET": SYSTEM["GET"] | {"/api/models", "/api/clearance", "/api/passport"}, "POST": SYSTEM["POST"] | {"/api/clear", "/api/model"}}
 
     def system(self, key):
         for name, run in self.runs.items():
@@ -347,6 +349,10 @@ class Dashboard:
             return json.dumps(bundle.trust_file(run)).encode()
         if what == "compliance.md":
             return compliance.markdown(run).encode()
+        if what == "model.json":
+            return run.model_file()
+        if what == "lineage.ndjson":
+            return lineage.encode(run)
         if what != "audit.json.gz":
             raise NotFound("no such file")
         return bundle.encode(bundle.audit_bundle(run), True)
@@ -369,6 +375,7 @@ class Dashboard:
             "/api/batch": lambda: self.batch(name, int(q["shard"]), int(q["round"])),
             "/api/consents": lambda: self.consents(name, q.get("q", ""), q.get("only")),
             "/api/person": lambda: self.person(name, q["id"]),
+            "/api/receipt": lambda: self.receipt(name, q["id"]),
             "/api/standard": lambda: self.standard(name, q["id"]),
             "/api/notice": lambda: run.notice(run.provider(q["provider"]).name, q["language"]),
             "/api/status": lambda: run.consent_status(q["consent"]),
@@ -376,6 +383,8 @@ class Dashboard:
             "/api/duties": lambda: self.duties(name),
             "/api/rules": lambda: compliance.rows(run),
             "/api/policy": run.policy.current,
+            "/api/privacy": lambda: {**ledger.ledger(run), "across": ledger.across(self.runs)},
+            "/api/passport": lambda: run.elsewhere.passport(q["name"]) if "name" in q else run.passport(),
             "/api/models": lambda: run.elsewhere.named(q["name"]) if "name" in q else run.elsewhere.listing(),
             "/api/clearance": lambda: run.elsewhere.evidence(q["clearance"]),
             "/api/example-file": lambda: {"text": run.elsewhere.example()},
@@ -575,7 +584,7 @@ def make_handler(dash, token, port, public=None):
             """The consent a call was about, if it was about one."""
             if path == "/api/answer":
                 return next((r["consentId"] for r in dash.runs[name].desk.requests() if r["id"] == q["id"]), None)
-            return q["id"] if path in ("/api/person", "/api/standard", "/api/link", "/api/lawful", "/api/renew",
+            return q["id"] if path in ("/api/person", "/api/receipt", "/api/standard", "/api/link", "/api/lawful", "/api/renew",
                                        "/api/removal", "/api/request") else None
 
         def do_GET(self):

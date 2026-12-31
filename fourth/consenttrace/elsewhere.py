@@ -166,6 +166,20 @@ class Elsewhere:
             raise ProjectError("there is no such model in use")
         return self.status(found)
 
+    def passport(self, name, days=7):
+        """Like our own model's passport, but it says less: nobody here saw the training."""
+        need(type(days) is int and 1 <= days <= 30, "a passport can be valid for 1 to 30 days")
+        state, run = self.named(name), self.run
+        need(not state["held"], HELD)
+        need(state["current"], "this model must be trained again first")
+        need(state["file"], "register the model with its file first, so that the passport fits one file only")
+        co, (head, _), now = run.coordinator, run.fresh_list(), run.clock()
+        statement = co.signer.sign({
+            "type": "OutsidePassport", "contract": contract_hash(co.contract), "name": state["name"], "at": now, "until": now + days * DAY,
+            "registeredAt": state["at"], "clearance": state["clearance"], "peopleAtLeast": state["people"] // 50 * 50,
+            "headSeq": head["seq"], "listHash": head["listHash"], "file": state["file"]})
+        return {"format": "consenttrace-passport/1", "keys": trust_file(run), "contract": co.contract, "statement": statement}
+
     def evidence(self, clearance_id):
         """A file anyone can check with verify.py: the clearance and every consent it stands on."""
         saved = self.store.get("clearance", clearance_id)
