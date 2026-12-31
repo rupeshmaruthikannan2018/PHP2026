@@ -93,3 +93,6 @@ instead of 2.0, looked best: a smaller gap and the same AUC.
 `fairer.py` now runs both learning rates on 40 seeds that nobody has looked at (201 to 240). The lender example
 changes to 1.0 only if its mean gap is at most 0.02 above the plain model's, and its AUC is not more than 0.01 below that
 of learning rate 2.0. Whatever comes out is reported, and the first result stays in the table.
+
+**Outcome.** On the 40 new seeds the gap is no larger than the plain model's with either learning rate (-0.001 with 2.0,
++0.002 with 1.0). So the reason for a change is gone, and the example keeps 2.0.

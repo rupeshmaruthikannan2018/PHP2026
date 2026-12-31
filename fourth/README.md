@@ -301,6 +301,7 @@ with pulled cables and a killed auditor (`experiments/network_lab.py`), and not 
 - [docs/CONNECT.md](docs/CONNECT.md): connect other software
 - [SECURITY.md](SECURITY.md): locking the data, our own security review, and what is still open
 - [docs/RESULTS.md](docs/RESULTS.md): measurements and how to repeat them
+- [docs/REVIEW.md](docs/REVIEW.md): what a lawyer, a security reviewer and native readers should look at
 
 ## Tests
 

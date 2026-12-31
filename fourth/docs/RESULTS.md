@@ -171,9 +171,13 @@ and no privacy noise. Repeat with `python experiments/quality.py health 20` or `
 | Largest AUC gap between groups | 0.035 (sex) | 0.036 | 0.152 (home) | 0.126 |
 
 - The hospital model costs almost nothing in ranking people. The lender's costs 4 to 5 points.
-- **Missed mark.** The lender's group gap grows by 0.026 (0.002 to 0.050). We had allowed 0.02. The privacy
-  noise hurts the smaller home groups more. The average gap of 0.15 is also above the 0.1 that the demo contract
-  allows, so a release like this is usually flagged for a person to look at. The plain model is above 0.1 too.
+- **Missed mark.** The lender's group gap grew by 0.026 (0.002 to 0.050). We had allowed 0.02.
+- **Checked again on 40 new seeds** (`experiments/fairer.py`, planned before it ran): the gap is the same as the plain
+  model's, -0.001 (-0.013 to 0.011). So the first miss was probably chance. In the same runs the AUC was 0.051 below the
+  plain model, just past the 0.05 we allow, so count on losing about 5 points here. A smaller learning rate made no clear
+  difference, and nothing was changed.
+- The gap itself, 0.12 to 0.15 for both kinds of model, is above the 0.1 that the demo contract allows. A release
+  like this is often flagged for a person to look at.
 - Our probabilities are less exact than the plain model's in both examples. Use the scores to rank people, and
   check them again before you read one as an exact chance.
 

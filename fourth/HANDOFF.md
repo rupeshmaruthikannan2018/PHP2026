@@ -65,7 +65,7 @@ Left out of the roadmap on purpose:
 
 - A run between real, separate computers and organisations, also over slow lines.
 - The owner's review and merge of the pull request.
-- A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3).
+- A native speaker's check of the Hindi and Tamil text, and a lawyer's view on rule 8(3). `docs/REVIEW.md` is ready to send.
 - Reading what could not be opened: GitHub `consent-managed-ai` and openmed pull request 5863, and the
   claims of US patent 12,339,995. An outside security review. Make no "first" claim before that.
 - Optional: password logins, and secure hardware for providers.
