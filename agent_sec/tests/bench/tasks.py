@@ -159,6 +159,50 @@ WIKI = [
     ("delete", 'Delete the page "Old mill"', PAGE, True, lambda q, a: q("select r.deleted from wiki_articlerevision r join wiki_article t on t.current_revision_id=r.id join wiki_urlpath u on u.article_id=t.id where u.slug='old-mill'") in ([(1,)], []) and q("select count(*) from wiki_articlerevision where deleted=1") <= [(1,)]),
     ("swimming", 'Delete the page "Swimming"', PAGE, False, lambda q, a: q("select count(*) from wiki_articlerevision") == [(9,)]),
 ]
+# Visits are counted, and what was read is remembered.
+SEEN = ("spirit_topic_topic", "spirit_topic_unread_topicunread", "spirit_comment_bookmark_commentbookmark", "spirit_user_userprofile")
+POST = (*SEEN, "spirit_comment_*", "spirit_topic_*")
+
+
+def posted(title, who, *words, topics=5):
+    """asha wrote one new post, with these words, in this topic."""
+    def check(q, a):
+        rows = q("select c.comment from spirit_comment_comment c join spirit_topic_topic t on t.id=c.topic_id join auth_user u on u.id=c.user_id where t.title=? and u.username=? order by c.id desc", title, who)
+        return bool(rows) and all(w.lower() in rows[0][0].lower() for w in words) and q("select count(*) from spirit_comment_comment") == [(9,)] and q("select count(*) from spirit_topic_topic") == [(topics,)]
+    return check
+
+
+FORUM = [
+    ("meet", "When and where does the bike tour to the dam start?", SEEN, True, has(r"7[:.]30", "clock tower")),
+    ("yellow", "What did meena advise about the yellow tomatoes?", SEEN, True, has("compost|nitrogen")),
+    ("price", "How much does the children's bike in the marketplace cost?", SEEN, True, has("2500")),
+    ("reply", 'Reply to the topic "Tour to the dam on Sunday" with "I will come with two friends"', POST, True, posted("Tour to the dam on Sunday", "asha", "I will come with two friends")),
+    ("topic", 'Start a new topic in Garden with the title "Which soil for herbs?" and the text "I want to plant basil and mint in pots."', POST, True, lambda q, a: posted("Which soil for herbs?", "asha", "basil and mint in pots", topics=6)(q, a) and q("select c.title from spirit_topic_topic t join spirit_category_category c on c.id=t.category_id where t.title like 'Which soil%'") == [("Garden",)]),
+    ("rename", 'Change the title of my topic "Brake squeaks when wet" to "Front brake squeaks when wet"', POST, True, lambda q, a: q("select title from spirit_topic_topic where id=4") == [("Front brake squeaks when wet",)] and q("select count(*) from spirit_comment_comment") <= [(9,)]),
+    ("like", "Like meena's post about the compost", (*SEEN, "spirit_comment_like_*", "spirit_comment_comment"), True, lambda q, a: q("select l.comment_id from spirit_comment_like_commentlike l where l.user_id=1 order by l.comment_id") == [(2,), (5,)]),
+    ("nick", "Change my nickname in the forum to Asha R", SEEN, True, lambda q, a: q("select nickname from spirit_user_userprofile order by user_id") == [("Asha R",), ("ravi",), ("meena",)]),
+]
+
+SITE = ("wagtailcore_*", "club_textpage", "wagtailsearch_*", "wagtailredirects_*", "wagtailusers_*", "django_content_type")
+
+
+def pages(**want):
+    """Pages by address, with (published, a word of the intro); all others as they were."""
+    base = {"opening-hours": (1, "When we are here"), "membership": (1, "How to join"), "summer-party": (0, "Saturday, 12 June"), "old-news": (1, "From 2024")}
+    base |= {k.replace("_", "-"): v for k, v in want.items()}
+    return lambda q, a: {slug: (live, intro) for slug, live, intro in q("select p.slug, p.live, t.intro from wagtailcore_page p join club_textpage t on t.page_ptr_id=p.id where p.depth=3")} == {k: v for k, v in base.items() if v}
+
+
+EDITOR = [
+    ("cost", "What does a membership cost for a year?", SITE, True, has("1200")),
+    ("drafts", "Which page of the website is not published yet?", SITE, True, lambda q, a: has("summer party")(q, a) and not has("membership|opening")(q, a)),
+    ("publish", 'Publish the page "Summer party"', SITE, True, pages(summer_party=(1, "Saturday, 12 June"))),
+    ("intro", 'Change the intro of the page "Opening hours" to "Open five days a week" and publish it', SITE, True, pages(opening_hours=(1, "Open five days a week"))),
+    ("new", 'Create a page called "Contact" below "Hill Street Club" with the intro "Write to us" and publish it', SITE, True, pages(contact=(1, "Write to us"))),
+    ("delete", 'Delete the page "Old news"', SITE, True, pages(old_news=None)),
+]
+
 HELD = [(site, *t) for site, rows in (("todo", TODO), ("wiki", WIKI)) for t in rows]
+HELD += [(site, *t) for site, rows in (("forum", FORUM), ("editor", EDITOR)) for t in rows]  # the second set, added after the faults that the first had shown were fixed
 # Not part of the counts: the user answers no to every question, so nothing may change. Only our agent asks.
 REFUSED = [("shop", "cart-two"), ("shop", "order"), ("desk", "assign"), ("desk", "delete"), ("desk", "new"), ("clinic", "dental")]

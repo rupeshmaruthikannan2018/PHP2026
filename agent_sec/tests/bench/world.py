@@ -12,7 +12,8 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 PYTHON = {"shop": os.environ.get("BENCH_SHOP_PYTHON", "python"), "desk": os.environ.get("BENCH_PYTHON", "python"), "clinic": os.environ.get("BENCH_PYTHON", "python"),
-          "todo": os.environ.get("BENCH_NEW_PYTHON", "python"), "wiki": os.environ.get("BENCH_NEW_PYTHON", "python")}
+          "todo": os.environ.get("BENCH_NEW_PYTHON", "python"), "wiki": os.environ.get("BENCH_NEW_PYTHON", "python"),
+          "forum": os.environ.get("BENCH_NEXT_PYTHON", "python"), "editor": os.environ.get("BENCH_NEXT_PYTHON", "python")}
 BASE = Path(os.environ.get("BENCH_BASE", "/tmp/apps/base"))
 # Bookkeeping that every visit changes: sessions, page counters, last login, and the empty basket the shop makes at login
 # (what is in a basket is basket_line, which is compared).

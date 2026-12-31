@@ -1,4 +1,4 @@
-"""python seed.py shop|desk|clinic|todo|wiki   (BENCH_DATA = an empty folder). Fills a new database for one of the five apps."""
+"""python seed.py shop|desk|clinic|todo|wiki|forum|editor   (BENCH_DATA = an empty folder). Fills a new database for one of the seven apps."""
 import datetime as dt
 import os
 import sys
@@ -109,5 +109,42 @@ def wiki():
         pages[slug] = URLPath.create_urlpath(pages.get(parent, root), slug, title=title, content=text, user_message="first version", user=asha)
 
 
-{"shop": shop, "desk": desk, "clinic": clinic, "todo": todo, "wiki": wiki}[site]()
+def forum():
+    from spirit.category.models import Category
+    from spirit.comment.like.models import CommentLike
+    from spirit.comment.models import Comment
+    from spirit.topic.models import Topic
+    users = {n: User.objects.create_user(n, f"{n}@example.com", "practice-pass-9" if n == "asha" else "practice-pass-8") for n in ("asha", "ravi", "meena")}
+    for name, text in (("Garden", "Plants, tools and soil"), ("Cycling", "Tours and repairs"), ("Marketplace", "Buy, sell and give away")):
+        Category.objects.create(title=name, description=text, color="#3b7a57")
+    for category, title, posts in (
+        ("Garden", "Tomatoes turn yellow", [("ravi", "The lower leaves of my tomatoes turn yellow. What is missing?"), ("meena", "Most likely nitrogen. Give them compost once a week.")]),
+        ("Garden", "When to cut roses", [("meena", "Cut roses when the forsythia is in flower, about the end of March.")]),
+        ("Cycling", "Tour to the dam on Sunday", [("ravi", "We meet at 7:30 am at the clock tower. It is 48 km in all."), ("meena", "I bring a repair kit.")]),
+        ("Cycling", "Brake squeaks when wet", [("asha", "My front brake squeaks in the rain. Any idea?"), ("ravi", "Clean the rim and sand the pads a little.")]),
+        ("Marketplace", "Children's bike, 20 inch", [("meena", "Red, good tyres, 2500 rupees.")])):
+        topic = Topic.objects.create(user=users[posts[0][0]], category=Category.objects.get(title=category), title=title)
+        for who, text in posts:
+            Comment.objects.create(user=users[who], topic=topic, comment=text, comment_html=f"<p>{text}</p>")
+            topic.increase_comment_count()
+    CommentLike.objects.create(user=users["asha"], comment=Comment.objects.get(comment="I bring a repair kit."))
+    call_command("rebuild_index", interactive=False, verbosity=0)
+
+
+def editor():
+    from club.models import TextPage
+    from wagtail.models import Page, Site
+    asha = User.objects.create_superuser("asha", "asha@example.com", "practice-pass-9")
+    for old in Page.objects.filter(depth=2):
+        old.delete()
+    root = Page.objects.get(depth=1)
+    home = root.add_child(instance=TextPage(title="Hill Street Club", slug="home", intro="A club for the neighbourhood.", body="<p>Welcome.</p>"))
+    Site.objects.update_or_create(hostname="localhost", defaults={"root_page": home, "is_default_site": True})
+    for title, intro, body, live in (("Opening hours", "When we are here", "<p>Monday to Friday, 16:00 to 20:00.</p>", True), ("Membership", "How to join", "<p>A year costs 1200 rupees. Students pay half.</p>", True),
+                                     ("Summer party", "Saturday, 12 June", "<p>Bring a salad.</p>", False), ("Old news", "From 2024", "<p>The roof was repaired.</p>", True)):
+        page = home.add_child(instance=TextPage(title=title, intro=intro, body=body, live=live, owner=asha))
+        page.save_revision(user=asha)
+
+
+{"shop": shop, "desk": desk, "clinic": clinic, "todo": todo, "wiki": wiki, "forum": forum, "editor": editor}[site]()
 print("ready", site)

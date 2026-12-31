@@ -1,6 +1,6 @@
 """NVIDIA_API_KEY=... python tests/bench/ours.py OUT.jsonl [site[/name] ...] | refused     Our agent on the 60 tasks, with the real model.
 
-The 20 held-out tasks run with `todo wiki`."""
+The held-out tasks run with `todo wiki` (first set, 20) and `forum editor` (second set, 14)."""
 import asyncio
 import json
 import os
