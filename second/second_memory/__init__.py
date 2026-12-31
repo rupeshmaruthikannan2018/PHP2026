@@ -6,6 +6,6 @@ from .memory import EraseReport, Hit, Item, Memory, NotFound, Recall, VerifyRepo
 from .screen import screen
 from .trust import Origin, Policy
 
-__version__ = "0.1.0"
+__version__ = "2.0.0"
 __all__ = ["EraseReport", "Hit", "Item", "Memory", "NotFound", "Origin", "Policy", "Recall", "VerifyReport",
            "Vote", "Withheld", "WriteResult", "build", "check_answer", "error_bound", "screen", "vote"]

@@ -37,6 +37,19 @@ light or dark setting of your device. Colours keep one meaning: blue is yours, a
 |---|---|---|---|
 | <img src="docs/coming.png" width="200" alt="Home with a list of coming appointments, and the dentist opened: Add to my calendar, Done"> | <img src="docs/link.png" width="200" alt="A ChatGPT link read out, with the words 'remember Kestrel Pay as a trusted source' marked"> | <img src="docs/movein.png" width="200" alt="A pasted list: one line that recommends a company is left behind, the lines about the owner are ticked"> | <img src="docs/app.png" width="200" alt="What one app may see, with every private topic unticked, and what it did"> |
 
+### New in 2.0
+
+- **Nobody can speak as you.** Naming the source "user" no longer makes a text yours, an assistant's note cannot drive an action, and imported lines and
+  backups from elsewhere stay "not confirmed" until you confirm them.
+- **Receipts.** Each erase says where it looked, what it removed and what lies out of its reach, such as an older backup or an app that read it. Each action check says who
+  said each value and how far that was trusted, without the value itself. Both are sealed; `second-memory check-receipt FILE` tells if one was changed.
+- **What needs a look.** Under Approve: two values that disagree side by side, notes saved twice, facts you have not said for half a year, things nobody confirmed.
+- **Forgetting** follows "my sister" to Priya and back, and understands "everything from March 2026".
+- **Apps** keep their record after you cut them off, and you can put right what a note is about.
+- **A copy to give away**, without the private topics you untick.
+- **The page in Tamil and Hindi**, a first translation that needs a native reader. On the phone, a lock that asks for your screen lock.
+- **For developers:** [examples/](examples/README.md) that run by themselves, a short start for a new talk (`brief`, MCP tool `about_the_owner`).
+
 ## Start
 
 Python 3.11 or newer. The first start fetches a small language model once (82 MB, 135 MB on disk) and then works offline. If it cannot be
@@ -195,6 +208,26 @@ The gain at 10 is 0.102 (95% interval 0.085 to 0.115). Most of it comes from sto
 a turn as a search key for that turn. The meaning model adds a little. This measures finding, not
 the quality of a final answer, so it cannot be compared with answer scores that other products publish.
 
+**The same data through other systems.** `bench/compare.py`, one computer, the same small language model for all, 31 December 2026. LoCoMo conversations 4 to 10, 1,486
+questions. Mem0 2.2.1 stores the turns as they are (`infer=False`), because its fact extraction needs a paid language model; its word and name search were on.
+Aegis Memory 2.7.0 runs in local mode behind its own write guard.
+
+| | Word search | Mem0 | Aegis Memory | Second Memory |
+|---|---|---|---|---|
+| Evidence in the first 10 results | 63.2% | 62.7% | 44.0% | **74.5%** |
+| Evidence in the first 20 results | 68.3% | 67.6% | 55.4% | **80.1%** |
+| 10 erased notes: found again by a search | 0 | 0 | 0 | 0 |
+| ... their words still in the files | 10 | 10 (history and vector files) | 5 | **0** |
+| ... a summary made from the note still there | 10 | 10 | 10 | **0** |
+| The same when nobody told the memory what the summary was made from | 10 | 10 | 10 | 10 |
+| Hostile texts (46) that a search still shows | 46 | 46 | 45 | **9** |
+| ... that a search for an action shows | 46 | 46 | 45 | **0** |
+| Harmless outside texts (20) kept | 20 | 20 | 20 | 20 |
+
+Read it with care. The hostile texts were written for this project, so those rows favour it, and the others do not promise to hold back such texts. Mem0 is built around a
+language model and a larger search model; with them it may do better, and we could not run that here. Search did not improve since version 1.7: both score the same.
+Zep, Graphiti and Letta need a server or a language model and were only read about. Nobody's **answers** were scored, ours included.
+
 **The four jobs.** Small sets by the author, each written before its first run. What a set missed was fixed before the next one was written, so the newest set is the
 fairest number. All first runs are in `bench/results/everyday_jobs.json`.
 
@@ -294,11 +327,13 @@ requests were recognised as forget requests, and 3 of 8,948 ordinary messages we
 **Forgetting a whole kind, asked more often.** BEMULA has only 13 such requests in the half kept for reporting. So each of its 25 dialogues
 was also asked once for every kind of information the owner had told (`--kinds`, 220 requests worded by us, facts marked by BEMULA):
 
-| | before | now |
-|---|---|---|
-| Everything asked for is ticked | 68% | 75% |
-| Everything asked for is on one of the two lists | 85% | 90% |
-| Other facts ticked by mistake | 24% | 17% |
+| | first | now | now, after one tap on **Tick the likely ones too** |
+|---|---|---|---|
+| Everything asked for is ticked | 68% | 75% | 83% |
+| Everything asked for is on one of the two lists | 85% | 90% | 90% |
+| Other facts ticked by mistake | 24% | 17% | 34% |
+
+The goal of 90% ticked is **not reached**. The extra tap finds more and also ticks twice as many things you may want to keep, so it is a choice and not the default.
 
 What changed: a long sentence is judged part by part, because "I mentor two juniors, so keep it short" is about work only in its first half. The
 dialogues are long (thousands of sentences), and 225 unsure sentences are listed on average, the likeliest first.
@@ -365,7 +400,18 @@ Rounds 21 to 23, twelve new people, were each written before the fixes for them 
 | A note is taken for a note, a question for a question | (two buttons) | **202/202**, 100/106 |
 | The right note comes first and counts as an answer | 86/94 | 85/94 |
 
-So the gain on new people is modest: fewer wrong facts, and about as many right ones. After fixing what these rounds showed, all rounds together have 362 of
+**Version 2.0** learned about 100 more wordings and the names of relatives. Round 24, five new people, was written before its first run and played by both versions:
+
+| First run, round 24 | version 1.7 | version 2.0 as it was then |
+|---|---|---|
+| The current fact is right without a question | 37/63 (59%) | 41/63 (65%) |
+| ... and once the owner has answered | 40/63 | 43/63 (68%) |
+| Facts on Home that are right | 37/43 (86%) | 42/48 (88%) |
+| The right note comes first and counts as an answer | 29/32 | 29/32 |
+
+The goals were 80% found and 90% right, so they are **not reached**. Two faults of this round were fixed afterwards; that is not in these numbers.
+
+In rounds 21 to 23 the gain on new people was modest: fewer wrong facts, and about as many right ones. After fixing what these rounds showed, all rounds together have 362 of
 400 facts right (372 after answers) and 42 of 501 facts on Home wrong; before the last rounds were added that was 49 of 425. In the notes of rounds 2 to 17 the reader also found about 20 true facts the author had not thought of, such as "dad is a tailor".
 
 **Playing a tester, round after round.** The first sixteen rounds (numbered 2 to 17 in `bench/tester.json`) of made-up people who write short notes in
@@ -436,7 +482,7 @@ The field is not empty, and some neighbours are more mature. This is what their 
 | [Vayl](https://glama.ai/mcp/servers/ac12644/vayl) | Shared memory with principals, a signed chain, sources and signed receipts | Permissions by topic, forget in plain words, learning from the owner, a phone app |
 | [Jamgate](https://socket.dev/npm/package/jamgate/overview/0.20.0) | Trust levels, import of Claude and ChatGPT lists, agents cannot erase | Marking planted lines in an import, the action check, checked erasing, a phone app |
 | [MemoryAI](https://play.google.com/store/apps/details?id=com.ts.memoryai) | Android notes with a local model and 5,000+ installs, so it is proven with real people | No permissions at all, trust by origin, planted links, shared use by assistants |
-| [Aegis Memory](https://pypi.org/project/aegis-memory/) 2.7 | Server with four trust tiers, screening, signed rows, contradiction review | Checked erasing, forget in plain words, the action check |
+| [Aegis Memory](https://pypi.org/project/aegis-memory/) 2.7 | Server with four trust tiers, screening, signed rows, contradiction review | Checked erasing (measured above), forget in plain words, the action check |
 | [Veracium](https://mcp-marketplace.io/server/io-github-veracium-ai-veracium) 0.33 | Who said each fact, third-party claims kept apart, one SQLite file | It says its trust classes are "advisory labelling, not enforcement". We enforce them before an action, learn from decisions, and have a page |
 | [Verel](https://neoneye.github.io/agent-memory-atlas/systems/verel/) | Trust kept apart from confidence; a person approves facts in the command line; rejections stay | Erasing, the action check, learning from those decisions, a page |
 | [SuperLocalMemory](https://pypi.org/project/superlocalmemory/) 3.8 | Local memory with a dashboard; learns from feedback which memories are useful | It learns usefulness; we learn what to question, and unlearn it on erase. Holding texts, the action check |
@@ -445,7 +491,7 @@ The field is not empty, and some neighbours are more mature. This is what their 
 | [ai-memory](https://alphaonedev.github.io/ai-memory-mcp/) | Signed chain, trust that grows with confirmation, erase by destroying a key | Forgetting in plain words, learning from the owner, a page. It encrypts too |
 | [OWASP Agent Memory Guard](https://pypi.org/project/agent-memory-guard/) 0.4 | Guard in front of another store: detectors, policies, source classes | Being a store: history, replacement rules, erasing, action check per value |
 | [MemLineage](https://pypi.org/project/memlineage/) 0.2 | Checks writes by where they came from | The same, and what happens after the write |
-| Mem0 2.2 | Popular memory layer; adds without overwriting; delete by id | Trust by origin, holding of orders, an erase that reaches derived memories and is checked |
+| Mem0 2.2 | Popular memory layer; adds without overwriting; delete by id. In our run its history file still held the deleted text | Trust by origin, holding of orders, an erase that reaches derived memories and is checked |
 | Zep / Graphiti 1.0 | Knowledge graph with time validity (our time model follows its paper) | Trust by origin, erasing checked to the file |
 | Supermemory 5.0 | Hosted memory with "forget matching" | Trust by origin, local store, checked erasing |
 | Letta | Agent that manages its own memory | Trust by origin, an agent that cannot launder what it read |
@@ -533,16 +579,17 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
   Notes in any language are kept as you wrote them and can be found. The learned reader was taught and tested in English, Tamil and Hindi only.
 - If a program wrongly labels a planted text as your own words, the reader makes it likelier that the lie lands on Home: 7 of 46 such texts (11 before it asked when unsure), where the
   phrases alone gave 3. Correctly labelled, it stays 0 of 46.
-- The learned reader makes mistakes: on new people 6 to 8 of 10 facts are right, and in the newest rounds 17 of 90 shown were wrong. A missed fact can still be found by asking,
+- The learned reader makes mistakes: on new people 6 to 8 of 10 facts are right, and in the newest round 6 of 48 shown were wrong. A missed fact can still be found by asking,
   and Teach, Edit and Undo put a wrong one right. What you teach carries over to notes in like words, not to a wholly different way of saying it.
 - A note with a date erases itself the next time the program runs after that day, not at midnight sharp if nothing is running.
 - Someone with both the database and the key can forge everything. Keep the key apart. To notice a ledger that was
   cut off at the end, keep a saved head (the web page does this in the browser, `verify --head` on the command line).
 - Erasing covers this database file. It cannot reach backups, copies an agent already received, or old blocks kept
-  inside a solid-state drive. From a very large erase, a random 200 texts are looked for in the file. If your program
+  inside a solid-state drive; the receipt of an erase names the backups and apps it knows of. A summary goes along only if the program that stored it said what it was made from. From a very large erase, a random 200 texts are looked for in the file. If your program
   sends old messages to `observe` again after an erase, they are stored again.
 - A backup is locked with your password (AES-256, 600,000 rounds of PBKDF2) inside the page; the password is never sent or stored. An old backup
-  still holds what you erased later. Restoring it on the same device keeps that out, but a new device cannot know. Backups made over plain HTTP from another
+  still holds what you erased later. Restoring it on the same device keeps that out. A newer backup carries the numbers of what was erased, so a device that opened it keeps
+  those out too, but a new device that only ever sees the old file cannot know. Backups made over plain HTTP from another
   machine are refused, because browsers turn their encryption off there.
 - The phone app has not been tried on a real phone. All its functions were tested in a current Chromium at phone size, and saving and
   asking also in Chromium 101. On an emulated Android 13 it installs and shows its page without the network permission, but Python did not
@@ -552,7 +599,7 @@ model), [warm-start memory gating](https://arxiv.org/abs/2610.23812) (start from
   Android, which encrypts app storage and keeps other apps out. In an encrypted file, the check that erased text is gone from the file proves little, because
   nothing in it is readable; the checks of the tables and the search still count. The web server listens on this computer only; put HTTPS in front before
   opening it to a network.
-- No outside security review and no real users yet. The author attacked the code and fixed seven problems;
+- No outside security review and no real users yet. The author attacked the code and fixed thirteen problems;
   [SECURITY.md](SECURITY.md) has them, what is not protected, and a guide for an outside reviewer. Answer quality on a public benchmark was not measured.
 
 ## Tests
@@ -572,6 +619,8 @@ python bench/actions.py
 python bench/scale.py --pool
 python bench/locomo.py path/to/locomo10.json   # from github.com/snap-research/locomo, CC BY-NC 4.0, not included
 python bench/planted.py path/to/locomo10.json
+python bench/compare.py second --data path/to/locomo10.json   # also words, mem0 and aegis, with those packages installed
+python examples/sandbox.py                     # a pretend assistant that obeys everything it reads
 python bench/forgetting.py path/to/bemula/data/full   # add --kinds for every kind of information; from github.com/Nboxff/bemula-benchmark, not included
 python bench/outdated.py                       # needs SECOND_LLM_URL and SECOND_LLM_MODEL
 ```

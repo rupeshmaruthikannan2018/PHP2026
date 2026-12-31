@@ -15,7 +15,7 @@ where to look first, and what is already known. Until such a review has happened
 | Another user of the same server | Read or change your space | The space comes from the token, never from the request | `server.py`, `pool.py` |
 | Someone who changes the database file | Alter a memory unseen | Signed chain, sealed rows | `ledger.py` |
 | Someone who finds a backup file | Read it | AES-256-GCM, 600,000 rounds of PBKDF2, in the page | `web/app.js` |
-| Someone who gives you a changed backup | Slip in false memories | Every field is checked. Trust is capped, but the origins in the file are believed | `backup.py` |
+| Someone who gives you a changed backup | Slip in false memories | Every field is checked. Without this device's own seal the lines count as imported, unless you tick that you made the backup yourself | `backup.py` |
 | A web site open in your browser | Call the local server | A token in a header, no cookies, no cross-site permission, a strict content policy | `server.py` |
 | Another app on the phone | Read the memory, send it text | No permissions, private storage. Shared text only fills the box and counts as outside text | `app/` |
 
@@ -27,8 +27,11 @@ where to look first, and what is already known. Until such a review has happened
 - Anyone on the network between you and the server, if you open it to a network without HTTPS in front.
 - The topic of a memory is judged by a small model, so hiding a topic from an app is a strong filter and not a proof. An app that starts `second-memory mcp` runs as you: a program
   that is itself hostile could read the files directly. The filter protects against what a fooled assistant asks for through its tools.
+- The app's screen lock is asked by Android when you open the app. It does not add encryption.
 - The list of what an app did is not part of the signed chain. Someone who can change the file could remove lines from it.
 - An app can learn from the verdict of the action check whether you ever gave a value. After 50 waiting calls it gets no more answers.
+- An assistant that stores a summary without saying what it was made from: the summary stays when the note is erased. The page lists notes that use the same words.
+- A receipt proves that this program wrote it and that nobody changed it since. It is sealed with your own key, so it does not convince somebody who does not trust you or your device.
 - Being kept busy: there is no limit on connections. It is meant for one computer or for use behind a proper web server.
 - Reading facts by a learned model: it can misread the owner's own notes. It is never used on text from others, so it cannot be used to plant a fact.
 - The date on which a note erases itself is an event in the signed chain. Changing the table alone erases nothing, and `verify` reports it.
@@ -59,6 +62,17 @@ where to look first, and what is already known. Until such a review has happened
 | A message that said the same sentence twice could not be cut | Erasing that sentence failed with an error; nothing was erased | Medium |
 | A list in place of a word in a damaged backup | An error without a clear message | Low |
 
+**Second look, 31 December 2026, for version 2.0.** Each has a test in `tests/test_v2.py`.
+
+| Problem | Effect | Weight |
+|---|---|---|
+| An assistant that named its source "user" had its text taken for the owner's | A fooled assistant could create facts of the owner | High |
+| A note written by an assistant counted enough for an action | A web text, repeated by the assistant as its own, could reach an action search | High |
+| A backup file could name any origin | Lines from a stranger's file could pass the action check | High |
+| Lines ticked in Move in became the owner's own words | A planted line that was overlooked could drive an action | Medium |
+| An older backup brought erased notes back on another device | Erased did not stay erased. Newer backups now carry the numbers of erased notes | Medium |
+| Removing an app removed the record of what it had read | The owner could not look it up later | Medium |
+
 ## For an outside reviewer
 
 Start with `pip install -e ".[dev,mcp]"`, `pytest`, and `second-memory serve`. In the order that seems most useful:
@@ -71,11 +85,12 @@ Start with `pip install -e ".[dev,mcp]"`, `pytest`, and `second-memory serve`. I
 4. **The chain.** Can a row be changed so that `verify` still says yes, without the key (`ledger.py`)?
 5. **Tokens and spaces.** Can one token reach another space, or an agent an owner route (`server.py`, `pool.py`)?
 6. **Connected apps.** Can an app learn anything about a hidden topic, also from the wording, order or time of an answer (`apps.py`)?
-7. **The page.** Can a stored text become code? Can another site use the token (`web/app.js`)?
-8. **The lock on backups.** Key, salt, nonce and rounds (`web/app.js`: `lock`, `unlock`).
-9. **The app.** The bridge between page and Android, shared text, file choice (`app/java`, `app/web`).
-10. **Slow input.** Regular expressions in `upcoming.py`, `links.py`, `bring.py`, `extract.py`, `trust.py`, `forgetting.py` and `timeparse.py`.
-11. **What is downloaded.** The model, Python for the browser and other parts are fixed by SHA-256 in `dense.py` and `app/build.py`. The model comes from
+7. **Receipts and backups.** Can a receipt be changed unnoticed, or a backup from elsewhere raise trust (`memory.py`: `check_receipt`, `gate.py`, `backup.py`)?
+8. **The page.** Can a stored text become code? Can another site use the token (`web/app.js`)?
+9. **The lock on backups.** Key, salt, nonce and rounds (`web/app.js`: `lock`, `unlock`).
+10. **The app.** The bridge between page and Android, shared text, file choice (`app/java`, `app/web`).
+11. **Slow input.** Regular expressions in `upcoming.py`, `links.py`, `bring.py`, `extract.py`, `trust.py`, `forgetting.py` and `timeparse.py`.
+12. **What is downloaded.** The model, Python for the browser and other parts are fixed by SHA-256 in `dense.py` and `app/build.py`. The model comes from
     packages of two private publishers; compare it with a build made from the original.
 
 A useful review names the version (commit), what was tried without success as well as what worked, and a small example for each finding.

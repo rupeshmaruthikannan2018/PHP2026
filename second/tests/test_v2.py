@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from second_memory import Memory, apps, backup, bring, context, forgetting, gate, imports, upkeep
+from second_memory import Memory, apps, backup, bring, context, forgetting, gate, imports, memory, upkeep
 from second_memory.server import Access, Api
 
 DAY = 86400
@@ -342,6 +342,7 @@ def test_recall_can_be_limited_by_source_and_date(m):
 def test_translations_name_sentences_that_the_page_really_shows():
     web = Path(__file__).parents[1] / "second_memory" / "web"
     shown = (web / "app.js").read_text(encoding="utf-8") + (web / "index.html").read_text(encoding="utf-8").replace("&amp;", "&")
+    shown += "\n".join([*memory._LIMITS, *(name[:1].upper() + name[1:] for name in memory._STORES.values())])
     rows = re.findall(r'^    \["((?:[^"\\]|\\.)+)",\s*"((?:[^"\\]|\\.)+)",\s*"((?:[^"\\]|\\.)+)"\],$',
                       (web / "lang.js").read_text(encoding="utf-8"), re.M)
     assert len(rows) > 250 and len({r[0] for r in rows}) == len(rows)

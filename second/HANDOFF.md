@@ -51,9 +51,13 @@ and the fourth part is called Settings.
 (`bring.py`) and Connected apps (`apps.py`). Their sets are `bench/coming.json`, `links.json`, `moving.json` and `topics.json`; first runs are in
 `bench/results/everyday_jobs.json`. A new set must be written before it is run to be a fair score.
 
-**Left, none of it started**
+**Version 2.0** (31 December 2026) follows the owner's V2 roadmap. New: `upkeep.py`, `web/lang.js`, `examples/`, `bench/compare.py`, `tests/test_v2.py`, receipts in `memory.py` and `gate.py`.
+Left out on purpose: sync between devices (the roadmap itself puts it after everything else holds), exchangeable storage (the proof of an erase depends on knowing the file), reminders
+inside the app (the calendar does it without a permission), encryption by default (the key would lie beside the file), a graph database, separate named memory blocks (pins and `brief` do it).
+Targets of the roadmap not reached: 90% of a whole topic ticked at once (75%, 83% with one more tap), 80% of facts found (65%) and 90% right (88%) on new people.
+Comparing needs a second Python with `mem0ai`, `aegis-memory`, `langchain-core`, `fastembed`, `spacy` and its `en_core_web_sm`.
 
-- The owner cannot yet put right what a note is about when an app sees too little or too much of it.
+**Left**
 
 - The owner's opinion on the page and the last change, then the merge.
 - "Forget everything about my health" in long chats: everything is on the lists in 90% of 220 requests (`bench/forgetting.py --kinds`) and ticked in 75%;

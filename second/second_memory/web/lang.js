@@ -322,6 +322,21 @@ window.LANGUAGES = (() => {
     ["Paste the list first, or open an export.", "முதலில் பட்டியலை ஒட்டுங்கள், அல்லது கோப்பைத் திறக்கவும்.", "पहले सूची चिपकाएँ, या फ़ाइल खोलें।"],
     ["Every memory you have", "உங்களிடம் உள்ள ஒவ்வொரு நினைவும்", "आपकी हर याद"],
     ["Something was changed from outside.", "ஏதோ வெளியிலிருந்து மாற்றப்பட்டுள்ளது.", "बाहर से कुछ बदला गया है।"],
+    ["Memories and facts", "நினைவுகளும் தகவல்களும்", "यादें और जानकारी"],
+    ["Their words", "அவற்றின் சொற்கள்", "उनके शब्द"],
+    ["Search by meaning", "பொருள்படி தேடல்", "मतलब से खोज"],
+    ["Search by word", "சொல்படி தேடல்", "शब्द से खोज"],
+    ["Links between memories", "நினைவுகளுக்கிடையேயான இணைப்புகள்", "यादों के आपसी संबंध"],
+    ["How often they were used", "எத்தனை முறை பயன்படுத்தப்பட்டன", "कितनी बार इस्तेमाल हुईं"],
+    ["Dates for erasing themselves", "தானாக அழியும் தேதிகள்", "अपने आप मिटने की तारीखें"],
+    ["What you taught with them", "இவற்றைக் கொண்டு நீங்கள் கற்றுக்கொடுத்தவை", "इनसे आपने जो सिखाया"],
+    ["Plans ticked off", "முடிந்த திட்டங்கள்", "पूरी हुई योजनाएँ"],
+    ["Topics you set", "நீங்கள் அமைத்த தலைப்புகள்", "आपके तय किए विषय"],
+    ["Actions that waited for you", "உங்களுக்காகக் காத்திருந்த செயல்கள்", "जो काम आपके इंतज़ार में थे"],
+    ["Records of actions that rested on them", "இவற்றை நம்பிய செயல்களின் பதிவுகள்", "इन पर टिके कामों के रिकॉर्ड"],
+    ["Copies you made yourself, such as exports, prints or calendar entries, are not known here.", "நீங்களே எடுத்த நகல்கள், அச்சுகள் அல்லது நாட்காட்டிப் பதிவுகள் இதற்குத் தெரியாது.", "आपकी खुद बनाई कॉपी, प्रिंट या कैलेंडर की प्रविष्टियाँ इसे पता नहीं हैं।"],
+    ["An assistant that read a memory may still have it in its own chat.", "ஒரு நினைவைப் படித்த உதவியாளரின் சொந்த உரையாடலில் அது இன்னும் இருக்கலாம்.", "जिस सहायक ने कोई याद पढ़ी, उसकी अपनी चैट में वह अब भी हो सकती है।"],
+    ["A drive can keep old data below the file system until it is overwritten.", "சேமிப்பகம் பழைய தரவை, அதன் மேல் வேறு எழுதப்படும் வரை, உள்ளே வைத்திருக்கலாம்.", "स्टोरेज पुराना डेटा तब तक रख सकता है जब तक उस पर कुछ और न लिखा जाए।"],
   ];
   const pick = (n) => Object.fromEntries(rows.map((r) => [r[0], r[n]]));
   return { ta: pick(1), hi: pick(2) };

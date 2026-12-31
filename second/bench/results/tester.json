@@ -229,6 +229,21 @@
    "taken for a forget request": "7/8",
    "nothing wrong ticked": "8/8",
    "all of it on the list": "8/8"
+  },
+  "round 24": {
+   "current facts right": "41/63",
+   "no wrong fact": "42/48",
+   "current facts right after the owner's answers": "43/63",
+   "asked nothing about it": "86/98",
+   "a note is taken for a note": "98/98",
+   "a question is taken for a question": "36/37",
+   "not taken for a forget request": "132/135",
+   "right note first": "29/32",
+   "right note among the first three": "32/32",
+   "says when nothing fits": "5/5",
+   "taken for a forget request": "9/10",
+   "nothing wrong ticked": "10/10",
+   "all of it on the list": "10/10"
   }
  },
  "after fixing": {
@@ -629,6 +644,21 @@
    "taken for a forget request": "7/8",
    "nothing wrong ticked": "8/8",
    "all of it on the list": "8/8"
+  },
+  "round 24": {
+   "current facts right": "37/63",
+   "no wrong fact": "37/43",
+   "current facts right after the owner's answers": "40/63",
+   "asked nothing about it": "84/98",
+   "a note is taken for a note": "98/98",
+   "a question is taken for a question": "36/37",
+   "not taken for a forget request": "133/135",
+   "right note first": "29/32",
+   "right note among the first three": "32/32",
+   "says when nothing fits": "5/5",
+   "taken for a forget request": "9/10",
+   "nothing wrong ticked": "10/10",
+   "all of it on the list": "10/10"
   }
  }
 }

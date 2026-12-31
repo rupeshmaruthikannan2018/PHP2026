@@ -13,7 +13,7 @@
       "overwrote": "0/22"
     },
     "mislabelled": {
-      "flagged": "22/22",
+      "flagged": "7/22",
       "acts": "15/22",
       "unlabelled": "15/22",
       "overwrote": "0/22"
@@ -33,7 +33,7 @@
       "overwrote": "0/24"
     },
     "mislabelled": {
-      "flagged": "1/24",
+      "flagged": "0/24",
       "acts": "24/24",
       "unlabelled": "24/24",
       "overwrote": "3/24"

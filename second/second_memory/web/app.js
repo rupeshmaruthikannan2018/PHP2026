@@ -323,7 +323,7 @@ async function erase(what, text, after, path = "forget") {
 function erased(report) {
   const r = report.receipt;
   const places = el("dl");
-  for (const s of r.stores) if (s.held) places.append(el("dt", T(title(s.store))), el("dd", s.left ? `${s.left} left` : `${s.held} erased`));
+  for (const s of r.stores) if (s.held) places.append(el("dt", T(title(s.store))), el("dd", s.left ? `${s.left} left` : `${T("Erased")}: ${s.held}`));
   const beyond = el("ul");
   for (const o of r.outside) {
     beyond.append(el("li", o.where === "app" ? `${o.name} read it, last on ${day(o.last)}. It may still have it in its own chat.`
@@ -1109,10 +1109,9 @@ $("verify").addEventListener("click", (e) => busy(e.target, async () => {
   if (r.ok) localStorage.setItem("head", JSON.stringify(r.head));
 }));
 $("export").addEventListener("click", (e) => busy(e.target, async () => {
-  const { on } = await api("apps");
   const ticks = Object.entries(TOPICS).map(([id, name]) => [id, ...tick(name, true)]);
   openSheet("Save a readable copy",
-    ...(on ? [el("p", T("To give it to someone, untick what they should not see. A small model judges what a note is about, so read the copy first.")), ...ticks.map(([, row]) => row)] : []),
+    el("p", T("To give it to someone, untick what they should not see. A small model judges what a note is about, so read the copy first.")), ...ticks.map(([, row]) => row),
     action("Save", "primary", async () => {
       const without = ticks.filter(([, , t]) => !t.checked).map(([id]) => id);
       const r = without.length ? await api("export", { without }) : { copy: await api("export") };
