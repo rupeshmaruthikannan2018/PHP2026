@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
-from . import hcl, marks
+from . import hcl, marks, waits
 from .iam import Statement, match_action, severe
 from .refine import (
     ASSUMED,
@@ -367,8 +367,8 @@ class RoleRefiner:
         change.after = [s for _, new in change.pairs for s in new]
         u = self.usage
         if u.days < self.cfg.min_days:
-            change.review.append(f"the logs cover {u.days:.0f} days, less than the {self.cfg.min_days:.0f} you "
-                                 "asked for")
+            change.review.append(waits.later(f"the logs cover {u.days:.0f} days, less than the {self.cfg.min_days:.0f} you "
+                                             "asked for", waits.after(u.start, self.cfg.min_days)))
         if u.malformed:
             change.review.append(f"{u.malformed} log entries or files could not be read, so evidence may be missing")
         if u.nameless:
@@ -384,10 +384,10 @@ class RoleRefiner:
                 change.review.append(f"entries from {p} only appear from {first[:10]}")
         assumed = {d.action for d in change.decisions if d.verdict == ASSUMED}
         if assumed:
-            change.review.append(
+            change.review.append(waits.give(
                 f"{len(assumed)} permissions in {len({self.m.service(a) for a in assumed})} services came only with a "
                 "broad role and were dropped because the service showed no activity, which these logs cannot fully "
-                f"prove. {self.coverage.settle}")
+                f"prove. {self.coverage.settle}", "Google's policy insights (--evidence)" if self.m.cloud == "gcp" else ""))
         self.changes.append(change)
 
 

@@ -188,6 +188,7 @@ Each trap was reproduced first: a change that carried the mark "passed every che
 | A permission boundary that could not be read | needs a person |
 | A role bound from outside the files (Kubernetes) | needs a person |
 | A yearly run inside the log, but before the identity had begun its work | counts as not seen |
+| Work that began the day after a yearly run (found for 0.13.0) | is not taken for that run any more |
 
 | Others have | Here |
 |---|---|

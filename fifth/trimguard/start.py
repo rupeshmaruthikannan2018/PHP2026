@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from . import azure, gcp, live, logs, others, textfile
+from . import azure, gcp, live, logs, others, textfile, waits
 from .tfmodel import ENDINGS
 
 STALE_DAYS = 14
@@ -282,8 +282,16 @@ def summary(data: dict, argv: list[str], out: Path, applied=False) -> str:
     if live:
         ask = len(live) - len(sure)
         lines.append(f"{_count(len(live), 'change')} ready: {len(sure)} passed every check, {ask} need{'s' * (ask == 1)} your judgement")
+        n = waits.groups([c["wait"] for c in live])
+        if n["give"]:
+            files = sorted({x for c in live if c["wait"] and not c["wait"]["ask"] for x in c["wait"]["give"]})
+            lines.append(f"  {n['give']} of them may settle with a file: {'; '.join(files[:4])}{' and others' if len(files) > 4 else ''}")
+        if n["until"]:
+            days = sorted(c["wait"]["until"] for c in live if c["wait"] and not c["wait"]["ask"] and not c["wait"]["give"])
+            self_ = "itself" if n["until"] == 1 else "themselves"
+            lines.append(f"  {n['until']} of them may settle by {self_} with newer logs, the first on {days[0]}. Run it again then")
         for c in live[:15]:
-            mark = "passed" if c["tier"] == "verified" else "judge"
+            mark = "passed" if c["tier"] == "verified" else "judge" if c["wait"]["ask"] else "file" if c["wait"]["give"] else "wait"
             lines.append(f"  {c['number']:>3}  {mark:<7} {_short(c['title']):<59}{told_size(c)}")
         if len(live) > 15:
             lines.append(f"       and {len(live) - 15} more in the report")

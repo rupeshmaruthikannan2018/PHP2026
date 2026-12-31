@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from . import k8s, live, schedules, workloads
+from . import k8s, live, schedules, waits, workloads
 from .tfmodel import is_unknown, plain
 
 HOPS = 3  # from a timetable over what it starts to the role that uses: rule, target, function, role
@@ -29,8 +29,8 @@ def weigh(project, cluster, changes, usages: dict, policy_known: bool, cfg) -> l
             c.review += _exported(c, project)
             c.unread += _boundary(c, project) + (unread(c.source) if c.kind == "edit" else [])
             if not policy_known and usages["aws"].recorded:
-                c.review.append("nobody gave the trail's settings, so it is only assumed that it records every management "
-                                "call. Add them with --trail")
+                c.review.append(waits.give("nobody gave the trail's settings, so it is only assumed that it records every management "
+                                           "call. Add them with --trail", "the trail's settings (--trail)"))
         if c.cloud == "kubernetes":
             c.review += _bound_elsewhere(c, cluster, usages[c.cloud])
     return _timetables(project, cluster, live, usages)
@@ -57,7 +57,9 @@ def _seldom_seen(c, usage, cfg) -> list[str]:
             out.append(f"{name} was at work on {len(days)} day{'s' * (len(days) > 1)} only ({', '.join(sorted(days))}), which says "
                        "little about what else it needs")
         elif span < cfg.min_days / 2:
-            out.append(f"{name} was only seen from {first} to {last}, which says little about what else it needs")
+            text = f"{name} was only seen from {first} to {last}, which says little about what else it needs"
+            still = usage.since(last + "T00:00:00Z") <= span  # it may have stopped for good, and then no day will come
+            out.append(waits.later(text, waits.after(first + "T00:00:00Z", cfg.min_days / 2)) if still else text)
     if never:
         out.append(f"{', '.join(never[:5])}{f' and {len(never) - 5} more' if len(never) > 5 else ''} "
                    f"hold{'s' * (len(never) == 1)} the same permissions and made no call the logs show, so what "
@@ -82,8 +84,8 @@ def _exported(c, project) -> list[str]:
             text = project.texts[block.file][block.start:block.end]
             if any(re.search(rf"\b{t}\.{re.escape(n)}\b", text) for t, n in names) or \
                     mine & set(_strings(m.output(name))):
-                out.append(f"the output \"{name}\" {live.HANDED}. Whoever attaches it there loses the same "
-                           "permissions")
+                out.append(waits.give(f"the output \"{name}\" {live.HANDED}. Whoever attaches it there loses the same "
+                                      "permissions", "an export of the live account (--evidence)"))
     return list(dict.fromkeys(out))
 
 
@@ -142,7 +144,7 @@ def _timetables(project, cluster, changes, usages) -> list[str]:
                             *((x, ("aws", "gcp")) for x in outside)]:
             for cloud in clouds:
                 if why := schedules.missed(spec.get("schedule", ""), *span(cloud), days(cloud, who)):
-                    late[cloud, who].append(f"{o.title} works as {who.rsplit(':', 1)[-1]}: {why}")
+                    late[cloud, who].append(waits.like(f"{o.title} works as {who.rsplit(':', 1)[-1]}: {why}", why))
     links = None
     for r in project.resources if project else ():
         cloud = "aws" if r["type"].startswith("aws_") else "gcp" if r["type"].startswith("google_") else "azure"
@@ -151,7 +153,7 @@ def _timetables(project, cluster, changes, usages) -> list[str]:
             who, sure = _workers(links, r)
             for w in who:
                 if why := schedules.missed(text, *span(cloud), days(cloud, w)):
-                    late[cloud, w].append(f"{plain(r['address'])}: {why}")
+                    late[cloud, w].append(waits.like(f"{plain(r['address'])}: {why}", why))
             if not (why := schedules.missed(text, *span(cloud))):
                 continue
             said = f"{plain(r['address'])}: {why}"
@@ -160,7 +162,7 @@ def _timetables(project, cluster, changes, usages) -> list[str]:
                              "change was marked for your judgement")
                 for c in changes:
                     if c.cloud == cloud:
-                        c.review.append(f"a job of this code still has to run, and it may work as this identity. {said}")
+                        c.review.append(waits.like(f"a job of this code still has to run, and it may work as this identity. {said}", why))
     for c in changes:
         c.review += dict.fromkeys(x for who in c.principals for x in late.get((c.cloud, who), ()))
     return list(dict.fromkeys(notes))

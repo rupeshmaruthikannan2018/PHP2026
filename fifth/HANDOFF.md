@@ -60,12 +60,16 @@ that really runs on GitHub (`.github/workflows/fifth.yml`); and `tools/compare.p
 Left out on purpose: special handling of late log delivery (the log's own times already cover it), an AWS budget as an emergency stop (it is updated only a few times a
 day, so a request limit does it), removal without a person, access on request, and more clouds.
 
+Version 0.13.0: the owner said to carry on. `trimguard/waits.py` tells doubts for a person apart from those that a file or newer logs may settle, and
+names the day; `--keep-unsure`; `tools/compare.py --after 90` measures whether the waiting pays. That run found a ninth wrong label: work that
+began the day after a yearly run was taken for that run (`schedules.missed`). Tests: `tests/test_waits.py`.
+
 ## Run and test
 
 ```
 pip install './fifth[lab]'          # also needs the opa and terraform programs, see README.md
 cd fifth
-pytest                              # 590 tests, about ten minutes; two and a half in four parallel parts
+pytest                              # 598 tests, about ten minutes; two and a half in four parallel parts
 TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py     # also 2/4, 3/4 and 4/4: all 1,644 AWS managed policies
 python tools/eval_advice.py          # how often the hints are right; add --url and --model for the AI part
 python lab/expressions.py --work /tmp/x --seed 5    # random expressions, compared with Terraform

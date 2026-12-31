@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from . import kin, support
+from . import kin, support, waits
 from .iam import rank
 
 PAGE = Path(__file__).with_name("report.html")
@@ -34,7 +34,8 @@ def data(result, base: Path, patch: str, plan=None) -> dict:
             "number": number, "chosen": c.chosen, "title": c.title, "tier": c.tier, "kind": c.kind, "ask": c.ask,
             "file": _rel(c.file, base), "line": c.line,
             "who": [p.split(":", 5)[-1] if p.startswith("arn:") else p for p in c.principals],
-            "review": c.review, "unread": c.unread, "scope": c.scope, "ruling": c.ruling, "notes": c.notes, "blocked": c.blocked,
+            "review": c.review, "wait": waits.answer(c.review), "unread": c.unread,
+            "scope": c.scope, "ruling": c.ruling, "notes": c.notes, "blocked": c.blocked,
             "proof": c.proof, "replayed": c.replayed,
             "broken": len(c.broken), "backtest": c.backtest, "verdicts": Counter(r["verdict"] for r in rows.values()),
             "decisions": list(rows.values())[:400], "decision_count": len(rows),

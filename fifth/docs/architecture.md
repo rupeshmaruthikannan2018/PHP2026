@@ -13,7 +13,7 @@ a person, and nothing later can undo that.
 | 6. Read again and prove | does the edited file say what was planned, and nothing that was refused before? | `engine.py`, `prove.py` (Z3) |
 | 7. Replay | does a separate engine still allow every logged request? | `opa.py` |
 | 8. Back-test | would the first 80% of the log have predicted the last 20%? | `engine.py` |
-| 9. Doubt | is the log too short, silent, partial, or the permission younger than the log should cover? | `engine.py`, `age.py`, `doubt.py`, `schedules.py`, `workloads.py` |
+| 9. Doubt | is the log too short, silent, partial, or the permission younger than the log should cover? | `engine.py`, `age.py`, `doubt.py`, `schedules.py`, `workloads.py`, `waits.py` |
 | 10. Look at the whole | with all edits together, does anything break or open a new route? | `engine.py`, `graph.py` |
 | 11. Hear others (optional) | does the live account, another tool, a needs file or the AWS simulator disagree? | `live.py`, `others.py`, `awscheck.py` |
 | 12. Ask Terraform (optional) | does `terraform plan` change only these policies, in every place? | `tfverify.py` |

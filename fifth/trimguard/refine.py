@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
 
-from . import catalog, hcl, marks
+from . import catalog, hcl, marks, waits
 from .iam import Statement, as_list, covers, expand, match_action, match_resource, parse_policy, severe, touches
 from .prove import never_wider
 from .tfmodel import is_unknown, plain
@@ -45,6 +45,7 @@ class Settings:
     min_active_days: int = 3  # days an identity must have been at work before silence about the rest means something
     narrow_resources: bool = True
     max_resources: int = 10
+    keep_unsure: bool = False  # keep what only a wildcard grants and no log can show, instead of asking about it
     keep_actions: list = field(default_factory=list)
     keep_principals: list = field(default_factory=list)
     last_accessed: dict = field(default_factory=dict)  # principal ARN -> services used, any call type
@@ -257,6 +258,10 @@ class Refiner:
                 out.append(Decision(a, UNUSED, f"AWS last-accessed data shows no {svc} call of any kind"))
                 continue
             literal = any(a.lower() == q.lower() for q in patterns)
+            if self.cfg.keep_unsure and not literal and svc in busy and \
+                    (a in catalog.SILENT or a not in PARTNERS and catalog.visibility(a)[0] == catalog.NEVER):
+                out.append(Decision(a, KEEP, "CloudTrail has no record type for it, and you asked to keep what is not sure"))
+                continue
             if a in catalog.SILENT:
                 if literal:
                     out.append(Decision(a, BLIND, "CloudTrail never records it, and it is used without other calls"))
@@ -502,8 +507,8 @@ class Refiner:
     def _finish(self, change: Change):
         u = self.usage
         if u.days < self.cfg.min_days:
-            change.review.append(f"the logs cover {u.days:.0f} days, less than the {self.cfg.min_days:.0f} you "
-                                 "asked for")
+            change.review.append(waits.later(f"the logs cover {u.days:.0f} days, less than the {self.cfg.min_days:.0f} you "
+                                             "asked for", waits.after(u.start, self.cfg.min_days)))
         if u.malformed:
             change.review.append(f"{u.malformed} log entries or files could not be read, so evidence may be missing")
         if u.nameless:
@@ -517,13 +522,14 @@ class Refiner:
         busy = {d.action.split(":")[0] for d in change.decisions if d.verdict == USED}
         idle = {a for a in assumed if a.split(":")[0] not in busy}
         if idle:
-            change.review.append(f"{len(idle)} actions in {len({a.split(':')[0] for a in idle})} services were granted "
+            change.review.append(waits.give(f"{len(idle)} actions in {len({a.split(':')[0] for a in idle})} services were granted "
                                  "only by a wildcard and dropped because the service showed no activity, which these "
-                                 "logs cannot fully prove. AWS last-accessed data would settle it")
+                                 "logs cannot fully prove. AWS last-accessed data would settle it",
+                                 "AWS last-accessed data (--last-accessed)"))
         if assumed - idle:
             change.review.append(f"{len(assumed - idle)} permissions that CloudTrail has no record type for were "
                                  "granted only by a wildcard and dropped: " + ", ".join(sorted(assumed - idle)[:12])
-                                 + (" ..." if len(assumed - idle) > 12 else ""))
+                                 + (" ..." if len(assumed - idle) > 12 else "") + ". --keep-unsure keeps them")
         size = len(json.dumps({"Version": "2012-10-17", "Statement": [s.to_json() for s in change.after]},
                               separators=(",", ":")))
         if size > change.limit:

@@ -109,8 +109,8 @@ const was=sum('granted_before'),now=sum('granted_after'),every=R.paths.filter(p=
 if(live.length&&was>now)root.append(el('p','',`Together they take away ${num(was-now)} of ${num(was)} permissions`+(shut?` and close ${num(shut)} of ${num(every.length)} attack routes.`:'.')));
 if(R.terraform_plan)root.append(el('p',R.terraform_plan.ok?'ok':'no',R.terraform_plan.ok?`Terraform's own plan agrees: ${R.terraform_plan.changes.length} resources change and nothing else.`:'Terraform disagrees: '+R.terraform_plan.problems.join('; ')));
 if(present.length>1){const f=el('div','pick');f.append(chips('Cloud',[['all','All clouds'],...present.map(c=>[c,NAMES[c]])],pick,k=>{pick=k;draw();root.querySelector('.pick [aria-pressed=true]').focus()}));root.append(f)}
-if(R.kind!=='restore'){const steps=el('ol','steps');
- if(live.length>sure)steps.append(el('li','',`Look at the ${plural(live.length-sure,'change')} that ${live.length-sure===1?'needs':'need'} your judgement. Open one to see why it is asking.`));
+if(R.kind!=='restore'){const steps=el('ol','steps'),easy=live.filter(c=>c.tier!=='verified'&&!c.wait.ask).length;
+ if(live.length>sure)steps.append(el('li','',`Look at the ${plural(live.length-sure,'change')} that ${live.length-sure===1?'needs':'need'} your judgement. Open one to see why it is asking.`+(easy?` ${easy===1?'One of them':easy+' of them'} may settle with a file or newer logs, and can wait.`:'')));
  if(sure)steps.append(el('li','',`Write the ${sure} that passed every check into your files:`,copy(CMD+' --verified-only --apply')));
  if(live.length)steps.append(el('li','','Or tick the changes you want below. The command for exactly those appears at the bottom.'));
  if(live.length)steps.append(el('li','','Review and merge as usual. If a job is refused later, run it again with new logs and --restore to give back only what that job needs.'));
@@ -135,13 +135,13 @@ function bars(title,a,b){if(!a&&!b)return null;const m=Math.max(a,b,1);const row
  return el('div','',el('h3','',title),row('Before',a,'var(--old)'),row('After',b,'var(--accent)'))}
 function listing(items,render,first,noun){const box=el('div','box');items.slice(0,first).forEach(i=>box.append(render(i)));
  const out=[box];if(items.length>first){const b=el('button','',`Show ${items.length-first} more ${noun}`);b.onclick=()=>{items.slice(first).forEach(i=>box.append(render(i)));b.remove()};out.push(b)}return out}
-function change(c){const d=el('details','');const word=c.blocked?(c.chosen?'Blocked':'Not chosen'):c.tier==='verified'?'✓ Passed every check':'Needs your judgement';
+function change(c){const d=el('details','');const word=c.blocked?(c.chosen?'Blocked':'Not chosen'):c.tier==='verified'?'✓ Passed every check':!c.wait.ask&&(c.wait.until||c.wait.give.length)?(c.wait.give.length?'Needs a file':'Can wait'):'Needs your judgement';
  const s=el('summary','',el('span','no-num','#'+c.number),tag(c.cloud),el('b','',c.title),' ',el('span','state '+(c.blocked?(c.chosen?'no':'look'):c.tier==='verified'?'ok':'look'),word),el('span','say',plain(c)));d.append(s);
  d.addEventListener('toggle',()=>{if(!d.open||d.dataset.done)return;d.dataset.done=1;const i=el('div','in');
   i.append(el('p','meta',`${c.file}:${c.line}${c.who.length?' · '+c.who.join(', '):''}`));
   if(c.scope&&c.scope.runs&&c.scope.runs.length)i.append(el('p','','What stops if this is wrong: ',el('b','',c.scope.runs.slice(0,8).join(', ')+(c.scope.runs.length>8?` and ${c.scope.runs.length-8} more`:''))));
   if(c.ask)i.append(el('p','','Who to ask: ',el('b','',c.ask)));
-  const pts=[];if(c.blocked)pts.push((c.chosen?'Blocked: ':'Left out: ')+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));(c.unread||[]).forEach(r=>pts.push('Not checked: '+r));c.notes.forEach(n=>pts.push(n));
+  const pts=[];if(c.blocked)pts.push((c.chosen?'Blocked: ':'Left out: ')+c.blocked);c.review.forEach(r=>pts.push('Check: '+r));if(!c.blocked&&c.review.length&&!c.wait.ask)pts.push('Nobody has to be asked for now. '+[c.wait.give.length?`Add ${c.wait.give.join(' and ')}.`:'',c.wait.until?`Run it again with logs up to ${c.wait.until} or later.`:''].filter(Boolean).join(' '));(c.unread||[]).forEach(r=>pts.push('Not checked: '+r));c.notes.forEach(n=>pts.push(n));
   if(c.scope&&c.scope.from){const at=Object.entries(c.scope.active);pts.push(`Evidence: logs from ${c.scope.from} to ${c.scope.to}. `+at.slice(0,3).map(([n,d])=>`${n} was at work on ${plural(d,'day')}`).join(', ')+(at.length>3?` and ${at.length-3} more`:'')+'.')}
   if(!c.blocked&&!['harden','quarantine'].includes(c.kind)){pts.push('Proved that it allows nothing new.');pts.push(`${num(c.replayed)} distinct logged requests replayed, ${c.broken} would be refused.`);
    if(c.backtest.cutoff)pts.push(c.backtest.missed.length?`A run on ${c.backtest.cutoff} would have broken ${c.backtest.missed.length} later calls.`:`A run on ${c.backtest.cutoff} would have broken nothing that came after it.`)}
@@ -186,6 +186,7 @@ if(some.length||pick==='all'&&R.notes.length){const x=sec('left','Left alone',he
 const x=sec('help','Help',null);const dl=el('dl','');[
  ['Passed every check','A proof that nothing new is allowed, a replay of every logged request, a test on the last part of the log, enough history, an identity that was seen at work on several days, and no job in the code that still has to come round. It is strong evidence, not a promise: work that leaves no trace anywhere cannot be known.'],
  ['Needs your judgement','The logs cannot settle something, for example because they are short or do not record this kind of work. Each change says what to check.'],
+ ['Needs a file, or can wait','The same, but nobody has to be asked yet. The missing file, or logs up to the day it names, may settle it. Run it again then: it becomes safe only if the new evidence says so.'],
  ['Kept: logs cannot show it','This kind of use leaves no trace in the logs, so its absence proves nothing. The permission stays.'],
  ['Removed, not fully proved','It came only with a broad wildcard, and nothing shows that it was meant.'],
  ['Blocked','A check failed, so the change is not offered.'],

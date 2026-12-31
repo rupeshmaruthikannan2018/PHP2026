@@ -70,7 +70,7 @@ def _change(c: dict) -> dict:
         "number": c["number"], "title": c["title"], "cloud": c["cloud"], "at": f"{c['file']}:{c['line']}", "verdict": c["tier"],
         "decision": c["ruling"] or {"decision": "not chosen" if not c["chosen"] else "blocked" if c["blocked"] else "pending"},
         "who_to_ask": c["ask"], "who_is_affected": c["who"], "what_runs_as_it": c["scope"].get("runs", []),
-        "evidence": {**{k: v for k, v in c["scope"].items() if k != "runs"}, "doubts": c["review"]},
+        "evidence": {**{k: v for k, v in c["scope"].items() if k != "runs"}, "doubts": c["review"], "settled by": c["wait"]},
         "coverage": {"used": v.get("used", 0), "kept, the logs cannot show it": v.get("blind", 0),
                      "removed, the logs would show it": v.get("unused", 0), "removed, not fully proved": v.get("assumed", 0)},
         "proof": {"allows nothing new": bool(c["proof"].get("proved")), "not covered": c["unread"]} if c["proof"] else {},

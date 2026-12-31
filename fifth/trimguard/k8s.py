@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import logs, marks, textfile
+from . import logs, marks, textfile, waits
 from .refine import ASSUMED, BLIND, KEEP, UNUSED, USED, Change, Decision, Edit, Settings, Skipped
 
 WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
@@ -645,13 +645,15 @@ class RbacRefiner:
 
     def _finish(self, change):
         if self.usage.days < self.cfg.min_days:
-            change.review.append(f"the audit log covers {self.usage.days:.0f} days, less than the "
-                                 f"{self.cfg.min_days:.0f} you asked for")
+            change.review.append(waits.later(f"the audit log covers {self.usage.days:.0f} days, less than the "
+                                             f"{self.cfg.min_days:.0f} you asked for",
+                                             waits.after(self.usage.start, self.cfg.min_days)))
         if change.count(ASSUMED):
             change.review.append("access to every kubelet (nodes/proxy) is dropped. Kubernetes cannot audit its use, "
                                  "so confirm the workload does not need it")
         if not self.policy.known:
-            change.review.append("no audit policy file was given, so it is assumed that every request is logged")
+            change.review.append(waits.give("no audit policy file was given, so it is assumed that every request is logged",
+                                            "the audit policy file (--audit-policy)"))
         if self.usage.malformed:
             change.review.append(f"{self.usage.malformed} audit entries could not be read")
         self.changes.append(change)

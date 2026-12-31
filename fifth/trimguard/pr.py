@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import kin, net, textfile
+from . import kin, net, textfile, waits
 from .iam import rank
 
 BRANCH = "trimguard/least-privilege"
@@ -94,7 +94,11 @@ def body(result, base: Path | None = None) -> str:
             f"| Routes to administrator | {s['admin_before']} | {s['admin_after']} |",
             f"| Routes to administrator or sensitive data | {s['paths_before']} | {s['paths_after']} |", ""]
     if look:
+        n = waits.groups([waits.answer(c.review) for c in look])
         out += ["### Needs your judgement", ""]
+        if n["give"] or n["until"]:
+            out += [f"{n['ask']} need an answer from a person. {n['give'] + n['until']} may settle themselves with a file or newer logs, "
+                    "so they can also wait for a later run.", ""]
         for c in look:
             out += _change(c, base, box=True)
         out.append("")
@@ -148,6 +152,8 @@ def _change(c, base, box=False) -> list[str]:
     if blind:
         out.append(f"  - Kept because the logs cannot show them: {_short(blind, 6)}")
     out += [f"  - Check: {_plain(r)}" for r in c.review]
+    if settled := waits.said(waits.answer(c.review)):
+        out.append(f"  - {settled}")
     out += [f"  - Not checked: {_plain(r)}" for r in c.unread]
     out += [f"  - Note: {_plain(n)}" for n in c.notes]
     return out

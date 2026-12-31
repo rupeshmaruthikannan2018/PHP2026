@@ -146,8 +146,9 @@ resource "aws_iam_role_policy_attachment" "{name}" {{
 ''' + policy
 
 
-def mixed(name: str, rng, known: dict) -> dict:
-    """A role put together by chance. `told` are the needs that the code or the kind of log could warn about."""
+def mixed(name: str, rng, known: dict, until: int = DAYS) -> dict:
+    """A role put together by chance. `told` are the needs that the code or the kind of log could warn about.
+    It goes on working at the same pace until the day `until`; `rng` decides the same things whatever that day is."""
     home, other = rng.sample(sorted(known), 2)
     actions = rng.sample(known[home], 9) + rng.sample(known[other], 5)
     rng.shuffle(actions)
@@ -155,13 +156,18 @@ def mixed(name: str, rng, known: dict) -> dict:
     first, count = rng.uniform(0, 115), rng.choice([1, 2, 3, 5, 10, 30, 60])
     needs, told, silent, code = set(usual), set(), set(), ""
     log = [record(name, a, rng.uniform(first, DAYS)) for _ in range(count) for a in usual]
+    more = random.Random(name)
+    at = DAYS + more.expovariate(count / (DAYS - first))
+    while at < until:
+        log += [record(name, a, at) for a in usual]
+        at += more.expovariate(count / (DAYS - first))
     if rng.random() < .4:
         needs |= set(job)
         told |= set(job)
         months = rng.choice([[rng.randint(1, 12)], sorted({(rng.randint(1, 3) + 3 * n - 1) % 12 + 1 for n in range(4)}), range(1, 13)])
         day = rng.randint(1, 28)
         when = f"cron({rng.randint(0, 59)} {rng.randint(0, 23)} {day} {','.join(map(str, months)) if len(months) < 12 else '*'} ? *)"
-        for n in range(DAYS):
+        for n in range(until):
             at = START + timedelta(days=n)
             if n >= first and at.day == day and at.month in months:
                 log += [record(name, a, n + .5) for a in job]
@@ -205,7 +211,7 @@ resource "aws_scheduler_schedule" "{name}" {{
         needs |= set(rare)
         every = rng.choice([20, 60, 180, 365])
         at = rng.uniform(0, every)
-        while at < DAYS:
+        while at < until:
             log += [record(name, a, at) for a in rare if at >= first]
             at += every
     if rng.random() < .2:
@@ -213,7 +219,7 @@ resource "aws_scheduler_schedule" "{name}" {{
         silent = {f"{s}:{a}" for a in SILENT[s]}
     shared = rng.random() < .2
     if shared:
-        log += [record(f"{name}-elsewhere", a, d) for d in range(0, DAYS, 9) for a in theirs]
+        log += [record(f"{name}-elsewhere", a, d) for d in range(0, until, 9) for a in theirs]
         code += f'output "{name}" {{\n  value = {{ arn = aws_iam_policy.{name}.arn }}\n}}\n'
         told |= set(theirs)
     actions = [*actions, *silent]
@@ -238,6 +244,7 @@ def tool(where: Path, code: Path, log: Path, trail: Path, tmp: Path) -> dict:
         out["sure" if mode else "all"] = copy
         if not mode:
             changes = json.loads((tmp / "out" / "report.json").read_text())["changes"]
+            out["waits"] = {c["title"].split(".")[1].split(" ")[0] for c in changes if c.get("wait") and not c["wait"]["ask"]}
             out["tier"] = {c["title"].split(".")[1].split(" ")[0]: c["tier"] for c in changes}
     out["seconds"] = took / 2
     return out
@@ -249,29 +256,34 @@ def main() -> int:
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--each", type=int, default=25)
     p.add_argument("--mixed", type=int, default=0, metavar="N", help="N roles put together by chance, instead of the kinds")
+    p.add_argument("--after", type=int, default=0, metavar="DAYS", help="with --mixed: run this version again that many days later")
     p.add_argument("--json", type=Path)
     args = p.parse_args()
     rng, known = random.Random(args.seed), pool()
     works = [workload(k, f"r{i}x{n}", rng, known) for i, k in enumerate(KINDS) for n in range(args.each)]
     if args.mixed:
-        works = [mixed(f"m{n}", rng, known) for n in range(args.mixed)]
+        works = [mixed(f"m{n}", rng, known, DAYS + args.after) for n in range(args.mixed)]
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         (tmp / "code").mkdir()
         (tmp / "code" / "main.tf").write_text("\n".join(w["code"] for w in works))
-        ends = [record("someone", "ec2:DescribeInstances", d) for d in (*range(0, DAYS, 5), DAYS)]
-        log = [e for w in works for e in w["log"]] + ends
+        ends = [record("someone", "ec2:DescribeInstances", d) for d in range(0, DAYS + args.after + 1, 5)]
+        whole = [e for w in works for e in w["log"]] + ends
+        now = (START + timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        log = [e for e in whole if e["eventTime"] <= now]
         rng.shuffle(log)
         (tmp / "log.json").write_text(json.dumps({"Records": log}))
+        (tmp / "later.json").write_text(json.dumps({"Records": whole}))
         (tmp / "trail.json").write_text(json.dumps({"EventSelectors": [{"ReadWriteType": "All", "IncludeManagementEvents": True}]}))
         seen = defaultdict(set)
         for e in log:
             seen[e["userIdentity"]["sessionContext"]["sessionIssuer"]["arn"].rsplit("/", 1)[-1]].add(
                 e["eventSource"].split(".")[0].replace("monitoring", "cloudwatch") + ":" + e["eventName"])
         runs = {}
-        for n, where in (("0.11.0", args.old), ("this one", HERE)):
+        late = f"+{args.after} days"
+        for n, where, file in (("0.11.0", args.old, "log"), ("this one", HERE, "log"), *([(late, HERE, "later")] if args.after else [])):
             (tmp / n).mkdir()
-            runs[n] = tool(where.resolve(), tmp / "code", tmp / "log.json", tmp / "trail.json", tmp / n)
+            runs[n] = tool(where.resolve(), tmp / "code", tmp / f"{file}.json", tmp / "trail.json", tmp / n)
         rows = {}
         projects = {(n, m): Project(r[m], account=ACCOUNT) for n, r in runs.items() for m in ("sure", "all")}
         for w in works:
@@ -290,6 +302,9 @@ def main() -> int:
                 row["wrong"] += bool(w["needs"] - left["sure"])
                 row["wrong, told"] += bool((w["needs"] - left["sure"]) & w["told"])
                 row["asked, rightly"] += tier == "review" and bool(w["needs"] - left["all"])
+                if n != "logs only" and tier == "review":
+                    row["may wait"] += w["name"] in runs[n]["waits"]
+                    row["may wait, rightly asked"] += w["name"] in runs[n]["waits"] and bool(w["needs"] - left["all"])
                 row["useless"] += len(useless)
                 row["gone, sure"] += len(useless - left["sure"])
                 row["gone, all"] += len(useless - left["all"])
@@ -310,6 +325,9 @@ def main() -> int:
               ", ".join(f"{n} {r['wrong, told']}" for n, r in total.items()))
     print("\nwent to a person, and would really have broken something: " +
           ", ".join(f"{n} {r['asked, rightly']} of {r['review']}" for n, r in total.items() if r["review"]))
+    if r := total["this one"]:
+        print(f"\nof the {r['review']} left to a person, this one says that {r['may wait']} may settle with time or a file; "
+              f"{r['may wait, rightly asked']} of those would have broken something today")
     print("\nseconds per run: " + ", ".join(f"{n} {r['seconds']:.1f}" for n, r in runs.items()))
     if args.json:
         args.json.write_text(json.dumps({f"{k} | {n}": dict(r) for (k, n), r in rows.items()}, indent=1))

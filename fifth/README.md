@@ -56,7 +56,12 @@ Beside it are `report.json`, `report.sarif` (for GitHub code scanning), `changes
 
 "Passed every check" is strong evidence, not a promise. A change goes to a person instead when an identity was at work on fewer than
 three days or only for a short time, when a job in the same code still has to come round, when others may hold the same policy, when
-nobody said what the trail records, or when another tool disagrees. `trimguard --support` lists for each cloud what the checks
+nobody said what the trail records, or when another tool disagrees.
+
+Not every such change needs an answer today. **Can wait** names the day after which newer logs may settle it, and **needs a file** names the
+file. Run it again then; it becomes safe only if the new evidence says so. `--keep-unsure` asks less about wide AWS policies: it keeps the
+few permissions that only a wildcard grants and no log can show. In the example, 9 instead of 7 changes then pass every check.
+ `trimguard --support` lists for each cloud what the checks
 cover, what stays as it is, and what this tool does not look at. The report carries the same list.
 
 ## Deciding, and proving it later
@@ -167,17 +172,20 @@ message and Azure never logs a read. That difference is the reason this project 
 `tools/compare.py` makes roles whose needs are known, writes the log CloudTrail would have kept, and counts what breaks when somebody
 takes every change that was called safe. In this test each role gets a random start, 1 to 60 working days, and any mix of timetables,
 shared policies, unrecorded work and rare needs. The rules were not
-tuned on these 1,200 roles (seeds 101 to 104), but the kinds of trouble in them are the ones we already knew about:
+tuned on these 1,200 roles (seeds 301 to 304), but the kinds of trouble in them are the ones we already knew about:
 
 | | Called safe | Of these, broke something | Sent to a person | Useless permissions gone, safe changes only |
 |---|---|---|---|---|
-| "Not in the logs" taken as unused | 1,200 | 657 (55%) | 0 | 100% |
-| Version 0.11.0 | 925 | 402 (43%) | 275 | 78% |
-| This version | 382 | 34 (9%) | 818 | 34% |
+| "Not in the logs" taken as unused | 1,200 | 637 (53%) | 0 | 100% |
+| Version 0.11.0 | 946 | 394 (42%) | 254 | 79% |
+| This version | 422 | 50 (12%) | 778 | 38% |
+| This version, run again 90 days later | 845 | 31 (4%) | 355 | 75% |
 
-* The 34 are all of one kind: a need that is written nowhere in the code and did not come up while the logs were kept. No tool that
-  reads code and logs can know it. That is what `--restore`, `--needs` and "ask the owner" are for.
-* The price is more questions. Of the 818 changes sent to a person, 478 (58%) would really have broken something and 340 would not.
+* The 50 and the 31 are all of one kind: a need that is written nowhere in the code and did not come up while the logs were kept. No tool
+  that reads code and logs can know it. That is what `--restore`, `--needs` and "ask the owner" are for.
+* The price is more questions. Of the 778 changes sent to a person, 436 (56%) would really have broken something and 342 would not.
+* Most of them can wait. For 491 of the 778 the tool says that time or a file may settle them, and names the day. 90 days later 355
+  questions were left, and 304 of those (86%) were right to ask. This needs logs that go back that far, or `--history`.
 * A made-up mix is not a real account. Most of these roles are thinly used on purpose. Tested one kind at a time, roles with steady work
   or a monthly job were called safe in all 80 cases, and none broke.
 * Access Analyzer and Google's recommender are not in the table, because they need a live account.
@@ -455,10 +463,10 @@ under ten minutes to read; that is an estimate, not a test. Beyond it, filter th
 
 ```
 pip install './fifth[lab]'
-cd fifth && pytest                                 # 590 tests, about ten minutes
+cd fifth && pytest                                 # 598 tests, about ten minutes
 TRIMGUARD_FULL=1/4 pytest tests/test_real_policies.py   # a quarter of all 1,644 AWS managed policies
 python tools/benchmark.py --roles 500 --events 1000000
-python tools/compare.py --old FOLDER_OF_0.11.0 --mixed 300 --seed 104
+python tools/compare.py --old FOLDER_OF_0.11.0 --mixed 300 --seed 301 --after 90
 
 docker run -d --name ls -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock localstack/localstack:4.14.0
 python lab/run.py --kube-bin DIR                   # DIR holds kube-apiserver, etcd and kubectl

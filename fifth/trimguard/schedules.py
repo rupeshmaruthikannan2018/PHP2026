@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 
+from . import waits
 from .events import _time
 
 MONTHS = {m: i for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
@@ -97,13 +98,16 @@ def missed(text: str, start: str, end: str, active=None) -> str | None:
     if isinstance(test, float | int):
         if active:
             first = max(first, date.fromisoformat(min(active)))
-        return f"it runs every {test:.0f} days, and the logs cover {(last - first).days}" if (last - first).days < test else None
+        said = f"it runs every {test:.0f} days, and the logs cover {(last - first).days}"
+        return waits.later(said, first + timedelta(days=test)) if (last - first).days < test else None
     due = [day for n in range((last - first).days + 1) if test(day := first + timedelta(days=n))]
-    near = lambda day: any((day + timedelta(days=n)).isoformat() in active for n in (-1, 0, 1))  # timetables have time zones
+    # Timetables have time zones, so the day before or after counts too. Work that only began the day after was not that run.
+    near = lambda day: min(active, default="9") <= day.isoformat() and any(
+        (day + timedelta(days=n)).isoformat() in active for n in (-1, 0, 1))
     if any(active is None or near(day) for day in due):
         return None
     coming = next((d for n in range(1, AHEAD) if test(d := last + timedelta(days=n))), None)
     then = f"it next runs on {coming.isoformat()} and " if coming else ""
-    if due:
-        return f"{then}was due on {due[-1].isoformat()}, when the logs show no work of this identity"
-    return f"{then}did not run while the logs were kept" if coming else None
+    said = f"{then}was due on {due[-1].isoformat()}, when the logs show no work of this identity" if due else \
+        f"{then}did not run while the logs were kept" if coming else None
+    return waits.later(said, coming) if coming else said

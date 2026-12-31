@@ -33,6 +33,7 @@ from . import (
     repair,
     textfile,
     visibility,
+    waits,
 )
 from .events import Usage, read_logs
 from .iam import as_list, expand
@@ -322,7 +323,7 @@ def run(inputs: Inputs, log=lambda msg: None) -> Result:
         changes += extra
         skipped += held
     for c in changes if project else ():
-        c.review += [f"the same code also runs as {x}, and the logs show nothing from there. Add those logs"
+        c.review += [waits.give(f"the same code also runs as {x}, and the logs show nothing from there. Add those logs", f"logs of {x}")
                      for x in found.quiet if c.cloud != "kubernetes"]
     warnings = _gate(changes, fresh, inputs.policy_dirs)
     home = Path(inputs.terraform or inputs.manifests)

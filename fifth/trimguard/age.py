@@ -8,7 +8,7 @@ import subprocess
 from datetime import timedelta
 from pathlib import Path
 
-from . import engine, graph, guard, k8s
+from . import engine, graph, guard, k8s, waits
 from .events import Usage, _time
 from .iam import expand
 from .refine import ASSUMED, UNUSED
@@ -56,7 +56,8 @@ def doubt(inputs, project, cluster, changes, idle, ends: dict, born: dict) -> li
                 d["hold"] = f"it was made on {born[d['who']][:10]}, {late}"
         for c in mine:
             if new := sorted(set(c.principals) & fresh):
-                c.review.append(f"{', '.join(p.rsplit('/', 1)[-1] for p in new[:5])} was made on {born[new[0]][:10]}, {late}")
+                c.review.append(waits.later(f"{', '.join(p.rsplit('/', 1)[-1] for p in new[:5])} was made on {born[new[0]][:10]}, "
+                                            f"{late}", waits.after(max(born[p] for p in new), days)))
         source = cluster if cloud == "kubernetes" else project
         here = source.root if source.root.is_dir() else source.root.parent
         if _git(here, "rev-parse", "--is-shallow-repository") == "true":
@@ -90,7 +91,8 @@ def doubt(inputs, project, cluster, changes, idle, ends: dict, born: dict) -> li
                 new = sorted(gone - had) if had is not None else []
             if new:
                 what = "All of this" if not had else ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
-                c.review.append(f"{what} {'was' if len(new) == 1 or not had else 'were'} added to the code {late}")
+                c.review.append(waits.later(f"{what} {'was' if len(new) == 1 or not had else 'were'} added to the code {late}",
+                                            waits.after(end, days)))
     return list(dict.fromkeys(notes))
 
 

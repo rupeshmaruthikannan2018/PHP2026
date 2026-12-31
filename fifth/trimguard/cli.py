@@ -67,6 +67,8 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--min-days", type=float, help="log history needed before a change counts as verified (90)")
     g.add_argument("--aws-check", action="store_true", help="also ask the AWS policy simulator whether logged requests still work. "
                    "Free and read-only, but it sends the old and new policies to the account your aws command is signed in to")
+    g.add_argument("--keep-unsure", action="store_true", help="keep AWS permissions that only a wildcard grants and that no log can "
+                   "show. More changes then need nobody's judgement")
     g.add_argument("--keep-resources", action="store_true", help="only remove actions, never narrow resources")
     g.add_argument("--policy-dir", type=Path, action="append", default=[], help="extra Rego rules")
     g.add_argument("--account", default="", help="AWS account id, if the logs hold more than one")
@@ -120,13 +122,16 @@ def _parser() -> argparse.ArgumentParser:
 
 def _settings(args) -> Settings:
     raw = (yaml.safe_load(textfile.read(args.config)) or {}) if args.config else {}
-    unknown = set(raw) - {"min_days", "min_active_days", "narrow_resources", "max_resources", "keep_actions", "keep_principals",
-                          "sensitive", "forget_days", "accept", "admin_ports", "public_ports", "sensitive_tags", "keep_tags"}
+    unknown = set(raw) - {"min_days", "min_active_days", "narrow_resources", "max_resources", "keep_unsure", "keep_actions",
+                          "keep_principals", "sensitive", "forget_days", "accept", "admin_ports", "public_ports",
+                          "sensitive_tags", "keep_tags"}
     if unknown:
         raise ValueError(f"{args.config}: unknown settings {', '.join(sorted(unknown))}")
     s = Settings(**raw)
     if args.min_days is not None:
         s.min_days = args.min_days
+    if args.keep_unsure:
+        s.keep_unsure = True
     if args.keep_resources:
         s.narrow_resources = False
     return s
