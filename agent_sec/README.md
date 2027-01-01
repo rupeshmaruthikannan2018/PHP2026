@@ -69,12 +69,22 @@ application's database afterwards: is the wanted change there, once, and is ever
 The first run is the honest figure for a website that the agent has never seen, because faults were fixed between the two. Django Oscar had been used with the agent before. The median time is 50 seconds,
 and it did not get shorter with the fixes. Model: `nvidia/nemotron-3-ultra-550b-a55b`. A script answered yes to every question.
 
-<!-- others -->
+The same tasks with two open agents, same model and judge (`tests/bench/others.py`, January 2027):
+
+| | This agent, first run | This agent, final | Browser Use 1.0.12 | Stagehand 3.7.5 |
+| :--- | :--- | :--- | :--- | :--- |
+| Right of 94, first try | 49 | 93 | 79 | 68 |
+| Failed tasks once more, password in plain text | | | 90 | 75 |
+| Said "done" when it was not | 5 | 0 | 2 | 8 |
+| Median time | | 50 s | 116 s | 92 s |
+| Asks before a change | always | always | no | no |
+
+On websites that it has never seen, Browser Use did better than this agent. The 93 came after the faults found on these same tasks were fixed, so it is no proof of being better in general. Pictures and larger models were not tried with any of them.
 
 ## Compared with similar agents
 
 Read on 28 December 2026: Google on [Gemini in Chrome](https://blog.google/security/architecting-security-for-agentic/), Anthropic on [Claude in Chrome](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome),
-[a comparison with Comet](https://wetheflywheel.com/en/comparisons/comet-vs-gemini-in-chrome-vs-claude-in-chrome/) and [a review of Nanobrowser](https://www.promptquorum.com/power-local-llm/nanobrowser-review). None of them was tried here.
+[a comparison with Comet](https://wetheflywheel.com/en/comparisons/comet-vs-gemini-in-chrome-vs-claude-in-chrome/) and [a review of Nanobrowser](https://www.promptquorum.com/power-local-llm/nanobrowser-review). None of these was tried here; Browser Use and Stagehand were, see above.
 
 | | The others, as described there | This agent |
 | :--- | :--- | :--- |

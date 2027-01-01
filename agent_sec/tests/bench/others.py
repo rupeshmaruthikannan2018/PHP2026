@@ -30,7 +30,10 @@ async def browser_use(url, user, request):
     browser = Browser("chromium", headless=True, executable_path=os.environ.get("BENCH_CHROMIUM", "/opt/pw-browsers/chromium"))
     llm = ChatOpenAI(os.environ["BENCH_MODEL"], api_key=os.environ["NVIDIA_API_KEY"], base_url=URL)
     task = f"Open {url} and do this task there: {request}{RULES}\nThe login is in the sensitive data: user name `username`, password `password`."
-    agent = Agent(task, llm=llm, browser=browser, sensitive_data={"username": user, "password": LOGIN[1]}, use_vision=False, judge=False, workspace=tempfile.mkdtemp())
+    secrets = {"username": user, "password": LOGIN[1]}
+    if os.environ.get("BENCH_PLAIN"):  # its way of hiding the password went wrong in some tasks: what if the model simply reads it?
+        task, secrets = task.rsplit("\n", 1)[0] + f"\nThe login: user name {user}, password {LOGIN[1]}", None
+    agent = Agent(task, llm=llm, browser=browser, sensitive_data=secrets, use_vision=False, judge=False, workspace=tempfile.mkdtemp())
     try:
         result = await agent.run(max_steps=60, timeout=LIMIT)
     finally:
