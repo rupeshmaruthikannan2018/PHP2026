@@ -1,0 +1,4 @@
+{% extends "base_templates/base.html" %}
+{% block title %}Lakeside Clinic{% endblock %}
+{% block body %}<h1>Lakeside Clinic</h1>{% if user.is_authenticated %}<p>Signed in as {{ user.get_full_name }}</p>{% else %}<p><a href="/login/">Log in</a></p>{% endif %}<p>Choose a service to book an appointment.</p><ul>
+{% for s in services %}<li><h2>{{ s.name }}</h2><p>{{ s.description }}</p><p>{{ s.get_duration }} · {{ s.price }} {{ s.currency }}</p><a href="{% url 'appointment:appointment_request' s.id %}">Book {{ s.name }}</a></li>{% endfor %}</ul>{% endblock %}
